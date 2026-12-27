@@ -455,6 +455,21 @@
 	.sf-t-accent {
 		color: var(--sf-c-accent);
 	}
+	.sf-agent-mention {
+		display: inline-flex;
+		align-items: center;
+		vertical-align: baseline;
+		gap: 0.25em;
+		white-space: nowrap;
+		font-family: var(--tv-font, var(--mono));
+		font-weight: 600;
+		color: var(--sf-c-accent);
+		> .ico {
+			width: 1em;
+			height: 1em;
+			flex: none;
+		}
+	}
 	.sf-t-success {
 		color: var(--sf-c-success);
 	}

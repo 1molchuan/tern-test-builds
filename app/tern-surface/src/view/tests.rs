@@ -208,6 +208,36 @@ fn leaving_an_agent_tracks_actionable_exits_and_layer_changes() {
 }
 
 #[test]
+fn parent_chat_yields_to_a_draft_and_the_programs_own_subagent_exit() {
+	let mut pane = Keyboard::new();
+	pane.view.set_parent_chat(Some(("Review".into(), true)));
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id":"dock", "k":"col", "c":[
+			{"id":"col", "k":"col", "p":{"composerPart":"composer"}, "c":[
+				{"id":"ed", "k":"editor", "p":{"text":""}}
+			]}
+		]}],
+		["focus", "ed"]
+	]));
+	let rows = |pane: &Keyboard| pane.ui.query_all(".sf-parent-chat").unwrap();
+	assert_eq!(rows(&pane).len(), 1);
+	assert_eq!(pane.ui.query_all(".sf-parent-key").unwrap().len(), 1);
+	assert!(pane.view.leaves_agent(&pane.ui, pane.surface()));
+	pane.frame(json!([["set","ed",{"text":"unfinished"}]]));
+	assert!(!pane.view.leaves_agent(&pane.ui, pane.surface()));
+	assert!(pane.ui.query_all(".sf-parent-key").unwrap().is_empty());
+	pane.frame(json!([["add","exit","col",null,{"id":"exit","k":"row","p":{
+		"composerPart":"exit","actions":{"click":"focus:Main"}
+	}}]]));
+	assert!(rows(&pane).is_empty());
+	pane.frame(json!([["del", "exit"]]));
+	assert_eq!(rows(&pane).len(), 1);
+	pane.view.set_parent_chat(None);
+	pane.sync();
+	assert!(rows(&pane).is_empty());
+}
+
+#[test]
 fn a_settled_fit_holds_while_only_another_part_of_the_window_lays_out() {
 	let mut ui = UiDocument::new();
 	let body = ui.body();

@@ -9252,6 +9252,11 @@ vi = "Bản nháp: {draft}"
 zh-Hans = "草稿：{draft}"
 zh-Hant = "草稿：{draft}"
 
+[view_composer.back_to_parent]
+en = "Back to parent chat"
+zh-Hans = "返回父会话"
+zh-Hant = "返回上層對話"
+
 [view_composer.main_session]
 en = "Main"
 ar = "الرئيسية"

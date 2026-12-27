@@ -45,7 +45,7 @@ use crate::{
 
 /// The levels a phone picks from: omp's name and the short label, `auto`
 /// first.
-pub(crate) const LEVELS: [(&str, &str); 9] = [
+pub(crate) const LEVELS: [(&str, &str); 10] = [
 	("auto", "auto"),
 	("off", "off"),
 	("minimal", "min"),
@@ -54,6 +54,7 @@ pub(crate) const LEVELS: [(&str, &str); 9] = [
 	("high", "high"),
 	("xhigh", "xhigh"),
 	("max", "max"),
+	("ultra", "ultra"),
 	("persistent", "∞"),
 ];
 
@@ -63,7 +64,7 @@ fn available(p: Props<'_>) -> [bool; LEVELS.len()] {
 	let choices = p.get("levels").and_then(serde_json::Value::as_array);
 	LEVELS.map(|(level, _)| match choices {
 		Some(levels) => levels.iter().any(|v| v == level),
-		None => !matches!(level, "max" | "persistent") || p.str("level") == Some(level),
+		None => !matches!(level, "max" | "ultra" | "persistent") || p.str("level") == Some(level),
 	})
 }
 
@@ -167,6 +168,7 @@ pub(crate) fn known(level: &str) -> bool {
 
 /// The rung (0–6) and color token of `level`, `None` off the ladder.
 fn rung(level: &str) -> Option<(usize, &'static str)> {
+	let level = if level == "ultra" { "max" } else { level };
 	LADDER
 		.iter()
 		.position(|(l, _)| *l == level)

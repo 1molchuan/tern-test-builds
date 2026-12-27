@@ -596,8 +596,20 @@ impl State {
 
 /// Whether `main`'s block `block` is a prompt (chat part `prompt`), which
 /// [`View::marks`] reports.
-pub(super) fn is_prompt(block: &Node) -> bool {
+pub(super) fn is_prompt(doc: &Document, block: &Node) -> bool {
 	part::chat(block) == Some(part::Chat::Prompt)
+		&& !Props(block.props()).flag("hidden")
+		&& !is_wake(doc, block)
+}
+
+/// Older chats and omp replay the window's background notifications as
+/// ordinary prompts. Keep the document intact for the task ledger.
+pub(super) fn is_wake(doc: &Document, block: &Node) -> bool {
+	part::chat(block) == Some(part::Chat::Prompt)
+		&& (tern_mentions::wake(block.text()).is_some()
+			|| doc
+				.children(block)
+				.any(|child| child.kind() == Kind::Md && tern_mentions::wake(child.text()).is_some()))
 }
 
 /// A fold depends on the entire work block: its call intent, receipts,
@@ -704,7 +716,7 @@ pub(super) fn blocks(cx: &mut Cx<'_>, node: &Node, rebuild: bool, decor: &mut bo
 			if changed {
 				dirty = Some(dirty.map_or(i, |old| old.min(i)));
 			}
-			if block.is_some_and(is_prompt) {
+			if block.is_some_and(|block| is_prompt(doc, block)) {
 				b.prompts.push(i);
 			}
 		}
@@ -741,7 +753,7 @@ pub(super) fn blocks(cx: &mut Cx<'_>, node: &Node, rebuild: bool, decor: &mut bo
 				*old_sig = sig;
 				dirty = Some(dirty.map_or(i, |old| old.min(i)));
 			}
-			b.prompts.restamped(i, is_prompt(block));
+			b.prompts.restamped(i, is_prompt(doc, block));
 		}
 	}
 	b.subtree = Some(doc.subtree_epoch(node));

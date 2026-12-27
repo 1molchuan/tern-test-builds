@@ -593,6 +593,42 @@
 		white-space: nowrap;
 		animation: omp-rise 0.24s var(--out) both;
 	}
+	/* A host-delegated chat returns to the parent in another pane. */
+	.sf-row.sf-parent-chat {
+		display: flex;
+		align-items: center;
+		min-width: 0;
+		color: var(--t2);
+		> .ico {
+			flex: none;
+			width: 14px;
+			height: 14px;
+		}
+		> span {
+			text-box: trim-both cap alphabetic;
+		}
+		.sf-parent-label {
+			flex: none;
+			color: var(--t1);
+		}
+		.sf-parent-name {
+			flex: 1;
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			text-align: left;
+		}
+		.sf-parent-key {
+			flex: none;
+			color: var(--t3);
+		}
+		&:hover {
+			color: var(--t1);
+		}
+		&:active {
+			opacity: 0.7;
+		}
+	}
 	[data-role='omp.composer.focus'] > .sf-icon,
 	[data-role='omp.composer.focus'] > .sf-icon .ico {
 		width: 14px;

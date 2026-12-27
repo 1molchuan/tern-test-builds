@@ -3,9 +3,82 @@
 //! tag chips, the welcome card's slot, the bar's chips in an ask).
 
 use stencil_i18n::tr;
-use stencil_ui::css::Transform;
+use stencil_ui::{css::Transform, ui};
 
 use super::*;
+
+impl View {
+	/// Offer the host's parent chat above the draft. A working chat keeps
+	/// Escape for stopping its turn.
+	pub fn set_parent_chat(&mut self, parent: Option<(Rc<str>, bool)>) {
+		let mut st = self.st.borrow_mut();
+		if st.composer.parent_chat != parent {
+			st.composer.parent_chat = parent;
+			st.dirty = true;
+		}
+	}
+}
+
+/// The program's own subagent exit takes precedence. The phone has Back
+/// in its top bar and can also go back by swiping from the edge.
+pub(super) fn sync_parent_chat(cx: &mut Cx<'_>) -> bool {
+	if cx.st.composer.parent_chat.is_none() && cx.st.composer.parent_row.is_none() {
+		return false;
+	}
+	let old = cx
+		.st
+		.composer
+		.parent_row
+		.take()
+		.filter(|&node| cx.ui.contains(node));
+	let parent = cx
+		.st
+		.composer
+		.parent_chat
+		.as_ref()
+		.filter(|_| !cx.env.phone && !cx.st.composer.has_ancestors(cx.doc()));
+	let Some(((title, _), host)) = parent.zip(composer(cx)) else {
+		if let Some(node) = old {
+			cx.ui.remove(node);
+			return true;
+		}
+		return false;
+	};
+	let title = Rc::clone(title);
+	let escape = cx.st.composer.parent_escape(cx.doc()) && cx.st.blank_composer(cx.ui, cx.doc());
+	let row = old.unwrap_or_else(|| {
+		let node = ui!(retain cx.ui, host =>
+			<button class="sf-deco sf-row sf-parent-chat" data-role="omp.composer.focus"
+				data-composer-part="fold-row"/>
+		);
+		cx.on(node, EventKind::PointerDown, |_, _, ev| ev.keep_focus());
+		cx.on(node, EventKind::Click, |st, _, ev| {
+			ev.stop();
+			st.out.push(Output::ParentChat);
+		});
+		node
+	});
+	let first = cx.ui.children(host).first().copied();
+	if first != Some(row) {
+		cx.ui.insert_before(host, row, first);
+	}
+	cx.st.composer.parent_row = Some(row);
+	let changed = cx.ui.memo::<Composer, _>(
+		row,
+		(Rc::clone(&title), escape, stencil_i18n::revision()),
+		|ui, row| {
+			ui!(patch ui, row =>
+				<button aria-keyshortcuts={escape.then_some("Escape")}>
+					<i:back/>
+					<span class="sf-parent-label">{tr!("view_composer.back_to_parent")}</span>
+					<span class="sf-parent-name">{title.as_ref()}</span>
+					if escape { <span class="sf-parent-key" aria-hidden="true">{"Esc"}</span> }
+				</button>
+			);
+		},
+	);
+	changed || first != Some(row)
+}
 
 /// A level above the subagent omp shows ([`ancestors`]).
 pub struct Level {
@@ -23,6 +96,10 @@ fn click(node: &Node) -> Option<&str> {
 }
 
 impl Composer {
+	pub(super) fn parent_escape(&self, doc: &Document) -> bool {
+		matches!(self.parent_chat, Some((_, true))) && !doc.has_blocking_overlay()
+	}
+
 	/// Whether [`ancestors`] would offer a way back, without building any
 	/// labels.
 	pub(super) fn has_ancestors(&self, doc: &Document) -> bool {

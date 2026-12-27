@@ -363,6 +363,10 @@ pub(super) fn sync_node(cx: &mut Cx<'_>, id: &str) -> Option<NodeId> {
 			}
 		},
 	}
+	if part::chat(node) == Some(part::Chat::Prompt) {
+		let hidden = Props(node.props()).flag("hidden") || blocks::is_wake(cx.doc(), node);
+		cx.ui.toggle_class(m.el, "sf-hidden", hidden);
+	}
 	crate::drag::kids(cx, node, &m);
 	if props {
 		// After the kind drew: it may keep the card to a part it built.

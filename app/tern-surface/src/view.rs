@@ -1072,6 +1072,8 @@ pub enum Output {
 		/// The hash.
 		hash: String,
 	},
+	/// The user chose to return to the chat that delegated this task.
+	ParentChat,
 	/// The user acted on agent `id`, one of the host's own
 	/// ([`View::set_delegates`]), from element `at` when it was a button.
 	Delegate {
@@ -1950,6 +1952,10 @@ struct DockMotion {
 /// welcome card's slot and the bar's chips in an open ask.
 #[derive(Default)]
 pub(crate) struct Composer {
+	/// Parent chat named by the host, and whether Escape can go back.
+	parent_chat:    Option<(Rc<str>, bool)>,
+	/// The host's return row, while the program has no exit of its own.
+	parent_row:     Option<NodeId>,
 	/// The dock's composer and its bar as last found ([`composer_node`]).
 	ids:            RefCell<ComposerIds>,
 	/// The folded composer's caption deco, while it is drawn.

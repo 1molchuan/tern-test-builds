@@ -14353,6 +14353,49 @@ fn copying_an_image_token_copies_the_image() {
 }
 
 #[test]
+fn an_agent_mention_draws_its_name_but_edits_and_copies_the_command() {
+	for phone in [false, true] {
+		let mut pane = Pane::new();
+		pane.phone = phone;
+		let source = "看 #omp 继续";
+		pane.frame(json!([
+			["add", "dock", "s1", null, {"id":"dock", "k":"col", "c":[
+				{"id":"ed", "k":"editor", "p":{"text":source, "cursor":2, "decor":[
+					{"from":2,"to":6,"atom":true,"s":"accent strong agent"}
+				]}}
+			]}],
+			["add", "main", "s1", null, {"id":"main", "k":"col", "c":[
+				{"id":"user","k":"card","p":{"role":"omp.user"},"c":[
+					{"id":"sent","k":"md","p":{"text":"#omp-labs 和 repo#omp，调用 #omp 继续","marks":[{"t":"#omp","s":"accent strong agent"}]}}
+				]}
+			]}],
+			["focus", "ed"],
+		]));
+		pane.sync();
+		pane.sync();
+		let names = with_class(&pane, "sf-agent-mention");
+		assert_eq!(names.len(), 2);
+		for name in names {
+			assert_eq!(pane.app.ui.text_content(name), "oh-my-pi");
+			assert_eq!(pane.app.ui.query_all_in(name, "svg").unwrap().len(), 1);
+		}
+		let host = pane.view.host_text(&mut pane.app.ui, true).unwrap();
+		assert_eq!(host.text, source);
+		assert_eq!(host.lines.last().unwrap().stops.last().unwrap().0, source.len());
+		let moved = pane
+			.view
+			.edit(&mut pane.app.ui, EditOp::Command(EditCommand::MoveRight { extend: true }))
+			.unwrap();
+		assert!(moved.event.is_none());
+		let copied = pane
+			.view
+			.edit(&mut pane.app.ui, EditOp::Command(EditCommand::Copy))
+			.unwrap();
+		assert_eq!(copied.copy.unwrap().text, "#omp");
+	}
+}
+
+#[test]
 fn richtext_atom_motion_and_selection_snap_to_whole_chips() {
 	for phone in [false, true] {
 		let atom = json!({"type": "secret", "id": "", "ephemeral": true, "n": 1});

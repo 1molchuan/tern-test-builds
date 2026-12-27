@@ -29,7 +29,7 @@ impl State {
 		self.chrome.work_review.is_some() || kinds::work::popover_open(self, ui)
 	}
 
-	fn blank_composer(&self, ui: &stencil_ui::Document, doc: &Document) -> bool {
+	pub(super) fn blank_composer(&self, ui: &stencil_ui::Document, doc: &Document) -> bool {
 		let dock = self.regions[1];
 		!self.layered(doc)
 			&& !list_at_caret(ui, self)
@@ -43,7 +43,9 @@ impl State {
 
 	/// A popover or the tray's closer look takes Escape before the way home.
 	fn can_go_home(&self, ui: &stencil_ui::Document, doc: &Document) -> bool {
-		self.composer.has_ancestors(doc) && !self.popover_open(ui) && !crate::tray::look_open(self)
+		(self.composer.has_ancestors(doc) || self.composer.parent_escape(doc))
+			&& !self.popover_open(ui)
+			&& !crate::tray::look_open(self)
 	}
 }
 
@@ -726,7 +728,7 @@ impl View {
 			for id in ids {
 				let below = y;
 				y += unknown;
-				let Some(node) = doc.get(id).filter(|n| is_prompt(n)) else {
+				let Some(node) = doc.get(id).filter(|n| is_prompt(doc, n)) else {
 					continue;
 				};
 				let drawn = st
@@ -818,7 +820,7 @@ fn prompt_label(doc: &Document, node: &Node) -> String {
 	let text = first_md(doc, node).map_or_default(Node::text);
 	let mut label = String::new();
 	let mut chars = 0;
-	for word in text.split_whitespace() {
+	for word in tern_mentions::visible(text).split_whitespace() {
 		let len = word.chars().count();
 		if chars + len >= LABEL_CHARS {
 			if chars == 0 {

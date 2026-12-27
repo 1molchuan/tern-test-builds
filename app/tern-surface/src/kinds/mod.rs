@@ -56,6 +56,7 @@ pub mod layout;
 pub mod list;
 pub mod md;
 pub mod media;
+pub mod mention;
 pub mod mention_phone;
 pub mod menu;
 pub mod menubar;

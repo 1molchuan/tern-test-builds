@@ -725,8 +725,31 @@ struct Run {
 	node:  NodeId,
 	/// Its first byte in the text.
 	start: usize,
-	/// Its length in bytes.
+	/// Its length in source bytes.
 	len:   usize,
+	/// A rendered mention and the byte length of its displayed name.
+	alias: Option<(NodeId, usize)>,
+}
+
+impl Run {
+	/// An agent label has two caret positions, regardless of its spelling.
+	fn source_byte(self, offset: usize) -> usize {
+		match self.alias {
+			Some((_, shown)) if offset <= shown / 2 => self.start,
+			Some(_) => self.start + self.len,
+			None => self.start + offset,
+		}
+	}
+
+	fn position(self, ui: &Document, byte: usize) -> TextPos {
+		let off = byte.saturating_sub(self.start).min(self.len);
+		let offset = match self.alias {
+			Some((_, shown)) if off == self.len => shown,
+			Some(_) => 0,
+			None => off,
+		};
+		TextPos::new(ui, self.node, offset)
+	}
 }
 
 /// A misspelled word drawn in an editor (a `typo` decoration) and its
@@ -1338,7 +1361,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let anchor = p.count("anchor").filter(|_| unsent.is_none());
 	let len = len16(text);
 	// The program's decorations mark its own text, not a draft's.
-	let decor: Vec<_> = if unsent.is_some() {
+	let mut decor: Vec<_> = if unsent.is_some() {
 		Vec::new()
 	} else {
 		p.arr("decor")
@@ -1346,6 +1369,33 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 			.filter_map(|d| Decor::parse(d, text, len))
 			.collect()
 	};
+	// omp and older agents leave the window's launch tokens as plain
+	// text. Resolve them against this grid's own list, never every hashtag.
+	if prompt
+		&& !secret
+		&& p.str("lang").is_none()
+		&& text.contains(['#', '＃'])
+		&& let Some(targets) = ui
+			.ancestors(cx.st.regions[1])
+			.find_map(|n| ui.state::<super::mention::Targets>(n))
+	{
+		for range in tern_mentions::exact_mentions(text, &targets.0) {
+			let from = byte_to_utf16(text, range.start);
+			let to = byte_to_utf16(text, range.end);
+			if !decor
+				.iter()
+				.any(|d| d.atom == Some(true) && d.from < to && from < d.to)
+			{
+				decor.push(Decor {
+					from,
+					to,
+					s: "accent strong agent".into(),
+					atom: Some(true),
+					..Decor::default()
+				});
+			}
+		}
+	}
 	let gutter = lines(p, "gutter");
 	let virt = lines(p, "virt");
 	// A secret is never highlighted: its colors would tell its tokens.
@@ -2129,7 +2179,7 @@ fn text_runs(
 	for r in &mut runs[i..] {
 		r.start += typed;
 	}
-	runs.insert(i, Run { node, start: at, len: typed });
+	runs.insert(i, Run { node, start: at, len: typed, alias: None });
 	Some(runs)
 }
 
@@ -2191,7 +2241,11 @@ fn field_lines(ui: &Document, runs: &[Run], text: &str) -> Option<Vec<FieldLine>
 	}
 	// The box of each character laid out, by its text bytes, in text order:
 	// one pass over the layout, however long the text.
-	let starts: HashMap<NodeId, usize> = runs.iter().map(|r| (r.node, r.start)).collect();
+	let starts: HashMap<NodeId, usize> = runs
+		.iter()
+		.filter(|r| r.alias.is_none())
+		.map(|r| (r.node, r.start))
+		.collect();
 	let mut drawn: Vec<(Range<usize>, gfx::Rect)> = ui
 		.char_rects(pos_of(ui, runs, 0)?, pos_of(ui, runs, text.len())?)
 		.into_iter()
@@ -2200,6 +2254,11 @@ fn field_lines(ui: &Document, runs: &[Run], text: &str) -> Option<Vec<FieldLine>
 			Some((start + range.start..start + range.end, rect))
 		})
 		.collect();
+	for run in runs {
+		if let Some((el, _)) = run.alias {
+			drawn.push((run.start..run.start + run.len, ui.rect_now(el).raw()));
+		}
+	}
 	drawn.sort_by_key(|(range, _)| range.start);
 	// A line with no glyph (empty, or only hidden characters): its stops
 	// and end at the caret's place, where its line break (`at`) draws.
@@ -2750,7 +2809,11 @@ fn pointer_up(st: &mut State, ui: &mut Document, ev: &Event, id: &str) {
 	let mut picked: Option<(usize, usize)> = None;
 	for r in &runs {
 		if let Some((a, b)) = selection_range(ui, r.node).filter(|(a, b)| a < b) {
-			let (a, b) = (r.start + a, r.start + b);
+			let (a, b) = if r.alias.is_some() {
+				(r.start, r.start + r.len)
+			} else {
+				(r.start + a, r.start + b)
+			};
 			picked = Some(picked.map_or((a, b), |(x, y)| (x.min(a), y.max(b))));
 		}
 	}
@@ -2820,8 +2883,14 @@ fn runs(ui: &Document, flow: NodeId, d: &Drawn) -> Option<Vec<Run>> {
 		}
 		match &node.kind {
 			NodeKind::Text(t) => {
-				out.push(Run { node: n, start: at, len: t.len() });
-				at += t.len();
+				let alias = ui
+					.parent(n)
+					.filter(|&p| ui.has_class(p, "sf-agent-mention"));
+				let len = alias
+					.and_then(|el| ui.attr(el, "data-mention")?.text())
+					.map_or(t.len(), |token| token.len());
+				out.push(Run { node: n, start: at, len, alias: alias.map(|el| (el, t.len())) });
+				at += len;
 			},
 			NodeKind::Element(_) => {
 				// The caret separates the visible runs on either side of the
@@ -2848,8 +2917,8 @@ fn byte_at(ui: &Document, runs: &[Run], pos: TextPos) -> Option<usize> {
 	}
 	runs
 		.iter()
-		.find(|r| r.node == pos.node && pos.offset <= r.len)
-		.map(|r| r.start + pos.offset)
+		.find(|r| r.node == pos.node && pos.offset <= r.alias.map_or(r.len, |(_, shown)| shown))
+		.map(|r| r.source_byte(pos.offset))
 }
 
 /// The document position of text byte `byte`: in the run holding it, the
@@ -2860,7 +2929,7 @@ fn pos_of(ui: &Document, runs: &[Run], byte: usize) -> Option<TextPos> {
 		.iter()
 		.find(|r| byte < r.start + r.len)
 		.or_else(|| runs.last())
-		.map(|r| TextPos::new(ui, r.node, byte.saturating_sub(r.start).min(r.len)))
+		.map(|r| r.position(ui, byte))
 }
 
 /// Motion `m` (one of [`Motion::is_drawn`]) from UTF-16 offset `at` in
@@ -3595,6 +3664,11 @@ fn draw_text(
 	} else {
 		parent
 	};
+	if s.split_ascii_whitespace().any(|style| style == "agent")
+		&& super::mention::append(ui, parent, &d.text[range.clone()])
+	{
+		return;
+	}
 	for (stretch, look) in tokenize(range, &d.md) {
 		let md_parent = match look {
 			Some(look) => {
@@ -4047,25 +4121,23 @@ fn caret_place(ui: &Document, flow: NodeId, caret: NodeId) -> Option<gfx::Rect> 
 		.map_while(|a| match a {
 			Anchor::Text(node, _, false) => Some(Anchor::Text(node, 0, false)),
 			Anchor::Text(_, _, true) => None,
-			Anchor::Math(el) => Some(Anchor::Math(el)),
+			Anchor::Inline(el) => Some(Anchor::Inline(el)),
 		})
 		.find_map(|a| match a {
 			Anchor::Text(node, ..) => ui.caret_rect(TextPos::new(ui, node, 0)),
-			Anchor::Math(el) => math_caret_rect(ui, el, false),
+			Anchor::Inline(el) => inline_caret_rect(ui, el, false),
 		})
 		.or_else(|| {
 			anchors(ui, &kids[..at], true).find_map(|a| match a {
 				Anchor::Text(node, len, _) => ui.caret_rect(TextPos::new(ui, node, len)),
-				Anchor::Math(el) => math_caret_rect(ui, el, true),
+				Anchor::Inline(el) => inline_caret_rect(ui, el, true),
 			})
 		})
 }
 
-/// Caret rect at the left (`!after`) or right (`after`) edge of rendered
-/// formula `el`'s `<svg>`.
-fn math_caret_rect(ui: &Document, el: NodeId, after: bool) -> Option<gfx::Rect> {
-	let target = ui.children(el).first().copied().unwrap_or(el);
-	let r = ui.rect_now(target).raw();
+/// Caret at the outer edge of a formula or a complete agent label.
+fn inline_caret_rect(ui: &Document, el: NodeId, after: bool) -> Option<gfx::Rect> {
+	let r = ui.rect_now(el).raw();
 	if r.w <= 0.0 && r.h <= 0.0 {
 		return None;
 	}
@@ -4077,8 +4149,8 @@ fn math_caret_rect(ui: &Document, el: NodeId, after: bool) -> Option<gfx::Rect> 
 enum Anchor {
 	/// Non-empty text node, its byte length, and whether it is an aside.
 	Text(NodeId, usize, bool),
-	/// A rendered `.sf-ed-math` formula.
-	Math(NodeId),
+	/// An inline replacement, such as an agent label or rendered formula.
+	Inline(NodeId),
 }
 
 /// The non-empty text nodes and rendered math elements in `nodes` and below,
@@ -4109,8 +4181,11 @@ fn anchors<'a>(ui: &'a Document, nodes: &[NodeId], rev: bool) -> impl Iterator<I
 				NodeKind::Element(_) if ui.has_class(n, "sf-ed-gutter") => {},
 				NodeKind::Element(_) if ui.has_class(n, "sf-ed-math") => {
 					if !aside {
-						return Some(Anchor::Math(n));
+						return Some(Anchor::Inline(ui.children(n).first().copied().unwrap_or(n)));
 					}
+				},
+				NodeKind::Element(_) if ui.has_class(n, "sf-agent-mention") => {
+					return Some(Anchor::Inline(n));
 				},
 				NodeKind::Element(_) => {
 					let aside = aside || ASIDES.iter().any(|c| ui.has_class(n, c));

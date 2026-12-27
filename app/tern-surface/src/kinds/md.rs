@@ -117,7 +117,7 @@ use stencil_markdown::{Block, Definitions, Math, Options, Schemes};
 use stencil_markdown_view::{MarkdownHandle, MarkdownView, OnImage};
 use stencil_term::{
 	Document as TermDoc, Kind, Node,
-	surface::{Derived, EpochId},
+	surface::{Derived, EpochId, part},
 };
 use stencil_termview::pathlink::{self, Found};
 use stencil_ui::{Document, EventKind, NodeId, ScrollBlock, SourceCopy, Tag, TextPos, gfx};
@@ -610,7 +610,16 @@ fn redraw(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 /// [`render`] and [`redraw`]: `first` when the node was just mounted.
 fn draw_node(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 	let p = Props(node.props());
-	let source = p.str("text").unwrap_or_default();
+	let source = node.text();
+	let prompt = node
+		.parent()
+		.and_then(|id| cx.doc().get(id))
+		.is_some_and(|parent| part::chat(parent) == Some(part::Chat::Prompt));
+	let (source, instructions) = if prompt {
+		tern_mentions::split(source)
+	} else {
+		(source, None)
+	};
 	let stream = p.flag("stream");
 	let doc = cx.doc();
 	let body = Body::of(cx, node);
@@ -669,7 +678,17 @@ fn draw_node(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 	let epoch = doc.node_epoch(node);
 	let new_revision = s.source_epoch != Some(epoch);
 	let marks = new_revision
-		.then(|| read_marks(node, p))
+		.then(|| {
+			let mut marks = read_marks(node, p);
+			if let Some(instructions) = instructions {
+				for name in tern_mentions::delegated(source, instructions) {
+					let span =
+						Span { t: name.to_owned(), s: "accent strong agent".into(), ..Span::default() };
+					marks.push(Mark { span, ..Mark::default() });
+				}
+			}
+			marks
+		})
 		.filter(|marks| *s.marks.borrow() != *marks);
 	let remark = marks.is_some();
 	if let Some(marks) = marks {
@@ -1398,6 +1417,12 @@ fn marked_spans(
 ) {
 	let mut run = Vec::new();
 	for (span, mark) in spans {
+		if span.has("agent") {
+			prose_spans(ui, el, std::mem::take(&mut run), linked);
+			if super::mention::append(ui, el, &span.t) {
+				continue;
+			}
+		}
 		let Some(mark) = mark.filter(|m| m.part.is_some() || m.expansion.is_some()) else {
 			run.push(span);
 			continue;
@@ -1507,7 +1532,17 @@ fn marked<'a>(prose: &str, marks: &'a [Mark]) -> Option<Vec<(Span, Option<&'a Ma
 		let next = marks
 			.iter()
 			.filter(|m| !m.span.t.is_empty())
-			.filter_map(|m| rest.find(m.span.t.as_str()).map(|at| (at, m)))
+			.filter_map(|m| {
+				let token = m.span.t.as_str();
+				if m.span.has("agent") && !token.ends_with(']') {
+					return rest.match_indices(token).find_map(|(at, _)| {
+						let start = prose.len() - rest.len() + at;
+						tern_mentions::standalone(&prose[..start], &rest[at + token.len()..])
+							.then_some((at, m))
+					});
+				}
+				rest.find(token).map(|at| (at, m))
+			})
 			.min_by_key(|&(at, m)| (at, std::cmp::Reverse(m.span.t.len())));
 		let Some((at, mark)) = next else { break };
 		if at > 0 {
