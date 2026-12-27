@@ -9920,6 +9920,7 @@ dependencies = [
  "tern-docs",
  "tern-icons",
  "tern-lens",
+ "tern-mentions",
  "tern-plugins",
  "tern-prompt",
  "tern-surface",
@@ -9967,6 +9968,7 @@ dependencies = [
  "stencil-vim",
  "tempfile",
  "tern-icons",
+ "tern-mentions",
  "tern-sdk",
  "thiserror 2.0.21",
  "tokio",
@@ -10091,6 +10093,10 @@ dependencies = [
  "tracing",
  "xutf",
 ]
+
+[[package]]
+name = "tern-mentions"
+version = "0.1.0"
 
 [[package]]
 name = "tern-player"
@@ -10244,6 +10250,7 @@ dependencies = [
  "stencil-webview",
  "stencil-xml",
  "tern-icons",
+ "tern-mentions",
  "tiny-skia",
  "tracing",
  "tree-sitter",

@@ -101,6 +101,7 @@ stencil-os.workspace = true
 stencil-term.workspace = true
 stencil-termview.workspace = true
 tern-icons.workspace = true
+tern-mentions.workspace = true
 stencil-textbuf.workspace = true
 stencil-thread.workspace = true
 stencil-time.workspace = true

@@ -26,6 +26,7 @@ stencil-i18n.workspace = true
 stencil-image.workspace = true
 stencil-os.workspace = true
 tern-icons.workspace = true
+tern-mentions.workspace = true
 stencil-textbuf.workspace = true
 stencil-thread.workspace = true
 stencil-time.workspace = true

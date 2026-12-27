@@ -1,0 +1,140 @@
+//! The prompt a chat sends to an agent and the part its author wrote.
+//! The window also reads the original wake id to acknowledge delivery.
+
+use std::ops::Range;
+
+/// The boundary before the instructions appended by the window.
+pub const INSTRUCTIONS: &str = "\n\n[tern orchestration]";
+
+/// A wake carries a 12-hex-digit receipt and the watched tasks.
+#[must_use]
+pub fn wake(text: &str) -> Option<&str> {
+	let (id, rest) = text
+		.trim_start()
+		.strip_prefix("[tern wake ")?
+		.split_once(']')?;
+	(id.len() == 12
+		&& id.bytes().all(|b| b.is_ascii_hexdigit())
+		&& rest.contains("\n- ")
+		&& rest.contains("agents read"))
+	.then_some(id)
+}
+
+/// Split only a generated suffix so an example in the draft stays intact.
+#[must_use]
+pub fn split(text: &str) -> (&str, Option<&str>) {
+	if let Some((draft, instructions)) = text.rsplit_once(INSTRUCTIONS)
+		&& (instructions
+			.starts_with("\nDelegate to the requested agent(s) using \"$TERN_EXE\" agents")
+			|| instructions
+				.starts_with("\nReferenced chats you can read with \"$TERN_EXE\" agents read"))
+	{
+		return (draft, Some(instructions));
+	}
+	(text, None)
+}
+
+/// What to show in prompt history, the transcript and a draft taken back for
+/// editing.
+#[must_use]
+pub fn visible(text: &str) -> &str {
+	if wake(text).is_some() {
+		""
+	} else {
+		split(text).0
+	}
+}
+
+fn boundary(before: &str) -> bool {
+	!before
+		.chars()
+		.next_back()
+		.is_some_and(|c| c.is_ascii_alphanumeric() || "_/-.:@~\\#＃[".contains(c))
+		&& (before.ends_with(char::is_whitespace)
+			|| !before
+				.split_whitespace()
+				.next_back()
+				.is_some_and(|word| word.contains("://")))
+}
+
+/// A label used more than once in a paragraph can also occur as a
+/// substring of a longer name or a URL. Only render entire mentions.
+#[must_use]
+pub fn standalone(before: &str, after: &str) -> bool {
+	boundary(before) && ends_name(after)
+}
+
+fn ends_name(after: &str) -> bool {
+	after
+		.chars()
+		.next()
+		.is_none_or(|c| !c.is_ascii_alphanumeric() && !"_-/.".contains(c))
+}
+
+fn matches_id(tail: &str, id: &str) -> bool {
+	!id.is_empty()
+		&& tail
+			.get(..id.len())
+			.is_some_and(|s| s.eq_ignore_ascii_case(id))
+		&& ends_name(&tail[id.len()..])
+}
+
+/// Fully resolved, unambiguous launch tokens for routing a draft.
+#[must_use]
+pub fn exact_mentions(text: &str, available: &[String]) -> Vec<Range<usize>> {
+	let mut found = Vec::new();
+	for (at, mark) in text.match_indices(['#', '＃']) {
+		if !boundary(&text[..at]) {
+			continue;
+		}
+		let tail = &text[at + mark.len()..];
+		let mut matches = available.iter().filter(|token| matches_id(tail, token));
+		if let Some(token) = matches.next()
+			&& matches.next().is_none()
+		{
+			found.push(at..at + mark.len() + token.len());
+		}
+	}
+	found
+}
+
+/// Agent and chat names for display. Remote machines need not be available
+/// locally, or still connected when a session is reopened.
+pub fn mentions<'a>(text: &str, ids: impl Iterator<Item = &'a str> + Clone) -> Vec<Range<usize>> {
+	let mut out: Vec<Range<usize>> = Vec::new();
+	for (at, mark) in text.match_indices(['#', '＃', '@']) {
+		if out.last().is_some_and(|r| at < r.end) || !boundary(&text[..at]) {
+			continue;
+		}
+		let body = &text[at + mark.len()..];
+		if let Some(title) = body.strip_prefix('[') {
+			if let Some((name, _)) = title.split_once(']')
+				&& name.contains(" · ")
+				&& !name.contains('\n')
+			{
+				out.push(at..at + mark.len() + name.len() + 2);
+			}
+		} else if mark != "@" {
+			let end = body
+				.find(|c: char| c.is_whitespace() || "[]()#＃，。！？、".contains(c))
+				.unwrap_or(body.len());
+			let host = body[..end].rfind('/').map_or(0, |i| i + 1);
+			if let Some(id) = ids.clone().find(|id| matches_id(&body[host..], id)) {
+				out.push(at..at + mark.len() + host + id.len());
+			}
+		}
+	}
+	out
+}
+
+/// Names from the generated footer, including agents removed since the turn.
+#[must_use]
+pub fn delegated<'a>(draft: &'a str, instructions: &str) -> Vec<&'a str> {
+	let ids = instructions
+		.lines()
+		.filter_map(|line| line.strip_prefix("- agent=")?.split_whitespace().next());
+	mentions(draft, ids)
+		.into_iter()
+		.map(|r| &draft[r])
+		.collect()
+}
