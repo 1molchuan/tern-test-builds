@@ -77,7 +77,7 @@ impl Copy {
 							.filter(|&at| at > 0)
 							.and_then(|at| Timestamp::from_millisecond(at).ok())
 							.map(|at| at.to_zoned(zone.clone()).strftime("%H:%M").to_string());
-						(true, at, user.text.clone())
+						(true, at, user.visible().to_owned())
 					},
 					Entry::Turn(_) => (false, None, transcript.reply_text(item.id)?),
 					_ => return None,

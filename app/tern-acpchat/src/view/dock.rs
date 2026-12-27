@@ -21,7 +21,7 @@ use tern_sdk::{
 
 use crate::{
 	BarFact,
-	composer::{Attachment, Composer, Folded, Preview, media_kind},
+	composer::{Attachment, Composer, Folded, Preview, image_label, media_kind},
 	config,
 	model::Try,
 	msg::Msg,
@@ -582,6 +582,9 @@ fn working(busy: &Busy<'_>, now: u64) -> Node<Msg> {
 /// The steer in flight then the queued prompts; once a prompt is queued, the
 /// first pill holds Edit, which takes the last queued prompt back.
 fn queue(steering: Option<&str>, queued: &[Queued]) -> Node<Msg> {
+	let editable = queued
+		.iter()
+		.any(|q| tern_mentions::wake(&q.text).is_none());
 	let pills = steering
 		.into_iter()
 		.map(|t| (t, stencil_i18n::tr!("view_dock.steering").into_owned()))
@@ -589,13 +592,14 @@ fn queue(steering: Option<&str>, queued: &[Queued]) -> Node<Msg> {
 			queued
 				.iter()
 				.map(|q| (q.text.as_str(), stencil_i18n::tr!("view_dock.queued").into_owned())),
-		);
+		)
+		.filter(|(text, _)| tern_mentions::wake(text).is_none());
 	ui::col()
 		.gap("xs")
 		.key("queue")
 		.role("omp.queue")
 		.children(pills.enumerate().map(|(i, (text, group))| {
-			let flat = text
+			let flat = tern_mentions::visible(text)
 				.split('\n')
 				.map(str::trim)
 				.collect::<Vec<_>>()
@@ -614,7 +618,7 @@ fn queue(steering: Option<&str>, queued: &[Queued]) -> Node<Msg> {
 						.truncate("end")
 						.wrap("none"),
 				);
-			if i == 0 && !queued.is_empty() {
+			if i == 0 && editable {
 				row = row.child(
 					ui::row()
 						.align("center")
@@ -706,15 +710,23 @@ fn composer(cx: &Dock<'_>) -> Node<Msg> {
 				.on_click(msg(Action::Context)),
 		);
 	}
-	// Images are numbered as the message shows them: the files named first.
-	let named = cx.typed.len();
-	let mut images = named;
-	let mut chips: Vec<Node<Msg>> = cx
-		.typed
-		.iter()
-		.enumerate()
-		.map(|(i, (path, preview))| named_chip(i, path, preview))
-		.collect();
+	// Pasted images keep their labels through edits. Paths follow them.
+	let mut chips = Vec::new();
+	let mut images = 0;
+	let mut shown = Vec::new();
+	for (_, number, id, image) in cx.composer.pictures() {
+		// Copying an inline label can refer to one chip more than once.
+		if shown.contains(&id) {
+			continue;
+		}
+		shown.push(id);
+		chips.push(attachment_chip(id, number - 1, image));
+		images = images.max(number);
+	}
+	for (path, preview) in cx.typed {
+		chips.push(named_chip(images, path, preview));
+		images += 1;
+	}
 	for (id, attachment) in cx.composer.attachments() {
 		chips.push(attachment_chip(*id, images, attachment));
 		images += usize::from(matches!(attachment, Attachment::Image { .. }));
@@ -846,12 +858,25 @@ fn decor(cx: &Dock<'_>) -> Vec<Value> {
 		let to = marks + usize::from(text[marks..].starts_with(' '));
 		decor.push(json!({"from": at(from), "to": at(to), "s": "hide"}));
 	} else {
-		decor.extend(
-			cx.mentions
-				.iter()
-				.map(|r| json!({"from": at(r.start), "to": at(r.end), "s": "accent strong"})),
-		);
+		decor.extend(cx.mentions.iter().map(|r| {
+			let mut mark = json!({"from": at(r.start), "to": at(r.end), "s": "accent strong"});
+			let token = &text[r.clone()];
+			if token.starts_with(['#', '＃']) && !token.ends_with(']') {
+				mark["s"] = json!("accent strong agent");
+				mark["atom"] = json!(true);
+			}
+			mark
+		}));
 	}
+	decor.extend(cx.composer.pictures().map(|(r, _, _, image)| {
+		let mut mark = json!({
+			"from": at(r.start), "to": at(r.end), "s": "accent strong", "atom": true,
+		});
+		if let Attachment::Image { preview: Some(preview), .. } = image {
+			mark["blob"] = json!(preview.blob);
+		}
+		mark
+	}));
 	decor.extend(cx.composer.pastes().map(|(r, paste)| {
 		json!({
 			"from": at(r.start), "to": at(r.end), "s": "accent strong", "atom": true,
@@ -931,7 +956,7 @@ fn image_card(key: String, index: usize, picture: ui::Image<Msg>, caption: &str)
 		.key(key)
 		.role("omp.composer.chip")
 		.prop("kind", "image")
-		.head(format!("\u{f03e} #{}", index + 1))
+		.head(image_label(index + 1))
 		.child(picture)
 		.child(
 			ui::text(caption)

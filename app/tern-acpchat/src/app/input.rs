@@ -218,7 +218,7 @@ impl App {
 					match step {
 						PasteStep::Write(bytes) => ui.raw(&bytes),
 						PasteStep::Attach(attachment) => {
-							self.draft.composer.attach(attachment);
+							self.draft.composer.paste_attachment(attachment);
 							self.upload_previews(ui);
 						},
 						// A question's text field on top takes it, as it takes
@@ -566,13 +566,23 @@ impl App {
 			},
 			dock::Action::Edit(edit) => self.draft.composer.edit_draft(&edit),
 			dock::Action::Undo => self.draft.composer.undo(),
+			dock::Action::Send(text) if tern_mentions::wake(&text).is_some() => {
+				// A watched task resumed this session. It owns no part of
+				// the draft, even if the user is composing another message.
+				self.dispatch(ui, Queued {
+					text,
+					attachments: Vec::new(),
+					delivery: Delivery::FollowUp,
+				});
+			},
 			dock::Action::Send(text) => {
 				// What another program sends is a prompt, never a command to
 				// run; pastes folded in it go whole.
-				let whole = self.draft.composer.expand(&text);
-				if text == self.draft.composer.text {
-					self.draft.composer.take();
-				}
+				let whole = if text == self.draft.composer.text {
+					self.draft.composer.take()
+				} else {
+					self.draft.composer.expand(&text)
+				};
 				self.submit(ui, &whole, Delivery::Interrupt);
 			},
 			dock::Action::Submit => self.send_draft(ui, Delivery::Interrupt),
@@ -602,7 +612,10 @@ impl App {
 				if let Some((data, mime)) = dock::drawn(&value)
 					&& self.unname(&path)
 				{
-					self.draft.composer.attach(Attachment::new(data, mime));
+					self
+						.draft
+						.composer
+						.paste_attachment(Attachment::new(data, mime));
 					self.upload_previews(ui);
 				}
 			},
@@ -638,9 +651,15 @@ impl App {
 		self.draft.looked = Some(rev);
 		let text = &self.draft.composer.text;
 		let mut named = prompt::named(text, &self.launch.cwd);
-		named
-			.mentions
-			.extend(prompt::agents(text, self.launch.agents.iter().map(|a| a.id.as_str())));
+		named.mentions.extend(tern_mentions::mentions(
+			text,
+			self
+				.launch
+				.agents
+				.iter()
+				.map(|a| a.id.as_str())
+				.chain(["omp"]),
+		));
 		named.mentions.extend(self.secrets.marks(text));
 		let takes_images = self
 			.agent
@@ -769,10 +788,7 @@ impl App {
 					let composer = &mut self.draft.composer;
 					let first = super::prompts::ahead(&self.prompts.queue) == 0;
 					if first && composer.text.is_empty() && composer.attachments().is_empty() {
-						composer.set(prompt.text, None);
-						for file in prompt.attachments {
-							composer.attach(file);
-						}
+						composer.restore(&prompt.text, prompt.attachments);
 					} else {
 						// Another message is being written or waits: this one goes
 						// first.

@@ -255,7 +255,7 @@ impl App {
 		let Some(user) = self.transcript.user(entry) else {
 			return;
 		};
-		let (text, files) = (user.text.clone(), user.sent.clone());
+		let (text, files) = (user.visible().to_owned(), user.sent.clone());
 		if !self.go_back(entry, None) {
 			return;
 		}
@@ -263,10 +263,8 @@ impl App {
 			rewinding.edited = Some(text.clone());
 		}
 		self.draft.composer.take_attachments();
-		self.draft.composer.set(text, None);
-		for file in files {
-			self.draft.composer.attach(file);
-		}
+		self.draft.composer.set("", None);
+		self.draft.composer.restore(&text, files);
 	}
 
 	/// Goes on from the conversation's first `keep` entries, sending `again`
@@ -441,7 +439,7 @@ impl App {
 		let Some(user) = self.transcript.user(entry) else {
 			return self.branch(self.transcript.end_of(entry), None);
 		};
-		let draft = Draft::new(user.text.clone(), &user.sent);
+		let draft = Draft::new(user.visible().to_owned(), &user.sent);
 		self.branch(entry, Some(draft));
 	}
 
@@ -484,16 +482,16 @@ impl App {
 		let Some(draft) = self.launch.branch.draft.take() else {
 			return;
 		};
-		for mut file in draft.files() {
+		let mut files = draft.files();
+		for file in &mut files {
 			file.upload_preview(|bytes, mime| {
 				ui.tern
 					.blob(bytes, Some(mime))
 					.map_err(|err| tracing::warn!(%err, "could not preview an image"))
 					.ok()
 			});
-			self.draft.composer.attach(file);
 		}
-		self.draft.composer.set(draft.text, None);
+		self.draft.composer.restore(&draft.text, files);
 	}
 
 	/// A failed turn's button.

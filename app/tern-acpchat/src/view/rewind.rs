@@ -43,7 +43,7 @@ pub fn targets(transcript: &Transcript) -> Vec<Target> {
 	let mut answered = false;
 	for (entry, item) in items.iter().enumerate().rev() {
 		match &item.entry {
-			Entry::User(_) => {
+			Entry::User(user) if tern_mentions::wake(&user.text).is_none() => {
 				dropped += 1;
 				out.push(Target { entry, prompt: true, keep: entry, dropped });
 				keep = entry;

@@ -9,8 +9,6 @@
 //! (`omp.notice.<tone>`, a turn's warning among them) and `omp.error` cards
 //! with `omp.btn` buttons in its last reply; the `omp.custom` setup card.
 
-use std::fmt::Write as _;
-
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::json;
 use stencil_acp::RpcError;
@@ -19,7 +17,7 @@ use tern_sdk::ui::{self, Actions, MenuItem, Node, Span};
 
 use super::{Action, Context, attachment, compact, dock, duration, grouped, money, tools};
 use crate::{
-	composer::Folded,
+	composer::{Folded, image_label, image_labels},
 	model::{
 		Attachment, Block, CardAction, Compaction, CompactionStatus, Divider, Entry, Notice, Receipt,
 		Retry, SetupState, Tokens, Tone, Tool, ToolStatus, Try, Turn, TurnStatus, User,
@@ -112,6 +110,13 @@ pub fn entry(
 			let menu = (!page && turn.status != TurnStatus::Live).then_some(index);
 			return self::turn(transcript, turn, item.id, key, cx, menu);
 		},
+		// Keep the wake receipt for the window's delivery ledger, even on replay.
+		Entry::User(user) if let Some(receipt) = tern_mentions::wake(&user.text) => ui::card()
+			.key(key)
+			.role("omp.user")
+			.hidden(true)
+			.child(ui::text(format!("[tern wake {receipt}]")).key("receipt"))
+			.into(),
 		Entry::User(user) if page => user_card(user, key, None, cx).into(),
 		Entry::Divider(divider) => divider_line(*divider, key, page),
 		Entry::Welcome => super::welcome::node(key, cx),
@@ -376,24 +381,36 @@ fn user_card(
 	card
 }
 
-/// The prompt's text, the numbers of its images ahead of it as omp writes
-/// them, and its long pastes as the labels the draft showed: a click on one
-/// shows its text.
+/// Inline images and folded pastes keep their places in the draft. Only
+/// images without a label, such as older attachments, get a prefix.
 fn body(user: &User) -> ui::Md<Msg> {
+	let (draft, instructions) = tern_mentions::split(&user.text);
 	let mut marks = Vec::new();
+	if let Some(instructions) = instructions {
+		for name in tern_mentions::delegated(draft, instructions) {
+			marks.push(json!({"t": name, "s": "accent strong agent"}));
+		}
+	}
 	let mut text = String::new();
+	let placed = image_labels(draft)
+		.map(|(_, number)| number)
+		.collect::<Vec<_>>();
 	for n in 1..=user.blobs.len() {
-		let label = format!("\u{f03e} #{n}");
-		let gap = if n == 1 { "" } else { " " };
-		let _ = write!(text, "{gap}{label}");
+		let label = image_label(n);
+		if !placed.contains(&n) {
+			if !text.is_empty() {
+				text.push(' ');
+			}
+			text.push_str(&label);
+		}
 		marks.push(json!({"t": label, "s": "accent strong"}));
 	}
-	if !marks.is_empty() && !user.text.is_empty() {
+	if !text.is_empty() && !draft.is_empty() {
 		// Text that opens a list, a heading or a fence keeps its line.
-		let inline = user.text.starts_with(char::is_alphabetic);
+		let inline = draft.starts_with(char::is_alphabetic);
 		text.push_str(if inline { " " } else { "\n\n" });
 	}
-	let mut rest = user.text.as_str();
+	let mut rest = draft;
 	for (i, paste) in user.pastes.iter().enumerate() {
 		let Some(at) = rest.find(paste.trim()) else {
 			continue;

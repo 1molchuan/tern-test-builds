@@ -479,9 +479,9 @@ impl App {
 			);
 		}
 		// The files the text names have the thumbnails their chips showed.
-		for (shown, path) in built.images.iter_mut().zip(&built.typed) {
+		for (index, path) in &built.typed {
 			let chip = self.draft.previews.iter().find(|(p, _)| p == path);
-			*shown = chip.map(|(_, preview)| preview.blob.clone());
+			built.images[*index] = chip.map(|(_, preview)| preview.blob.clone());
 		}
 		let cut = limit_images(&mut built, &self.agent.images);
 		if cut > 0 {
@@ -697,25 +697,21 @@ impl App {
 	/// Alt+Up / the queue's Edit: the last queued prompt back into the
 	/// composer, text and images ahead of the draft's.
 	pub(super) fn unqueue(&mut self) {
-		let Some(last) = self.prompts.queue.pop() else {
+		let Some(index) = self
+			.prompts
+			.queue
+			.iter()
+			.rposition(|q| tern_mentions::wake(&q.text).is_none())
+		else {
 			return;
 		};
+		let last = self.prompts.queue.remove(index);
 		// A prompt submitted before the steer out left: the steer's place
 		// moves up with it.
 		if let Some(steer) = &mut self.prompts.steering {
 			steer.before = steer.before.min(self.prompts.queue.len());
 		}
-		let text = if self.draft.composer.text.is_empty() {
-			last.text
-		} else {
-			format!("{}\n{}", last.text, self.draft.composer.text)
-		};
-		self.draft.composer.set(text, None);
-		let mut attachments = last.attachments;
-		attachments.extend(self.draft.composer.take_attachments());
-		for attachment in attachments {
-			self.draft.composer.attach(attachment);
-		}
+		self.draft.composer.restore(&last.text, last.attachments);
 	}
 
 	/// Esc while busy: `session/cancel`; the agent requests the turn scopes

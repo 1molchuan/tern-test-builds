@@ -538,6 +538,33 @@ fn leveled() -> Vec<acp::SessionConfigOption> {
 }
 
 #[test]
+fn persistent_is_a_separate_codex_step_and_falls_back_to_the_next_models_highest_level() {
+	let options: Vec<acp::SessionConfigOption> = serde_json::from_value(json!([
+		{"id":"model","name":"Model","category":"model","type":"select","currentValue":"one",
+			"options":[{"value":"one","name":"One"},{"value":"two","name":"Two",
+				"_meta":{"jetbrains":{"air":{"reasoningEfforts":{"values":["low","high","ultra"]}}}}}]},
+		{"id":"effort","name":"Thinking","category":"thought_level","type":"select","currentValue":"high",
+			"options":[{"value":"high","name":"High"},{"value":"ultra","name":"Ultra"},
+				{"value":"persistent","name":"Persistent"}]}
+	]))
+	.unwrap();
+	let open = || {
+		let mut picker = Picker::models(&options[0], Some(&options[1]))
+			.unwrap()
+			.informed(&Known { agent: "codex".into(), ..Known::default() });
+		picker.action(Action::Level("persistent".into()));
+		picker
+	};
+	assert_eq!(level_set(open().key_press(&Key::named("enter"))).as_deref(), Some("persistent"));
+	let mut picker = open();
+	picker.key_press(&Key::named("down"));
+	assert_eq!(
+		switched(picker.key_press(&Key::named("enter"))),
+		Some(("two".into(), Some("ultra".into())))
+	);
+}
+
+#[test]
 fn the_slider_offers_the_highlighted_models_own_levels() {
 	let config = leveled();
 	let open = || {

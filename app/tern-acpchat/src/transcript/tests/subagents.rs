@@ -644,6 +644,24 @@ fn message_ids_start_new_blocks_and_cards() {
 }
 
 #[test]
+fn replayed_inline_picture_stays_between_the_two_text_blocks() {
+	let mut t = Transcript::new();
+	for content in [
+		json!({"type": "text", "text": "before "}),
+		json!({"type":"image", "mimeType":"image/png", "data":"cG5n"}),
+		json!({"type": "text", "text": " after"}),
+	] {
+		let update = json!({"sessionUpdate":"user_message_chunk","messageId":"u1","content":content});
+		apply_blob(&mut t, update, 0, &mut |_, _| Some("blob1".into()));
+	}
+	let nodes = render(&t);
+	let body = at(&nodes, "main.e0.body").unwrap();
+	assert_eq!(body.props()["text"], "before \u{f03e} #1 after");
+	assert_eq!(body.props()["marks"][0]["t"], "\u{f03e} #1");
+	assert_eq!(user(&t, 0).sent.len(), 1);
+}
+
+#[test]
 fn replayed_prompts_keep_images_and_resources() {
 	let mut t = Transcript::new();
 	let mut uploads = Vec::new();

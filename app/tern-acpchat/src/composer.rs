@@ -32,6 +32,27 @@ const FOLD_LINES: usize = 10;
 const FOLD_BYTES: usize = 1000;
 /// The icon a folded paste's label starts with (Nerd Font's text file).
 const PASTE_ICON: char = '\u{f15c}';
+const IMAGE_ICON: char = '\u{f03e}';
+
+/// One-based image number, as drawn by both the editor and sent prompts.
+pub fn image_label(number: usize) -> String {
+	format!("{IMAGE_ICON} #{number}")
+}
+
+/// Byte ranges and one-based numbers of attachment labels.
+pub fn image_labels(text: &str) -> impl Iterator<Item = (Range<usize>, usize)> {
+	numbered(text, IMAGE_ICON)
+}
+
+fn numbered(text: &str, icon: char) -> impl Iterator<Item = (Range<usize>, usize)> {
+	text.match_indices(icon).filter_map(|(at, icon)| {
+		let digits = at + icon.len() + 2;
+		let rest = text[at + icon.len()..].strip_prefix(" #")?;
+		let len = rest.bytes().take_while(u8::is_ascii_digit).count();
+		let id = rest[..len].parse().ok()?;
+		(id > 0).then_some((at..digits + len, id))
+	})
+}
 
 /// A long paste the draft holds as its label (`<icon> #1`); it is sent whole.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,13 +82,9 @@ fn labels<'a>(
 	folded: &'a [Folded],
 ) -> impl Iterator<Item = (Range<usize>, &'a Folded)> {
 	let text = if folded.is_empty() { "" } else { text };
-	text.match_indices(PASTE_ICON).filter_map(|(at, icon)| {
-		let digits = at + icon.len() + 2;
-		let rest = text[at + icon.len()..].strip_prefix(" #")?;
-		let len = rest.bytes().take_while(u8::is_ascii_digit).count();
-		let id: usize = rest[..len].parse().ok()?;
+	numbered(text, PASTE_ICON).filter_map(|(range, id)| {
 		let paste = folded.iter().find(|p| p.id == id)?;
-		Some((at..digits + len, paste))
+		Some((range, paste))
 	})
 }
 
@@ -194,6 +211,9 @@ pub struct Composer {
 	browse:      Browse,
 	history:     History,
 	attachments: Vec<(u64, Attachment)>,
+	/// As with folded text, only images whose labels still occur are sent.
+	/// Keep the others until submission so undo can restore their bytes.
+	pictures:    Vec<(u64, Attachment)>,
 	/// The long pastes of this draft; one whose label an edit removed stays,
 	/// for undo to bring back.
 	folded:      Vec<Folded>,
@@ -218,6 +238,7 @@ impl Composer {
 			browse: Browse::new(),
 			history,
 			attachments: Vec::new(),
+			pictures: Vec::new(),
 			folded: Vec::new(),
 			taken: Vec::new(),
 			vim: None,
@@ -250,6 +271,59 @@ impl Composer {
 	/// The folded pastes the draft shows, by the bytes their labels take.
 	pub fn pastes(&self) -> impl Iterator<Item = (Range<usize>, &Folded)> {
 		labels(&self.text, &self.folded)
+	}
+
+	/// The pictures in reading order, including their stable chip keys.
+	pub fn pictures(&self) -> impl Iterator<Item = (Range<usize>, usize, u64, &Attachment)> {
+		image_labels(&self.text).filter_map(|(range, number)| {
+			let (key, image) = self.pictures.get(number - 1)?;
+			Some((range, number, *key, image))
+		})
+	}
+
+	/// Paste an image at the caret, in one undo step. Media files live in
+	/// the attachment row alone.
+	pub fn paste_attachment(&mut self, attachment: Attachment) {
+		if !matches!(attachment, Attachment::Image { .. }) {
+			return self.attach(attachment);
+		}
+		let label = image_label(self.pictures.len() + 1);
+		self.splice(self.cursor, self.cursor, &format!("{label} "));
+		self.pictures.push((self.rev, attachment));
+		self.changed();
+	}
+
+	/// Restore a sent draft, or prepend a queued one to the current draft.
+	/// Older messages can have attachments without any inline labels.
+	pub fn restore(&mut self, text: &str, files: Vec<Attachment>) {
+		let mut draft = tern_mentions::visible(text).to_owned();
+		let images = files
+			.iter()
+			.filter(|a| matches!(a, Attachment::Image { .. }))
+			.count();
+		let labels: Vec<_> = image_labels(&draft)
+			.enumerate()
+			.take_while(|(i, (_, n))| *i < images && *n == *i + 1)
+			.map(|(_, (range, _))| range)
+			.collect();
+		for (i, range) in labels.iter().enumerate().rev() {
+			draft.replace_range(range.clone(), &image_label(self.pictures.len() + i + 1));
+		}
+		if !self.text.is_empty() {
+			draft.push('\n');
+			draft.push_str(&self.text);
+		}
+		self.set(draft, None);
+		let mut left = labels.len();
+		for file in files {
+			if left > 0 && matches!(file, Attachment::Image { .. }) {
+				self.pictures.push((self.rev, file));
+				self.changed();
+				left -= 1;
+			} else {
+				self.attach(file);
+			}
+		}
 	}
 
 	/// `text` with the folded pastes its labels stand for written out.
@@ -306,6 +380,29 @@ impl Composer {
 	/// its text, folded pastes written out.
 	pub fn take(&mut self) -> String {
 		self.taken.clear();
+		// Number in reading order, even after deletion or an insertion
+		// before an earlier picture. History has no bytes to go with a label.
+		let mut history = None;
+		if !self.pictures.is_empty() {
+			let mut plain = String::with_capacity(self.text.len());
+			let mut numbered = String::with_capacity(self.text.len());
+			let mut pictures = Vec::new();
+			let mut start = 0;
+			for (range, _, key, file) in self.pictures() {
+				let before = &self.text[start..range.start];
+				plain.push_str(before);
+				numbered.push_str(before);
+				pictures.push((key, file.clone()));
+				numbered.push_str(&image_label(pictures.len()));
+				start = range.end;
+			}
+			plain.push_str(&self.text[start..]);
+			numbered.push_str(&self.text[start..]);
+			history = Some(self.expand(&plain));
+			self.text = numbered;
+			self.pictures.clear();
+			self.attachments.splice(..0, pictures);
+		}
 		let text = if self.folded.is_empty() {
 			std::mem::take(&mut self.text)
 		} else {
@@ -318,7 +415,7 @@ impl Composer {
 		if let Some(vim) = &mut self.vim {
 			vim.insert();
 		}
-		self.history.push(&text);
+		self.history.push(history.as_deref().unwrap_or(&text));
 		self.undo.clear();
 		self.redo.clear();
 		self.last_edit = None;
@@ -608,6 +705,13 @@ impl Composer {
 
 	/// Removes the attachment identified by its chip's key.
 	pub fn detach(&mut self, key: u64) {
+		let found = self
+			.pictures()
+			.find(|(_, _, id, _)| *id == key)
+			.map(|(range, ..)| range);
+		if let Some(range) = found {
+			return self.cut_out(range);
+		}
 		if let Some(index) = self.attachments.iter().position(|(id, _)| *id == key) {
 			self.attachments.remove(index);
 			self.changed();
@@ -621,6 +725,7 @@ impl Composer {
 
 	/// Hands the attachments to a prompt, clearing them.
 	pub fn take_attachments(&mut self) -> Vec<Attachment> {
+		self.pictures.clear();
 		let pastes = std::mem::take(&mut self.taken);
 		if self.attachments.is_empty() && pastes.is_empty() {
 			return Vec::new();
@@ -644,7 +749,12 @@ impl Composer {
 	/// Swaps the image at `key` for `data` of type `mime`, as drawn on in
 	/// Tern.
 	pub fn redraw(&mut self, key: u64, data: Vec<u8>, mime: String) {
-		if let Some((_, attachment)) = self.attachments.iter_mut().find(|(id, _)| *id == key) {
+		if let Some((_, attachment)) = self
+			.attachments
+			.iter_mut()
+			.chain(&mut self.pictures)
+			.find(|(id, _)| *id == key)
+		{
 			*attachment = Attachment::new(data, mime);
 			self.changed();
 		}
@@ -652,7 +762,7 @@ impl Composer {
 
 	/// Uploads the images added since that have no thumbnail yet.
 	pub fn upload_previews(&mut self, mut upload: impl FnMut(Vec<u8>, &str) -> Option<String>) {
-		for (_, attachment) in &mut self.attachments {
+		for (_, attachment) in self.attachments.iter_mut().chain(&mut self.pictures) {
 			if matches!(attachment, Attachment::Image { preview: None, .. }) {
 				attachment.upload_preview(&mut upload);
 			}
@@ -669,8 +779,10 @@ impl Composer {
 	fn snap(&self, at: usize, back: bool) -> usize {
 		self
 			.pastes()
-			.find(|(range, _)| range.start < at && at < range.end)
-			.map_or(at, |(range, _)| if back { range.start } else { range.end })
+			.map(|(range, _)| range)
+			.chain(self.pictures().map(|(range, ..)| range))
+			.find(|range| range.start < at && at < range.end)
+			.map_or(at, |range| if back { range.start } else { range.end })
 	}
 
 	/// Puts the caret at byte offset `byte`.
@@ -1142,6 +1254,29 @@ mod tests {
 		c.set_vim(true);
 		press(&mut c, "\u{1b}bx");
 		assert!(!c.text.contains(PASTE_ICON) && !c.text.contains('#'), "{:?}", c.text);
+	}
+
+	#[test]
+	fn inline_pictures_keep_their_order_when_deleted_undone_and_queued() {
+		let mut editor = Composer::new(History::default());
+		let one = Attachment::new(vec![1], "image/png".into());
+		let two = Attachment::new(vec![2], "image/png".into());
+		editor.set("A B", None);
+		editor.paste_attachment(one.clone());
+		editor.move_to(1);
+		editor.paste_attachment(two.clone());
+		editor.key(&key("backspace"));
+		editor.key(&key("backspace"));
+		assert_eq!(editor.text, "A B\u{f03e} #1 ");
+		editor.undo();
+		let text = editor.take();
+		let files = editor.take_attachments();
+		assert_eq!(files, [two.clone(), one.clone()]);
+		assert_eq!(text, "A\u{f03e} #1  B\u{f03e} #2 ");
+		editor.paste_attachment(one.clone());
+		editor.restore(&text, files);
+		let _ = editor.take();
+		assert_eq!(editor.take_attachments(), [two, one.clone(), one]);
 	}
 
 	#[test]

@@ -239,6 +239,25 @@ pub struct User {
 }
 
 impl User {
+	/// Join the text and images of a replayed or echoed ACP prompt. A
+	/// following text block locates the pictures between the two runs.
+	/// Trailing images alone are also used by older chats as attachments.
+	pub fn append_text(&mut self, text: &str, images: usize) {
+		if !text.is_empty() && self.images > 0 {
+			let placed = composer::image_labels(&self.text).count();
+			for n in placed + 1..=self.images {
+				self.text.push_str(&composer::image_label(n));
+			}
+		}
+		self.text.push_str(text);
+		self.images += images;
+	}
+
+	/// The user's words, with any agent-only routing instructions removed.
+	pub fn visible(&self) -> &str {
+		tern_mentions::visible(&self.text)
+	}
+
 	/// A prompt of `text` sent at `at` with `images`, one optional preview
 	/// blob each: those with one show as thumbnails, the rest are counted.
 	pub fn live(text: String, images: Vec<Option<String>>, at: u64) -> Self {

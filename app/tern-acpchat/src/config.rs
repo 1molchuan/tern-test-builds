@@ -65,6 +65,8 @@ pub fn level(choice: &acp::SessionConfigSelectOption) -> Option<&'static str> {
 					"high" => "high",
 					"xhigh" | "extrahigh" => "xhigh",
 					"max" | "maximum" => "max",
+					"ultra" => "ultra",
+					"persistent" => "persistent",
 					_ => return None,
 				},
 			)

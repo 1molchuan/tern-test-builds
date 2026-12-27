@@ -31,8 +31,8 @@ use crate::{
 };
 
 /// The thinking levels agents name, low to high.
-const LADDER: [&str; 9] =
-	["off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+const LADDER: [&str; 10] =
+	["off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
 
 /// What is known about the agent's models.
 #[derive(Clone, Debug, Default)]

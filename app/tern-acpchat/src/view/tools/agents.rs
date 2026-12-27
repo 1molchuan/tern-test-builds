@@ -667,7 +667,7 @@ fn thinking(level: &str) -> Option<&'static str> {
 		"low" => "thinkingLow",
 		"medium" => "thinkingMedium",
 		"high" => "thinkingHigh",
-		"xhigh" | "max" => "thinkingXhigh",
+		"xhigh" | "max" | "ultra" => "thinkingXhigh",
 		"persistent" => "thinkingPersistent",
 		_ => return None,
 	})

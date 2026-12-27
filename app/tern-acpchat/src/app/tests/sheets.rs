@@ -22,7 +22,7 @@ impl Chat {
 	}
 
 	/// The agent asks which of a and b, free text beside it.
-	fn asks_a_question(&mut self) {
+	fn asks_a_question(&mut self, id: u64) {
 		let request = serde_json::from_value(json!({
 			"mode": "form", "sessionId": "s1", "message": "Which one?",
 			"requestedSchema": {"type": "object", "properties": {
@@ -33,7 +33,7 @@ impl Chat {
 		.expect("a question");
 		self
 			.app
-			.event(&mut self.ui, Event::Elicitation { id: json!(91), request });
+			.event(&mut self.ui, Event::Elicitation { id: json!(id), request });
 		self.app.show_waiting();
 	}
 
@@ -275,7 +275,7 @@ fn a_reason_waits_for_the_next_turn_where_a_rejection_ends_this_one() {
 fn a_message_written_in_place_of_an_answer_skips_the_question() {
 	let mut chat = Chat::agy();
 	chat.submit("go", Delivery::Interrupt);
-	chat.asks_a_question();
+	chat.asks_a_question(91);
 	// One that comes from elsewhere leaves it open.
 	chat.submit("from another agent", Delivery::Interrupt);
 	assert!(chat.app.overlays.dialog(DIALOG_ID).is_some());
@@ -284,6 +284,25 @@ fn a_message_written_in_place_of_an_answer_skips_the_question() {
 	assert_eq!(chat.answered(91), json!({"action": "decline"}));
 	assert_eq!(chat.prompted(3)[2], "never mind");
 	assert!(chat.app.overlays.dialog(DIALOG_ID).is_none());
+}
+
+#[test]
+fn successive_questions_in_one_turn_return_focus_to_the_composer() {
+	let mut chat = Chat::with(json!({"protocolVersion": 1}));
+	chat.submit("go", Delivery::Interrupt);
+	for (id, key, answer) in [(91, "1", "a"), (92, "2", "b")] {
+		chat.asks_a_question(id);
+		chat.app.render(&mut chat.ui);
+		assert_ne!(chat.ui.focus.as_deref(), Some(INPUT_ID));
+		chat.press(&[key]);
+		chat.click("submit");
+		assert_eq!(chat.answered(id)["content"]["question_0"], answer);
+		chat.app.render(&mut chat.ui);
+		assert_eq!(chat.ui.focus.as_deref(), Some(INPUT_ID));
+		assert!(chat.app.overlays.dialog(DIALOG_ID).is_none());
+	}
+	chat.press(&["x"]);
+	assert_eq!(chat.app.draft.composer.text, "x");
 }
 
 #[test]
@@ -310,7 +329,7 @@ fn an_answer_stays_in_the_conversation_unless_the_agent_shows_it() {
 	};
 	let mut chat = Chat::agy();
 	chat.submit("go", Delivery::Interrupt);
-	chat.asks_a_question();
+	chat.asks_a_question(91);
 	chat.press(&["2", "enter"]);
 	let asked = recorded(&chat);
 	assert_eq!(asked.len(), 1);

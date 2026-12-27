@@ -138,6 +138,116 @@ fn alt_m_cycles_claudes_modes_through_plan_and_wraps() {
 }
 
 #[test]
+fn codex_persistent_is_picked_only_when_the_agent_offers_it() {
+	let mut chat = Chat::with(json!({"protocolVersion": 1}));
+	chat.app.launch.agent.id = "codex".to_owned();
+	let option = |levels: &[&str]| {
+		let choices: Vec<_> = levels
+			.iter()
+			.map(|level| json!({"value": level, "name": level}))
+			.collect();
+		serde_json::from_value(json!([{
+			"id": "reasoning_effort", "name": "Reasoning effort", "category": "thought_level",
+			"type": "select", "currentValue": "ultra", "options": choices
+		}]))
+		.unwrap()
+	};
+	chat.app.transcript.session.config = option(&["high", "ultra"]);
+	chat.app.pick_effort("persistent");
+	assert!(
+		chat
+			.app
+			.requests
+			.ids(|p| matches!(p, Pending::SetConfig { .. }))
+			.is_empty()
+	);
+	chat.app.transcript.session.config = option(&["high", "ultra", "persistent"]);
+	chat.app.pick_effort("persistent");
+	let sent = chat.wire(1);
+	assert_eq!(sent[0]["params"]["configId"], "reasoning_effort");
+	assert_eq!(sent[0]["params"]["value"], "persistent");
+}
+
+#[test]
+fn pasted_pictures_follow_the_caret_into_the_prompt_and_back_into_the_editor() {
+	let mut chat = Chat::with(
+		json!({"protocolVersion":1, "agentCapabilities":{"promptCapabilities":{"image":true}}}),
+	);
+	chat.app.draft.composer.set("看🦀然后解释", Some(3));
+	for packet in [
+		"type=read:status=OK",
+		"type=read:status=DATA:mime=Lg==;aW1hZ2UvcG5n",
+		"type=read:status=DONE",
+		"type=read:status=OK",
+		"type=read:status=DATA:mime=aW1hZ2UvcG5n;iVBORw==",
+		"type=read:status=DONE",
+	] {
+		chat
+			.app
+			.input(&mut chat.ui, tern_sdk::Input::Clipboard(packet.as_bytes().to_vec()));
+	}
+	let draft = "看🦀\u{f03e} #1 然后解释";
+	assert_eq!(chat.app.draft.composer.text, draft);
+	let dock = chat.dock();
+	fn editor(node: &Node<Msg>) -> Option<&Node<Msg>> {
+		if node.kind() == "editor" {
+			return Some(node);
+		}
+		node.child_nodes().iter().find_map(editor)
+	}
+	let input = dock.iter().find_map(editor).unwrap();
+	let mark = &input.props()["decor"][0];
+	assert_eq!((&mark["from"], &mark["to"], &mark["atom"]), (&json!(3), &json!(7), &json!(true)));
+	chat.app.send_draft(&mut chat.ui, Delivery::Interrupt);
+	let sent = chat.wire(1);
+	let blocks = &sent[0]["params"]["prompt"];
+	assert_eq!(blocks[0]["text"], "看🦀");
+	assert_eq!(blocks[1]["data"], "iVBORw==");
+	assert_eq!(blocks[2]["text"], " 然后解释");
+	let transcript = &chat.app.transcript;
+	let user = transcript
+		.items()
+		.iter()
+		.find_map(|item| match &item.entry {
+			Entry::User(user) => Some(user),
+			_ => None,
+		})
+		.unwrap();
+	assert_eq!(user.text, draft);
+	let editor = &mut chat.app.draft.composer;
+	editor.restore(&user.text, user.sent.clone());
+	let (_, _, key, _) = editor.pictures().next().unwrap();
+	editor.detach(key);
+	assert_eq!(editor.text, "看🦀然后解释");
+	editor.undo();
+	assert_eq!(editor.text, draft);
+	assert_eq!(editor.pictures().count(), 1);
+}
+
+#[test]
+fn a_watched_task_resumes_in_the_background_with_the_draft_still_editable() {
+	let mut chat = Chat::with(json!({"protocolVersion": 1}));
+	let composer = &mut chat.app.draft.composer;
+	composer.set("still writing", None);
+	composer.paste_attachment(crate::composer::Attachment::new(vec![1], "image/png".into()));
+	let draft = composer.text.clone();
+	chat.app.render(&mut chat.ui);
+	let text =
+		"[tern wake abcdef012345] News\n- task (012345abcdef): completed\n\"$TERN_EXE\" agents read";
+	let event = json!({"ev":"send","sf":SURFACE,"id":INPUT_ID,"text":text});
+	chat
+		.input
+		.send(format!("\x1b_tsp;e;{event}\x1b\\").into_bytes())
+		.unwrap();
+	let input = chat.ui.tern.next(Some(Duration::ZERO)).unwrap().unwrap();
+	chat.app.input(&mut chat.ui, input);
+	assert_eq!(chat.prompted(1), [text]);
+	assert_eq!(chat.app.draft.composer.text, draft);
+	assert_eq!(chat.app.draft.composer.pictures().count(), 1);
+	assert_eq!(chat.app.transcript.prompts().count(), 0);
+}
+
+#[test]
 fn shift_tab_steps_the_thought_level_and_leaves_other_options() {
 	let config: Vec<acp::SessionConfigOption> = serde_json::from_value(json!([
 		{"id": "model", "name": "Model", "category": "model", "type": "select",

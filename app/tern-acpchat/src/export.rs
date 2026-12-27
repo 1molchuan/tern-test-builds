@@ -33,10 +33,14 @@ pub fn markdown(transcript: &Transcript, agent: &str) -> Option<String> {
 	let mut any = false;
 	for item in transcript.items() {
 		match &item.entry {
-			Entry::User(user) => {
+			Entry::User(user) if tern_mentions::wake(&user.text).is_none() => {
 				any = true;
-				let _ =
-					write!(out, "\n## {}\n\n{}\n", stencil_i18n::tr!("export.you"), user.text.trim());
+				let _ = write!(
+					out,
+					"\n## {}\n\n{}\n",
+					stencil_i18n::tr!("export.you"),
+					user.visible().trim()
+				);
 				for attachment in &user.attachments {
 					let _ = writeln!(out, "\n- {}", attachment.name);
 				}

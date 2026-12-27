@@ -614,7 +614,7 @@ impl Folds {
 pub struct Transcript {
 	/// The entries, in order.
 	items:         Vec<Item>,
-	/// The next entry id.
+	/// The next id for an entry or a question recorded inside a turn.
 	next:          u64,
 	/// How often another conversation took this one's place.
 	replaced:      u64,
@@ -733,10 +733,15 @@ impl Transcript {
 		})
 	}
 
-	/// Appends an entry; returns its index.
-	pub fn push(&mut self, entry: Entry) -> usize {
+	const fn next_id(&mut self) -> u64 {
 		let id = self.next;
 		self.next += 1;
+		id
+	}
+
+	/// Appends an entry; returns its index.
+	pub fn push(&mut self, entry: Entry) -> usize {
+		let id = self.next_id();
 		self.items.push(Item { id, rev: 0, entry });
 		self.items.len() - 1
 	}
@@ -968,7 +973,7 @@ impl Transcript {
 			return false;
 		}
 		self.session.title = self.items.iter().find_map(|item| match &item.entry {
-			Entry::User(user) => first_sentence(&user.text),
+			Entry::User(user) => first_sentence(user.visible()),
 			_ => None,
 		});
 		self.session.title.is_some()
@@ -986,7 +991,7 @@ impl Transcript {
 	/// What the user asked for, oldest first.
 	pub fn prompts(&self) -> impl DoubleEndedIterator<Item = &str> {
 		self.items.iter().filter_map(|item| match &item.entry {
-			Entry::User(user) if !user.text.trim().is_empty() => Some(user.text.as_str()),
+			Entry::User(user) => Some(user.visible()).filter(|s| !s.trim().is_empty()),
 			_ => None,
 		})
 	}
@@ -1441,8 +1446,7 @@ impl Transcript {
 	/// Inserts `entry` at `index`, moving the entries from there down (and
 	/// every index pointing at them).
 	fn insert(&mut self, index: usize, entry: Entry) {
-		let id = self.next;
-		self.next += 1;
+		let id = self.next_id();
 		self.items.insert(index, Item { id, rev: 0, entry });
 		let shift = |i: &mut usize| {
 			if *i >= index {
@@ -2272,7 +2276,7 @@ impl Transcript {
 
 	/// The prompt of user entry `index`.
 	pub fn user_text(&self, index: usize) -> Option<&str> {
-		self.user(index).map(|user| user.text.as_str())
+		self.user(index).map(User::visible)
 	}
 
 	/// User entry `index`.
@@ -2449,8 +2453,7 @@ impl Transcript {
 		if let Some(Item { entry: Entry::User(user), rev, .. }) = self.items.last_mut()
 			&& same_message(user.message.as_deref(), message.as_deref())
 		{
-			user.text.push_str(&text);
-			user.images += images;
+			user.append_text(&text, images);
 			user.blobs.extend(thumb);
 			user.attachments.extend(attachment);
 			user.sent.extend(sent);
@@ -2497,8 +2500,7 @@ impl Transcript {
 			&& user.message.is_some()
 			&& user.message == piece.message
 		{
-			user.text.push_str(&piece.text);
-			user.images += piece.images;
+			user.append_text(&piece.text, piece.images);
 			user.blobs.extend(piece.blobs);
 			user.attachments.extend(piece.attachments);
 			user.sent.extend(piece.sent);
@@ -2507,8 +2509,7 @@ impl Transcript {
 		}
 		let user = match self.echo.take() {
 			Some(mut held) if same_message(held.message.as_deref(), piece.message.as_deref()) => {
-				held.text.push_str(&piece.text);
-				held.images += piece.images;
+				held.append_text(&piece.text, piece.images);
 				held.blobs.extend(piece.blobs);
 				held.attachments.extend(piece.attachments);
 				held.sent.extend(piece.sent);

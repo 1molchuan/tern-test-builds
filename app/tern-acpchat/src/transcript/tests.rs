@@ -28,6 +28,33 @@ impl Transcript {
 }
 
 #[test]
+fn delegation_preserves_the_mention_and_consumes_wakes_in_the_background() {
+	let mut transcript = Transcript::new();
+	let draft = "请＃codex看看 #[Review · laptop]";
+	let sent = format!(
+		"{draft}\n\n[tern orchestration]\nDelegate to the requested agent(s) using \"$TERN_EXE\" \
+		 agents\n- agent=codex (pass --watch)"
+	);
+	let wake =
+		"[tern wake 7313bb2fa215] 进展\n- Review (09c02b049df8): 已完成\n\"$TERN_EXE\" agents read";
+	transcript.submit(&sent, 0, 100);
+	transcript.end_turn(End::Response(json!({"stopReason":"end_turn"})), 200);
+	transcript.submit(wake, 0, 300);
+	apply(&mut transcript, said("received"), 400);
+	let nodes = render(&transcript);
+	let body = at(&nodes, "main.e0.body").unwrap();
+	assert_eq!(body.props()["text"], draft);
+	let marks = body.props()["marks"].as_array().unwrap();
+	assert_eq!(marks[0]["t"], "＃codex");
+	assert_eq!(marks[1]["t"], "#[Review · laptop]");
+	assert_eq!(transcript.prompts().collect::<Vec<_>>(), [draft]);
+	let cards = with_role_in(&nodes, "omp.user");
+	assert_eq!(cards.len(), 2);
+	assert_eq!(cards[1].props()["hidden"], true);
+	assert_eq!(transcript.last_assistant_text().as_deref(), Some("received"));
+}
+
+#[test]
 fn live_prompt_shows_previews_and_counts_only_missing_ones() {
 	let mut pasted = crate::composer::Attachment::new(vec![1], "image/png".into());
 	let missing = pasted.clone();

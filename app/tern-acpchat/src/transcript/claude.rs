@@ -106,7 +106,23 @@ pub(super) struct Taken {
 /// (only images) goes by its turn.
 fn is_prompt<'a>(user: &User, mut texts: impl Iterator<Item = &'a str>) -> bool {
 	let typed = user.text.trim();
-	user.message.is_none() && (typed.is_empty() || texts.any(|text| text.trim() == typed))
+	if user.message.is_some() {
+		return false;
+	}
+	if user.images > 0 {
+		// Claude sees separate text runs around inline image blocks.
+		let mut start = 0;
+		for (range, _) in composer::image_labels(typed) {
+			let run = typed[start..range.start].trim();
+			if !run.is_empty() && !texts.any(|text| text.trim() == run) {
+				return false;
+			}
+			start = range.end;
+		}
+		let tail = typed[start..].trim();
+		return tail.is_empty() || texts.any(|text| text.trim() == tail);
+	}
+	typed.is_empty() || texts.any(|text| text.trim() == typed)
 }
 
 impl Transcript {

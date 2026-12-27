@@ -44,13 +44,17 @@ impl History {
 	/// The history in `path`; a missing or unreadable file is empty.
 	pub fn load(path: PathBuf) -> Self {
 		keep_private(&path);
-		let items = match read(&path) {
+		let mut items = match read(&path) {
 			Ok((items, _)) => items,
 			Err(error) => {
 				tracing::warn!(%error, "the prompt history is unreadable");
 				Vec::new()
 			},
 		};
+		items.retain_mut(|sent| {
+			sent.text.truncate(tern_mentions::visible(&sent.text).len());
+			!sent.text.is_empty()
+		});
 		Self { path: Some(path), cwd: None, items }
 	}
 
@@ -68,7 +72,7 @@ impl History {
 	/// of the last takes its place. The file gets it after what other chats
 	/// wrote since.
 	pub fn push(&mut self, text: &str) {
-		let text = text.trim();
+		let text = tern_mentions::visible(text).trim();
 		if text.is_empty() {
 			return;
 		}

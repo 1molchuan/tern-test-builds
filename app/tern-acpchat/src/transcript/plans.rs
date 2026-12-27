@@ -242,7 +242,9 @@ impl Transcript {
 	/// call of its own: `asked` has them as Claude Code's ask call does
 	/// (`{questions, answers, annotations}`).
 	pub fn asked(&mut self, asked: serde_json::Value, now: u64) {
-		let mut tool = Tool::new(format!("asked:{}", self.next), now);
+		// Several questions can be answered within a single turn, without
+		// another transcript entry between their cards.
+		let mut tool = Tool::new(format!("asked:{}", self.next_id()), now);
 		"ask".clone_into(&mut tool.name);
 		tool.status = ToolStatus::Done;
 		tool.took = Some(0);
@@ -250,10 +252,7 @@ impl Transcript {
 		tool
 			.meta
 			.insert("claudeCode".to_owned(), serde_json::json!({ "toolResponse": asked }));
-		self.with_turn(now, |turn, _| {
-			end_thinking(turn, now);
-			turn.blocks.push(Block::Tool(Box::new(tool)));
-		});
+		self.push_block(Block::Tool(Box::new(tool)), now);
 	}
 
 	/// Runs `f` on plan document `id`, bumping its entry's revision; `false`

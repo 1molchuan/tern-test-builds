@@ -18,7 +18,7 @@ use stencil_filetype::{Class, FileType};
 use stencil_image::Format;
 
 use crate::{
-	composer::{Attachment, media_kind},
+	composer::{Attachment, image_labels, media_kind},
 	model,
 };
 
@@ -37,9 +37,8 @@ pub struct Prompt {
 	pub dropped: usize,
 	/// Audio, video and PDF chips and the text files embedded, in send order.
 	pub media:   Vec<model::Attachment>,
-	/// The image files the text names, in the order of the first of
-	/// [`Self::images`].
-	pub typed:   Vec<PathBuf>,
+	/// Each named image file and its preview slot after the inline images.
+	pub typed:   Vec<(usize, PathBuf)>,
 	/// The long pastes in the text, for the message to show as labels.
 	pub pastes:  Vec<String>,
 }
@@ -70,40 +69,26 @@ pub fn named(text: &str, cwd: &Path) -> Named {
 	out
 }
 
-/// The agents `text` calls through Tern: `#[title · machine]`, `@[…]`, and
-/// `#name` or `#machine/name` for the agents `ids` (and omp).
-pub fn agents<'a>(text: &str, ids: impl Iterator<Item = &'a str> + Clone) -> Vec<Range<usize>> {
-	let mut out = Vec::new();
-	for (at, mark) in text.match_indices(['#', '@']) {
-		if !text[..at]
-			.chars()
-			.next_back()
-			.is_none_or(char::is_whitespace)
-		{
-			continue;
-		}
-		let body = &text[at + mark.len()..];
-		let len = if body.starts_with('[') {
-			body
-				.find(']')
-				.filter(|&end| body[..end].contains(" · "))
-				.map(|end| end + 1)
-		} else if mark == "#" {
-			let end = body.find(char::is_whitespace).unwrap_or(body.len());
-			let word = body[..end].trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
-			let name = word.rsplit('/').next().unwrap_or(word);
-			(name == "omp" || ids.clone().any(|id| id == name)).then_some(word.len())
-		} else {
-			None
-		};
-		if let Some(len) = len {
-			out.push(at..at + mark.len() + len);
+impl Prompt {
+	fn text(&mut self, text: &str) {
+		if !text.trim().is_empty() {
+			self.blocks.push(ContentBlock::Text(TextContent::new(text)));
 		}
 	}
-	out
-}
 
-impl Prompt {
+	fn image(&mut self, file: &Attachment, allowed: bool) {
+		let Attachment::Image { data, mime, preview } = file else {
+			return;
+		};
+		if !allowed {
+			self.dropped += 1;
+			return;
+		}
+		let image = ImageContent::new(STANDARD.encode(data), mime.as_str());
+		self.blocks.push(ContentBlock::Image(image));
+		self.images.push(preview.as_ref().map(|p| p.blob.clone()));
+	}
+
 	fn media(
 		&mut self,
 		path: &Path,
@@ -185,11 +170,21 @@ pub fn build(
 		typed:   Vec::new(),
 		pastes:  Vec::new(),
 	};
-	if !text.trim().is_empty() {
-		prompt
-			.blocks
-			.push(ContentBlock::Text(TextContent::new(text)));
+	// The editor puts labeled pictures first, in reading order. Send them
+	// between the surrounding text blocks, without leaking editor glyphs.
+	let mut start = 0;
+	let mut inline = 0;
+	for (range, number) in image_labels(text) {
+		if number != inline + 1 || !matches!(attachments.get(inline), Some(Attachment::Image { .. }))
+		{
+			continue;
+		}
+		prompt.text(&text[start..range.start]);
+		prompt.image(&attachments[inline], images_ok);
+		start = range.end;
+		inline += 1;
 	}
+	prompt.text(&text[start..]);
 	let root = fs::canonicalize(cwd).ok();
 	let mut links = HashSet::new();
 	let mut paths = Vec::new();
@@ -242,6 +237,7 @@ pub fn build(
 		}
 	}
 	let mut read = Vec::new();
+	let first_file = prompt.images.len();
 	let typed = paths.iter().filter_map(|(path, kind)| {
 		let mime = kind.mime();
 		if !images_ok {
@@ -256,7 +252,7 @@ pub fn build(
 				None
 			},
 			Ok(data) => {
-				read.push(path.clone());
+				read.push((first_file + read.len(), path.clone()));
 				Some(Attachment::new(data, mime.to_owned()))
 			},
 			Err(error) => {
@@ -265,14 +261,9 @@ pub fn build(
 			},
 		}
 	});
-	for attachment in typed.chain(attachments.iter().cloned()) {
+	for attachment in typed.chain(attachments[inline..].iter().cloned()) {
 		match attachment {
-			Attachment::Image { data, mime, preview } if images_ok => {
-				let image = ImageContent::new(STANDARD.encode(data), mime);
-				prompt.blocks.push(ContentBlock::Image(image));
-				prompt.images.push(preview.map(|p| p.blob));
-			},
-			Attachment::Image { .. } => prompt.dropped += 1,
+			Attachment::Image { .. } => prompt.image(&attachment, images_ok),
 			Attachment::Pasted(text) => prompt.pastes.push(text),
 			Attachment::Media { path, kind } => {
 				prompt.media(&path, kind, None, caps);
