@@ -434,7 +434,7 @@ impl Cx {
 	/// Session mutations version pane metadata (directory, caption, git
 	/// and profile). Image decoding and web routing advance independently.
 	fn inputs(&self, pane: u64) -> impl PartialEq + use<> {
-		let agents = self.delegates.get(&pane).cloned();
+		let agents = self.delegates.cards.get(&pane).cloned();
 		(self.session, self.look, self.images.revision(), self.route(pane).cloned(), agents)
 	}
 }
@@ -587,6 +587,8 @@ pub enum Ask {
 	},
 	/// Play this haptic ([`super::touch::haptic`]; the phone shell only).
 	Haptic(tern_surface::Haptic),
+	/// Return from the child pane to the chat that started it.
+	ParentChat(u64),
 	/// Act on a task a chat started through Tern, from its tray
 	/// ([`super::agent_panel::delegates::act`]).
 	Delegate {
@@ -1237,8 +1239,16 @@ impl Views {
 			}
 			m.view.set_offline(offline, ui.now);
 			if surface.chat() && Some(key) == tail {
+				let parent = cx.delegates.parents.get(&pane.id).map(|title| {
+					let idle = matches!(
+						pane.caption.state,
+						Some(CaptionState::Idle | CaptionState::Finished | CaptionState::Failed)
+					);
+					(Rc::clone(title), idle)
+				});
+				m.view.set_parent_chat(parent);
 				let none = Rc::default();
-				let agents = cx.delegates.get(&pane.id).unwrap_or(&none);
+				let agents = cx.delegates.cards.get(&pane.id).unwrap_or(&none);
 				m.view.set_delegates(ui, agents, unix_ms());
 			}
 			if switching && Some(key) == tail && surface.chat() {
@@ -1695,6 +1705,7 @@ impl Views {
 					},
 					Output::FieldMenu { x, y } => asks.push(Ask::FieldMenu { pane, x, y }),
 					Output::Haptic(h) => asks.push(Ask::Haptic(h)),
+					Output::ParentChat => asks.push(Ask::ParentChat(pane)),
 					Output::Delegate { id, act, at } => asks.push(Ask::Delegate { id, act, at }),
 				}
 			}
@@ -3057,6 +3068,15 @@ pub fn phone_crumbs(app: &Tern, pane: u64) -> Vec<super::phone_nav::Crumb> {
 	let page = app.stage.surfaces(pane).is_some_and(Views::page_open);
 	if page || surface.is_some_and(|s| s.role() == Some("omp.rewind")) {
 		crumbs.push(super::phone_nav::Crumb { label: tr!("stage.surface.chat").into_owned() });
+	} else if crumbs.is_empty()
+		&& let Some(parent) = app
+			.session
+			.pane(pane)
+			.and_then(|p| app.session.parent_chat(p))
+	{
+		crumbs.push(super::phone_nav::Crumb {
+			label: super::agent_panel::parent_title(&app.session, parent),
+		});
 	}
 	crumbs
 }
@@ -3074,10 +3094,12 @@ pub fn phone_pop(app: &mut Tern, pane: u64, levels: usize) {
 		return;
 	}
 	let Tern { session, stage, .. } = app;
-	let Some(term) = session.pane(pane).and_then(|p| p.term.as_ref()) else {
-		return;
-	};
-	let Some(surface) = term.screen().surfaces().live() else {
+	let Some((term, surface)) = session
+		.pane(pane)
+		.and_then(|p| p.term.as_ref())
+		.and_then(|term| Some((term, term.screen().surfaces().live()?)))
+	else {
+		super::agent_panel::return_to_parent(app, pane);
 		return;
 	};
 	let rewinding = surface.role() == Some("omp.rewind");
@@ -3093,6 +3115,8 @@ pub fn phone_pop(app: &mut Tern, pane: u64, levels: usize) {
 	}
 	if view.pop(surface, levels) {
 		app.render();
+	} else {
+		super::agent_panel::return_to_parent(app, pane);
 	}
 }
 
@@ -3347,8 +3371,9 @@ pub fn leave_agent(app: &mut Tern, press: &KeyPress) -> bool {
 		.is_some_and(|view| view.pop(surface, usize::MAX));
 	if popped {
 		app.render();
+		return true;
 	}
-	popped
+	super::agent_panel::return_to_parent(app, id)
 }
 
 pub(super) mod hold;
@@ -3588,6 +3613,9 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 				super::draft::open_pasted(app, pane, &text, card);
 			},
 			Ask::Haptic(h) => super::touch::haptic(app, haptic(h)),
+			Ask::ParentChat(pane) => {
+				super::agent_panel::return_to_parent(app, pane);
+			},
 			Ask::Delegate { id, act, at } => super::agent_panel::delegates::act(app, &id, act, at),
 			Ask::EndTyping { pane } => super::softkeys::end_typing(app, pane),
 		}

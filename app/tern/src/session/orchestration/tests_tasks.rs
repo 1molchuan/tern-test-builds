@@ -208,6 +208,7 @@ fn a_started_agent_gets_its_prompt_and_its_parent_only_hears_where_to_read() {
 	let sent = texts(&r.log);
 	assert_eq!(sent.len(), 1);
 	assert!(sent[0].contains(&task.id) && sent[0].contains("check types"));
+	assert!(tern_mentions::wake(&sent[0]).is_some());
 	assert!(!sent[0].contains("all of them hold"));
 	let read = api::read(&r.s, &task.id).unwrap();
 	assert_eq!(read.reply.as_deref(), Some("all of them hold"));

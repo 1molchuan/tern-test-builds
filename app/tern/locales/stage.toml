@@ -41,9 +41,19 @@ zh-Hans = "没有账号提供用量限额"
 zh-Hant = "沒有帳號提供用量限額"
 
 [stage.delegate.choose]
-en = "Delegate to agents or reference chats"
-zh-Hans = "委派智能体与引用会话"
-zh-Hant = "委派智慧代理與引用對話"
+en = "Delegate a task or reference a chat"
+zh-Hans = "委派任务或引用会话"
+zh-Hant = "委派任務或引用對話"
+
+[stage.delegate.new]
+en = "New chat"
+zh-Hans = "新建会话"
+zh-Hant = "新增對話"
+
+[stage.delegate.existing]
+en = "Existing chats"
+zh-Hans = "已有会话"
+zh-Hant = "現有對話"
 
 [stage.delegate.local]
 en = "Delegate locally"
@@ -51,14 +61,39 @@ zh-Hans = "本机委派"
 zh-Hant = "本機委派"
 
 [stage.delegate.reference]
-en = "Reference chat"
-zh-Hans = "引用会话"
-zh-Hant = "引用對話"
+en = "Reference"
+zh-Hans = "引用"
+zh-Hant = "引用"
 
-[stage.delegate.none]
-en = "No available agents or chats"
-zh-Hans = "没有可用的智能体或会话"
-zh-Hant = "沒有可用的智慧代理或對話"
+[stage.delegate.reference_only]
+en = "This chat is available for reference only."
+zh-Hans = "这个会话目前仅支持引用。"
+zh-Hant = "這個對話目前僅支援引用。"
+
+[stage.delegate.send]
+en = "Delegate"
+zh-Hans = "委派"
+zh-Hant = "委派"
+
+[stage.delegate.to_chat]
+en = "Delegate to {title}"
+zh-Hans = "委派给「{title}」"
+zh-Hant = "委派給「{title}」"
+
+[stage.delegate.shortcut]
+en = "{keys} to delegate"
+zh-Hans = "{keys} 委派"
+zh-Hant = "{keys} 委派"
+
+[stage.delegate.no_chats]
+en = "Open another agent chat in this window to delegate to it."
+zh-Hans = "在此窗口再打开一个智能体会话，就可以委派给它。"
+zh-Hant = "在此視窗再開啟一個智慧代理對話，即可委派給它。"
+
+[stage.delegate.remote_chats]
+en = "A remote chat can only use chats it started. Start from a local chat to choose others."
+zh-Hans = "远程会话只能选择自己委派的会话。要选择其他会话，请从本机聊天发起。"
+zh-Hant = "遠端對話只能選擇自己委派的對話。如要選擇其他對話，請從本機對話發起。"
 
 [stage.delegate.changed]
 en = "A chat is unavailable or busy. Check your selection."

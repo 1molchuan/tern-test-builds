@@ -12,6 +12,8 @@
 	}
 	#tn-agents {
 		display: none;
+		/* Grabbing the edge mid-slide ends its translation immediately. */
+		transition: none;
 	}
 	#tabbar #tn-agents-toggle {
 		display: flex;
@@ -63,7 +65,44 @@
 		background: var(--fill-3);
 		color: var(--t1);
 	}
-	html.tn-agents-open {
+	/* The whole sheet slides at its resting width. Its neighbor gives
+	   way on the same spring, including when a toggle reverses the slide. */
+	html.tn-agents-sliding {
+		#tn-agents {
+			--ap-fade: 0.2s;
+			transition:
+				transform var(--tn-pane-slide),
+				clip-path var(--tn-pane-slide),
+				opacity var(--ap-fade) var(--ease);
+			@starting-style {
+				transform: translateX(-100%);
+				opacity: 0;
+			}
+			&[inert] {
+				--ap-fade: 0.14s;
+				transform: translateX(-100%);
+				opacity: 0;
+			}
+		}
+		/* In Rail the sheet emerges from behind the tab strip. */
+		&.tabs-h.lay-rail #tn-agents {
+			clip-path: inset(0 -32px 0 0);
+			@starting-style {
+				clip-path: inset(0 -32px 0 100%);
+			}
+			&[inert] {
+				clip-path: inset(0 -32px 0 100%);
+			}
+		}
+		&.tabs-h:not(.tn-phone) {
+			&:not(.lay-studio) #panel,
+			&.lay-studio .tn-stage,
+			#widgetbar {
+				transition: left var(--tn-pane-slide);
+			}
+		}
+	}
+	html:is(.tn-agents-open, .tn-agents-sliding) {
 		/* At most 42% of the window, as wide as it is now (resize.rs). */
 		--ap-width: min(var(--ap-w, 310px), max(220px, calc(42vw / var(--tn-zoom, 1))));
 		/* A sheet of the frosted glass everything that floats is made of
@@ -107,7 +146,7 @@
 		}
 		&.tabs-v {
 			--ap-width: var(--vt-w);
-			#sidebar > :not(.tn-vt-grip) {
+			&.tn-agents-open #sidebar > :not(.tn-vt-grip) {
 				display: none;
 			}
 			/* The tab column's edge sizes both. */
@@ -121,7 +160,11 @@
 				top: calc(var(--tn-rail-top) / var(--tn-zoom, 1) + 36px);
 			}
 		}
-		&.tabs-h:not(.tn-phone) {
+		&.tabs-h.lay-rail #tn-agents {
+			left: var(--rail-w);
+			top: 0;
+		}
+		&.tn-agents-open.tabs-h:not(.tn-phone) {
 			&:not(.lay-studio) #panel {
 				left: calc(var(--ap-width) * var(--tn-zoom, 1));
 			}
@@ -136,10 +179,6 @@
 				left: var(--ap-width);
 			}
 			&.lay-rail {
-				#tn-agents {
-					left: var(--rail-w);
-					top: 0;
-				}
 				#panel {
 					left: calc((var(--rail-w) + var(--ap-width)) * var(--tn-zoom, 1));
 				}
@@ -203,15 +242,13 @@
 			.ap-line > .ap-fold + button > :is(.ico, .ap-st) {
 				opacity: 1;
 			}
+			.ap-dir {
+				padding-right: 0;
+			}
 			.ap-chat {
+				padding-right: 0;
 				.ap-acts {
 					display: none;
-				}
-				.ap-tail {
-					padding-right: 0;
-				}
-				.ap-away:not([hidden]) {
-					display: flex;
 				}
 				.ap-more {
 					display: flex;
@@ -279,8 +316,8 @@
 		}
 	}
 	@media (prefers-contrast: more) {
-		html.tn-agents-open:not(.tn-phone) #tn-agents::before,
-		html.tn-agents-open.tn-phone #tn-agents {
+		html:is(.tn-agents-open, .tn-agents-sliding):not(.tn-phone) #tn-agents::before,
+		html:is(.tn-agents-open, .tn-agents-sliding).tn-phone #tn-agents {
 			background: var(--bg-6);
 			backdrop-filter: none;
 		}
@@ -558,9 +595,13 @@
 		}
 	}
 	.ap-line.current {
-		background: var(--sel-bg);
+		background: var(--fill-4);
 		box-shadow: var(--sel-shadow);
 		color: var(--t1);
+		.ap-name {
+			color: var(--t1);
+			font-weight: 600;
+		}
 		&:focus-within {
 			box-shadow:
 				inset 0 0 0 1px var(--l4),
@@ -611,13 +652,10 @@
 		color: var(--t2);
 		font-weight: 450;
 	}
-	.ap-line.current > .ap-agent {
-		color: var(--t1);
-		font-weight: 500;
-	}
-	/* A chat: its light under the folder's icon, its title, and at the end
-	   where and how long ago. Its buttons come before the time on hover. */
+	/* The folder carries the remote mark. Times line up at the right edge,
+	   with the chat's buttons just before them on hover. */
 	.ap-chat {
+		padding-right: 8px;
 		> .ap-agent {
 			padding-right: 0;
 			> .ap-st {
@@ -635,21 +673,18 @@
 			.ap-acts {
 				display: flex;
 			}
-			.ap-tail > .ap-away {
-				display: none;
-			}
 		}
 	}
-	.ap-tail {
+	.ap-tail:not([hidden]) {
 		display: flex;
 		align-items: center;
 		flex: none;
-		gap: 8px;
 		height: 32px;
-		padding: 0 8px 0 6px;
+		padding-left: 6px;
 		.ap-meta {
 			max-width: none;
 			font-size: 12px;
+			text-align: right;
 		}
 	}
 	.ap-away {
@@ -657,9 +692,6 @@
 		align-items: center;
 		flex: none;
 		color: var(--t3);
-		&[hidden] {
-			display: none;
-		}
 		.ico {
 			width: 13px;
 			height: 13px;
@@ -768,16 +800,16 @@
 		height: 30px;
 		border-radius: 8px;
 		padding-right: 4px;
-		&[data-task-state='offline'] .ap-name,
-		&[data-task-state='cancelled'] .ap-name {
+		&:not(.current)[data-task-state='offline'] .ap-name,
+		&:not(.current)[data-task-state='cancelled'] .ap-name {
 			color: var(--t3);
 		}
-		&[data-task-state='running'] .ap-name,
-		&[data-task-state='awaiting_approval'] .ap-name {
+		&:not(.current)[data-task-state='running'] .ap-name,
+		&:not(.current)[data-task-state='awaiting_approval'] .ap-name {
 			color: var(--t1);
 			font-weight: 500;
 		}
-		&.has-pop {
+		&.has-pop:not(.current) {
 			background: var(--row-cur);
 			color: var(--t1);
 		}
@@ -790,7 +822,7 @@
 				box-shadow: none;
 			}
 		}
-		&:has(> .ap-child:focus-visible) {
+		&:not(.current):has(> .ap-child:focus-visible) {
 			background: var(--row-cur);
 			box-shadow: inset 0 0 0 1px var(--l3);
 			color: var(--t1);

@@ -2,7 +2,7 @@
 //! draft.
 use std::{fmt::Write as _, ops::Range};
 
-use super::{PS5_PIPE, Session, Target, hosts, tasks::Shells};
+use super::{PS5_PIPE, Session, Target, exact_mentions, hosts, tasks::Shells};
 
 #[derive(PartialEq)]
 struct Launch {
@@ -11,40 +11,6 @@ struct Launch {
 	host:  Option<String>,
 	/// What the chat's agent calls that machine.
 	call:  String,
-}
-
-/// Finds complete, boundary-safe orchestration mentions.
-pub(crate) fn exact_mentions(text: &str, available: &[String]) -> Vec<Range<usize>> {
-	let mut found = Vec::new();
-	for (at, mark) in text.match_indices(['#', '＃']) {
-		if text[..at]
-			.split_whitespace()
-			.next_back()
-			.is_some_and(|word| !text[..at].ends_with(char::is_whitespace) && word.contains("://"))
-			|| text[..at]
-				.chars()
-				.next_back()
-				.is_some_and(|c| c.is_ascii_alphanumeric() || "_/-.:@~\\#＃[".contains(c))
-		{
-			continue;
-		}
-		let tail = &text[at + mark.len()..];
-		let matches: Vec<_> = available
-			.iter()
-			.filter(|token| {
-				let n = token.len();
-				tail.get(..n).is_some_and(|s| s.eq_ignore_ascii_case(token))
-					&& tail[n..]
-						.chars()
-						.next()
-						.is_none_or(|c| !c.is_ascii_alphanumeric() && !"_-/.".contains(c))
-			})
-			.collect();
-		if matches.len() == 1 {
-			found.push(at..at + mark.len() + matches[0].len());
-		}
-	}
-	found
 }
 
 /// Whether `a` and `b` share any text.
@@ -88,10 +54,12 @@ impl Session {
 		});
 		// Assigning a reference can change the thread of a previously unbound
 		// chat. Validate every occurrence against the same snapshot first.
-		for (_, target, _) in &selected {
+		for (_, target, reference) in &selected {
 			if let Target::Existing(chat) = target {
-				chat.current(self)?;
-				if !self.may_refer(origin, chat.pane) {
+				let pane = chat.current(self)?;
+				if !self.may_refer(origin, chat.pane)
+					|| (!reference && !self.may_delegate_to_chat(origin, pane))
+				{
 					return None;
 				}
 			}
@@ -195,7 +163,7 @@ fn rewrite<'a>(
 	if calls.is_empty() && reads.is_empty() {
 		return out;
 	}
-	out.push_str("\n\n[tern orchestration]");
+	out.push_str(tern_mentions::INSTRUCTIONS);
 	if !calls.is_empty() {
 		let _ = write!(
 			out,
@@ -244,6 +212,12 @@ mod tests {
 		let sent = rewrite(draft, &available, vec![], Shells::Posix);
 		let (original, instructions) = sent.split_once("\n\n[tern orchestration]").unwrap();
 		assert_eq!(original, draft);
+		assert_eq!(tern_mentions::visible(&sent), draft);
+		assert_eq!(tern_mentions::delegated(draft, instructions), [
+			"＃claude",
+			"#devbox/codex",
+			"#claude"
+		]);
 		assert_eq!(instructions.matches("agent=claude").count(), 1);
 		for (shells, powershell, cmd) in [
 			(Shells::Posix, false, false),

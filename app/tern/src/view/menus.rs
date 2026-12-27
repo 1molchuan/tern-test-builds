@@ -1401,7 +1401,7 @@ fn tab_moves(app: &Tern, id: u64, inactive: bool) -> Option<MenuItem> {
 	let space = app.session.tab_by_id(id)?.space;
 	let on_tab = |row: MenuItem| if inactive { opening(row, id) } else { row };
 	let mut moves = Vec::new();
-	if app.session.space_tabs(space).len() > 1 {
+	if app.session.listed_tabs(space).nth(1).is_some() {
 		let (back, ahead) = if super::vtabs::column(app) {
 			(stencil_i18n::tr!("core.menus.up"), stencil_i18n::tr!("core.menus.down"))
 		} else {

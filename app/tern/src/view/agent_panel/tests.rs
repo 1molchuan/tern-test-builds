@@ -127,19 +127,67 @@ fn pointer(app: &mut Tern, kind: &str, x: f32, clicks: u32) {
 }
 
 #[test]
+fn the_sidebar_and_stage_reverse_together_and_a_leaving_sidebar_releases_hits() {
+	let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp/project"), true));
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	app.render();
+	app.ui.update(0.0);
+	let panel = app.ui.get_element_by_id("tn-agents").unwrap();
+	let stage = app.stage.root();
+	let start = app.ui.rect(stage).raw().x;
+	let edge = |app: &mut Tern| {
+		let right = app.ui.rect(panel).raw().right();
+		let moved = app.ui.rect(stage).raw().x - start;
+		assert!((right - moved).abs() < 1.0, "sidebar {right}, stage moved {moved}");
+		right
+	};
+	toggle(&mut app);
+	app.ui.update(0.0);
+	app.ui.update(110.0);
+	let opening = edge(&mut app);
+	assert!(opening > 0.0 && opening < app.ui.rect(panel).raw().w);
+	toggle(&mut app);
+	assert!((edge(&mut app) - opening).abs() < 1.0);
+	app.ui.update(150.0);
+	let closing = edge(&mut app);
+	assert!(closing > 0.0 && closing < opening);
+	let hit = app.ui.hit_test(closing / 2.0, 200.0);
+	assert!(!hit.is_some_and(|node| is_descendant(&app.ui, node, panel)));
+	toggle(&mut app);
+	assert!((edge(&mut app) - closing).abs() < 1.0);
+	app.ui.update(800.0);
+	app.ui.run_callbacks();
+	assert!((edge(&mut app) - app.ui.rect(panel).raw().w).abs() < 1.0);
+	assert!(
+		app.ui
+			.hit_test(100.0, 200.0)
+			.is_some_and(|n| is_descendant(&app.ui, n, panel))
+	);
+	close(&mut app);
+	app.ui.update(800.0);
+	app.ui.update(1400.0);
+	app.ui.run_callbacks();
+	assert!((app.ui.rect(stage).raw().x - start).abs() < 1.0);
+	assert!(!app.ui.rendered(panel));
+}
+
+#[test]
 fn dragging_the_edge_sizes_the_sidebar_and_a_double_click_brings_its_width_back() {
 	let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp/project"), true));
 	app.ui.set_viewport(1280.0, 800.0, 1.0);
 	app.render();
+	app.ui.update(0.0);
 	toggle(&mut app);
-	app.ui.update(100.0);
-	let width = |app: &mut Tern| {
-		let panel = app.ui.get_element_by_id("tn-agents").unwrap();
-		app.ui.rect(panel).raw().w
-	};
+	app.ui.update(0.0);
+	app.ui.update(190.0);
+	let panel = app.ui.get_element_by_id("tn-agents").unwrap();
+	let width = |app: &mut Tern| app.ui.rect(panel).raw().w;
 	let normal = width(&mut app);
-	pointer(&mut app, "down", normal, 1);
+	let edge = app.ui.rect(panel).raw().right();
+	assert!(edge < normal, "catch the edge as the sidebar opens");
+	pointer(&mut app, "down", edge, 1);
 	pointer(&mut app, "move", normal + 80.0, 1);
+	assert!((app.ui.rect(panel).raw().right() - normal - 80.0).abs() < 1.5);
 	pointer(&mut app, "up", normal + 80.0, 1);
 	let wide = width(&mut app);
 	assert!((wide - normal - 80.0).abs() < 1.5, "{wide} from {normal}");
@@ -1709,8 +1757,18 @@ fn a_repository_on_several_machines_is_one_folder_and_a_namesake_is_another() {
 	app.ui.set_viewport(1280.0, 800.0, 1.0);
 	open_unfolded(&mut app);
 	assert_eq!(rows(&app), ["appme", "Here", "There", "appold", "Namesake"]);
-	let away = app.ui.query_all("#tn-agents .ap-away:not([hidden])");
-	assert_eq!(away.unwrap().len(), 1, "only what runs elsewhere is marked");
+	let dirs = app.ui.query_all("#tn-agents .ap-dir").unwrap();
+	let marks = app.ui.query_all("#tn-agents .ap-away").unwrap();
+	assert_eq!(marks.len(), 1);
+	assert!(is_descendant(&app.ui, marks[0], dirs[0]), "the shared project's mark");
+	click(&mut app, "#tn-agents .ap-dir");
+	assert_eq!(
+		app.ui
+			.query_all("#tn-agents .ap-dir .ap-away")
+			.unwrap()
+			.len(),
+		1
+	);
 
 	// No row names the machine, but its chats are found by it.
 	let field = app.agent_panel.field.unwrap();
@@ -1826,6 +1884,11 @@ fn resting_on_a_folder_tells_each_machine_that_has_it_and_its_chats_there() {
 	open_unfolded(&mut app);
 	act(&mut app, Action::Pin(pinned, true));
 	app.render();
+	assert_eq!(
+		app.ui.query_all("#tn-agents .ap-away").unwrap().len(),
+		1,
+		"one mark for both remote chats"
+	);
 	// Folded, the folder shows none of its chats: the card still counts them.
 	click(&mut app, "#tn-agents .ap-work:not(.pinned) .ap-dir");
 	rest_on(&mut app, "#tn-agents .ap-work:not(.pinned) .ap-dir");
@@ -1959,6 +2022,96 @@ fn tray(app: &Tern) -> Vec<String> {
 		.query_all_in(pane, ".sf-tray-hosted [data-role='omp.tray.name']")
 		.unwrap();
 	names.into_iter().map(|n| text_of(app, n)).collect()
+}
+
+#[test]
+fn returning_from_a_nested_task_follows_its_parent_across_hosts() {
+	let mut r = task_rig();
+	let (_, child, _) = r.make_running("Review", "review the change");
+	r.app.session.focus(child);
+	r.app.session.new_tab();
+	let grandchild = r.app.session.focus_id().unwrap();
+	add_chat(&mut r.app.session, grandchild, true);
+	r.app
+		.session
+		.register_task(grandchild, Some(child), Some("Check".into()));
+	// Last tab visited need not be the parent.
+	r.app.session.focus(r.main);
+	r.app.session.focus(grandchild);
+	open_unfolded(&mut r.app);
+	redraw(&mut r.app);
+	let current = |app: &Tern| {
+		let names = app
+			.ui
+			.query_all("#tn-agents .ap-line.current .ap-name")
+			.unwrap();
+		assert_eq!(names.len(), 1);
+		text_of(app, names[0])
+	};
+	assert_eq!(current(&r.app), "Check");
+	let parent_row = |app: &Tern, pane| {
+		let root = app.stage.pane_root(pane).unwrap();
+		app.ui.query_all_in(root, ".sf-parent-chat").unwrap()
+	};
+	let button = parent_row(&r.app, grandchild)[0];
+	let back = r.app.ui.query_all_in(button, ".sf-parent-name").unwrap()[0];
+	assert_eq!(text_of(&r.app, back), "Review");
+	assert!(r.app.ui.click(button));
+	redraw(&mut r.app);
+	assert_eq!(r.app.session.focus_id(), Some(child));
+	assert_eq!(current(&r.app), "Review");
+	let escape = stencil_ui::KeyPress::new(Key::Escape, Default::default());
+	assert!(!crate::view::surface::leaves_agent(&r.app, &escape), "a working agent keeps Esc");
+	let button = parent_row(&r.app, child)[0];
+	assert!(r.app.ui.click(button));
+	redraw(&mut r.app);
+	assert_eq!(r.app.session.focus_id(), Some(r.main));
+	assert!(parent_row(&r.app, r.main).is_empty());
+	assert!(r.app.session.pane(child).unwrap().working());
+}
+
+#[test]
+fn background_tasks_stay_off_the_strip_until_opened_from_agents() {
+	let mut r = task_rig();
+	let app = &mut r.app;
+	app.session.agents.offer(&["codex"]);
+	app.session.new_tab();
+	let other = app.session.focus_id().unwrap();
+	app.session.focus(r.main);
+	let previous = app.session.previous_tab();
+	let task = api::start(&mut app.session, &r.parent, Start {
+		node:   None,
+		cwd:    None,
+		agent:  "codex".into(),
+		title:  Some("Review".into()),
+		prompt: "check the patch".into(),
+		watch:  false,
+	})
+	.unwrap();
+	let child = task_pane(&app.session, &task.chat);
+	add_chat(&mut app.session, child, true);
+	let strip = |app: &Tern| {
+		crate::view::tabbar::tab_nodes(app)
+			.into_iter()
+			.map(|(id, _)| app.session.tab_by_id(id).unwrap().focus)
+			.collect::<Vec<_>>()
+	};
+	open_unfolded(app);
+	assert_eq!(strip(app), [r.main, other]);
+	assert_eq!(app.session.previous_tab(), previous);
+	assert_eq!(app.session.cycled_tab(-1), app.session.tab_of(other));
+	click(app, &format!(".ap-child[data-ap-task='{}']", task.id));
+	assert_eq!(app.session.focus_id(), Some(child));
+	assert!(strip(app).contains(&child));
+	app.session.select_numbered_tab(0);
+	app.render();
+	assert_eq!(strip(app), [r.main, other]);
+	app.session.focus(other);
+	app.session.close_focused();
+	assert_eq!(app.session.focus_id(), Some(r.main));
+	app.session.close_focused();
+	app.render();
+	assert_eq!(strip(app), [child], "a chat whose parent closed is accessible");
 }
 
 #[test]

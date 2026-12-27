@@ -4738,7 +4738,12 @@ pub fn fit(app: &mut Tern) {
 	let Tern { ui, session, stage, .. } = app;
 	let visible_set: HashSet<u64> = visible.iter().copied().collect();
 	let motion = stage.motion.as_ref();
-	let traveling = |id| motion.is_some_and(|m| m.travels.contains_key(&id));
+	// The Agents sidebar moves the panel's left edge (Studio: the stage's).
+	// As with a moving split, fit chat surfaces every frame but rewrap the
+	// terminal only once, when the edge settles.
+	let sliding = ui.node(app.regions.panel).anim().animates(Property::Left)
+		|| ui.node(stage.root).anim().animates(Property::Left);
+	let traveling = |id| sliding || motion.is_some_and(|m| m.travels.contains_key(&id));
 	let mut plans = Vec::new();
 	// Panes whose scrollback rewrap waits for the rearrangement to land.
 	let mut postponed = Vec::new();

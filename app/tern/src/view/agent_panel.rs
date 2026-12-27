@@ -37,16 +37,16 @@ use super::{
 	reactive::{self, Change, Phase, Reaction},
 	stage, standing, workplane,
 };
+#[cfg(native)]
+use crate::session::orchestration::api;
 use crate::session::{
 	Pane, Session,
-	hosts::{HostId, HostState, host_of},
+	hosts::{HostId, HostState, LOCAL, host_of},
 	orchestration::{
 		api::{Reason, State},
 		discover,
 	},
 };
-#[cfg(native)]
-use crate::session::{hosts::LOCAL, orchestration::api};
 
 #[derive(Default)]
 pub(super) struct Panel {
@@ -189,11 +189,12 @@ struct Children {
 
 #[derive(Clone, PartialEq, Eq)]
 struct Child {
-	id:     String,
-	label:  String,
-	state:  SubtaskState,
-	meta:   String,
-	nested: bool,
+	id:      String,
+	label:   String,
+	state:   SubtaskState,
+	meta:    String,
+	nested:  bool,
+	current: bool,
 }
 
 #[derive(Clone)]
@@ -221,6 +222,32 @@ enum Action {
 	TaskPhoneSheet(String),
 }
 
+/// Keep the outgoing sidebar laid out but out of the focus and hit paths.
+/// A second toggle retargets the CSS transitions and replaces their cleanup.
+fn sync_visibility(doc: &mut Document, open: bool) {
+	let html = doc.root();
+	if doc.has_class(html, "tn-agents-open") == open {
+		return;
+	}
+	let root = doc
+		.get_element_by_id("tn-agents")
+		.expect("mounted navigator");
+	if open {
+		doc.remove_attr(root, "inert");
+	} else {
+		doc.set_attr(root, "inert", true);
+	}
+	doc.toggle_class(html, "tn-agents-open", open);
+	if doc.rendered(doc.body()) {
+		doc.add_class(html, "tn-agents-sliding");
+		// The spring's tail (--tn-pane-slide). Outside the slide the edge
+		// follows a resize directly.
+		doc.debounce(root, 500.0, move |doc| {
+			doc.remove_class(html, "tn-agents-sliding");
+		});
+	}
+}
+
 pub(super) fn close(app: &mut Tern) {
 	if !app.agent_panel.open {
 		return;
@@ -229,7 +256,7 @@ pub(super) fn close(app: &mut Tern) {
 	app.agent_panel.open = false;
 	forget_rows(app);
 	let doc = &mut app.ui;
-	doc.remove_class(doc.root(), "tn-agents-open");
+	sync_visibility(doc, false);
 	for name in ["tn-agents-toggle", "tn-ph-agents"] {
 		if let Some(button) = doc.get_element_by_id(name) {
 			doc.patch_attr(button, "aria-pressed", "false");
@@ -631,6 +658,18 @@ fn release_completed(app: &mut Tern, pane: u64) {
 	}
 }
 
+/// Resolve the link again at activation, after any close or session switch.
+pub(super) fn return_to_parent(app: &mut Tern, child: u64) -> bool {
+	let Some(pane) = app.session.focused().filter(|p| p.id == child) else {
+		return false;
+	};
+	let Some(parent) = app.session.parent_chat(pane) else {
+		return false;
+	};
+	act(app, Action::Open(parent.id, None));
+	true
+}
+
 fn focus(app: &mut Tern, id: u64) {
 	let Some(space) = app.session.pane_space(id) else {
 		return;
@@ -683,7 +722,7 @@ impl Reaction for Panel {
 		if !open && !doc.has_class(doc.root(), "tn-agents-open") {
 			return;
 		}
-		doc.toggle_class(doc.root(), "tn-agents-open", open);
+		sync_visibility(doc, open);
 		for (name, active) in
 			[("tn-agents-toggle", open), ("tn-ph-agents", open), ("ap-usage", app.agent_panel.usage)]
 		{
@@ -1223,11 +1262,14 @@ fn flatten(folders: &[Workspace]) -> Vec<NavItem> {
 }
 
 fn focused_row_key(row: &Row) -> Option<ItemKey> {
-	if row.focused {
+	if row.current() {
 		return Some(row_key(row));
 	}
 	if !row.open {
 		return None;
+	}
+	if let Some(child) = row.children.iter().find(|c| c.current) {
+		return Some(ItemKey::Child(row.pane_id?, child.id.clone()));
 	}
 	row.links.iter().find_map(focused_row_key)
 }
@@ -1306,6 +1348,19 @@ struct Row {
 }
 
 impl Row {
+	/// A native subagent shares its parent's pane. Highlight only the row
+	/// the user is viewing, or the enclosing chat when that row is folded.
+	fn current(&self) -> bool {
+		if !self.open {
+			return self.contains_focus();
+		}
+		self.focused && !self.children.iter().any(|c| c.current)
+	}
+
+	fn contains_focus(&self) -> bool {
+		self.focused || self.links.iter().any(Self::contains_focus)
+	}
+
 	/// The row `key` names, this one or one under it.
 	fn find(&self, key: &ItemKey) -> Option<&Self> {
 		if row_key(self) == *key {
@@ -1366,30 +1421,28 @@ fn first_prompt(p: &Pane) -> Option<String> {
 	Some(text.trim().lines().next()?.chars().take(160).collect())
 }
 
-/// Tab title source shared with the tab strip: an explicit tab name (when this
-/// pane names its tab), else `Pane::title()` (OSC/surface title). Returns
-/// `None` while the tab has no title yet.
-fn tab_title_of(session: &Session, p: &Pane) -> Option<String> {
-	let tab_name = session
+/// The user's name for the tab when this pane names it.
+pub(super) fn tab_name<'a>(session: &'a Session, p: &Pane) -> Option<&'a str> {
+	session
 		.tab_of(p.id)
 		.and_then(|i| session.tabs.get(i))
 		.filter(|t| t.root.leaves().len() == 1 || t.focused_leaf() == p.id)
 		.and_then(|t| t.name.as_deref())
 		.map(str::trim)
 		.filter(|s| !s.is_empty())
-		.map(str::to_owned);
-	tab_name.or_else(|| {
-		p.title()
-			.map(str::trim)
-			.filter(|s| !s.is_empty())
-			.map(str::to_owned)
-	})
 }
 
 /// Main session title: shares the tab's title source, falling back to the
 /// first prompt only while the tab has no title yet.
 fn session_title(session: &Session, p: &Pane) -> String {
-	tab_title_of(session, p).unwrap_or_else(|| title(p))
+	tab_name(session, p)
+		.or_else(|| p.title().map(str::trim).filter(|s| !s.is_empty()))
+		.map_or_else(|| title(p), str::to_owned)
+}
+
+/// A nested task has an assignment even when its program just says "omp".
+pub(super) fn parent_title(session: &Session, pane: &Pane) -> String {
+	tab_name(session, pane).map_or_else(|| title(pane), str::to_owned)
 }
 
 pub(super) fn title(p: &Pane) -> String {
@@ -1691,6 +1744,19 @@ fn build_row(
 		links.retain(|link| !link.state.is_completed());
 		children.retain(|child| !child.state.is_completed());
 	}
+	if ctx.focused == Some(pane.id)
+		&& !children.is_empty()
+		&& let Some(surface) = pane
+			.term
+			.as_ref()
+			.and_then(|t| t.screen().surfaces().live())
+		&& let Some(viewed) = tern_surface::View::viewing(surface)
+	{
+		let id = viewed.agent.replace('>', ".");
+		if let Some(child) = children.iter_mut().find(|child| child.id == id) {
+			child.current = true;
+		}
+	}
 	let title = if is_link {
 		title(pane)
 	} else {
@@ -1892,7 +1958,7 @@ fn children(pane: &Pane, panel: &mut Panel) -> Vec<Child> {
 			} else {
 				child.task
 			};
-			Child { id: child.id, label, state, meta, nested: child.parent.is_some() }
+			Child { id: child.id, label, state, meta, nested: child.parent.is_some(), current: false }
 		})
 		.collect();
 	panel
@@ -1938,16 +2004,6 @@ fn spoken(row: &Row) -> String {
 		text = format!("{text} — {state}");
 	}
 	text
-}
-
-/// The mark of what runs on another machine than the rows around it.
-fn paint_away(doc: &mut Document, parent: NodeId, row: &Row) -> NodeId {
-	let icon = if row.local {
-		Icon::Laptop
-	} else {
-		Icon::Server
-	};
-	ui!(retain doc, parent => <span class="ap-away" hidden={!row.away}><i:{icon}/></span>)
 }
 
 fn paint_status_mark(doc: &mut Document, parent: NodeId, state: SubtaskState) -> NodeId {
@@ -2039,6 +2095,9 @@ fn paint_folder(
 				<i:{icon}/>
 				<span class="ap-name">{folder.name.as_str()}</span>
 				if !folder.hint.is_empty() { <span class="ap-meta">{folder.hint.as_str()}</span> }
+				if folder.places.iter().any(|place| place.host != LOCAL) {
+					<span class="ap-away" aria-hidden="true"><i:server/></span>
+				}
 			</button>
 		</div>
 	)
@@ -2073,7 +2132,7 @@ fn agent(
 	};
 	ui!(retain doc, parent =>
 		<div class="ap-thread">
-			<div class="ap-line ap-chat" class:current={row.focused}>
+			<div class="ap-line ap-chat" class:current={row.current()}>
 				if count > 0 {
 					{|doc, parent| fold(doc, parent, Folder::Agent(pane_id), row.open)}
 				}
@@ -2104,8 +2163,7 @@ fn agent(
 						</button>
 					}
 				</div>
-				<span class="ap-tail" aria-hidden="true" on:click={Action::Open(pane_id, None)}>
-					{|doc, parent| paint_away(doc, parent, row)}
+				<span class="ap-tail" hidden={row.detail.is_empty()} aria-hidden="true" on:click={Action::Open(pane_id, None)}>
 					<span class="ap-meta">{row.detail.as_str()}</span>
 				</span>
 				<button class="ap-more" data-ap-act="more" tabindex="-1"
@@ -2151,7 +2209,7 @@ fn paint_child(
 	let level = level.to_string();
 	let tab = if selected { "0" } else { "-1" };
 	ui!(retain doc, parent =>
-		<div class="ap-line ap-subline ap-native" class:has-actions={over} data-task-state={child.state.key()}>
+		<div class="ap-line ap-subline ap-native" class:current={child.current} class:has-actions={over} data-task-state={child.state.key()}>
 			<button class="ap-child" class:nested={nested}
 				role="treeitem" aria-level={level.as_str()}
 				data-task-state={child.state.key()}
@@ -2339,7 +2397,7 @@ fn paint_link(
 			<div class="ap-line ap-subline"
 				class:ap-sub-branch={count > 0 && row.pane_id.is_some()}
 				class:nested={nested}
-				class:current={row.focused}
+				class:current={row.current()}
 				class:has-actions={has_desktop_acts}
 				class:has-pop={has_pop}
 				data-task-state={state_key}
@@ -2366,7 +2424,9 @@ fn paint_link(
 						<span class="ap-name">{row.title.as_str()}</span>
 						if has_tail {
 							<span class="ap-sub-tail">
-								{|doc, parent| paint_away(doc, parent, row)}
+								if row.away {
+									<span class="ap-away" aria-hidden="true"><i:{if row.local { Icon::Laptop } else { Icon::Server }}/></span>
+								}
 								if count > 0 && !row.open { <span class="ap-meta">{count}</span> }
 								if !row.detail.is_empty() {
 									<span class="ap-meta" data-task-state={state_key}>{row.detail.as_str()}</span>

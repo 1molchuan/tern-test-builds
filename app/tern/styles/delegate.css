@@ -23,14 +23,22 @@
 		font: 14px var(--sans);
 		overflow: clip;
 	}
-	.dg-title,
-	.dg-none {
-		padding: 8px 10px;
+	.dg-title {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: 9px 10px;
 		font: 500 12px var(--sans);
 		color: var(--t3);
+		&.separated {
+			border-top: 1px solid var(--l1);
+			margin-top: 6px;
+		}
 	}
-	.dg-title {
-		flex: none;
+	.dg-none {
+		padding: 0 10px 10px;
+		font: 13px/18px var(--sans);
+		color: var(--t2);
 	}
 	.dg-options {
 		flex: 0 1 auto;
@@ -38,19 +46,22 @@
 		overflow-y: auto;
 		scrollbar-width: thin;
 	}
-	.dg-row {
+	.dg-row,
+	.dg-chat {
 		display: flex;
 		width: 100%;
-		height: 38px;
+		height: var(--dg-height, 38px);
 		align-items: center;
 		border-radius: 9px;
+		&.cursor {
+			background: var(--row-cur);
+		}
+	}
+	.dg-row {
 		gap: 10px;
 		padding: 0 10px;
 		color: var(--t1);
 		text-align: left;
-		&.cursor {
-			background: var(--row-cur);
-		}
 		/* An agent's mark may be off the 16-unit grid, with no .ico. */
 		svg {
 			width: 18px;
@@ -80,10 +91,55 @@
 		color: var(--t2);
 		font: 12px var(--sans);
 	}
+	.dg-chat .dg-row {
+		min-width: 0;
+		flex: 1;
+		.dg-hint {
+			max-width: 28%;
+		}
+	}
+	.dg-reference,
+	.dg-send {
+		flex: none;
+		color: var(--t2);
+		font: 500 13px var(--sans);
+		text-box: trim-both cap alphabetic;
+	}
+	.dg-divider {
+		flex: none;
+		width: 1px;
+		height: 14px;
+		background: var(--l1);
+	}
+	.dg-send {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		padding: 0 10px;
+		min-width: 44px;
+		height: 100%;
+		border-radius: 8px;
+		color: var(--t1);
+		&:hover {
+			background: var(--fill-2);
+			color: var(--t1);
+		}
+		&:active {
+			background: var(--fill-3);
+		}
+	}
+	.dg-chat .dg-row:hover .dg-reference {
+		color: var(--t1);
+	}
 	@media (max-width: 600px) {
+		:scope {
+			--dg-height: 44px;
+		}
 		.dg-row {
-			height: 44px;
 			gap: 8px;
+		}
+		.dg-shortcut {
+			display: none;
 		}
 	}
 }

@@ -38,11 +38,10 @@ use crate::{
 	daemon::client::Client,
 	plugins::ops::agents::{self, SendState, Turn},
 	session::{
-		Pane, Session,
+		Pane, Session, Tab,
 		hosts::{self, HostId, HostState, LOCAL},
 		webdata,
 	},
-	settings::AgentPlacement,
 };
 
 /// What a wake starts with, in every language (`stage.tasks.wake`).
@@ -1077,15 +1076,20 @@ impl Session {
 		}
 	}
 
-	/// Opens the chat of `task` of `home`'s ledger on `at`, leaving the focus
-	/// where it is. It asks
-	/// for no permission mode: the agent starts in the machine's own.
+	/// Give a task its own background tab. Activating it even briefly would
+	/// put an unseen child into the tab and host navigation history.
 	fn launch_task(&mut self, home: HostId, at: HostId, task: &Record) {
 		let depth = self.depth_on(home, &task.parent).saturating_add(1);
-		let focus = self.focus_id();
-		self.switch_host(at);
+		let space = self.last_space_on(at).unwrap_or_else(|| {
+			let focus = self.focus_id();
+			let space = self.new_space_on(at, None);
+			if let Some(focus) = focus {
+				self.focus(focus);
+			}
+			space
+		});
 		let command = self.delegate_command(at, &task.agent);
-		let id = self.new_agent(task.cwd.clone(), command, Some(AgentPlacement::NewTab));
+		let id = self.add_block_on(at, task.cwd.clone(), Some(command), None);
 		if let Some(pane) = self.pane_mut(id) {
 			let parent = Some(task.parent.0.clone());
 			pane.agent.thread = Some(Thread {
@@ -1093,9 +1097,9 @@ impl Session {
 				..Thread::with_id(task.chat.0.clone(), parent, Some(title_of(&task.title)))
 			});
 		}
-		if let Some(focus) = focus {
-			self.focus(focus);
-		}
+		let tab = self.id_on(at);
+		self.push_tab(Tab::alone(tab, space, id));
+		self.touch();
 	}
 
 	/// What `task`, a task of `host`'s ledger, calls for now.

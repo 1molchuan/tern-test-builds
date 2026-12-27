@@ -16,8 +16,9 @@ use stencil_ui::{
 	ui,
 };
 use tern_icons::Icon;
+use tern_surface::kinds::mention;
 
-use super::{Tern, agent_panel, composer, defer, reactive, stage};
+use super::{Tern, agent_panel, composer, defer, keymap, reactive, stage};
 use crate::{
 	daemon::client::Client,
 	plugins::ops::agents,
@@ -44,12 +45,14 @@ const OVER_OWN_LIST: &str = "tn-hash-agents";
 #[derive(Clone, PartialEq, Eq)]
 struct Choice {
 	/// What a mention calls it: an agent's token, a chat's title.
-	name:   String,
-	title:  String,
-	host:   String,
-	here:   bool,
-	icon:   Icon,
-	target: Target,
+	name:     String,
+	title:    String,
+	host:     String,
+	here:     bool,
+	icon:     Icon,
+	target:   Target,
+	/// A chat owned by another agent can still be referenced.
+	can_send: bool,
 }
 
 impl Choice {
@@ -226,18 +229,27 @@ fn choices(s: &Session, origin: u64, query: &str) -> Vec<Choice> {
 		.into_iter()
 		.filter(|Mentionable { host, agent, title, .. }| {
 			matches(&format!("{agent} {title} {}/{agent}", host.name))
+				|| mention::agent(agent).is_some_and(|(name, _)| matches(name))
 		})
-		.map(|m| Choice {
-			name:   m.token(),
-			icon:   Program::named(m.agent).mark(),
-			title:  m.title.to_owned(),
-			host:   m.host.name.clone(),
-			here:   m.here,
-			target: Target::Launch {
-				host:    m.host.id,
-				address: m.host.address().to_owned(),
-				agent:   m.agent.to_owned(),
-			},
+		.map(|m| {
+			let mark = mention::agent(m.agent);
+			let title = match mark {
+				Some((name, _)) if m.agent == "omp" => name,
+				_ => m.title,
+			};
+			Choice {
+				name:     m.token(),
+				icon:     mark.map_or_else(|| Program::named(m.agent).mark(), |(_, icon)| icon),
+				title:    title.to_owned(),
+				host:     m.host.name.clone(),
+				here:     m.host.is_local(),
+				can_send: true,
+				target:   Target::Launch {
+					host:    m.host.id,
+					address: m.host.address().to_owned(),
+					agent:   m.agent.to_owned(),
+				},
+			}
 		})
 		.collect();
 	let mut hosts: Vec<_> = s
@@ -246,9 +258,9 @@ fn choices(s: &Session, origin: u64, query: &str) -> Vec<Choice> {
 		.filter(|h| h.link.state == HostState::Connected)
 		.collect();
 	hosts.sort_by_key(|h| h.id != local);
-	let limit = (rows.len() + MAX_SESSIONS).min(MAX_ROWS);
-	rows.truncate(limit);
-	for host in hosts {
+	// Reserve space for existing chats even with a full catalog of agents.
+	let mut chats = Vec::new();
+	'hosts: for host in hosts {
 		let mut panes: Vec<_> = s
 			.panes
 			.iter()
@@ -257,30 +269,37 @@ fn choices(s: &Session, origin: u64, query: &str) -> Vec<Choice> {
 			.collect();
 		panes.sort_by_key(|p| std::cmp::Reverse(s.focus_recency(p.id)));
 		for pane in panes {
-			if rows.len() >= limit {
-				return rows;
+			if chats.len() == MAX_SESSIONS {
+				break 'hosts;
 			}
 			let Some(chat) = Chat::of(s, pane) else {
 				continue;
 			};
 			let title = agent_panel::title(pane);
+			let tab = agent_panel::tab_name(s, pane);
 			let program = pane
 				.status_app()
 				.or_else(|| pane.term.as_ref()?.screen().surfaces().app())
 				.map_or_else(|| pane.program_name(), str::to_owned);
-			if !matches(&format!("{title} {program} {} {}", host.name, s.place(pane).label)) {
+			if !matches(&format!("{title} {program} {} {}", host.name, s.place(pane).label))
+				&& !tab.is_some_and(matches)
+			{
 				continue;
 			}
-			rows.push(Choice {
+			let title = tab.map_or(title, str::to_owned);
+			chats.push(Choice {
 				name: title.clone(),
 				title,
 				host: host.name.clone(),
-				here: host.id == local,
+				here: host.is_local(),
 				icon: Program::named(&program).mark(),
+				can_send: s.may_delegate_to_chat(origin, pane),
 				target: Target::Existing(chat),
 			});
 		}
 	}
+	rows.truncate(MAX_ROWS - chats.len());
+	rows.extend(chats);
 	rows
 }
 
@@ -558,7 +577,9 @@ pub(super) fn sync(app: &mut Tern) {
 					.all(|(m, held)| m.is_token(held))
 		});
 		if !same {
-			let tokens = agents.iter().map(Mentionable::token).collect();
+			let tokens: Vec<_> = agents.iter().map(Mentionable::token).collect();
+			app.ui
+				.set_state(grid.root(), mention::Targets(tokens.clone()));
 			app.ui
 				.set_state(grid.root(), Lookup { tokens, finding, unread });
 		}
@@ -666,7 +687,7 @@ pub(super) fn typed(app: &mut Tern, id: u64) {
 	let doc = &mut app.ui;
 	let body = doc.body();
 	let root = ui!(retain doc, body =>
-		<div id="tn-delegate" role="listbox" aria-label={tr!("stage.delegate.choose")} data-preserve-focus=""/>
+		<div id="tn-delegate" role="group" aria-label={tr!("stage.delegate.choose")} data-preserve-focus=""/>
 	);
 	doc.style(root)
 		.set(Property::Width, (frame.w + 24.0).clamp(320.0, 820.0));
@@ -708,25 +729,66 @@ pub(super) fn close(app: &mut Tern) {
 
 impl Picker {
 	fn paint(&self, doc: &mut Document) {
-		ui!(patch doc,self.root =>
-			<div id="tn-delegate" role="listbox" aria-label={tr!("stage.delegate.choose")} data-preserve-focus="">
-				<div class="dg-title">{tr!("stage.delegate.choose")}</div>
+		let split = self
+			.choices
+			.partition_point(|row| matches!(row.target, Target::Launch { .. }));
+		let (agents, chats) = self.choices.split_at(split);
+		let shift = stencil_ui::Modifiers { shift: true, ..Default::default() };
+		let shortcut =
+			keymap::label(&keymap::caps(&[stencil_ui::Shortcut { key: Key::Enter, mods: shift }]));
+		ui!(patch doc, self.root =>
+			<div id="tn-delegate" role="group" aria-label={tr!("stage.delegate.choose")} data-preserve-focus="">
 				<div class="dg-options">
-					if self.choices.is_empty() {
-						<div class="dg-none">{tr!("stage.delegate.none")}</div>
+					if !agents.is_empty() {
+						<div class="dg-title">{tr!("stage.delegate.new")}</div>
+						for (i, row) in agents.iter().enumerate(), key = i {
+							<button class="dg-row" class:cursor={i == self.cursor} tabindex="-1"
+								aria-current={if i == self.cursor { "true" } else { "false" }}
+								on:pointermove={Action::Hover(i)} on:click={Action::Accept(Some(i), false)}>
+								<Icon props={row.icon}/>
+								<span class="dg-name">{row.title.as_str()}</span>
+								if !row.here { <i:server/> }
+								<span class="dg-hint">{if row.here {tr!("stage.delegate.local").into_owned()} else {row.host.clone()}}</span>
+							</button>
+						}
 					}
-					for (i,row) in self.choices.iter().enumerate(), key=i {
-						<button class="dg-row" class:cursor={i==self.cursor} role="option" tabindex="-1"
-							aria-selected={if i==self.cursor {"true"} else {"false"}}
-							on:pointermove={Action::Hover(i)} on:click={Action::Accept(Some(i),false)}>
-							if matches!(row.target,Target::Existing(_)) {<i:message/>}
-							<Icon props={row.icon}/>
-							<span class="dg-name">{row.title.as_str()}</span>
-							if !row.here { <i:server/> }
-							<span class="dg-hint">{if !row.here {row.host.clone()}
-								else if matches!(row.target,Target::Existing(_)) {tr!("stage.delegate.reference").into_owned()}
-								else {tr!("stage.delegate.local").into_owned()}}</span>
-						</button>
+					if !chats.is_empty() || self.query.is_empty() {
+						<div class="dg-title" class:separated={!agents.is_empty()}>
+							<span>{tr!("stage.delegate.existing")}</span>
+							if chats.iter().any(|row| row.can_send) {
+								<span class="dg-shortcut">{tr!("stage.delegate.shortcut", keys = shortcut.as_str())}</span>
+							}
+						</div>
+						if chats.is_empty() {
+							<div class="dg-none">{if host_of(self.origin.pane) == LOCAL {
+								tr!("stage.delegate.no_chats")
+							} else {
+								tr!("stage.delegate.remote_chats")
+							}}</div>
+						}
+						for (i, row) in self.choices.iter().enumerate().skip(split), key = i {
+							<div class="dg-chat" class:cursor={i == self.cursor} on:pointermove={Action::Hover(i)}>
+								<button class="dg-row" tabindex="-1"
+									aria-current={if i == self.cursor { "true" } else { "false" }}
+									on:click={Action::Accept(Some(i), false)}>
+									<Icon props={row.icon}/>
+									<span class="dg-name">{row.title.as_str()}</span>
+									if !row.here {
+										<i:server/>
+										<span class="dg-hint">{row.host.as_str()}</span>
+									}
+									<span class="dg-reference">{tr!("stage.delegate.reference")}</span>
+								</button>
+								if row.can_send {
+									<span class="dg-divider" aria-hidden="true"/>
+									<button class="dg-send" tabindex="-1" aria-keyshortcuts={(i == self.cursor).then_some("Shift+Enter")}
+										aria-label={tr!("stage.delegate.to_chat", title = row.title.as_str())}
+										on:click={Action::Accept(Some(i), true)}>
+										{tr!("stage.delegate.send")}
+									</button>
+								}
+							</div>
+						}
 					}
 				</div>
 			</div>
@@ -776,7 +838,7 @@ fn act(app: &mut Tern, id: u64, action: Action) {
 		close(app);
 		return;
 	}
-	let (choice, existing) = match action {
+	let (choice, delegate) = match action {
 		Action::Accept(index, shift) => (menu.choices[index.unwrap_or(menu.cursor)].clone(), shift),
 		Action::Dismiss => return,
 		Action::Move(_) | Action::Hover(_) => {
@@ -803,6 +865,10 @@ fn act(app: &mut Tern, id: u64, action: Action) {
 	};
 	let range = menu.word.clone();
 	let origin = menu.origin.clone();
+	if delegate && !choice.can_send {
+		keep(app, id, tr!("stage.delegate.reference_only"));
+		return;
+	}
 	close(app);
 	stage::focus_grid(app);
 	let Some(grid) = app.stage.grid_handle(id) else {
@@ -811,7 +877,7 @@ fn act(app: &mut Tern, id: u64, action: Action) {
 	let Some(field) = grid.get(&app.ui).and_then(|g| app.ui.host_text(g.input())) else {
 		return;
 	};
-	let mut token = choice.token(existing);
+	let mut token = choice.token(delegate);
 	if let Some(bound) = app.ui.state::<Mentions>(grid.root()) {
 		let base = token.clone();
 		let mut number = 2;
@@ -840,7 +906,7 @@ fn act(app: &mut Tern, id: u64, action: Action) {
 	if !replace(app, id, &text, range.start + token.len() + 1) {
 		return;
 	}
-	let reference = matches!(choice.target, Target::Existing(_)) && !existing;
+	let reference = matches!(choice.target, Target::Existing(_)) && !delegate;
 	remember(&mut app.ui, grid, origin, &text, Mention { token, choice, reference });
 	app.render();
 }
@@ -902,7 +968,7 @@ enum Told {
 /// What the agent of pane `id`'s chat is to be told for draft `text`.
 fn told(app: &mut Tern, id: u64, grid: GridHandle, text: &str) -> Told {
 	// Back from the queue of a chat that was not ready, it has it all already.
-	let own = text.split_once("\n\n[tern orchestration]");
+	let own = text.rsplit_once(tern_mentions::INSTRUCTIONS);
 	if own.is_some_and(|(own, _)| matches!(told(app, id, grid, own), Told::Prompt(p) if p == text)) {
 		return Told::Plain;
 	}
@@ -1397,6 +1463,24 @@ mod tests {
 				});
 			}
 		}
+	}
+
+	#[test]
+	fn omp_is_displayed_by_name_and_sent_by_id() {
+		let (mut app, id, log) = main_chat(&["omp"], false);
+		type_text(&mut app, "#oh-my");
+		assert_eq!(row_names(&app), ["oh-my-pi"]);
+		key(&mut app, Key::Enter, false);
+		assert_eq!(draft(&app), "#omp ");
+		// The program echoes the plain draft back, as omp does.
+		set_editor(&mut app, id, &json!({"text":"#omp ", "cursor":5}));
+		let marks = app.ui.query_all(".sf-ed-text .sf-agent-mention").unwrap();
+		assert_eq!(marks.len(), 1);
+		assert_eq!(app.ui.text_content(marks[0]), "oh-my-pi");
+		key(&mut app, Key::Enter, false);
+		let (own, call) = one_sent(&log);
+		assert_eq!(own, "#omp ");
+		assert!(call.contains("agent=omp"));
 	}
 
 	#[test]
@@ -1929,6 +2013,61 @@ mod tests {
 	}
 
 	#[test]
+	fn delegate_button_addresses_the_renamed_chat_even_with_a_full_agent_list() {
+		let ids: Vec<_> = (0..MAX_ROWS).map(|i| format!("agent-{i}")).collect();
+		let names: Vec<_> = ids.iter().map(String::as_str).collect();
+		let (mut app, origin, source) = main_chat(&names, false);
+		app.session.new_tab();
+		let other = app.session.focus_id().unwrap();
+		let peer = Log::default();
+		app.session.pane_mut(other).unwrap().term =
+			Some(super::super::surface::omp_chat(json!({"sendable": true}), Heard(peer.clone())));
+		app.session.rename_tab(Some("检查动画"));
+		app.session.focus(origin);
+		settle(&mut app);
+		type_text(&mut app, "#");
+		assert_eq!(row_names(&app).last().unwrap(), "检查动画");
+		type_text(&mut app, "动画");
+		assert_eq!(row_names(&app), ["检查动画"]);
+		let button = app.ui.query_all(".dg-send").unwrap()[0];
+		assert!(app.ui.click(button));
+		app.drain_deferred();
+		assert!(draft(&app).starts_with("#[检查动画 · "));
+		assert!(heard(&source, "send").is_empty());
+		type_text(&mut app, "check the slide");
+		key(&mut app, Key::Enter, false);
+		let (text, instructions) = one_sent(&source);
+		assert!(text.ends_with("check the slide"));
+		let target = crate::session::orchestration::api::chat_ref(&mut app.session, other).unwrap();
+		assert!(instructions.contains(&format!("agents send {target} ")));
+		assert!(heard(&peer, "send").is_empty());
+	}
+
+	#[test]
+	fn another_agents_chat_offers_reference_only() {
+		let (mut app, origin, _) = main_chat(&[], false);
+		app.session.new_tab();
+		let owner = app.session.focus_id().unwrap();
+		app.session.new_tab();
+		let other = app.session.focus_id().unwrap();
+		for pane in [owner, other] {
+			app.session.pane_mut(pane).unwrap().term =
+				Some(super::super::surface::omp_chat(json!({"sendable": true}), Heard(Log::default())));
+		}
+		app.session
+			.register_task(other, Some(owner), Some("Worker".into()));
+		app.session.focus(origin);
+		settle(&mut app);
+		type_text(&mut app, "#Worker");
+		assert_eq!(app.ui.query_all(".dg-reference").unwrap().len(), 1);
+		assert!(app.ui.query_all(".dg-send").unwrap().is_empty());
+		key(&mut app, Key::Enter, true);
+		assert_eq!(draft(&app), "#Worker");
+		key(&mut app, Key::Tab, false);
+		assert!(draft(&app).starts_with("@["));
+	}
+
+	#[test]
 	fn hash_picker_only_instructs_the_origin_to_send_to_both_chats() {
 		let mut s = Session::new(Settings::default(), std::env::temp_dir(), true);
 		let origin = s.focus_id().unwrap();
@@ -2240,7 +2379,9 @@ mod tests {
 		assert!(app.delegate.is_some());
 		assert_eq!(host_settings_requests(&sent), 2, "opening # refreshes connected remote hosts");
 		let initial = row_names(&app);
-		assert!(initial.contains(&String::from("Codex")) && initial.contains(&String::from("omp")));
+		assert!(
+			initial.contains(&String::from("Codex")) && initial.contains(&String::from("oh-my-pi"))
+		);
 
 		// Move selection to remote "omp".
 		let omp_idx = app

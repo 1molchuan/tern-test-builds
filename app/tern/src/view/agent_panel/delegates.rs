@@ -33,8 +33,12 @@ use crate::{
 #[cfg(native)]
 use crate::{plugins::ops::agents, session::orchestration::api};
 
-/// Every chat's agents, by the pane it shows in; a chat without any has none.
-pub(in crate::view) type ByPane = HashMap<u64, Rc<[Delegate]>>;
+/// Both directions of the chat links drawn in the dock.
+#[derive(Default, PartialEq)]
+pub(in crate::view) struct ByPane {
+	pub cards:   HashMap<u64, Rc<[Delegate]>>,
+	pub parents: HashMap<u64, Rc<str>>,
+}
 
 /// The least time between looks at the agents' output (ms).
 const EVERY_MS: f64 = 200.0;
@@ -98,7 +102,7 @@ impl About {
 
 /// Whether the chat of pane `pane` started any, as [`all`] last found.
 pub(in crate::view) fn has(app: &Tern, pane: u64) -> bool {
-	app.agent_panel.trays.shown.contains_key(&pane)
+	app.agent_panel.trays.shown.cards.contains_key(&pane)
 }
 
 /// The agents every chat shows in its tray, brought up to date: at once when
@@ -110,7 +114,7 @@ pub(in crate::view) fn all(app: &mut Tern) -> Rc<ByPane> {
 	if let Some((seen, at)) = trays.at
 		&& seen == version
 	{
-		if trays.shown.is_empty() {
+		if trays.shown.cards.is_empty() && trays.shown.parents.is_empty() {
 			return Rc::clone(&trays.shown);
 		}
 		if (0.0..EVERY_MS).contains(&(now - at)) {
@@ -124,22 +128,22 @@ pub(in crate::view) fn all(app: &mut Tern) -> Rc<ByPane> {
 	trays.told.retain(|&id, _| session.pane(id).is_some());
 	let mut by_pane = ByPane::default();
 	for pane in session.panes.iter().filter(|p| p.is_agent()) {
+		if let Some(parent) = session.parent_chat(pane) {
+			let title = super::parent_title(session, parent);
+			by_pane.parents.insert(pane.id, Rc::from(title));
+		}
 		let found = session.delegated(pane.id);
 		if found.is_empty() {
 			continue;
 		}
 		let list = cards(session, panel, &mut trays.told, pane.id, &found, now);
-		let list = match trays.shown.get(&pane.id) {
+		let list = match trays.shown.cards.get(&pane.id) {
 			Some(old) if **old == *list => Rc::clone(old),
 			_ => Rc::from(list),
 		};
-		by_pane.insert(pane.id, list);
+		by_pane.cards.insert(pane.id, list);
 	}
-	let same = trays.shown.len() == by_pane.len()
-		&& by_pane
-			.iter()
-			.all(|(id, list)| trays.shown.get(id).is_some_and(|old| Rc::ptr_eq(old, list)));
-	if !same {
+	if *trays.shown != by_pane {
 		trays.shown = Rc::new(by_pane);
 	}
 	let shown = Rc::clone(&trays.shown);

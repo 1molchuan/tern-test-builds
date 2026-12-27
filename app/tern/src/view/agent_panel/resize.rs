@@ -42,7 +42,10 @@ pub(super) fn mount(app: &mut Tern, root: NodeId) {
 		ev.prevent();
 		let x = ev.x;
 		defer(doc, move |app| {
-			let width = app.ui.rect_now(root).raw().w / zoom::factor(app).max(f32::EPSILON);
+			// A drag can catch the edge while the sidebar is still sliding in.
+			let edge = app.ui.rect_now(root).raw().right();
+			let left = app.ui.offset_in(root, app.ui.body()).x;
+			let width = (edge - left) / zoom::factor(app).max(f32::EPSILON);
 			app.agent_panel.drag =
 				Some(Drag { from: x, width, saved: app.session.settings.agents_width });
 			app.ui.set_pointer_capture(grip);
@@ -55,6 +58,7 @@ pub(super) fn mount(app: &mut Tern, root: NodeId) {
 			let Some(drag) = app.agent_panel.drag else {
 				return;
 			};
+			app.ui.remove_class(app.ui.root(), "tn-agents-sliding");
 			let width = drag.width + (x - drag.from) / zoom::factor(app).max(f32::EPSILON);
 			app.session.settings.agents_width = Some(clamp(app, width));
 			sync(app);

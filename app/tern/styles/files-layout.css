@@ -3,7 +3,10 @@
 :root.tn-widgets:is(.dense-islands, .lay-tiles):not(.lay-dock, .ft-over) #widgetbar {
 	margin-left: calc(var(--ft-room, 0px) / var(--tn-zoom, 1));
 	&.ft-glide {
-		transition: margin-left 0.5s spring(0.32884s, 0);
+		/* Agents may be sliding beside Files. */
+		transition:
+			margin-left var(--tn-pane-slide),
+			left var(--tn-pane-slide);
 	}
 }
 /* The lead keeps its place; the session hairline ends the space its buttons
@@ -53,7 +56,7 @@
 			overflow: hidden;
 			width: var(--st-nm, auto);
 			transition:
-				width 0.5s spring(0.32884s, 0),
+				width var(--tn-pane-slide),
 				opacity 0.2s var(--ease) 0.1s;
 		}
 		.nm {
@@ -65,7 +68,7 @@
 		width: 0;
 		opacity: 0;
 		transition:
-			width 0.5s spring(0.32884s, 0),
+			width var(--tn-pane-slide),
 			opacity 0.15s var(--ease);
 	}
 	&.st-icon,
@@ -110,9 +113,9 @@
 			0px,
 			calc(var(--ft-edge) - var(--tb-lead-bare, 0px) / var(--tn-zoom, 1) - var(--st-nm-to))
 		);
-		transition: margin-right 0.5s spring(0.32884s, 0);
+		transition: margin-right var(--tn-pane-slide);
 		&::after {
-			transition: right 0.5s spring(0.32884s, 0);
+			transition: right var(--tn-pane-slide);
 		}
 	}
 }

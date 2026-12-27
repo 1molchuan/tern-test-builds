@@ -31,6 +31,9 @@
 	@scope (html) {
 		:scope {
 			--rail-w: 212px;
+			/* Files and Agents move their neighbors on the same spring
+			   as stage::glide_spring(280.0). */
+			--tn-pane-slide: 0.5s spring(0.32884s, 0);
 			--tn-home: 0px;
 			/* how far the iOS status bar reaches down into the window (window px, window.rs
 			   set_status_bar): non-zero only while the phone shell runs under it */

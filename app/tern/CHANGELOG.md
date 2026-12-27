@@ -15,13 +15,13 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Agents sidebar**: the chats of every connected machine by repository, with their subtasks, approvals and results; Usage shows the tokens and cost of the chats, in all and by repository, above each AI provider's limits; point at a chat to see its machine, model and usage, or at a repository to see its machines and how many chats each has. Drag its edge to resize it.
+- **Agents sidebar**: chats from every connected machine by repository, with subtasks, approvals and results. A stronger highlight marks the current chat. A server icon marks folders with remote chats. Hover over a folder for its machines and chat counts, or a chat for its machine, model and usage. Usage shows tokens and costs overall and by repository above each provider's limits. The sidebar slides in and out like Files. Drag its edge to resize it.
 - **Pin chats**: keep a chat at the top of the Agents sidebar with its pin button, or P on its row.
 - **Split from the sidebar**: drag a chat out of the Agents sidebar onto a block to open the two side by side.
 - **Archive finished agents**: put finished chats, subagents and tasks away in the Agents sidebar; an agent can archive the tasks it started, which closes their chats.
 - **OpenCode**: typing `opencode` in a Tern shell opens it in Tern's chat, with its subagents, permissions, sessions and sign-in (OpenCode 2.4 or later).
-- **Delegate with `#`**: name local or remote agents in a chat and its agent calls them, then is woken when they finish, even after you reopen the window.
-- **Delegated agents beside the chat**: agents a chat starts show as cards above its composer; message, stop or archive them or switch their model there.
+- **Delegate with `#`**: start a new chat or choose Delegate or Reference beside an existing one. Local and remote agents appear by icon and name in drafts and sent messages. The chat resumes in the background when they finish.
+- **Delegated agents beside the chat**: message, stop, archive or switch models from cards above the composer. Child chats appear in the top tab bar only while you view them. Use Back to parent chat above the draft to return.
 - `tern agents` can start agents, send them follow-ups, answer their approvals, switch their model, read their last turns and archive their tasks.
 - **MCP tools for delegation**: `tern agents mcp` gives an agent the same commands as MCP tools; add it to the agent's own MCP settings.
 - **Delegate from remote hosts**: agents on a remote host can start others there, and on your other machines once you allow it in Settings › Hosts.
@@ -93,10 +93,15 @@ versions (`src/changelog.rs`).
 - Reopened agent chats showed as working until their first turn, and lost their session's title
 - Stopping an agent with `tern agents` could start leaving its chat instead of ending its turn
 - The shortcuts sheet left out what some shortcuts do
+- Answering a second question in the same turn could freeze the chat with the question still open
+- Agent chats kept pasted pictures at the start of the message even when you pasted them between words
+- Codex chats could leave Persistent out of the thinking menu on models that offer it
+- Codex, Claude Code and Antigravity chats showed inaccurate logos
 - Pasting a screenshot into an agent chat no longer froze the chat until the image finished uploading; the chip shows at once and its thumbnail follows
 
 #### Remote
 
+- Images in remote chats and notebooks could stay as placeholders until another file loaded
 - Pasting an image or uploading a file to a remote host no longer held up other actions until the transfer finished
 
 #### Windows

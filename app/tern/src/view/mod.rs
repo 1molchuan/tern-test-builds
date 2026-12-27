@@ -1830,6 +1830,8 @@ fn grid_back(app: &mut Tern, id: u64) {
 		.is_some_and(|view| view.back(surface));
 	if backed {
 		app.render();
+	} else if surface.chat() {
+		agent_panel::return_to_parent(app, id);
 	}
 }
 

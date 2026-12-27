@@ -2701,6 +2701,9 @@ impl Session {
 	/// Takes tab `index` out without ending its panes; when it was active,
 	/// the next tab of its space (else the previous) takes its place.
 	fn remove_tab(&mut self, index: usize) -> Tab {
+		if self.nav.active == index {
+			self.nav.active = self.tab_neighbor(index).unwrap_or(0);
+		}
 		let tab = self.tabs.remove(index);
 		tracing::debug!(id = tab.id, "tab closed");
 		self
@@ -2709,17 +2712,6 @@ impl Session {
 			.push(crate::plugins::Event::TabClosed { tab: tab.id });
 		if self.nav.active > index {
 			self.nav.active -= 1;
-		} else if self.nav.active == index {
-			// The next tab of the same space takes its place, else the
-			// previous one.
-			let next = self.tabs[index..]
-				.iter()
-				.position(|t| t.space == tab.space)
-				.map(|i| i + index);
-			let previous = self.tabs[..index]
-				.iter()
-				.rposition(|t| t.space == tab.space);
-			self.nav.active = next.or(previous).unwrap_or(0);
 		}
 		tab
 	}
@@ -3138,7 +3130,7 @@ impl Session {
 	/// renumbers nothing.
 	pub fn numbered_tabs(&self) -> Vec<usize> {
 		if !self.numbers_globally() {
-			return self.space_tabs(self.space);
+			return self.listed_tabs(self.space).collect();
 		}
 		self
 			.listed_spaces()
@@ -3167,7 +3159,7 @@ impl Session {
 
 	/// Where the active tab sits among the current space's tabs, with them.
 	fn space_position(&self) -> (Vec<usize>, Option<usize>) {
-		let tabs = self.space_tabs(self.space);
+		let tabs: Vec<_> = self.listed_tabs(self.space).collect();
 		let at = tabs.iter().position(|&i| i == self.nav.active);
 		(tabs, at)
 	}
@@ -3203,7 +3195,7 @@ impl Session {
 		};
 		let tabs: Vec<usize> = spaces
 			.into_iter()
-			.flat_map(|space| self.space_tabs(space.id))
+			.flat_map(|space| self.listed_tabs(space.id))
 			.collect();
 		let n = isize::try_from(tabs.len()).ok().filter(|&n| n > 0)?;
 		let at = tabs.iter().position(|&i| i == self.nav.active);
@@ -3230,8 +3222,7 @@ impl Session {
 		};
 		let from = isize::try_from(at).unwrap_or(0);
 		let to = usize::try_from((from + step).rem_euclid(n)).unwrap_or(0);
-		let id = self.tabs[self.nav.active].id;
-		self.move_tab_to(id, to);
+		self.move_among(&slots, at, to);
 	}
 
 	/// Moves tab `id` to place `nth` (clamped to the last) among its
@@ -3246,6 +3237,10 @@ impl Session {
 			return;
 		};
 		let to = nth.min(slots.len() - 1);
+		self.move_among(&slots, from, to);
+	}
+
+	fn move_among(&mut self, slots: &[usize], from: usize, to: usize) {
 		if from == to {
 			return;
 		}
@@ -3283,11 +3278,7 @@ impl Session {
 			return false;
 		}
 		let active = if self.tab().is_some_and(|t| t.id == id) {
-			self.tabs[at + 1..]
-				.iter()
-				.find(|t| t.space == from)
-				.or_else(|| self.tabs[..at].iter().rfind(|t| t.space == from))
-				.map(|t| t.id)
+			self.tab_neighbor(at).map(|i| self.tabs[i].id)
 		} else {
 			self
 				.tab()

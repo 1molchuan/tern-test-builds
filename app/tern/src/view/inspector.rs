@@ -151,7 +151,11 @@ impl State {
 /// A token in a chat answer need not remount the list. An idle clock tick
 /// need not read the document again either.
 pub(super) fn sync(app: &mut Tern, host: NodeId, pane: u64) {
-	let hosted = delegates::all(app).get(&pane).cloned().unwrap_or_default();
+	let hosted = delegates::all(app)
+		.cards
+		.get(&pane)
+		.cloned()
+		.unwrap_or_default();
 	let Some(term) = app.session.pane(pane).and_then(|p| p.term.as_ref()) else {
 		return;
 	};
@@ -318,7 +322,11 @@ fn perform_hosted(app: &mut Tern, pane: u64, verb: Verb, id: &str, at: NodeId) {
 	if app.session.focus_id() != Some(pane) {
 		return;
 	}
-	let list = delegates::all(app).get(&pane).cloned().unwrap_or_default();
+	let list = delegates::all(app)
+		.cards
+		.get(&pane)
+		.cloned()
+		.unwrap_or_default();
 	let Some(d) = list.iter().find(|d| d.id == id) else {
 		return;
 	};

@@ -8,7 +8,7 @@ pub(crate) mod delegated;
 pub(crate) mod discover;
 pub(crate) mod ledger;
 mod mention;
-pub(crate) use mention::exact_mentions;
+pub(crate) use tern_mentions::exact_mentions;
 pub(super) mod tasks;
 #[cfg(all(test, desktop))]
 mod tests_remote;
@@ -213,6 +213,38 @@ impl Session {
 			thread.depth = 0;
 			self.touch();
 		}
+	}
+
+	/// The chat that opened this pane, including after a reconnect. A
+	/// different session in the same pane has a different thread.
+	pub(super) fn launched_by(&self, child: &Pane) -> Option<&Pane> {
+		let parent = child.agent.thread.as_ref()?.parent.as_ref()?;
+		self.panes.iter().find(|pane| {
+			pane.id != child.id
+				&& pane.agent.thread.as_ref().is_some_and(|t| t.id == *parent)
+				&& pane.is_agent()
+		})
+	}
+
+	/// An existing chat also has a way back while it works for another chat.
+	pub(crate) fn parent_chat(&self, child: &Pane) -> Option<&Pane> {
+		let thread = child.agent.thread.as_ref()?;
+		let parent = if thread.parent.is_some() {
+			self.launched_by(child)?
+		} else {
+			let (host, task) = self.task_records().find(|(host, task)| {
+				!task.launch
+					&& !task.state.ended()
+					&& task.chat.0 == thread.id
+					&& self
+						.task_pane(*host, task)
+						.is_some_and(|p| p.id == child.id)
+			})?;
+			self
+				.chat_on(host, &task.parent)
+				.filter(|p| p.id != child.id && p.is_agent())?
+		};
+		self.pane_space(parent.id).map(|_| parent)
 	}
 
 	/// The chats each chat called, by pane: those opened for it, which name
@@ -460,6 +492,44 @@ impl Session {
 			host == home
 				&& Some(task.parent.0.as_str()) == me
 				&& self.task_pane(host, task).is_some_and(|p| p.id == pane)
+		})
+	}
+
+	/// Whether a chat listed by `may_refer` can also take a task from this
+	/// caller. The operation checks ownership again when the agent sends.
+	pub(crate) fn may_delegate_to_chat(&self, origin: u64, pane: &Pane) -> bool {
+		let home = hosts::host_of(origin);
+		if !self.may_reach(home, hosts::host_of(pane.id))
+			|| !pane
+				.term
+				.as_ref()
+				.is_some_and(|term| term.screen().surfaces().features().send)
+		{
+			return false;
+		}
+		let Some(target) = &pane.agent.thread else {
+			return true;
+		};
+		let caller = self.pane(origin).and_then(|p| p.agent.thread.as_ref());
+		let me = caller.map(|t| t.id.as_str());
+		if target
+			.parent
+			.as_deref()
+			.is_some_and(|owner| Some(owner) != me)
+		{
+			return false;
+		}
+		#[cfg(native)]
+		if caller.is_some_and(|t| {
+			self.works_for(&api::ChatRef(t.id.clone()), &api::ChatRef(target.id.clone()))
+		}) {
+			return false;
+		}
+		!self.task_records().any(|(host, task)| {
+			!task.state.ended()
+				&& Some(task.parent.0.as_str()) != me
+				&& task.chat.0 == target.id
+				&& self.task_pane(host, task).is_some_and(|p| p.id == pane.id)
 		})
 	}
 

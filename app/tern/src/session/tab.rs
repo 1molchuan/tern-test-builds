@@ -159,6 +159,45 @@ impl TabColor {
 }
 
 impl Session {
+	/// A standalone child chat lives under its parent in Agents. Keep the
+	/// tab accessible if its parent goes away or it gains other blocks.
+	fn child_tab(&self, tab: &Tab) -> bool {
+		if self.solo || self.settings.tabs == TabOrientation::Vertical {
+			return false;
+		}
+		let Node::Leaf(id) = tab.root else {
+			return false;
+		};
+		if !tab.pips.is_empty() || !tab.sheets.is_empty() || tab.glimpse.is_some() {
+			return false;
+		}
+		let Some(child) = self.pane(id) else {
+			return false;
+		};
+		self.launched_by(child).is_some() && child.is_agent()
+	}
+
+	/// Indices in strip order, also used for keyboard navigation. A child
+	/// opened from Agents gets its own tab while the user is looking at it.
+	pub(crate) fn listed_tabs(&self, space: u64) -> impl DoubleEndedIterator<Item = usize> + '_ {
+		self.tabs.iter().enumerate().filter_map(move |(i, tab)| {
+			(tab.space == space && (i == self.nav.active || !self.child_tab(tab))).then_some(i)
+		})
+	}
+
+	/// Prefer the next visible tab, then the previous one. If the space
+	/// has only child chats left, bring one of those forward.
+	pub(super) fn tab_neighbor(&self, index: usize) -> Option<usize> {
+		let space = self.tabs[index].space;
+		let mut neighbors = (index + 1..self.tabs.len())
+			.chain((0..index).rev())
+			.filter(|&i| self.tabs[i].space == space);
+		neighbors
+			.clone()
+			.find(|&i| !self.child_tab(&self.tabs[i]))
+			.or_else(|| neighbors.next())
+	}
+
 	/// Tab `id`, in whichever space it belongs to.
 	pub fn tab_by_id(&self, id: u64) -> Option<&Tab> {
 		self.tabs.iter().find(|t| t.id == id)

@@ -343,11 +343,9 @@ fn rows_in(app: &Tern, space: u64, picked: &[u64]) -> Vec<TabRow> {
 	let (s, plugins) = (&app.session, &app.plugins);
 	let layout = super::shell::layout(app);
 	let flat = layout.is_some_and(|layout| !layout.tab_icons());
-	s.tabs
-		.iter()
-		.enumerate()
-		.filter(|(_, t)| t.space == space)
-		.map(|(i, t)| {
+	s.listed_tabs(space)
+		.map(|i| {
+			let t = &s.tabs[i];
 			let lead = t.focused_leaf();
 			let pane = s.pane(lead);
 			let cwd = pane.map_or_default(|p| s.place(p).label);
@@ -752,11 +750,7 @@ fn pick(app: &mut Tern, index: usize, mods: Modifiers) -> bool {
 		return false;
 	}
 	let s = &app.session;
-	let order: Vec<u64> = s
-		.space_tabs(s.space)
-		.into_iter()
-		.map(|i| s.tabs[i].id)
-		.collect();
+	let order: Vec<u64> = s.listed_tabs(s.space).map(|i| s.tabs[i].id).collect();
 	let (Some(id), Some(active)) = (s.tabs.get(index).map(|t| t.id), s.tab().map(|t| t.id)) else {
 		return false;
 	};
@@ -803,7 +797,7 @@ pub fn picked(app: &Tern) -> Vec<u64> {
 }
 
 fn retain_picked(s: &Session, ids: &mut Vec<u64>) {
-	ids.retain(|&id| s.tabs.iter().any(|t| t.id == id && t.space == s.space));
+	ids.retain(|&id| s.listed_tabs(s.space).any(|i| s.tabs[i].id == id));
 	if ids.len() < 2 || !s.tab().is_some_and(|t| ids.contains(&t.id)) {
 		ids.clear();
 	}
