@@ -156,6 +156,17 @@ function ternMark(): { defs: string; art: string } {
    // The icon's body, 100-924 on its grid, onto the tile's.
    return { defs: ink, art: `<g transform="scale(${n(SIZE / 824)}) translate(-100 -100)">${mark}</g>` };
 }
+
+/** The agent's own monochrome welcome mark, centered on the tile. */
+function agentMark(name: string, color: string): string {
+   const icon = readFileSync(join(SVG, `app-${name}.svg`), 'utf8');
+   const size = Number(icon.match(/viewBox="0 0 (\d+) \d+"/)?.[1]);
+   const path = icon.match(/<path [^>]+\/>/)?.[0];
+   if (!size || !path) throw new Error(`Missing agent mark for ${name}`);
+   return `<g transform="translate(12 12) scale(${40 / size})">${path.replace('currentColor', color)}</g>`;
+}
+
+const ANTIGRAVITY = readFileSync(join(SVG, 'provider-google-antigravity.svg'), 'utf8').replace(/^<svg[^>]*>|<\/svg>\s*$/g, '');
 const TERN = ternMark();
 
 const TILES: Record<string, Tile> = {
@@ -295,17 +306,16 @@ const TILES: Record<string, Tile> = {
    // ---- agents
    claude: {
       bg: ['#f09d77', '#c65a32'],
-      art: `<path d="${burst(32, 32, 2.5, [17, 12.5, 16, 13, 17, 12.5, 16.5, 13, 17, 12.5, 16, 13])}" stroke="#fff6ef" stroke-width="4.6" ${ROUND}/>`,
+      art: agentMark('claude', '#fff6ef'),
       shade: '#6b2108',
    },
    codex: {
       bg: ['#ffffff', '#e0e2e8'],
-      art:
-         `<circle cx="26" cy="32" r="10" stroke="#17181c" stroke-width="5" ${ROUND}/>` +
-         `<circle cx="38" cy="32" r="10" stroke="#17181c" stroke-width="5" ${ROUND}/>`,
-      over:
-         '<path d="M28.59 22.34A10 10 0 0 1 34.66 27" fill="none" stroke="#f3f4f6" stroke-width="9"/>' +
-         '<path d="M28.59 22.34A10 10 0 0 1 34.66 27" fill="none" stroke="#17181c" stroke-width="5"/>',
+      art: agentMark('codex', '#17181c'),
+   },
+   antigravity: {
+      bg: ['#ffffff', '#e6eaf4'],
+      over: `<g transform="translate(14 14) scale(1.5)">${ANTIGRAVITY}</g>`,
    },
    omp: {
       bg: ['#4ad4ff', '#3a62ff'],

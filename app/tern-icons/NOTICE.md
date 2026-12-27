@@ -1,5 +1,9 @@
 # Third-party icons
 
+The Codex, Claude Code and Antigravity program marks come from the
+[ACP registry](https://agentclientprotocol.com/registry) entries
+`codex-acp`, `claude-acp` and `antigravity-acp`.
+
 These `svg/provider-*.svg` logos are icons of [LobeHub's icon pack](https://github.com/lobehub/lobe-icons)
 (the `@lobehub/icons-static-svg` package; matched against version 1.107.0, lobehub/lobe-icons
 commit `5034719d101444e1e5931831bdc1a858c9111f8a`), with solid backdrops dropped, one-color marks
