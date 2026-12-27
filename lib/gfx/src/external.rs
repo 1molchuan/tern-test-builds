@@ -38,7 +38,22 @@ impl ExternalImage {
 		release: impl FnOnce() + Send + 'static,
 	) -> Self {
 		let size = [surface.width(), surface.height()].map(|n| u32::try_from(n).unwrap_or(u32::MAX));
-		Self { surface: IoSurface(surface), size, release: Release(Some(Box::new(release))) }
+		Self {
+			surface: IoSurface(surface),
+			size,
+			release: Release { callback: Some(Box::new(release)), fallback: None },
+		}
+	}
+
+	/// Supply packed premultiplied RGBA if Metal refuses the surface.
+	/// Called only during import, while the producer still owns the buffer.
+	#[must_use]
+	pub fn with_rgba_fallback(
+		mut self,
+		read: impl FnOnce() -> Option<Vec<u8>> + Send + 'static,
+	) -> Self {
+		self.release.fallback = Some(Box::new(read));
+		self
 	}
 
 	/// Width and height in texels.
@@ -80,15 +95,25 @@ unsafe impl Send for IoSurface {}
 unsafe impl Sync for IoSurface {}
 
 /// What hands an external image back to its owner: runs once, when dropped.
-pub struct Release(Option<Box<dyn FnOnce() + Send>>);
+pub struct Release {
+	callback: Option<Box<dyn FnOnce() + Send>>,
+	fallback: Option<Box<dyn FnOnce() -> Option<Vec<u8>> + Send>>,
+}
 
-// SAFETY: the closure is only reached through `&mut self` (in `drop`),
+impl Release {
+	pub(crate) fn read_if_needed(&mut self, failed: bool) -> Option<Vec<u8>> {
+		let read = self.fallback.take()?;
+		if failed { read() } else { None }
+	}
+}
+
+// SAFETY: both closures are only reached through `&mut self`,
 // never through a shared reference, so sharing `&Release` shares nothing.
 unsafe impl Sync for Release {}
 
 impl Drop for Release {
 	fn drop(&mut self) {
-		if let Some(release) = self.0.take() {
+		if let Some(release) = self.callback.take() {
 			release();
 		}
 	}

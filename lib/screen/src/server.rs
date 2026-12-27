@@ -1,16 +1,17 @@
 //! The host's side of one session ([`Server`]).
 //!
-//! A session thread owns the [`Source`] and everything that encodes frames.
+//! A session thread owns the [`Source`] and schedules one serial encoder.
 //! The backend's [`Sink`] copies what changed into a capture buffer under a
 //! short lock and nudges the thread; when the viewer's credit and the frame
 //! interval allow, the thread exchanges that buffer for its own (the
 //! capture's buffer then lags by exactly what the thread took, which the
-//! next captured frame fills in) and turns the change into tiles. Sinks may
+//! next captured frame fills in) and sends it to the encoder. Sinks may
 //! call in from any thread, the session's own included (a source that
 //! redraws as it injects input): nothing the session holds while calling a
 //! source is something a sink waits for.
 
 use std::{
+	collections::VecDeque,
 	num::NonZeroU32,
 	sync::{
 		Arc,
@@ -24,11 +25,11 @@ use parking_lot::Mutex;
 use stencil_thread::{Builder, Qos, Wake};
 
 use crate::{
-	Button, Buttons, Display, Failure, FailureKind, Mods, Rect, audio,
+	Button, Buttons, Display, Failure, FailureKind, Mods, Rect, ServerOptions, audio,
 	keys::Code,
 	proto::{self, Codec, Cursor, Event, Open, Quality, Request, SessionEnv, Tile, TileData},
 	source::{self, Frame, Sink, Source},
-	stream::{Grid, Stream},
+	stream::{Grid, Stream, fitted},
 };
 
 /// Shortest time between two frames, and between two pointer positions.
@@ -37,9 +38,164 @@ const INTERVAL: Duration = Duration::from_millis(16);
 /// Bytes a tile costs on the wire besides its data (its rectangle and
 /// framing), for the bitrate cap.
 const TILE_OVERHEAD: usize = 12;
+const MIN_CHARGE: usize = 16 * 1024;
 
 /// Minimum bitrate left for frames when sound takes most of the cap.
 const MIN_VIDEO_KBPS: u32 = 128;
+
+enum FlowPolicy {
+	FramesOnly,
+	FramesAndBytes { cap: Option<usize> },
+}
+
+struct Flight {
+	seq:       u64,
+	charged:   usize,
+	published: Instant,
+}
+
+/// Acknowledge time includes decode and queueing. Require two healthy
+/// samples before expanding, and contract immediately on a stall.
+#[derive(Default)]
+struct Adaptive {
+	previous: Option<Duration>,
+	window:   u64,
+	budget:   usize,
+}
+
+impl Adaptive {
+	fn observe(&mut self, rtt: Duration, bytes: usize) {
+		self.window = proto::WINDOW;
+		self.budget = 0;
+		let Some(previous) = self.previous.replace(rtt) else {
+			return;
+		};
+		// Two frames already cover a fast link. Allow one more large tile
+		// in the byte budget, but never override an explicit bitrate cap.
+		let slowest = rtt.max(previous);
+		if slowest <= INTERVAL * 2 {
+			self.budget = bytes.saturating_mul(2).min(2 * 1024 * 1024);
+		} else if slowest <= INTERVAL * 6 {
+			// Cover the shorter round trip at capture cadence. A longer
+			// stall (loss recovery or a slow decoder) drains back to two.
+			let base = rtt.min(previous);
+			if base > INTERVAL * 2 {
+				self.window = if base > INTERVAL * 3 {
+					proto::MAX_WINDOW
+				} else {
+					3
+				};
+			}
+		}
+	}
+}
+
+/// Charges are fixed at publication, even if the bitrate changes before Ack.
+struct Credit {
+	acked:       u64,
+	outstanding: VecDeque<Flight>,
+	bytes:       usize,
+	policy:      FlowPolicy,
+	adaptive:    Option<Adaptive>,
+}
+
+impl Credit {
+	fn new(byte_credit: bool, adaptive: bool) -> Self {
+		let policy = if byte_credit {
+			FlowPolicy::FramesAndBytes { cap: None }
+		} else {
+			FlowPolicy::FramesOnly
+		};
+		Self {
+			acked: 0,
+			outstanding: VecDeque::new(),
+			bytes: 0,
+			policy,
+			adaptive: (adaptive && byte_credit).then(Adaptive::default),
+		}
+	}
+
+	fn update_budget(&mut self, video: Option<u32>) {
+		if let FlowPolicy::FramesAndBytes { cap } = &mut self.policy {
+			*cap = video.map(|kbps| byte_budget(Some(kbps)));
+		}
+	}
+
+	fn charge(&self, bytes: usize) -> usize {
+		match self.policy {
+			FlowPolicy::FramesOnly => 0,
+			FlowPolicy::FramesAndBytes { .. } => bytes.max(MIN_CHARGE),
+		}
+	}
+
+	fn may_encode(&self) -> bool {
+		// The minimum charge is all we know before encoding.
+		self.can_send(0)
+	}
+
+	fn can_send(&self, bytes: usize) -> bool {
+		// Do not queue extra deltas behind a large refresh or IDR.
+		let window = self
+			.adaptive
+			.as_ref()
+			.filter(|_| self.bytes.saturating_add(self.charge(bytes)) <= 128 * 1024)
+			.map_or(proto::WINDOW, |a| a.window.max(proto::WINDOW));
+		if self.outstanding.len() as u64 >= window {
+			return false;
+		}
+		// Even a full refresh larger than the budget must make progress.
+		if self.outstanding.is_empty() {
+			return true;
+		}
+		match self.policy {
+			FlowPolicy::FramesOnly => true,
+			FlowPolicy::FramesAndBytes { cap } => {
+				let budget = cap.unwrap_or_else(|| {
+					byte_budget(None).max(self.adaptive.as_ref().map_or(0, |a| a.budget))
+				});
+				self.bytes.saturating_add(self.charge(bytes)) <= budget
+			},
+		}
+	}
+
+	fn record(&mut self, seq: u64, bytes: usize) {
+		let charged = self.charge(bytes);
+		self
+			.outstanding
+			.push_back(Flight { seq, charged, published: Instant::now() });
+		self.bytes += charged;
+	}
+
+	fn received(&mut self, seq: u64, sent: u64, now: Instant) {
+		if let Some(adaptive) = &mut self.adaptive
+			&& let Some(frame) = self.outstanding.iter().find(|f| f.seq == seq)
+		{
+			adaptive.observe(now.saturating_duration_since(frame.published), frame.charged);
+		}
+		self.acknowledge(seq, sent);
+	}
+
+	fn acknowledge(&mut self, seq: u64, sent: u64) {
+		let through = seq.min(sent);
+		if through <= self.acked {
+			return;
+		}
+		while let Some(flight) = self
+			.outstanding
+			.pop_front_if(|flight| flight.seq <= through)
+		{
+			self.bytes -= flight.charged;
+		}
+		self.acked = through;
+	}
+}
+
+/// One tenth of a second at the available video rate, in bytes.
+fn byte_budget(video: Option<u32>) -> usize {
+	video.map_or(512 * 1024, |kbps| {
+		(kbps.saturating_mul(100) / 8).clamp(128 * 1024, 2 * 1024 * 1024) as usize
+	})
+}
 
 /// How often the host's clipboard is polled while sharing.
 const CLIPBOARD_POLL: Duration = Duration::from_millis(500);
@@ -121,8 +277,95 @@ enum Msg {
 	Nudge,
 	/// Sharing sound failed; the frame bitrate no longer reserves room for it.
 	AudioStopped,
+	/// The worker returned the only stream, with its baseline advanced.
+	Encoded(EncodedFrame),
+	#[cfg(target_os = "macos")]
+	Video(Option<Tile>),
+	EncodeFailed(Generation),
+	#[cfg(test)]
+	Gate(flume::Sender<flume::Sender<()>>),
 	/// The [`Server`] is gone.
 	Stop,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Generation {
+	source: u64,
+	config: u64,
+}
+
+/// Only Idle may exchange buffers. Ready owns an unpublished delta and
+/// its matching baseline until publication or explicit invalidation.
+enum EncodeState {
+	Idle(Box<Stream>),
+	Encoding,
+	/// Tile work finished. The same baseline stays frozen until VT replies.
+	#[cfg(target_os = "macos")]
+	Video(EncodedFrame),
+	Ready(EncodedFrame),
+}
+
+struct EncodeJob {
+	seq:        u64,
+	stream:     Box<Stream>,
+	generation: Generation,
+	size:       [u32; 2],
+	fit:        Option<[u32; 2]>,
+	restart:    bool,
+	quality:    Quality,
+	#[cfg(test)]
+	gate:       Option<flume::Sender<flume::Sender<()>>>,
+}
+
+struct EncodedFrame {
+	stream:     Box<Stream>,
+	generation: Generation,
+	tiles:      Vec<Tile>,
+	bytes:      usize,
+}
+
+impl EncodeJob {
+	fn frame(&mut self) -> std::thread::Result<Vec<Tile>> {
+		// Only src (read-only during encoding) survives an unwind.
+		std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+			let [width, height] = self.size;
+			if self.restart {
+				self.stream.start(width, height, self.fit);
+			}
+			self.stream.took();
+			self.stream.frame(self.quality, self.seq)
+		}))
+	}
+
+	fn encode(mut self) -> Msg {
+		let _span = tracing::trace_span!("screen_frame").entered();
+		let tiles = if let Ok(tiles) = self.frame() {
+			tiles
+		} else {
+			tracing::error!("screen encoding panicked, retrying with a fresh baseline");
+			let src = std::mem::take(&mut self.stream.src);
+			*self.stream = Stream::new();
+			self.stream.src = src;
+			self.restart = true;
+			let Ok(tiles) = self.frame() else {
+				return Msg::EncodeFailed(self.generation);
+			};
+			tiles
+		};
+		#[cfg(test)]
+		if let Some(gate) = self.gate {
+			let (permit, wait) = flume::bounded(0);
+			if gate.send(permit).is_ok() {
+				let _ = wait.recv();
+			}
+		}
+		Msg::Encoded(EncodedFrame {
+			stream: self.stream,
+			generation: self.generation,
+			bytes: bytes(&tiles),
+			tiles,
+		})
+	}
 }
 
 impl Server {
@@ -134,32 +377,34 @@ impl Server {
 	///
 	/// When the thread cannot start.
 	pub fn start(wake: Wake) -> std::io::Result<Self> {
-		Self::start_with(wake, Box::new(source::open))
+		Self::start_with_options(wake, ServerOptions::default())
 	}
 
-	/// [`Server::start`] with `open` opening the displays.
-	pub(crate) fn start_with(wake: Wake, open: Opener) -> std::io::Result<Self> {
-		let (inbox, messages) = flume::unbounded();
-		let (events_tx, events) = flume::unbounded();
-		let session = Session {
-			messages,
-			inbox: inbox.clone(),
-			out: Out { events: events_tx, wake, pending: false },
-			open,
-			env: None,
-			live: None,
-			sound: audio::Stream::default(),
-			fit: None,
-			quality: Quality::LOSSLESS,
-			seq: 0,
-			acked: 0,
-			last_frame: None,
-			last_bytes: 0,
-			gap: INTERVAL,
-			held: Held::default(),
-			stream: Stream::new(),
-		};
-		let thread = Builder::new("stencil-screen", Qos::User).spawn(move || session.run())?;
+	/// Starts a session with the given flow control.
+	///
+	/// # Errors
+	///
+	/// When a session thread cannot start.
+	pub fn start_with_options(wake: Wake, options: ServerOptions) -> std::io::Result<Self> {
+		Self::start_with(wake, Box::new(source::open), options)
+	}
+
+	fn start_with(wake: Wake, open: Opener, options: ServerOptions) -> std::io::Result<Self> {
+		let (session, events, work) = Session::new(wake, open, options);
+		let inbox = session.inbox.clone();
+		let results = inbox.downgrade();
+		let worker = Builder::new("screen-encode", Qos::User).spawn(move || {
+			while let Ok(job) = work.recv() {
+				let result = job.encode();
+				let Some(inbox) = results.upgrade() else {
+					break;
+				};
+				if inbox.send(result).is_err() {
+					break;
+				}
+			}
+		})?;
+		let thread = Builder::new("stencil-screen", Qos::User).spawn(move || session.run(worker))?;
 		Ok(Self { inbox, events, thread: Some(thread) })
 	}
 
@@ -327,38 +572,47 @@ fn copy(pixels: &mut [u8], frame: &Frame<'_>, r: Rect) {
 /// The session thread's state.
 struct Session {
 	/// Its inbox.
-	messages:   flume::Receiver<Msg>,
+	messages:         flume::Receiver<Msg>,
 	/// Its inbox again, for the sinks of sources it opens.
-	inbox:      flume::Sender<Msg>,
+	inbox:            flume::Sender<Msg>,
 	/// Where events go.
-	out:        Out,
+	out:              Out,
 	/// Opens displays.
-	open:       Opener,
+	open:             Opener,
 	/// The graphical session the viewer named ([`Open::session`]); `None`:
 	/// this process's own.
-	env:        Option<SessionEnv>,
+	env:              Option<SessionEnv>,
 	/// The display being shared.
-	live:       Option<Live>,
+	live:             Option<Live>,
 	/// The host's independent sound stream, running only on request.
-	sound:      audio::Stream,
+	sound:            audio::Stream,
 	/// What frames fit within.
-	fit:        Option<[u32; 2]>,
+	fit:              Option<[u32; 2]>,
 	/// How frames encode and how fast they may go.
-	quality:    Quality,
+	quality:          Quality,
+	video:            bool,
+	/// Only a published generation can be repaired. Unpublished callbacks
+	/// may reuse the same sequence after invalidation.
+	video_generation: Option<(u64, Rect)>,
+	keyframe:         Option<Rect>,
 	/// The last frame sent.
-	seq:        u64,
-	/// The newest frame the viewer acknowledged.
-	acked:      u64,
+	seq:              u64,
+	/// Frames awaiting the viewer’s cumulative acknowledgement.
+	credit:           Credit,
 	/// When the last frame went out.
-	last_frame: Option<Instant>,
+	last_frame:       Option<Instant>,
 	/// Wire size of the last frame, to update its pace if sound changes.
-	last_bytes: usize,
+	last_bytes:       usize,
 	/// How long after it the next may go ([`pace`]).
-	gap:        Duration,
+	gap:              Duration,
 	/// What the session pressed.
-	held:       Held,
-	/// Frames.
-	stream:     Stream,
+	held:             Held,
+	/// The only sender, closed before joining the worker.
+	jobs:             flume::Sender<EncodeJob>,
+	encoder:          EncodeState,
+	generation:       Generation,
+	#[cfg(test)]
+	gate:             Option<flume::Sender<flume::Sender<()>>>,
 }
 
 /// The display a session shares.
@@ -369,6 +623,8 @@ struct Live {
 	shared:        Arc<Shared>,
 	/// Which (sized as captured).
 	display:       Display,
+	/// Rebuild output buffers on the next job, even for a static capture.
+	restart:       bool,
 	/// When to poll the clipboard next.
 	clipboard_at:  Instant,
 	/// Whether a pointer shape went out yet.
@@ -394,6 +650,11 @@ struct Out {
 }
 
 impl Out {
+	fn started(&mut self, display: &Display, fit: Option<[u32; 2]>) {
+		let [width, height] = fitted(display.width, display.height, fit);
+		self.emit(Event::Started { display: display.clone(), width, height });
+	}
+
 	/// A producer with its own wake batching for the same event queue.
 	fn fork(&self) -> Self {
 		Self { events: self.events.clone(), wake: self.wake.clone(), pending: false }
@@ -434,24 +695,71 @@ const MODIFIERS: [(Mods, Code, Code); 4] = [
 ];
 
 impl Session {
-	fn run(mut self) {
+	fn new(
+		wake: Wake,
+		open: Opener,
+		options: ServerOptions,
+	) -> (Self, flume::Receiver<Event>, flume::Receiver<EncodeJob>) {
+		let (inbox, messages) = flume::unbounded();
+		let (events_tx, events) = flume::unbounded();
+		let (jobs, work) = flume::bounded::<EncodeJob>(1);
+		let session = Self {
+			messages,
+			inbox,
+			out: Out { events: events_tx, wake, pending: false },
+			open,
+			env: None,
+			live: None,
+			sound: audio::Stream::default(),
+			fit: None,
+			quality: Quality::LOSSLESS,
+			seq: 0,
+			video: options.video && cfg!(target_os = "macos"),
+			video_generation: None,
+			keyframe: None,
+			credit: Credit::new(options.byte_credit, options.adaptive),
+			last_frame: None,
+			last_bytes: 0,
+			gap: INTERVAL,
+			held: Held::default(),
+			jobs,
+			encoder: EncodeState::Idle(Box::new(Stream::new())),
+			generation: Generation::default(),
+			#[cfg(test)]
+			gate: None,
+		};
+		(session, events, work)
+	}
+
+	fn next_message(&self) -> Option<Msg> {
+		let deadline = self.deadline();
+		#[cfg(target_os = "macos")]
+		if let EncodeState::Video(frame) = &self.encoder {
+			let pending = frame.stream.pending.as_ref().expect("video submission");
+			if Instant::now() >= pending.deadline {
+				return Some(Msg::Video(pending.output.try_recv().ok().flatten()));
+			}
+			// The callback can beat the tile worker. Its one-shot channel
+			// retains the result until we can select it alongside input.
+			return flume::Selector::new()
+				.recv(&pending.output, |tile| Msg::Video(tile.ok().flatten()))
+				.recv(&self.messages, |msg| msg.unwrap_or(Msg::Stop))
+				.wait_deadline(deadline.map_or(pending.deadline, |at| at.min(pending.deadline)))
+				.ok();
+		}
+		match deadline {
+			Some(at) => match self.messages.recv_deadline(at) {
+				Ok(msg) => Some(msg),
+				Err(flume::RecvTimeoutError::Timeout) => None,
+				Err(_) => Some(Msg::Stop),
+			},
+			None => Some(self.messages.recv().unwrap_or(Msg::Stop)),
+		}
+	}
+
+	fn run(mut self, worker: JoinHandle<()>) {
 		loop {
-			let first = match self.deadline() {
-				Some(at) => {
-					match self
-						.messages
-						.recv_timeout(at.saturating_duration_since(Instant::now()))
-					{
-						Ok(msg) => Some(msg),
-						Err(flume::RecvTimeoutError::Timeout) => None,
-						Err(_) => break,
-					}
-				},
-				None => match self.messages.recv() {
-					Ok(msg) => Some(msg),
-					Err(_) => break,
-				},
-			};
+			let first = self.next_message();
 			let mut stop = first.is_some_and(|msg| self.handle(msg));
 			for _ in 0..BATCH {
 				if stop {
@@ -470,6 +778,10 @@ impl Session {
 		}
 		self.close();
 		self.out.wake();
+		drop(self.jobs);
+		if worker.join().is_err() {
+			tracing::error!("the screen encoder panicked");
+		}
 	}
 
 	/// When the session must look again without a message: the next frame,
@@ -477,9 +789,8 @@ impl Session {
 	fn deadline(&self) -> Option<Instant> {
 		let live = self.live.as_ref()?;
 		let mut at = live.clipboard_at;
-		let credit = self.seq - self.acked < proto::WINDOW;
-		if credit && (self.stream.ready() || live.shared.changed()) {
-			at = at.min(self.last_frame.map_or_else(Instant::now, |t| t + self.gap));
+		if let Some(frame) = self.frame_deadline() {
+			at = at.min(frame);
 		}
 		if live.at.is_some() {
 			at = at.min(
@@ -495,6 +806,66 @@ impl Session {
 	fn handle(&mut self, msg: Msg) -> bool {
 		match msg {
 			Msg::Stop => return true,
+			#[cfg(test)]
+			Msg::Gate(gate) => self.gate = Some(gate),
+			#[cfg(target_os = "macos")]
+			Msg::Video(tile) => {
+				let EncodeState::Video(mut frame) =
+					std::mem::replace(&mut self.encoder, EncodeState::Encoding)
+				else {
+					unreachable!("selected only for the current submission")
+				};
+				frame.stream.pending = None;
+				if let Some(tile) = tile {
+					frame.stream.accept_video(&tile);
+					frame.bytes += bytes(std::slice::from_ref(&tile));
+					frame.tiles.push(tile);
+					#[cfg(feature = "screen-bench")]
+					crate::bench::mark(
+						"ready",
+						self.seq + 1,
+						usize::from(!self.credit.can_send(frame.bytes)),
+					);
+					self.encoder = EncodeState::Ready(frame);
+				} else {
+					frame.stream.video_failed();
+					self.encoder = EncodeState::Idle(frame.stream);
+				}
+			},
+			Msg::Encoded(mut frame) => {
+				// A discarded delta needs a full refresh. A different source
+				// cannot even reuse the raw pixels.
+				if frame.generation.source != self.generation.source {
+					frame.stream.forget();
+				} else if frame.generation.config != self.generation.config {
+					frame.stream.refresh();
+				} else {
+					#[cfg(target_os = "macos")]
+					if frame.stream.pending.is_some() {
+						#[cfg(feature = "screen-bench")]
+						crate::bench::mark("submit", self.seq + 1, 0);
+						self.encoder = EncodeState::Video(frame);
+						return false;
+					}
+					if !frame.tiles.is_empty() {
+						#[cfg(feature = "screen-bench")]
+						crate::bench::mark(
+							"ready",
+							self.seq + 1,
+							usize::from(!self.credit.can_send(frame.bytes)),
+						);
+						self.encoder = EncodeState::Ready(frame);
+						return false;
+					}
+				}
+				self.encoder = EncodeState::Idle(frame.stream);
+			},
+			Msg::EncodeFailed(generation) => {
+				self.encoder = EncodeState::Idle(Box::new(Stream::new()));
+				if generation.source == self.generation.source {
+					self.encode_failed();
+				}
+			},
 			Msg::Nudge => {
 				if let Some(live) = &self.live {
 					live.shared.nudged.store(false, Ordering::Release);
@@ -502,7 +873,7 @@ impl Session {
 			},
 			Msg::AudioStopped => {
 				if self.sound.bitrate() == 0 {
-					self.gap = pace(self.last_bytes, self.quality, 0);
+					self.update_flow();
 				}
 			},
 			Msg::Request(request) => self.request(request),
@@ -515,27 +886,49 @@ impl Session {
 			Request::Open(open) => self.start(open),
 			Request::Fit(fit) => {
 				self.fit = fit;
-				if let Some(live) = &self.live {
-					let [width, height] =
-						self
-							.stream
-							.start(live.display.width, live.display.height, fit);
-					self
-						.out
-						.emit(Event::Started { display: live.display.clone(), width, height });
+				if let Some(live) = &mut self.live {
+					live.restart = true;
+					self.out.started(&live.display, fit);
+					self.invalidate_config();
 				}
 			},
-			Request::Ack(seq) => self.acked = self.acked.max(seq.min(self.seq)),
+			Request::Ack(seq) => {
+				#[cfg(feature = "screen-bench")]
+				crate::bench::mark("ack", seq, usize::from(!self.credit.may_encode()));
+				self.credit.received(seq, self.seq, Instant::now());
+			},
+			Request::Keyframe(seq) | Request::Recover(seq) => {
+				if seq == 0 || seq > self.seq {
+					return;
+				}
+				self.credit.acknowledge(seq, self.seq);
+				let Some((generation, rect)) = self.video_generation else {
+					return;
+				};
+				if self.quality.codec != Codec::H264 || seq < generation {
+					return;
+				}
+				self.invalidate_config();
+				if matches!(request, Request::Keyframe(_)) {
+					self.keyframe = Some(rect);
+				} else {
+					self.video = false;
+					self.quality.codec = Codec::Lossless;
+				}
+			},
 			Request::Quality(quality) => {
+				let quality = if self.video {
+					quality
+				} else {
+					baseline(quality)
+				};
 				tracing::debug!(?quality, "screen quality changed");
 				if quality.looks_unlike(self.quality) && self.live.is_some() {
 					// What the viewer has was encoded the old way.
-					self.stream.refresh();
+					self.invalidate_config();
 				}
 				self.quality = quality;
-				// A cap lifted or raised: the next frame need not wait out
-				// the old one's pace.
-				self.gap = INTERVAL;
+				self.update_flow();
 			},
 			Request::Audio(bitrate) => {
 				if self.live.is_some() {
@@ -567,11 +960,15 @@ impl Session {
 			self.set_sound(None);
 		}
 		self.fit = open.fit;
-		self.quality = open.quality;
+		self.quality = baseline(open.quality);
 		self.env = open.session;
 		// Frames still in flight belong to what was shared before: a viewer
 		// starting over need not acknowledge them.
-		self.acked = self.seq;
+		self.credit.acknowledge(self.seq, self.seq);
+		if let Some(adaptive) = &mut self.credit.adaptive {
+			*adaptive = Adaptive::default();
+		}
+		self.update_flow();
 		self.open_display(open.display.as_deref());
 		if self.live.is_some() {
 			if let Some(bitrate) = open.audio {
@@ -592,7 +989,7 @@ impl Session {
 				return;
 			},
 		};
-		self.out.emit(host(displays.clone()));
+		self.out.emit(host(displays.clone(), self.video));
 		let chosen = id
 			.and_then(|id| displays.iter().find(|d| d.id == id))
 			.or_else(|| displays.iter().find(|d| d.primary))
@@ -617,12 +1014,9 @@ impl Session {
 		tracing::debug!(width, height, "sharing a display");
 		// What the clipboard holds already is not news.
 		let _ = source.clipboard();
-		self.stream.forget();
-		let [width, height] = self.stream.start(display.width, display.height, self.fit);
-		self
-			.out
-			.emit(Event::Started { display: display.clone(), width, height });
+		self.out.started(&display, self.fit);
 		self.live = Some(Live {
+			restart: true,
 			source,
 			shared,
 			display,
@@ -637,11 +1031,14 @@ impl Session {
 
 	/// Changes sound independently of the display and its frame credit.
 	fn set_sound(&mut self, bitrate: Option<NonZeroU32>) {
-		let before = self.sound.bitrate();
 		if let Some(bitrate) = bitrate {
 			let mut out = self.out.fork();
 			let inbox = self.inbox.clone();
 			if let Err(failure) = self.sound.start(self.env.as_ref(), bitrate, move |event| {
+				#[cfg(feature = "screen-bench")]
+				if let Event::Audio { seq, data } = &event {
+					crate::bench::mark("opus", *seq, data.len());
+				}
 				let stopped = matches!(event, Event::AudioStatus(Some(_)));
 				out.emit(event);
 				out.wake();
@@ -654,16 +1051,20 @@ impl Session {
 		} else {
 			self.sound.stop();
 		}
-		let after = self.sound.bitrate();
-		if after != before {
-			self.gap = pace(self.last_bytes, self.quality, after);
-		}
+		self.update_flow();
+	}
+
+	fn update_flow(&mut self) {
+		let audio = self.sound.bitrate();
+		self.credit.update_budget(video_kbps(self.quality, audio));
+		self.gap = pace(self.last_bytes, self.quality, audio);
 	}
 
 	/// Stops sharing both the display and any sound.
 	fn close(&mut self) {
-		self.set_sound(None);
+		self.credit.acknowledge(self.seq, self.seq);
 		self.close_display();
+		self.set_sound(None);
 	}
 
 	/// Releases everything held, then drops the display's source.
@@ -671,8 +1072,13 @@ impl Session {
 		if let Some(mut live) = self.live.take() {
 			Inject { source: &mut *live.source, held: &mut self.held, out: &mut self.out }.release();
 			self.held.pointer = None;
-			self.stream.forget();
 			drop(live);
+			self.generation.source += 1;
+			self.video_generation = None;
+			self.keyframe = None;
+			if let Some(stream) = self.reclaim_stream() {
+				stream.forget();
+			}
 		}
 	}
 
@@ -714,11 +1120,8 @@ impl Session {
 				self.out.emit(Event::Clipboard(text));
 			}
 		}
-		if self.seq - self.acked < proto::WINDOW
-			&& self.last_frame.is_none_or(|t| now >= t + self.gap)
-		{
-			self.frame(now);
-		}
+		self.try_publish_frame();
+		self.try_start_encode();
 	}
 
 	/// Lists the displays again after a change; whether sharing goes on.
@@ -733,7 +1136,7 @@ impl Session {
 				return true;
 			},
 		};
-		self.out.emit(host(displays.clone()));
+		self.out.emit(host(displays.clone(), self.video));
 		if let Some(display) = displays.into_iter().find(|d| d.id == live.display.id) {
 			// Its size is what frames say.
 			live.display =
@@ -749,48 +1152,161 @@ impl Session {
 		false
 	}
 
-	/// Sends what changed as a frame.
-	fn frame(&mut self, now: Instant) {
-		let Some(live) = &mut self.live else { return };
-		if let Some([width, height]) = live
-			.shared
-			.take(&mut self.stream.src, &mut self.stream.damage)
-		{
-			if !self.stream.fits(width, height) {
-				tracing::debug!(width, height, "the shared display changed size");
-				live.display.width = width;
-				live.display.height = height;
-				let [w, h] = self.stream.start(width, height, self.fit);
+	fn invalidate_config(&mut self) {
+		self.generation.config += 1;
+		self.video_generation = None;
+		self.keyframe = None;
+		if let Some(stream) = self.reclaim_stream() {
+			stream.refresh();
+		}
+	}
+
+	/// Discard any unpublished frame on invalidation. An in-flight job
+	/// will see the changed generation when it returns.
+	fn reclaim_stream(&mut self) -> Option<&mut Stream> {
+		self.encoder = match std::mem::replace(&mut self.encoder, EncodeState::Encoding) {
+			EncodeState::Ready(frame) => EncodeState::Idle(frame.stream),
+			#[cfg(target_os = "macos")]
+			EncodeState::Video(frame) => EncodeState::Idle(frame.stream),
+			state => state,
+		};
+		match &mut self.encoder {
+			EncodeState::Idle(stream) => Some(stream),
+			_ => None,
+		}
+	}
+
+	fn take_ready(&mut self) -> EncodedFrame {
+		let EncodeState::Ready(frame) = std::mem::replace(&mut self.encoder, EncodeState::Encoding)
+		else {
+			unreachable!("only a ready frame can be published or discarded")
+		};
+		frame
+	}
+
+	fn encode_failed(&mut self) {
+		self.close();
+		self.out.emit(Event::Failed(Failure::new(
+			FailureKind::Other,
+			stencil_i18n::tr!("session.encode_failed"),
+		)));
+	}
+
+	fn frame_deadline(&self) -> Option<Instant> {
+		let live = self.live.as_ref()?;
+		match &self.encoder {
+			EncodeState::Encoding => None,
+			#[cfg(target_os = "macos")]
+			EncodeState::Video(_) => None,
+			EncodeState::Ready(frame) if !self.credit.can_send(frame.bytes) => None,
+			EncodeState::Idle(_) if !self.credit.may_encode() => None,
+			EncodeState::Idle(stream) if !stream.ready() && !live.shared.changed() => stream
+				.idle_refresh()
+				.map(|at| self.last_frame.map_or(at, |last| at.max(last + self.gap))),
+			// Give live motion up to half a frame of lead time. Ready
+			// still waits for the full pacing interval and byte credit.
+			#[cfg(target_os = "macos")]
+			EncodeState::Idle(stream) if stream.video_active() => Some(
 				self
-					.out
-					.emit(Event::Started { display: live.display.clone(), width: w, height: h });
-			}
-			self.stream.took();
+					.last_frame
+					.map_or_else(Instant::now, |t| t + self.gap.saturating_sub(INTERVAL / 2)),
+			),
+			_ => Some(self.last_frame.map_or_else(Instant::now, |t| t + self.gap)),
 		}
-		if !self.stream.ready() {
+	}
+
+	fn try_publish_frame(&mut self) {
+		if !matches!(self.encoder, EncodeState::Ready(_))
+			|| self.frame_deadline().is_none_or(|at| at > Instant::now())
+		{
 			return;
 		}
-		let _span = tracing::trace_span!("screen_frame").entered();
-		let tiles = self.stream.frame(self.quality);
-		if tiles.is_empty() {
-			return;
-		}
+		let frame = self.take_ready();
 		self.seq += 1;
-		self.last_frame = Some(now);
-		self.last_bytes = bytes(&tiles);
+		self.video_generation = frame.tiles.iter().find_map(|tile| match tile.data {
+			TileData::H264 { generation, .. } => Some((generation, tile.rect)),
+			_ => None,
+		});
+		self.credit.record(self.seq, frame.bytes);
+		#[cfg(feature = "screen-bench")]
+		crate::bench::mark("publish", self.seq, self.credit.outstanding.len());
+		self.last_frame = Some(Instant::now());
+		self.last_bytes = frame.bytes;
 		self.gap = pace(self.last_bytes, self.quality, self.sound.bitrate());
-		self.out.emit(Event::Frame { seq: self.seq, tiles });
+		self
+			.out
+			.emit(Event::Frame { seq: self.seq, tiles: frame.tiles });
+		self.encoder = EncodeState::Idle(frame.stream);
+	}
+
+	fn try_start_encode(&mut self) {
+		if !matches!(self.encoder, EncodeState::Idle(_))
+			|| self.frame_deadline().is_none_or(|at| at > Instant::now())
+		{
+			return;
+		}
+		let Some(live) = &mut self.live else { return };
+		let EncodeState::Idle(mut stream) =
+			std::mem::replace(&mut self.encoder, EncodeState::Encoding)
+		else {
+			unreachable!()
+		};
+		if let Some([width, height]) = live.shared.take(&mut stream.src, &mut stream.damage)
+			&& [width, height] != [live.display.width, live.display.height]
+		{
+			tracing::debug!(width, height, "the shared display changed size");
+			live.display.width = width;
+			live.display.height = height;
+			live.restart = true;
+			self.generation.config += 1;
+			self.video_generation = None;
+			self.keyframe = None;
+			self.out.started(&live.display, self.fit);
+		}
+		#[cfg(target_os = "macos")]
+		if let Some(rect) = self.keyframe.take() {
+			stream.request_keyframe(rect);
+		}
+		#[cfg(feature = "screen-bench")]
+		crate::bench::mark("encode", self.seq + 1, self.credit.bytes);
+		let job = EncodeJob {
+			seq: self.seq + 1,
+			stream,
+			generation: self.generation,
+			size: [live.display.width, live.display.height],
+			fit: self.fit,
+			restart: std::mem::take(&mut live.restart),
+			quality: Quality {
+				bitrate: video_kbps(self.quality, self.sound.bitrate())
+					.and_then(std::num::NonZeroU32::new),
+				..self.quality
+			},
+			#[cfg(test)]
+			gate: self.gate.clone(),
+		};
+		if let Err(error) = self.jobs.try_send(job) {
+			self.encoder = EncodeState::Idle(error.into_inner().stream);
+			self.encode_failed();
+		}
 	}
 }
 
 /// The host's displays, codecs and ability to share sound.
-fn host(displays: Vec<Display>) -> Event {
-	Event::Host {
-		os: source::os(),
-		displays,
-		codecs: Codec::ALL.to_vec(),
-		audio: audio::available(),
+fn host(displays: Vec<Display>, video: bool) -> Event {
+	let mut codecs = Codec::ALL.to_vec();
+	if video {
+		codecs.push(Codec::H264);
 	}
+	Event::Host { os: source::os(), displays, codecs, audio: audio::available() }
+}
+
+#[cfg(target_os = "macos")]
+pub fn costly_candidate(tiles: &[Tile], quality: Quality) -> bool {
+	// EncodeJob already subtracted sound. Leave enough credit for another
+	// frame and avoid extending the capture interval during warmup.
+	let size = bytes(tiles);
+	size + MIN_CHARGE > byte_budget(quality.bitrate.map(NonZeroU32::get))
+		|| pace(size, quality, 0) > INTERVAL
 }
 
 /// Bytes `tiles` take on the wire, near enough for the bitrate cap.
@@ -800,6 +1316,7 @@ fn bytes(tiles: &[Tile]) -> usize {
 		.map(|t| {
 			TILE_OVERHEAD
 				+ match &t.data {
+					TileData::H264 { data, .. } => data.len() + 16,
 					TileData::Solid(_) => 4,
 					TileData::Lz4(data) | TileData::Jpeg(data) => data.len(),
 				}
@@ -807,14 +1324,24 @@ fn bytes(tiles: &[Tile]) -> usize {
 		.sum()
 }
 
+fn baseline(mut quality: Quality) -> Quality {
+	if quality.codec == Codec::H264 {
+		quality.codec = Codec::Jpeg;
+	}
+	quality
+}
+
+fn video_kbps(quality: Quality, audio_kbps: u32) -> Option<u32> {
+	let cap = quality.bitrate?.get();
+	Some(cap.saturating_sub(audio_kbps).max(cap.min(MIN_VIDEO_KBPS)))
+}
+
 /// How long after a frame of `bytes` the next may go: at least the frame
 /// interval, or as long as sending it takes in the bandwidth sound leaves.
 fn pace(bytes: usize, quality: Quality, audio_kbps: u32) -> Duration {
-	let Some(kbps) = quality.bitrate else {
+	let Some(video) = video_kbps(quality, audio_kbps) else {
 		return INTERVAL;
 	};
-	let cap = kbps.get();
-	let video = cap.saturating_sub(audio_kbps).max(cap.min(MIN_VIDEO_KBPS));
 	#[expect(clippy::cast_precision_loss, reason = "a frame's bytes are far below 2^52")]
 	let seconds = bytes as f64 * 8.0 / (f64::from(video) * 1000.0);
 	INTERVAL.max(Duration::from_secs_f64(seconds))
@@ -877,6 +1404,8 @@ impl Inject<'_> {
 			Request::Release => self.release(),
 			Request::Open(_)
 			| Request::Fit(_)
+			| Request::Recover(_)
+			| Request::Keyframe(_)
 			| Request::Ack(_)
 			| Request::Quality(_)
 			| Request::Audio(_)
@@ -1062,6 +1591,10 @@ mod tests {
 
 	impl Harness {
 		fn new() -> Self {
+			Self::with_options(ServerOptions::default())
+		}
+
+		fn with_options(options: ServerOptions) -> Self {
 			source::force_synthetic();
 			let (wake, woke) = flume::unbounded();
 			let log = Log::default();
@@ -1074,6 +1607,7 @@ mod tests {
 					let inner = source::open(display, session, sink)?;
 					Ok(Box::new(Logged { inner, log: log2.clone() }) as Box<dyn Source>)
 				}),
+				options,
 			)
 			.expect("session thread");
 			Self { server: Some(server), woke, log, sink, mirror: Mirror::new(), canvas: vec![] }
@@ -1184,16 +1718,7 @@ mod tests {
 
 		/// The mirror's pixels (RGBA), after draining what changed.
 		fn pixels(&mut self) -> &[u8] {
-			let canvas = &mut self.canvas;
-			self.mirror.drain(|[w, h], region| {
-				canvas.resize(w as usize * h as usize * 4, 0);
-				let r = region.rect;
-				for row in 0..r.height as usize {
-					let src = &region.pixels[row * region.stride..][..r.width as usize * 4];
-					let at = ((r.y as usize + row) * w as usize + r.x as usize) * 4;
-					canvas[at..at + src.len()].copy_from_slice(src);
-				}
-			});
+			drain_pixels(&self.mirror, &mut self.canvas);
 			&self.canvas
 		}
 
@@ -1214,6 +1739,18 @@ mod tests {
 		fn calls_after(&self, from: usize, n: usize) -> Vec<Call> {
 			self.calls(from + n)[from..].to_vec()
 		}
+	}
+
+	fn drain_pixels(mirror: &Mirror, canvas: &mut Vec<u8>) -> Option<u64> {
+		mirror.drain(|[w, h], region| {
+			canvas.resize(w as usize * h as usize * 4, 0);
+			let r = region.rect;
+			for row in 0..r.height as usize {
+				let src = &region.pixels[row * region.stride..][..r.width as usize * 4];
+				let at = ((r.y as usize + row) * w as usize + r.x as usize) * 4;
+				canvas[at..at + src.len()].copy_from_slice(src);
+			}
+		})
 	}
 
 	/// BGRX → opaque RGBA.
@@ -1263,6 +1800,163 @@ mod tests {
 		(keys, buttons)
 	}
 
+	/// Each completed job waits until the test drops its permit.
+	fn blocked() -> (Harness, flume::Receiver<flume::Sender<()>>) {
+		let h = Harness::new();
+		let (gate, permits) = flume::unbounded();
+		h.server().inbox.send(Msg::Gate(gate)).expect("session");
+		h.open(Open::default());
+		assert!(matches!(h.next(), Event::Cursor(_)));
+		(h, permits)
+	}
+
+	#[test]
+	fn input_release_and_close_flow_while_encoding_is_blocked() {
+		let (h, permits) = blocked();
+		let _permit = permits.recv_timeout(PATIENCE).expect("encoding");
+		h.send(Request::Pointer {
+			x:       10.0,
+			y:       20.0,
+			buttons: Button::Left.bit(),
+			mods:    Mods::NONE,
+		});
+		let press = Request::Key { code: Code(5), down: true, mods: Mods::NONE };
+		h.send(press.clone());
+		h.send(Request::Release);
+		h.send(press);
+		h.send(Request::Close);
+		assert_eq!(h.calls(7), [
+			Call::Motion(stencil_math::Vec2::new(10.0, 20.0)),
+			Call::Button(Button::Left, true),
+			Call::Key(Code(5), true),
+			Call::Key(Code(5), false),
+			Call::Button(Button::Left, false),
+			Call::Key(Code(5), true),
+			Call::Key(Code(5), false),
+		]);
+	}
+
+	#[test]
+	fn shutdown_releases_before_joining_the_encoder() {
+		let (h, permits) = blocked();
+		let permit = permits.recv_timeout(PATIENCE).expect("encoding");
+		h.send(Request::Key { code: Code(5), down: true, mods: Mods::NONE });
+		h.server().inbox.send(Msg::Stop).expect("session");
+		assert_eq!(h.calls(2), [Call::Key(Code(5), true), Call::Key(Code(5), false)]);
+		drop(permit);
+	}
+
+	#[test]
+	fn capture_failure_during_encoding_discards_the_result() {
+		let (mut h, permits) = blocked();
+		let old = permits.recv_timeout(PATIENCE).expect("encoding");
+		let failure = Failure::new(FailureKind::DisplayGone, "disconnected");
+		h.sink.lock().as_ref().expect("sink").fail(failure.clone());
+		assert_eq!(h.next(), Event::Failed(failure));
+		drop(old);
+		h.open(Open::default());
+		drop(permits.recv_timeout(PATIENCE).expect("reopened"));
+		h.settle(false, |_, frames, _| frames == [1]);
+		assert_eq!(h.pixels(), rgba(synthetic::Scene::new().pixels()));
+	}
+
+	fn capture(h: &Harness, pixels: &[u8], x: u32) {
+		h.sink.lock().as_ref().expect("sink").frame(&Frame {
+			width: synthetic::WIDTH,
+			height: synthetic::HEIGHT,
+			stride: synthetic::WIDTH as usize * 4,
+			pixels,
+			dirty: &[Rect { x, y: 0, width: 1, height: 1 }],
+		});
+	}
+
+	#[test]
+	fn capture_coalesces_and_reverted_damage_restores_pixels() {
+		let (mut h, permits) = blocked();
+		drop(permits.recv_timeout(PATIENCE).expect("initial"));
+		h.settle(true, |_, frames, _| frames == [1]);
+		let mut pixels = synthetic::Scene::new().pixels().to_vec();
+		pixels[0] ^= 255;
+		capture(&h, &pixels, 0);
+		let second = permits.recv_timeout(PATIENCE).expect("changed");
+		for x in [256, 512, 0] {
+			pixels[x as usize * 4] ^= 255;
+			capture(&h, &pixels, x);
+		}
+		// The session has serviced the nudges, but has not taken another buffer.
+		h.sink.lock().as_ref().expect("sink").cursor_at(1.0, 2.0);
+		assert!(matches!(h.next(), Event::CursorAt { .. }));
+		assert!(h.sink.lock().as_ref().expect("sink").0.changed());
+		assert!(permits.is_empty());
+		drop(second);
+		drop(permits.recv_timeout(PATIENCE).expect("merged"));
+		h.settle(false, |_, frames, _| frames == [2, 3]);
+		assert_eq!(h.pixels(), rgba(&pixels));
+	}
+
+	#[test]
+	fn empty_encode_consumes_no_credit() {
+		let (mut h, permits) = blocked();
+		drop(permits.recv_timeout(PATIENCE).expect("initial"));
+		h.settle(false, |_, frames, _| frames == [1]);
+		let mut pixels = synthetic::Scene::new().pixels().to_vec();
+		capture(&h, &pixels, 0);
+		let empty = permits.recv_timeout(PATIENCE).expect("unchanged");
+		pixels[0] ^= 255;
+		capture(&h, &pixels, 0);
+		drop(empty);
+		drop(permits.recv_timeout(PATIENCE).expect("last credit"));
+		h.settle(false, |_, frames, _| frames == [2]);
+		assert_eq!(h.pixels(), rgba(&pixels));
+	}
+
+	#[test]
+	fn fit_invalidates_old_encode_and_reuses_static_capture() {
+		let (mut h, permits) = blocked();
+		let old = permits.recv_timeout(PATIENCE).expect("original");
+		h.send(Request::Fit(Some([320, 320])));
+		let size = h.started();
+		assert_eq!(size, [320, 200]);
+		drop(old);
+		drop(permits.recv_timeout(PATIENCE).expect("resized"));
+		h.settle(false, |_, frames, _| frames == [1]);
+		assert_eq!(h.pixels(), scaled(&synthetic::Scene::new(), size));
+	}
+
+	#[test]
+	fn quality_invalidates_old_encode_but_bitrate_preserves_it() {
+		let (h, permits) = blocked();
+		let old = permits.recv_timeout(PATIENCE).expect("lossless");
+		h.send(Request::Quality(Quality::LOSSY));
+		drop(old);
+		let jpeg = permits.recv_timeout(PATIENCE).expect("lossy");
+		h.send(Request::Quality(Quality { bitrate: NonZeroU32::new(50000), ..Quality::LOSSY }));
+		drop(jpeg);
+		let Event::Frame { seq: 1, tiles } = h.next() else {
+			panic!("first frame")
+		};
+		assert!(tiles.iter().any(|t| matches!(t.data, TileData::Jpeg(_))));
+		assert_eq!(
+			tiles
+				.iter()
+				.map(|t| t.rect.width * t.rect.height)
+				.sum::<u32>(),
+			synthetic::WIDTH * synthetic::HEIGHT
+		);
+	}
+
+	#[test]
+	fn reopen_discards_previous_display_job() {
+		let (mut h, permits) = blocked();
+		let old = permits.recv_timeout(PATIENCE).expect("previous display");
+		let size = h.open(Open { fit: Some([160, 160]), ..Open::default() });
+		assert!(matches!(h.next(), Event::Cursor(_)));
+		drop(old);
+		drop(permits.recv_timeout(PATIENCE).expect("new display"));
+		h.settle(false, |_, frames, _| frames == [1]);
+		assert_eq!(h.pixels(), scaled(&synthetic::Scene::new(), size));
+	}
+
 	#[test]
 	fn open_shares_the_display_exactly() {
 		let mut h = Harness::new();
@@ -1276,6 +1970,642 @@ mod tests {
 				.any(|e| matches!(e, Event::Cursor(Some(c)) if c.width > 0)),
 			"the arrow's shape: {others:?}"
 		);
+	}
+
+	fn sample_ack(credit: &mut Credit, seq: u64, bytes: usize, rtt: Duration) {
+		credit.record(seq, bytes);
+		let now = credit.outstanding.back().unwrap().published + rtt;
+		credit.received(seq, seq, now);
+	}
+
+	#[test]
+	fn delayed_credit_pipelines_small_frames_and_drains_after_a_stall() {
+		let mut credit = Credit::new(true, true);
+		let rtt = Duration::from_millis(52);
+		sample_ack(&mut credit, 1, 2000, rtt);
+		credit.received(1, 1, Instant::now());
+		credit.record(2, 2000);
+		credit.record(3, 2000);
+		assert!(!credit.may_encode());
+		let published = credit.outstanding[0].published;
+		credit.received(2, 3, published + rtt);
+		credit.record(4, 2000);
+		assert!(credit.may_encode());
+		assert!(!credit.can_send(200_000));
+		credit.record(5, 2000);
+		assert!(credit.may_encode());
+		credit.record(6, 2000);
+		assert!(!credit.may_encode());
+		credit.received(4, 6, published + Duration::from_millis(400));
+		assert!(!credit.may_encode());
+		assert_eq!(credit.bytes, 2 * MIN_CHARGE);
+		credit.received(5, 6, published + Duration::from_millis(401));
+		assert!(credit.may_encode());
+	}
+
+	#[test]
+	fn fast_tile_credit_respects_caps_and_legacy_peers() {
+		let tile = 600_000;
+		for adaptive in [false, true] {
+			let mut credit = Credit::new(true, adaptive);
+			for seq in 1..=2 {
+				sample_ack(&mut credit, seq, tile, INTERVAL);
+			}
+			credit.record(3, tile);
+			assert_eq!(credit.can_send(tile), adaptive);
+			assert!(!credit.can_send(tile + 1));
+			credit.update_budget(Some(4000));
+			assert!(!credit.may_encode());
+			assert_eq!(credit.bytes, tile);
+			credit.update_budget(None);
+			credit.received(3, 3, credit.outstanding[0].published + INTERVAL * 8);
+			credit.record(4, tile);
+			assert!(!credit.may_encode());
+		}
+	}
+
+	#[test]
+	fn small_frames_share_the_window_but_a_third_waits() {
+		let mut credit = Credit::new(true, false);
+		credit.record(1, 1);
+		assert_eq!(credit.bytes, 16 * 1024);
+		assert!(credit.can_send(20 * 1024));
+		credit.record(2, 20 * 1024);
+		assert_eq!(credit.bytes, 36 * 1024);
+		assert!(!credit.may_encode());
+		assert!(!credit.can_send(1));
+		credit.acknowledge(1, 2);
+		credit.acknowledge(1, 2);
+		credit.acknowledge(0, 2);
+		assert_eq!(credit.acked, 1);
+		assert_eq!(credit.bytes, 20 * 1024);
+		assert!(credit.may_encode());
+		credit.record(3, 1);
+		credit.acknowledge(99, 3);
+		assert_eq!(credit.acked, 3);
+		assert!(credit.outstanding.is_empty());
+		assert_eq!(credit.bytes, 0);
+	}
+
+	#[test]
+	fn byte_limit_blocks_second_frame_and_oversized_frames_fly_alone() {
+		let mut credit = Credit::new(true, false);
+		credit.record(1, 350 * 1024);
+		assert!(credit.may_encode());
+		assert!(credit.can_send(162 * 1024));
+		assert!(!credit.can_send(162 * 1024 + 1));
+		credit.acknowledge(1, 1);
+		let huge = 3 * 1024 * 1024;
+		assert!(credit.can_send(huge));
+		credit.record(2, huge);
+		assert_eq!(credit.bytes, huge);
+		assert!(!credit.may_encode());
+		assert!(!credit.can_send(1));
+		credit.acknowledge(2, 2);
+		assert!(credit.may_encode());
+		credit.record(3, 497 * 1024);
+		assert!(!credit.may_encode());
+		assert!(!credit.can_send(1));
+
+		let mut legacy = Credit::new(false, false);
+		legacy.record(1, huge);
+		assert!(legacy.can_send(huge));
+		legacy.record(2, huge);
+		assert!(!legacy.may_encode());
+	}
+
+	#[test]
+	fn budget_shrink_preserves_outstanding_charges() {
+		let mut credit = Credit::new(true, false);
+		credit.record(1, 200_000);
+		credit.update_budget(Some(5000));
+		assert!(!credit.may_encode());
+		assert_eq!(credit.bytes, 200_000);
+		credit.acknowledge(1, 1);
+		assert_eq!(credit.bytes, 0);
+		credit.record(2, 64 * 1024);
+		assert!(credit.can_send(64 * 1024));
+		assert!(!credit.can_send(64 * 1024 + 1));
+		credit.update_budget(Some(u32::MAX));
+		assert!(credit.can_send(1984 * 1024));
+		assert!(!credit.can_send(1984 * 1024 + 1));
+	}
+
+	#[test]
+	#[cfg(target_os = "macos")]
+	fn capped_motion_keeps_credit_and_flushes_an_unconfirmed_candidate() {
+		let mut stream = Stream::new();
+		stream.start(704, 384, None);
+		stream.src.resize(704 * 384 * 4, 255);
+		stream.took();
+		let mirror = Mirror::new();
+		let mut display = synthetic::displays().remove(0);
+		display.width = 704;
+		display.height = 384;
+		mirror.apply(Event::Started { display, width: 704, height: 384 });
+		mirror.apply(Event::Frame { seq: 1, tiles: stream.frame(Quality::LOSSY, 1) });
+
+		// The codec upgrade and first motion capture arrive together.
+		let quality =
+			Quality { codec: Codec::H264, bitrate: NonZeroU32::new(3904), ..Quality::LOSSY };
+		stream.refresh();
+		for (i, pixel) in stream.src.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+			pixel[1] = if i % 704 < 640 { i as u8 } else { 0 };
+		}
+		stream.damage.mark_all();
+		let tiles = stream.frame(quality, 2);
+		assert!(!tiles.is_empty() && tiles.iter().all(|t| t.rect.x >= 640));
+		let mut credit = Credit::new(true, false);
+		credit.update_budget(Some(3904));
+		credit.record(2, bytes(&tiles));
+		assert!(credit.may_encode());
+		assert_eq!(pace(bytes(&tiles), quality, 0), INTERVAL);
+		mirror.apply(Event::Frame { seq: 2, tiles });
+
+		// No further capture. The timer must restore even unchanged cells.
+		assert!(stream.idle_refresh().unwrap() <= Instant::now() + Duration::from_millis(50));
+		mirror.apply(Event::Frame { seq: 3, tiles: stream.frame(quality, 3) });
+		let mut canvas = Vec::new();
+		assert_eq!(drain_pixels(&mirror, &mut canvas), Some(3));
+		assert!(canvas == rgba(&stream.src));
+		assert!(stream.idle_refresh().is_none());
+	}
+
+	#[test]
+	#[cfg(target_os = "macos")]
+	fn video_idle_restores_last_capture_without_more_damage() {
+		let mut h = Harness::with_options(ServerOptions {
+			video:       true,
+			byte_credit: true,
+			adaptive:    false,
+		});
+		h.mirror = Mirror::with_surfaces();
+		h.send(Request::Open(Open::default()));
+		assert!(matches!(h.next(), Event::Host { codecs, .. } if codecs.contains(&Codec::H264)));
+		h.started();
+		h.settle(true, |_, frames, _| !frames.is_empty());
+		h.send(Request::Quality(Quality { codec: Codec::H264, ..Quality::LOSSY }));
+		h.settle(true, |_, frames, _| !frames.is_empty());
+		let mut pixels = vec![255; 640 * 384 * 4];
+		for phase in 0..5 {
+			for (i, p) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+				p[1] = (i + phase) as u8;
+			}
+			h.sink.lock().as_ref().unwrap().frame(&Frame {
+				width:  640,
+				height: 384,
+				stride: 640 * 4,
+				pixels: &pixels,
+				dirty:  &[],
+			});
+			if phase == 0 {
+				let start = h.wait_for(|event| matches!(event, Event::Started { .. }));
+				h.mirror.apply(start);
+				assert_eq!(h.mirror.size(), Some([640, 384]));
+			}
+			let frame = h.wait_for(|event| matches!(event, Event::Frame { .. }));
+			let Event::Frame { seq, tiles } = &frame else {
+				unreachable!()
+			};
+			let video = tiles
+				.iter()
+				.any(|t| matches!(t.data, TileData::H264 { .. }));
+			let seq = *seq;
+			if phase == 3 && !video {
+				assert!(
+					tiles
+						.iter()
+						.all(|t| matches!(t.data, TileData::Solid(_) | TileData::Lz4(_)))
+				);
+				return;
+			}
+			if phase == 4 {
+				assert!(tiles.iter().any(
+					|t| matches!(t.data, TileData::H264 { key:false, generation, .. } if generation + 1 == seq)
+				));
+			}
+			if video && phase == 3 {
+				let mut corrupt = frame;
+				let Event::Frame { tiles, .. } = &mut corrupt else {
+					unreachable!()
+				};
+				for tile in tiles {
+					if let TileData::H264 { data, .. } = &mut tile.data {
+						data.truncate(1);
+					}
+				}
+				h.mirror.apply(corrupt);
+				let repair = h.mirror.take_repair().unwrap();
+				assert_eq!(repair, Request::Keyframe(seq));
+				h.send(repair);
+				let idr = h.wait_for(|event| matches!(event, Event::Frame { .. }));
+				assert!(
+					matches!(&idr, Event::Frame { seq: next, tiles } if *next == seq+1 && tiles.iter().any(|t| matches!(t.data, TileData::H264 { key:true, generation,.. } if generation == *next)))
+				);
+				h.mirror.apply(idr);
+				assert_eq!(h.mirror.take_repair(), None);
+				assert_eq!(h.mirror.drain_layers(|_, _| {}), Some(seq + 1));
+				h.send(Request::Ack(seq + 1));
+				continue;
+			}
+			h.mirror.apply(frame);
+			assert_ne!(h.mirror.drained(), Some(seq));
+			if phase == 2 && video && h.mirror.take_recovery().is_some() {
+				tracing::info!("Hardware video decoder unavailable");
+				return;
+			}
+			assert_eq!(h.mirror.take_repair(), None);
+			let shown = h.mirror.drain_layers(|_, layer| {
+				if let crate::Layer::Video(Some(surface)) = layer {
+					assert!(video);
+					assert_eq!(surface.rect().width, 640);
+				}
+			});
+			assert_eq!(shown, Some(seq));
+			h.send(Request::Ack(shown.unwrap()));
+		}
+		let refresh = h.wait_for(|event| matches!(event, Event::Frame { .. }));
+		h.mirror.apply(refresh);
+		assert_eq!(h.pixels(), rgba(&pixels));
+	}
+
+	#[test]
+	fn keyframe_releases_only_failed_credit_and_ignores_stale_requests() {
+		let (mut session, ..) = Session::new(Wake::Noop, Box::new(source::open), ServerOptions {
+			video:       true,
+			adaptive:    false,
+			byte_credit: true,
+		});
+		session.quality.codec = Codec::H264;
+		session.seq = 6;
+		session.video_generation = Some((5, Rect { x: 0, y: 0, width: 640, height: 384 }));
+		session.credit.record(5, 100);
+		session.credit.record(6, 100);
+		session.request(Request::Keyframe(7));
+		assert_eq!(session.credit.acked, 0);
+		session.request(Request::Keyframe(4));
+		assert_eq!(session.generation.config, 0);
+		session.request(Request::Keyframe(5));
+		assert_eq!(session.credit.outstanding.len(), 1);
+		assert_eq!(session.quality.codec, Codec::H264);
+		assert_eq!(session.generation.config, 1);
+		session.request(Request::Keyframe(6));
+		assert_eq!(session.credit.bytes, 0);
+		assert_eq!(session.generation.config, 1);
+	}
+
+	#[test]
+	fn video_needs_opt_in_and_recovery_releases_credit() {
+		let (mut session, ..) =
+			Session::new(Wake::Noop, Box::new(source::open), ServerOptions::default());
+		let wanted = Quality { codec: Codec::H264, ..Quality::LOSSY };
+		session.request(Request::Quality(wanted));
+		assert_eq!(session.quality, Quality::LOSSY);
+		session.video = true;
+		session.request(Request::Quality(wanted));
+		session.seq = 3;
+		session.video_generation = Some((3, Rect { x: 0, y: 0, width: 640, height: 384 }));
+		session.credit.record(3, 512);
+		session.request(Request::Recover(3));
+		assert_eq!(session.credit.acked, 3);
+		assert_eq!(session.quality.codec, Codec::Lossless);
+		session.request(Request::Quality(wanted));
+		assert_eq!(session.quality, Quality::LOSSY);
+	}
+
+	#[test]
+	fn audio_changes_video_budget() {
+		let quality = Quality { bitrate: NonZeroU32::new(20_000), ..Quality::LOSSLESS };
+		let mut credit = Credit::new(true, false);
+		credit.record(1, 200_000);
+		credit.update_budget(video_kbps(quality, 128));
+		assert!(credit.can_send(48_400));
+		assert!(!credit.can_send(48_401));
+		credit.update_budget(video_kbps(quality, 0));
+		assert!(credit.can_send(50_000));
+		assert!(!credit.can_send(50_001));
+	}
+
+	fn budgeted_session() -> (Session, flume::Receiver<Event>, flume::Receiver<EncodeJob>) {
+		source::force_synthetic();
+		let (mut session, events, jobs) =
+			Session::new(Wake::Noop, Box::new(source::open), ServerOptions {
+				adaptive:    false,
+				byte_credit: true,
+				video:       false,
+			});
+		session.request(Request::Open(Open::default()));
+		(session, events, jobs)
+	}
+
+	#[cfg(target_os = "macos")]
+	fn delayed_video(
+		session: &mut Session,
+		jobs: &flume::Receiver<EncodeJob>,
+	) -> flume::Sender<Option<Tile>> {
+		session.last_frame = None;
+		session.service();
+		let Msg::Encoded(mut frame) = jobs.try_recv().unwrap().encode() else {
+			panic!("expected tile work")
+		};
+		frame.tiles.clear();
+		frame.bytes = 0;
+		let (send, output) = flume::bounded(1);
+		frame.stream.pending =
+			Some(crate::video::Pending { output, deadline: Instant::now() + PATIENCE });
+		session.handle(Msg::Encoded(frame));
+		send
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn pending_video_services_input_and_freezes_capture_until_publication() {
+		let (mut session, events, jobs) = budgeted_session();
+		let shared = session.live.as_ref().unwrap().shared.clone();
+		let mut pixels = synthetic::Scene::new().pixels().to_vec();
+		let capture = |pixels: &[u8]| {
+			shared.frame(&Frame {
+				width: synthetic::WIDTH,
+				height: synthetic::HEIGHT,
+				stride: synthetic::WIDTH as usize * 4,
+				pixels,
+				dirty: &[],
+			});
+		};
+		capture(&pixels);
+		for seq in 1..=2 {
+			let send = delayed_video(&mut session, &jobs);
+			pixels[0] ^= 255;
+			capture(&pixels);
+			session
+				.inbox
+				.send(Msg::Request(Request::Pointer {
+					x:       seq as f32,
+					y:       2.0,
+					buttons: Buttons(0),
+					mods:    Mods::NONE,
+				}))
+				.unwrap();
+			loop {
+				let msg = session.next_message().expect("input before completion");
+				let pointer = matches!(msg, Msg::Request(Request::Pointer { .. }));
+				session.handle(msg);
+				if pointer {
+					break;
+				}
+			}
+			session.live.as_mut().unwrap().at_sent_since = None;
+			session.service();
+			assert!(
+				events
+					.try_iter()
+					.any(|e| matches!(e, Event::CursorAt { .. }))
+			);
+			assert!(jobs.is_empty() && shared.changed());
+			assert_eq!(session.seq, seq - 1);
+			send
+				.send(Some(Tile {
+					rect: Rect { x: 0, y: 0, width: 640, height: 384 },
+					data: TileData::H264 {
+						generation: 1,
+						key:        seq == 1,
+						data:       vec![1; 32000],
+					},
+				}))
+				.unwrap();
+			while matches!(session.encoder, EncodeState::Video(_)) {
+				let msg = session.next_message().expect("video completion");
+				session.handle(msg);
+				session.service();
+			}
+			assert!(matches!(events.try_recv(), Ok(Event::Frame { seq: n, .. }) if n == seq));
+			assert_eq!(session.credit.outstanding.len(), seq as usize);
+			assert_eq!(session.credit.bytes, (TILE_OVERHEAD + 16 + 32000) * seq as usize);
+		}
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn pending_video_is_discarded_on_invalidation() {
+		for request in [
+			Request::Fit(None),
+			Request::Quality(Quality::LOSSY),
+			Request::Recover(1),
+			Request::Keyframe(1),
+			Request::Open(Open::default()),
+			Request::Close,
+		] {
+			let (mut session, events, jobs) = budgeted_session();
+			session.quality.codec = Codec::H264;
+			session.video = true;
+			session.seq = 1;
+			session.video_generation =
+				Some((1, Rect { x: 0, y: 0, width: 640, height: 384 }));
+			let late = delayed_video(&mut session, &jobs);
+			session.request(request);
+			assert!(late.is_disconnected());
+			assert_eq!(session.seq, 1);
+			assert_eq!(session.credit.bytes, 0);
+			assert!(!events.try_iter().any(|e| matches!(e, Event::Frame { .. })));
+		}
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn early_idr_waits_for_credit_and_fit_discards_it() {
+		let (mut session, events, jobs) = budgeted_session();
+		session.seq = 1;
+		session.credit.record(1, 480 * 1024);
+		session.service();
+		let Msg::Encoded(mut frame) = jobs.try_recv().unwrap().encode() else {
+			panic!("expected tile work")
+		};
+		frame.tiles.clear();
+		frame.bytes = 0;
+		let (send, output) = flume::bounded(1);
+		send
+			.send(Some(Tile {
+				rect: Rect { x: 0, y: 0, width: 640, height: 384 },
+				data: TileData::H264 {
+					generation: 2,
+					key:        true,
+					data:       vec![1; 64 * 1024],
+				},
+			}))
+			.unwrap();
+		frame.stream.pending =
+			Some(crate::video::Pending { output, deadline: Instant::now() + PATIENCE });
+		session.handle(Msg::Encoded(frame));
+		while matches!(session.encoder, EncodeState::Video(_)) {
+			let msg = session.next_message().unwrap();
+			session.handle(msg);
+		}
+		session.service();
+		assert!(matches!(session.encoder, EncodeState::Ready(_)));
+		session.request(Request::Fit(Some([320, 200])));
+		session.request(Request::Ack(1));
+		session.service();
+		assert_eq!(session.credit.bytes, 0);
+		assert!(
+			!events
+				.try_iter()
+				.any(|event| matches!(event, Event::Frame { .. }))
+		);
+		let replacement = jobs.try_recv().unwrap();
+		assert_eq!(replacement.seq, 2);
+		assert!(replacement.restart);
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn video_timeout_releases_the_baseline_and_ignores_late_output() {
+		let (mut session, _, jobs) = budgeted_session();
+		let late = delayed_video(&mut session, &jobs);
+		let EncodeState::Video(frame) = &mut session.encoder else {
+			panic!("pending video")
+		};
+		frame.stream.pending.as_mut().unwrap().deadline = Instant::now();
+		let msg = session.next_message().unwrap();
+		session.handle(msg);
+		assert!(late.is_disconnected());
+		session.service();
+		assert!(jobs.try_recv().unwrap().stream.ready());
+		assert_eq!(session.credit.bytes, 0);
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn video_failure_retries_full_without_credit() {
+		let (mut session, events, jobs) = budgeted_session();
+		session.quality.codec = Codec::H264;
+		let failed = delayed_video(&mut session, &jobs);
+		failed.send(None).unwrap();
+		while matches!(session.encoder, EncodeState::Video(_)) {
+			let msg = session.next_message().unwrap();
+			session.handle(msg);
+			session.service();
+		}
+		assert_eq!(session.credit.bytes, 0);
+		session.handle(jobs.try_recv().unwrap().encode());
+		session.service();
+		let tiles = events
+			.try_iter()
+			.find_map(|event| match event {
+				Event::Frame { seq: 1, tiles } => Some(tiles),
+				_ => None,
+			})
+			.unwrap();
+		assert!(
+			tiles
+				.iter()
+				.all(|t| matches!(t.data, TileData::Solid(_) | TileData::Lz4(_)))
+		);
+		assert_eq!(
+			tiles
+				.iter()
+				.map(|t| t.rect.width * t.rect.height)
+				.sum::<u32>(),
+			synthetic::WIDTH * synthetic::HEIGHT
+		);
+	}
+
+	#[test]
+	fn fit_preserves_credit_while_reopen_and_close_clear_it() {
+		let (mut session, _events, _jobs) = budgeted_session();
+		session.seq = 1;
+		session.credit.record(1, 600_000);
+		session.request(Request::Fit(Some([640, 400])));
+		assert_eq!(session.credit.bytes, 600_000);
+		assert!(!session.credit.may_encode());
+		session.request(Request::Open(Open::default()));
+		assert_eq!(session.seq, 1);
+		assert_eq!(session.credit.acked, 1);
+		assert!(session.credit.outstanding.is_empty());
+		assert_eq!(session.credit.bytes, 0);
+		session.seq += 1;
+		session.credit.record(2, 200_000);
+		session.request(Request::Close);
+		assert_eq!(session.credit.bytes, 0);
+		assert!(session.credit.outstanding.is_empty());
+	}
+
+	#[test]
+	fn ready_waits_for_ack_then_the_latest_capture_follows() {
+		let (mut session, events, jobs) = budgeted_session();
+		let mirror = Mirror::new();
+		let mut canvas = Vec::new();
+		let mut show = |seq, expected: &[u8]| {
+			for event in events.try_iter() {
+				mirror.apply(event);
+			}
+			assert_eq!(drain_pixels(&mirror, &mut canvas), Some(seq));
+			assert!(canvas == rgba(expected), "wrong pixels for frame {seq}");
+		};
+		let encode = |session: &mut Session| {
+			session.service();
+			session.handle(jobs.try_recv().expect("encode job").encode());
+			session.service();
+		};
+		let shared = session.live.as_ref().expect("open display").shared.clone();
+		let capture = |pixels: &[u8]| {
+			shared.frame(&Frame {
+				width: synthetic::WIDTH,
+				height: synthetic::HEIGHT,
+				stride: synthetic::WIDTH as usize * 4,
+				pixels,
+				dirty: &[],
+			});
+		};
+		let mut scene = synthetic::Scene::new();
+		// A blank first frame leaves enough credit to start encoding B.
+		let blank = vec![0; scene.pixels().len()];
+		capture(&blank);
+		encode(&mut session);
+		show(1, &blank);
+		let charged = session.credit.bytes;
+		session.request(Request::Quality(Quality {
+			bitrate: NonZeroU32::new(1_000),
+			..Quality::LOSSLESS
+		}));
+		assert_eq!(session.gap, pace(session.last_bytes, session.quality, 0));
+		let sent = Instant::now().checked_sub(session.gap);
+		session.last_frame = sent;
+		capture(scene.pixels());
+		encode(&mut session);
+		let EncodeState::Ready(frame) = &session.encoder else {
+			panic!("B must wait")
+		};
+		let pending = frame.bytes;
+		assert!(session.frame_deadline().is_none());
+		// C and D change different parts of the screen.
+		session.request(Request::Text("C".into()));
+		session.service();
+		session.request(Request::Wheel {
+			x:     1.0,
+			y:     2.0,
+			dx:    0.0,
+			dy:    3.0,
+			lines: true,
+			mods:  Mods::NONE,
+		});
+		session.service();
+		assert!(shared.changed());
+		assert!(jobs.is_empty());
+		assert_eq!(session.seq, 1);
+		assert_eq!(session.last_frame, sent);
+		assert_eq!(session.credit.bytes, charged);
+		session.request(Request::Ack(1));
+		session.service();
+		show(2, scene.pixels());
+		assert_eq!(session.credit.bytes, pending);
+		session.request(Request::Ack(2));
+		session.last_frame = Instant::now().checked_sub(session.gap);
+		encode(&mut session);
+		scene.text("C");
+		scene.wheel(0.0, 3.0, true);
+		show(3, scene.pixels());
+		session.request(Request::Ack(3));
+		assert_eq!(session.credit.bytes, 0);
 	}
 
 	#[test]

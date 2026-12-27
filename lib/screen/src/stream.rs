@@ -138,36 +138,41 @@ impl Grid {
 /// a copy of what the viewer has, and the scratch encoding reuses. Steady
 /// state allocates only the encoded tiles.
 pub struct Stream {
+	#[cfg(target_os = "macos")]
+	motion:      crate::video::Motion,
+	#[cfg(target_os = "macos")]
+	pub pending: Option<crate::video::Pending>,
 	/// The newest captured frame (display px, BGRX, `width × 4` bytes a row),
 	/// exchanged with the capture's buffer ([`crate::server`]); never written
 	/// here.
-	pub src:    Vec<u8>,
+	pub src:     Vec<u8>,
 	/// What changed in `src` since the last frame went out (display px).
-	pub damage: Grid,
+	pub damage:  Grid,
 	/// Display width.
-	width:      u32,
+	width:       u32,
 	/// Display height.
-	height:     u32,
+	height:      u32,
 	/// Whether `src` holds a frame of this display.
-	have:       bool,
+	have:        bool,
 	/// Frame size.
-	out:        [u32; 2],
+	out:         [u32; 2],
 	/// The filter while the frame is smaller than the display.
-	scaler:     Option<Scaler>,
+	scaler:      Option<Scaler>,
 	/// The frame scaled to `out` (BGRX), while scaling.
-	scaled:     Vec<u8>,
-	/// What the viewer has (frame px, BGRX).
-	sent:       Vec<u8>,
+	scaled:      Vec<u8>,
+	/// Last compared pixels, including any deferred motion candidate (frame px,
+	/// BGRX).
+	sent:        Vec<u8>,
 	/// The next frame covers all of it.
-	full:       bool,
+	full:        bool,
 	/// Frame tiles to compare.
-	tiles:      Grid,
+	tiles:       Grid,
 	/// Rects to rescale, then tiles that differ from `sent`.
-	rects:      Vec<Rect>,
+	rects:       Vec<Rect>,
 	/// Per-job scratch.
-	workers:    Vec<Worker>,
+	workers:     Vec<Worker>,
 	/// Jobs a big frame splits into, one a core (at most 8).
-	threads:    usize,
+	threads:     usize,
 }
 
 /// One encoding job's scratch.
@@ -188,6 +193,10 @@ impl Stream {
 	pub fn new() -> Self {
 		let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
 		Self {
+			#[cfg(target_os = "macos")]
+			motion: Default::default(),
+			#[cfg(target_os = "macos")]
+			pending: None,
 			src: Vec::new(),
 			damage: Grid::default(),
 			width: 0,
@@ -208,6 +217,10 @@ impl Stream {
 	/// Starts frames of a `width × height` display fitted within `fit`: the
 	/// next frame covers all of it. Returns the frame size.
 	pub fn start(&mut self, width: u32, height: u32, fit: Option<[u32; 2]>) -> [u32; 2] {
+		#[cfg(target_os = "macos")]
+		{
+			self.motion = Default::default();
+		}
 		if !self.fits(width, height) {
 			self.have = false;
 		}
@@ -236,13 +249,41 @@ impl Stream {
 	}
 
 	/// Forgets the captured frame (another source shares now).
-	pub const fn forget(&mut self) {
+	pub fn forget(&mut self) {
+		#[cfg(target_os = "macos")]
+		{
+			self.pending = None;
+			self.motion = Default::default();
+		}
 		self.have = false;
 	}
 
 	/// The next frame covers all of it again (it encodes another way now).
-	pub const fn refresh(&mut self) {
+	pub fn refresh(&mut self) {
+		#[cfg(target_os = "macos")]
+		{
+			self.pending = None;
+			self.motion.reset();
+		}
 		self.full = true;
+	}
+
+	#[cfg(target_os = "macos")]
+	pub const fn request_keyframe(&mut self, rect: Rect) {
+		self.motion.keyframe = Some(rect);
+	}
+
+	#[cfg(target_os = "macos")]
+	pub const fn accept_video(&mut self, tile: &Tile) {
+		self.motion.accept(tile);
+	}
+
+	#[cfg(target_os = "macos")]
+	pub fn video_failed(&mut self) {
+		// The missing region is already in sent[]. Rebuild the entire
+		// baseline losslessly before allowing photographic tiles again.
+		self.refresh();
+		self.motion.fail();
 	}
 
 	/// Whether frames are of a `width × height` display.
@@ -261,11 +302,24 @@ impl Stream {
 		self.have && (self.full || self.damage.any())
 	}
 
+	#[cfg(target_os = "macos")]
+	pub const fn video_active(&self) -> bool {
+		self.motion.active()
+	}
+
+	pub fn idle_refresh(&self) -> Option<std::time::Instant> {
+		#[cfg(target_os = "macos")]
+		if self.have {
+			return self.motion.deadline();
+		}
+		None
+	}
+
 	/// The tiles that changed since the last frame (all after a start),
 	/// encoded as `quality` says. Empty when nothing visible changed.
-	pub fn frame(&mut self, quality: Quality) -> Vec<Tile> {
+	pub fn frame(&mut self, quality: Quality, seq: u64) -> Vec<Tile> {
 		let [w, h] = self.out;
-		if !self.ready() || w == 0 || h == 0 {
+		if (!self.ready() && self.idle_refresh().is_none()) || w == 0 || h == 0 {
 			return Vec::new();
 		}
 		let full = std::mem::take(&mut self.full);
@@ -301,8 +355,29 @@ impl Stream {
 			}
 		});
 		self.damage.clear();
-		let jpeg = (quality.codec == Codec::Jpeg).then_some(quality.jpeg);
-		encode(frame, stride, &self.rects, jpeg, &mut self.workers[..self.threads])
+		#[cfg(target_os = "macos")]
+		let (was_video, failed) = (self.motion.needs_restore(), self.motion.failed());
+		#[cfg(not(target_os = "macos"))]
+		let (was_video, failed) = (false, true);
+		#[cfg(target_os = "macos")]
+		{
+			self.pending = self
+				.motion
+				.update(frame, stride, &mut self.rects, quality, seq, full);
+		}
+		#[cfg(not(target_os = "macos"))]
+		let _ = seq;
+		// The first frame leaving video restores the original pixels even
+		// when the viewer switched to JPEG. Later frames use its normal codec.
+		let jpeg = (!was_video
+			&& (quality.codec == Codec::Jpeg || (quality.codec == Codec::H264 && failed && !full)))
+			.then_some(quality.jpeg);
+		let tiles = encode(frame, stride, &self.rects, jpeg, &mut self.workers[..self.threads]);
+		#[cfg(target_os = "macos")]
+		if !was_video {
+			return self.motion.defer_candidate(tiles, quality);
+		}
+		tiles
 	}
 
 	/// Marks the frame tiles that the damage touches and, while scaling,
@@ -487,6 +562,58 @@ fn encode_tile(
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn motion_keeps_text_tiles_and_survives_sidebar_only_updates() {
+		let mut stream = Stream::new();
+		stream.start(896, 256, None);
+		stream.src.resize(896 * 256 * 4, 255);
+		stream.took();
+		let quality = Quality { codec: Codec::H264, ..Quality::LOSSY };
+		for seq in 1..=6 {
+			for (i, p) in stream.src.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+				let x = i % 896;
+				if (320..448).contains(&x) {
+					p[1] = if x % 8 < 6 { 0 } else { (x + seq) as u8 };
+				} else if seq != 5 {
+					p[1] = (x + seq) as u8;
+				}
+			}
+			stream.damage.mark_all();
+			let tiles = stream.frame(quality, seq as u64);
+			assert_eq!(
+				tiles
+					.iter()
+					.filter(|t| (320..448).contains(&t.rect.x) && matches!(t.data, TileData::Lz4(_)))
+					.count(),
+				8
+			);
+			if seq < 3 {
+				assert!(stream.pending.is_none());
+				continue;
+			}
+			let Some(pending) = stream.pending.take() else {
+				assert!(stream.motion.failed());
+				return;
+			};
+			let Some(tile) = pending.output.recv_deadline(pending.deadline).unwrap() else {
+				assert_eq!(seq, 3);
+				return;
+			};
+			assert_eq!(tile.rect, Rect { x: 448, y: 0, width: 448, height: 256 });
+			assert!(matches!(tile.data, TileData::H264 { generation: 3, .. }));
+			assert!(tiles.iter().all(|t| t.rect.x < 448));
+			stream.accept_video(&tile);
+		}
+		let restore = stream.frame(quality, 7);
+		assert_eq!(restore.len(), 28);
+		assert!(
+			restore
+				.iter()
+				.all(|t| t.rect.x >= 448 && matches!(t.data, TileData::Lz4(_)))
+		);
+	}
 
 	#[test]
 	fn fitting_keeps_the_aspect_and_never_grows() {

@@ -3324,11 +3324,25 @@ impl Shared {
 	/// [`Renderer::import_image`].
 	#[cfg(target_os = "macos")]
 	fn import_image(&mut self, gpu: &Gpu, image: crate::ExternalImage) -> ImageId {
-		let (surface, size, release) = image.into_parts();
+		let (surface, size, mut release) = image.into_parts();
 		let _span = tracing::trace_span!("import_image", width = size[0], height = size[1]).entered();
 		let texture = gpu
 			.device
 			.iosurface_texture("stencil external image", surface.get(), size);
+		if let Some(bytes) = release.read_if_needed(texture.is_void())
+			&& (size[0] as usize)
+				.checked_mul(size[1] as usize)
+				.and_then(|n| n.checked_mul(4))
+				== Some(bytes.len())
+		{
+			return self.upload_pixels(
+				gpu,
+				size,
+				ImageFormat::Rgba8Premul,
+				&bytes,
+				crate::image::Mipmaps::None,
+			);
+		}
 		let bind = self.pipes.texture_bind(&gpu.device, &texture);
 		let id = self.insert_image(ImageEntry {
 			texture,

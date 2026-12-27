@@ -159,13 +159,20 @@ impl ScreenQuality {
 	/// change of quality).
 	pub fn negotiate(self, here: bool, codecs: &[Codec]) -> Option<Quality> {
 		let wanted = self.resolve(here);
+		if !here
+			&& wanted.codec == Codec::Jpeg
+			&& codecs.contains(&Codec::H264)
+			&& stencil_screen::video_supported()
+		{
+			return Some(Quality { codec: Codec::H264, ..wanted });
+		}
 		if codecs.contains(&wanted.codec) {
 			return Some(wanted);
 		}
 		let codec = if codecs.contains(&Codec::Lossless) {
 			Codec::Lossless
 		} else {
-			*codecs.first()?
+			*codecs.iter().find(|&&c| c != Codec::H264)?
 		};
 		Some(Quality { codec, ..wanted })
 	}
@@ -188,7 +195,7 @@ impl ScreenQuality {
 		let q = self.resolve(here);
 		let codec = match q.codec {
 			Codec::Lossless => ScreenCodec::Lossless,
-			Codec::Jpeg => ScreenCodec::Jpeg,
+			Codec::Jpeg | Codec::H264 => ScreenCodec::Jpeg,
 		};
 		Self::Custom { codec, jpeg: q.jpeg, bitrate: q.bitrate }
 	}
@@ -397,6 +404,16 @@ mod tests {
 	#[test]
 	fn a_host_gets_only_codecs_it_lists() {
 		let high = ScreenQuality::High;
+		let available = [Codec::Lossless, Codec::Jpeg, Codec::H264];
+		assert_eq!(
+			high.negotiate(false, &available).unwrap().codec,
+			if stencil_screen::video_supported() {
+				Codec::H264
+			} else {
+				Codec::Jpeg
+			}
+		);
+		assert_eq!(ScreenQuality::Lossless.negotiate(false, &available), Some(Quality::LOSSLESS));
 		assert_eq!(high.negotiate(false, &Codec::ALL), Some(high.resolve(false)));
 		// Without JPEG: lossless, the cap kept.
 		let balanced = ScreenQuality::Balanced.negotiate(false, &[Codec::Lossless]);

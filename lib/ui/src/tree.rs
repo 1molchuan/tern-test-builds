@@ -2544,18 +2544,7 @@ impl Document {
 		if !self.contains(node) {
 			return key;
 		}
-		if let Some(images) = self.state_mut::<OwnedImages>(node) {
-			if let Some(old) = replace
-				&& let Some(slot) = images.0.iter_mut().find(|k| **k == old)
-			{
-				*slot = key;
-				self.retire_image(old);
-			} else {
-				images.0.push(key);
-			}
-		} else {
-			self.set_state(node, OwnedImages(smallvec::smallvec![key]));
-		}
+		self.own_image(node, key, replace);
 		let (size, format) = ([data.width, data.height], data.format);
 		self.images.insert(key, ImageEntry {
 			pending: Some(data),
@@ -2568,6 +2557,35 @@ impl Document {
 			external: None,
 			owner: Some(node),
 		});
+		key
+	}
+
+	fn own_image(&mut self, node: NodeId, key: ImageKey, replace: Option<ImageKey>) {
+		if let Some(images) = self.state_mut::<OwnedImages>(node) {
+			if let Some(old) = replace
+				&& let Some(slot) = images.0.iter_mut().find(|k| **k == old)
+			{
+				*slot = key;
+				self.retire_image(old);
+			} else {
+				images.0.push(key);
+			}
+		} else {
+			self.set_state(node, OwnedImages(smallvec::smallvec![key]));
+		}
+	}
+
+	/// Imports an external image owned by a node. Removing the node retires
+	/// the image, as does [`Self::release_image_for`] when replacing a frame.
+	#[cfg(target_os = "macos")]
+	pub fn add_external_image_for(&mut self, node: NodeId, image: gfx::ExternalImage) -> ImageKey {
+		let key = self.add_external_image(image);
+		if self.contains(node) {
+			self.own_image(node, key, None);
+			self.images.get_mut(&key).expect("just registered").owner = Some(node);
+		} else {
+			self.remove_image(key);
+		}
 		key
 	}
 

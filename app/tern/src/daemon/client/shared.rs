@@ -91,7 +91,6 @@ impl<T> Registry<T> {
 
 	/// Every session with its id, cloned out so the lock can go before they
 	/// act.
-	#[cfg(native)]
 	fn cloned(&self) -> Vec<(u64, T)>
 	where
 		T: Clone,
@@ -409,6 +408,8 @@ pub(super) struct SessionState {
 	/// What the remote host's Tern service said it is at the link's last
 	/// login ([`Client::service`]); unset over a local socket.
 	pub(super) service:   Option<crate::daemon::remote::Service>,
+	/// Encoded request limit when screen input has a dedicated stream.
+	pub(super) input_cap: Option<usize>,
 	/// The events subscribed to and where they go.
 	pub(super) feed:      Option<(Events, Sender<Event>)>,
 	/// Where the panes' attention summaries go while they are followed
@@ -527,8 +528,15 @@ impl Shared {
 	/// Notes what the remote host's service said it is at a login (each
 	/// reconnect may reach another build).
 	#[cfg(native)]
-	pub(in crate::daemon) fn serviced(&self, service: crate::daemon::remote::Service) {
-		self.session.lock().service = Some(service);
+	pub(in crate::daemon) fn serviced(
+		&self,
+		service: crate::daemon::remote::Service,
+		input_cap: Option<usize>,
+	) {
+		let mut session = self.session.lock();
+		session.service = Some(service);
+		session.input_cap = input_cap;
+		drop(session);
 		self.notify(Capability::Session);
 	}
 
@@ -925,6 +933,14 @@ impl Shared {
 
 	/// Applies one message from the daemon.
 	pub(in crate::daemon) fn apply(self: &Arc<Self>, reply: Reply) {
+		self.apply_received(reply, None);
+	}
+
+	pub(in crate::daemon) fn apply_received(
+		self: &Arc<Self>,
+		reply: Reply,
+		permit: Option<screen_session::Permit>,
+	) {
 		crate::record::reply(self.recording, &reply);
 		let _span = tracing::trace_span!(
 			"daemon_reply",
@@ -1407,13 +1423,10 @@ impl Shared {
 				}
 			},
 			Reply::Screen { id, event } => {
-				let audio = matches!(&event, screen::Event::Audio { .. });
 				let shown = self.subsystems().screens.get(id).cloned();
-				if let Some(shown) = shown {
-					shown.file(event);
-				}
-				// Sound plays locally without changing anything the window draws.
-				if !audio {
+				if let Some(shown) = shown
+					&& matches!(shown.file(event, permit), screen_session::Filed::Immediate)
+				{
 					self.notify(Capability::Screen);
 				}
 			},
@@ -1497,7 +1510,7 @@ impl Shared {
 		for (pane, restart_id) in failed_restarts {
 			self.push(Update::Failed { pane, error: error.to_owned(), terminal: false, restart_id });
 		}
-		let (listings, git) = {
+		let (listings, git, screens) = {
 			let mut subsystems = self.subsystems();
 			let listings: Vec<_> = subsystems
 				.listings
@@ -1508,8 +1521,11 @@ impl Shared {
 			subsystems.answers.clear();
 			subsystems.sleep.clear();
 			subsystems.sqlite_down = true;
-			(listings, Arc::clone(&subsystems.git))
+			(listings, Arc::clone(&subsystems.git), subsystems.screens.cloned())
 		};
+		for (_, shown) in screens {
+			shown.disconnected();
+		}
 		for listing in listings {
 			listing.lock().fail(error);
 		}

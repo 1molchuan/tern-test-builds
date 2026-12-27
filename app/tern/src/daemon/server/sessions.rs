@@ -820,7 +820,16 @@ impl Daemon {
 				let wake = stencil_thread::Wake::new(move || {
 					let _ = notes.send(Note::Screen { client: from, id });
 				});
-				Screen::start(wake).map_err(|e| Failure::new(FailureKind::Other, e.to_string()))
+				let options = stencil_screen::ServerOptions {
+					adaptive:    client.conn.kind == ClientKind::Remote
+						&& client.conn.version >= wire::SCREEN_ADAPTIVE_LEVEL,
+					video:       client.conn.kind == ClientKind::Remote
+						&& client.conn.version >= wire::SCREEN_VIDEO_LEVEL,
+					byte_credit: client.conn.kind == ClientKind::Remote
+						&& client.conn.version >= wire::SCREEN_FLOW_LEVEL,
+				};
+				Screen::start_with_options(wake, options)
+					.map_err(|e| Failure::new(FailureKind::Other, e.to_string()))
 			} else {
 				Err(Failure::new(FailureKind::Unsupported, "This machine cannot share its screen"))
 			};
@@ -1331,7 +1340,10 @@ mod mobile {
 
 	impl Screen {
 		/// Never starts.
-		pub(in crate::daemon::server) fn start(_: stencil_thread::Wake) -> io::Result<Self> {
+		pub(in crate::daemon::server) fn start_with_options(
+			_: stencil_thread::Wake,
+			_: stencil_screen::ServerOptions,
+		) -> io::Result<Self> {
 			Err(io::ErrorKind::Unsupported.into())
 		}
 

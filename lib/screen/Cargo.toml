@@ -8,7 +8,7 @@ authors.workspace = true
 license.workspace = true
 
 # The protocol and the viewer's mirror build everywhere (browser tabs and iOS
-# show screens too): frames are LZ4 or JPEG tiles.
+# show screens too). H.264 regions require macOS at both ends.
 [dependencies]
 lz4_flex.workspace = true
 # A shared screen's sound travels as Opus (hosts encode, viewers decode).
@@ -40,7 +40,8 @@ objc2-app-kit.workspace = true
 objc2-core-foundation.workspace = true
 objc2-core-graphics.workspace = true
 objc2-core-media.workspace = true
-objc2-core-video.workspace = true
+objc2-core-video = { workspace = true, features = ["CVPixelBufferIOSurface", "objc2-io-surface"] }
+objc2-io-surface.workspace = true
 objc2-foundation.workspace = true
 objc2-screen-capture-kit.workspace = true
 # Display names: `CoreDisplay`'s private info dictionary, looked up at run
@@ -71,6 +72,7 @@ zbus.workspace = true
 zbus = { workspace = true, features = ["bus-impl"] }
 
 [build-dependencies]
+cc.workspace = true
 prost-build.workspace = true
 protox.workspace = true
 stencil-cfg.workspace = true

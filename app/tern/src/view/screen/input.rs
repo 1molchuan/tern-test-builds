@@ -96,7 +96,7 @@ pub struct Held {
 	pub buttons: Buttons,
 	/// Physical keys that went to the host, in the order they went down.
 	pub keys:    Vec<Code>,
-	/// Where the pointer was last sent (display px).
+	/// Latest logical pointer position, including a pending move (display px).
 	pub at:      Option<Vec2>,
 	/// Host modifiers last sent by a key or pointer event.
 	mods:        Mods,
@@ -211,8 +211,135 @@ const fn button(button: PointerButton) -> Button {
 	}
 }
 
-/// Sends `request` on `view`'s session, noting when input last went.
+const MOTION_INTERVAL_MS: f64 = 8.0;
+
+#[derive(Clone, Copy, Debug)]
+struct PendingMove {
+	at:      Vec2,
+	buttons: Buttons,
+	mods:    Mods,
+}
+
+impl PendingMove {
+	const fn request(self) -> Request {
+		Request::Pointer {
+			x:       self.at.x,
+			y:       self.at.y,
+			buttons: self.buttons,
+			mods:    self.mods,
+		}
+	}
+}
+
+/// A pending move owns one deadline. A barrier or a newer immediate send
+/// invalidates even a timer whose callback is already in the deferred queue.
+#[derive(Debug, Default)]
+pub(super) struct Motion {
+	pending:      Option<PendingMove>,
+	last_sent_ms: Option<f64>,
+	generation:   u64,
+}
+
+enum Delivery {
+	Now,
+	Schedule { delay: f64, generation: u64 },
+	Queued,
+}
+
+impl Motion {
+	fn offer(&mut self, now: f64, sample: PendingMove) -> Delivery {
+		if let Some(last) = self.last_sent_ms {
+			let delay = last + MOTION_INTERVAL_MS - now;
+			if delay > 0.0 {
+				if self.pending.replace(sample).is_some() {
+					return Delivery::Queued;
+				}
+				self.generation = self.generation.wrapping_add(1);
+				return Delivery::Schedule { delay, generation: self.generation };
+			}
+		}
+		// The input queue can reach the deadline before the timer runs.
+		self.pending = None;
+		self.last_sent_ms = Some(now);
+		Delivery::Now
+	}
+
+	pub(super) const fn reset(&mut self) {
+		self.pending = None;
+		self.last_sent_ms = None;
+		self.generation = self.generation.wrapping_add(1);
+	}
+
+	pub(super) const fn pending(&self) -> bool {
+		self.pending.is_some()
+	}
+}
+
+/// Sends the latest sample, starting the next interval at actual send time.
+fn finish_motion(view: &mut ScreenView, generation: u64, now: f64, control: bool) {
+	if view.motion.generation != generation {
+		return;
+	}
+	if !view.live(control) {
+		view.motion.reset();
+		return;
+	}
+	if let Some(sample) = view.motion.pending.take() {
+		view.motion.last_sent_ms = Some(now);
+		send_now(view, sample.request());
+	}
+}
+
+/// Keep local feedback at input rate. Only the final absolute host position
+/// can be replaced, and only inside a run of unbuttoned, like-modified moves.
+fn send_motion(ui: &mut Document, view: &mut ScreenView, at: Vec2, physical: Mods) {
+	let before = view.held.mods;
+	let mods = pointer_mods(view, physical);
+	if view.held.at == Some(at) && before == mods {
+		return;
+	}
+	view.held.at = Some(at);
+	let sample = PendingMove { at, buttons: view.held.buttons, mods };
+	if !view.remote || sample.buttons.0 != 0 || before != mods {
+		send(view, sample.request());
+		return;
+	}
+
+	let (delay, generation) = match view.motion.offer(ui.now, sample) {
+		Delivery::Now => return send_now(view, sample.request()),
+		Delivery::Queued => return,
+		Delivery::Schedule { delay, generation } => (delay, generation),
+	};
+	let (id, root) = (view.id, view.root);
+	ui.after_for(root, delay, move |doc| {
+		defer_tracked(doc, move |app| {
+			let control = control_on(app, id);
+			if let Some(view) = app.stage.registered_mut::<ScreenView>(id)
+				&& view.root == root
+			{
+				finish_motion(view, generation, app.ui.now, control);
+			}
+		});
+	});
+}
+
+/// End a run before crossing an input boundary, even if only its first
+/// sample has gone out.
+pub(super) fn flush_move(view: &mut ScreenView) {
+	let pending = view.motion.pending;
+	view.motion.reset();
+	if let Some(sample) = pending {
+		send_now(view, sample.request());
+	}
+}
+
 pub(super) fn send(view: &mut ScreenView, request: Request) {
+	flush_move(view);
+	send_now(view, request);
+}
+
+/// Sends `request` on `view`'s session, noting when input last went.
+fn send_now(view: &mut ScreenView, request: Request) {
 	if let Some(link) = &view.link {
 		link.send(request);
 		view.held.sent = Some(Instant::now());
@@ -415,15 +542,7 @@ fn pointer_move(app: &mut Tern, id: u64, x: f32, y: f32, held_mods: Modifiers) {
 	let Some(at) = spot.filter(|s| s.inside || dragging).map(|s| s.at) else {
 		return;
 	};
-	let before = view.held.mods;
-	let held = pointer_mods(view, mods(held_mods, keyboard));
-	if view.held.at == Some(at) && before == held {
-		return;
-	}
-	view.held.at = Some(at);
-	let pointer =
-		Request::Pointer { x: at.x, y: at.y, buttons: view.held.buttons, mods: held };
-	send(view, pointer);
+	send_motion(ui, view, at, mods(held_mods, keyboard));
 }
 
 pub(super) fn lift(doc: &mut Document, id: u64, drives: bool, zoom: Zoom, ev: &mut Event) {
@@ -479,6 +598,7 @@ fn pointer_up(app: &mut Tern, id: u64, btn: PointerButton, x: f32, y: f32, held_
 pub fn pointer_left(app: &mut Tern, id: u64) {
 	let Tern { ui, stage, .. } = app;
 	if let Some(view) = stage.registered_mut::<crate::view::screen::ScreenView>(id) {
+		flush_move(view);
 		follow(ui, view, None);
 	}
 }
@@ -492,6 +612,7 @@ pub fn lost(app: &mut Tern, id: u64) {
 	else {
 		return;
 	};
+	flush_move(view);
 	view.panning = None;
 	if view.held.buttons.0 == 0 {
 		return;
@@ -566,9 +687,7 @@ pub(super) fn grab_motion(app: &mut Tern, id: u64, delta: Vec2, held: Modifiers)
 	}
 	view.scene.borrow_mut().at = Some(at);
 	ui.mark_paint(view.canvas(ui));
-	view.held.at = Some(at);
-	let mods = pointer_mods(view, mods(held, keyboard));
-	send(view, Request::Pointer { x: at.x, y: at.y, buttons: view.held.buttons, mods });
+	send_motion(ui, view, at, mods(held, keyboard));
 }
 
 /// A press (`down`) or release of `pressed` while block `id`'s pointer is
@@ -922,6 +1041,7 @@ fn tap(view: &mut ScreenView, key: Code, mods: Mods) {
 
 /// Lets go of everything `view` holds on its host.
 pub fn release(view: &mut ScreenView) {
+	flush_move(view);
 	let translated_mods = view.translator.translates() && view.held.mods != Mods::NONE;
 	view.translator.reset();
 	if view.held.buttons.0 == 0 && view.held.keys.is_empty() && !translated_mods {
@@ -931,12 +1051,13 @@ pub fn release(view: &mut ScreenView) {
 	view.held.keys.clear();
 	view.held.mods = Mods::NONE;
 	view.held.physical = Mods::NONE;
-	send(view, Request::Release);
+	send_now(view, Request::Release);
 }
 
 /// Forgets what `view` held (its session ended, which released it all) and
 /// where the local pointer was.
 pub fn forget(ui: &mut Document, view: &mut ScreenView) {
+	view.motion.reset();
 	view.held = Held::default();
 	view.translator.reset();
 	view.panning = None;
@@ -948,7 +1069,197 @@ mod tests {
 	use stencil_math::Vec2;
 	use stencil_ui::{Code as Key, Held as Keys, Keymap};
 
-	use super::*;
+	use super::{
+		super::{Link, Phase, ScreenBlock, mount},
+		*,
+	};
+
+	fn remote() -> (Document, ScreenView, flume::Receiver<Request>) {
+		let mut ui = Document::new();
+		let body = ui.body();
+		let mut view = mount(&mut ui, body, 1, &ScreenBlock::new());
+		let (tx, rx) = flume::unbounded();
+		view.link = Some(Link::Record(tx));
+		view.phase = Phase::Live;
+		view.remote = true;
+		(ui, view, rx)
+	}
+
+	const fn pointer(x: f32, buttons: Buttons, mods: Mods) -> Request {
+		Request::Pointer { x, y: 0.0, buttons, mods }
+	}
+
+	const fn hover(x: f32) -> Request {
+		pointer(x, Buttons(0), Mods::NONE)
+	}
+
+	fn move_to(ui: &mut Document, view: &mut ScreenView, x: f32) {
+		send_motion(ui, view, Vec2::new(x, 0.0), Mods::NONE);
+	}
+
+	#[test]
+	fn continuous_motion_does_not_starve_and_delivers_the_tail() {
+		let (mut ui, mut view, rx) = remote();
+		for ms in 0..1000_u16 {
+			ui.now = f64::from(ms);
+			move_to(&mut ui, &mut view, f32::from(ms));
+			if ms % 8 == 0 {
+				assert_eq!(rx.try_recv().unwrap(), hover(f32::from(ms)));
+			}
+			assert!(rx.is_empty());
+		}
+		assert_eq!(view.held.at, Some(Vec2::new(999.0, 0.0)));
+		let generation = view.motion.generation;
+		finish_motion(&mut view, generation, 1000.0, true);
+		assert_eq!(rx.try_recv().unwrap(), hover(999.0));
+		assert!(rx.is_empty());
+	}
+
+	#[test]
+	fn later_moves_keep_the_first_deadline() {
+		let (mut ui, mut view, rx) = remote();
+		ui.now = 10.0;
+		move_to(&mut ui, &mut view, 1.0);
+		let sent = view.held.sent;
+		for (ms, x) in [(11.0, 2.0), (14.0, 3.0), (17.5, 4.0)] {
+			ui.now = ms;
+			move_to(&mut ui, &mut view, x);
+			assert_eq!(ui.next_app_timer_due(), Some(18.0));
+			assert_eq!(view.held.sent, sent);
+		}
+		let generation = view.motion.generation;
+		finish_motion(&mut view, generation, 18.0, true);
+		assert_eq!(rx.drain().collect::<Vec<_>>(), [hover(1.0), hover(4.0)]);
+	}
+
+	#[test]
+	fn reopening_flushes_before_open_and_invalidates_the_old_timer() {
+		let (mut ui, mut view, rx) = remote();
+		move_to(&mut ui, &mut view, 1.0);
+		move_to(&mut ui, &mut view, 2.0);
+		let old = view.motion.generation;
+		view.send_open(&ScreenBlock::new(), None);
+		assert_eq!(rx.try_recv().unwrap(), hover(1.0));
+		assert_eq!(rx.try_recv().unwrap(), hover(2.0));
+		assert!(matches!(rx.try_recv(), Ok(Request::Open(_))));
+		ui.now = 4.0;
+		move_to(&mut ui, &mut view, 2.0);
+		move_to(&mut ui, &mut view, 3.0);
+		finish_motion(&mut view, old, 8.0, true);
+		assert_eq!(rx.drain().collect::<Vec<_>>(), [hover(2.0)]);
+	}
+
+	#[test]
+	fn press_flushes_the_snapshot_and_drag_keeps_each_position() {
+		let (mut ui, mut view, rx) = remote();
+		move_to(&mut ui, &mut view, 1.0);
+		move_to(&mut ui, &mut view, 2.0);
+		let left = Button::Left.bit();
+		view.held.buttons = left;
+		send(&mut view, pointer(3.0, left, Mods::NONE));
+		move_to(&mut ui, &mut view, 4.0);
+		move_to(&mut ui, &mut view, 5.0);
+		view.held.buttons = Buttons(0);
+		send(&mut view, hover(6.0));
+		assert_eq!(rx.drain().collect::<Vec<_>>(), [
+			hover(1.0),
+			hover(2.0),
+			pointer(3.0, left, Mods::NONE),
+			pointer(4.0, left, Mods::NONE),
+			pointer(5.0, left, Mods::NONE),
+			hover(6.0),
+		]);
+	}
+
+	#[test]
+	fn modifier_change_is_a_barrier_even_at_the_same_position() {
+		let (mut ui, mut view, rx) = remote();
+		move_to(&mut ui, &mut view, 1.0);
+		move_to(&mut ui, &mut view, 2.0);
+		for x in [2.0, 3.0, 4.0, 5.0] {
+			send_motion(&mut ui, &mut view, Vec2::new(x, 0.0), Mods::SHIFT);
+		}
+		move_to(&mut ui, &mut view, 5.0);
+		let shift = |x| pointer(x, Buttons(0), Mods::SHIFT);
+		assert_eq!(rx.drain().collect::<Vec<_>>(), [
+			hover(1.0),
+			hover(2.0),
+			shift(2.0),
+			shift(3.0),
+			shift(5.0),
+			hover(5.0),
+		]);
+	}
+
+	#[test]
+	fn ordered_inputs_follow_pending_motion() {
+		let (mut ui, mut view, rx) = remote();
+		for request in [
+			Request::Text("字".into()),
+			Request::Wheel {
+				x:     2.0,
+				y:     0.0,
+				dx:    0.0,
+				dy:    1.0,
+				lines: true,
+				mods:  Mods::NONE,
+			},
+			Request::Clipboard("paste".into()),
+			Request::Key { code: Code(HID_C), down: true, mods: Mods::NONE },
+		] {
+			move_to(&mut ui, &mut view, 1.0);
+			move_to(&mut ui, &mut view, 2.0);
+			send(&mut view, request.clone());
+			assert_eq!(rx.drain().collect::<Vec<_>>(), [hover(1.0), hover(2.0), request]);
+		}
+	}
+
+	#[test]
+	fn release_flushes_even_without_held_keys() {
+		let (mut ui, mut view, rx) = remote();
+		move_to(&mut ui, &mut view, 1.0);
+		move_to(&mut ui, &mut view, 2.0);
+		release(&mut view);
+		assert_eq!(rx.drain().collect::<Vec<_>>(), [hover(1.0), hover(2.0)]);
+	}
+
+	#[test]
+	fn old_timer_cannot_send_on_new_link() {
+		let (mut ui, mut view, rx) = remote();
+		move_to(&mut ui, &mut view, 1.0);
+		move_to(&mut ui, &mut view, 2.0);
+		let old = view.motion.generation;
+		view.forget_link(&mut ui);
+		let (tx, new) = flume::unbounded();
+		view.link = Some(Link::Record(tx));
+		view.phase = Phase::Live;
+		ui.now = 3.0;
+		move_to(&mut ui, &mut view, 3.0);
+		move_to(&mut ui, &mut view, 4.0);
+		finish_motion(&mut view, old, 8.0, true);
+		assert_eq!(rx.drain().collect::<Vec<_>>(), [hover(1.0)]);
+		assert_eq!(new.drain().collect::<Vec<_>>(), [hover(3.0)]);
+		let current = view.motion.generation;
+		finish_motion(&mut view, current, 11.0, true);
+		assert_eq!(new.try_recv().unwrap(), hover(4.0));
+	}
+
+	#[test]
+	fn grab_accumulates_every_delta_and_local_motion_is_immediate() {
+		let (mut ui, mut view, rx) = remote();
+		let mut grab = Grab::start(Some(Vec2::ZERO), [10, 10]);
+		for dx in [1.0, 5.0, 7.0, -2.0] {
+			let at = grab.moved(Vec2::new(dx, 0.0), [10, 10]);
+			send_motion(&mut ui, &mut view, at, Mods::NONE);
+		}
+		flush_move(&mut view);
+		assert_eq!(rx.drain().collect::<Vec<_>>(), [hover(1.0), hover(7.0)]);
+		view.remote = false;
+		for x in [1.0, 2.0, 2.0, 3.0] {
+			move_to(&mut ui, &mut view, x);
+		}
+		assert_eq!(rx.drain().collect::<Vec<_>>(), [hover(1.0), hover(2.0), hover(3.0)]);
+	}
 
 	#[test]
 	fn a_grab_starts_where_the_pointer_was_and_stays_on_the_display() {

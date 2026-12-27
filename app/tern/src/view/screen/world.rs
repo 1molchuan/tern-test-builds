@@ -11,7 +11,12 @@ use stencil_i18n::tr;
 use stencil_screen::{Buttons, Mods, keys::Code, proto::Request};
 use stencil_window::grammar::{Arg, Grammar, OnOff};
 
-use super::{Phase, ScreenView, Tern, focused, input::send, open, paint::Zoom};
+use super::{
+	Phase, ScreenView, Tern, focused,
+	input::{flush_move, send},
+	open,
+	paint::Zoom,
+};
 use crate::session::{ScreenCodec, ScreenKeys, ScreenQuality};
 
 /// Settle after a command (ms of app time).
@@ -342,6 +347,10 @@ impl Script {
 				view.held.sent = Some(web_time::Instant::now());
 			}
 		}
+		// Until freezes document time, so a trailing timer cannot run here.
+		if let Some(view) = app.stage.registered_mut::<ScreenView>(id) {
+			flush_move(view);
+		}
 		app.render();
 		Ok(Settle::Until { done: drawn, then: SETTLED_MS })
 	}
@@ -404,6 +413,9 @@ fn started(app: &Tern) -> bool {
 /// for [`UNDRAWN`]).
 fn drawn(app: &Tern) -> bool {
 	view_of(app).is_some_and(|v| {
+		if v.motion.pending() {
+			return false;
+		}
 		let Some(sent) = v.held.sent else {
 			return started(app);
 		};

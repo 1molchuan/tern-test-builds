@@ -2293,6 +2293,11 @@ vi = "Màn hình được chia sẻ đã biến mất"
 zh-Hans = "共享的显示器已不可用"
 zh-Hant = "共享的顯示器已不可用"
 
+[session.encode_failed]
+en = "The host could not encode the shared screen"
+zh-Hans = "主机无法对共享屏幕进行编码"
+zh-Hant = "主機無法對共享螢幕進行編碼"
+
 [session.no_display]
 en = "The host has no display to share"
 ar = "لا توجد شاشة على المضيف لمشاركتها"

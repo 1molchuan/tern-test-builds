@@ -5,12 +5,12 @@
 //! platform's capture stream plus input injection into the desktop), keeps
 //! the frame it last sent and answers [`proto::Request`]s with
 //! [`proto::Event`]s: the host's displays, then frames of the tiles that
-//! changed (scaled down to fit the viewer, lossless, or JPEG for
-//! photographic tiles at the quality the viewer asks, [`proto::Quality`],
-//! which it may change live), the pointer's shape and position, and
+//! changed (scaled to fit, lossless, JPEG for photographic content or
+//! negotiated H.264 for sustained motion on macOS, see [`proto::Quality`]),
+//! the pointer's shape and position, and
 //! clipboard text. Frames flow under credit: the viewer
 //! acknowledges each frame it showed ([`proto::Request::Ack`]) and the server
-//! keeps at most [`proto::WINDOW`] unacknowledged, merging what changes
+//! bounds unacknowledged frames, merging what changes
 //! meanwhile, so a slow link gets fewer, newer frames instead of a queue;
 //! under a viewer's bitrate cap each frame also waits as long as the one
 //! before it takes to send at that rate.
@@ -59,6 +59,9 @@ use std::fmt;
 
 #[cfg(desktop)]
 mod audio;
+#[cfg(feature = "screen-bench")]
+#[doc(hidden)]
+pub mod bench;
 mod i18n;
 pub mod keys;
 mod mirror;
@@ -76,6 +79,8 @@ mod stream;
 #[cfg(desktop)]
 mod synthetic;
 pub mod translate;
+#[cfg(target_os = "macos")]
+mod video;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -86,10 +91,35 @@ mod win;
 
 #[cfg(target_os = "linux")]
 pub use linux::hold_restores;
-pub use mirror::{Mirror, Region};
+pub use mirror::{Layer, Mirror, Region};
+#[cfg(target_os = "macos")]
+pub use video::VideoSurface;
+
+/// Whether the viewer has a hardware H.264 decoder.
+pub fn video_supported() -> bool {
+	#[cfg(target_os = "macos")]
+	{
+		video::supported_decoder()
+	}
+	#[cfg(not(target_os = "macos"))]
+	{
+		false
+	}
+}
 #[cfg(desktop)]
 pub use server::Server;
 pub use speaker::Speaker;
+
+/// Host-side flow control for a screen session.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ServerOptions {
+	/// Limit in-flight encoded bytes in addition to the frame window.
+	pub byte_credit: bool,
+	/// Allow a remote viewer to acknowledge a dynamically sized window.
+	pub adaptive:    bool,
+	/// Allow negotiating motion video with a capable viewer.
+	pub video:       bool,
+}
 
 /// Whether this target can host a screen ([`Server`] and [`source`] exist).
 /// Every target can view one ([`Mirror`]).

@@ -59,6 +59,8 @@ enum Codec {
   CODEC_LOSSLESS = 1;
   // Photographic tiles as JPEG.
   CODEC_JPEG = 2;
+  // Negotiated only after Host. One moving rectangle plus lossless tiles.
+  CODEC_H264 = 3;
 }
 
 // What a viewer asks frames to cost.
@@ -111,6 +113,16 @@ message Failure {
 
 // One changed region of a frame.
 message Tile {
+  // One region per frame. Generation is the first Frame.seq (IDR).
+  // Each delta references the preceding Frame. Leaving video replaces
+  // the region with lossless tiles, including when capture goes idle.
+  message Video {
+    uint64 generation = 1;
+    bool key = 2;
+    // Key only: SPS and PPS, each with a big-endian u32 length.
+    // Then one AVCC sample (four-byte NAL lengths).
+    bytes data = 3;
+  }
   // Where, in frame px.
   Rect rect = 1;
   // Its pixels.
@@ -121,6 +133,7 @@ message Tile {
     bytes lz4 = 3;
     // Lossy: a JPEG of the tile.
     bytes jpeg = 4;
+    Video h264 = 5;
   }
 }
 
@@ -243,6 +256,10 @@ message Request {
     Quality quality = 11;
     // Sent only to a host that advertised sound (`Event.Host.audio`).
     Audio audio = 12;
+    // Release credit through this failed frame and restart with lossless tiles.
+    uint64 recover = 13;
+    // Release credit through this frame and restart video with an IDR.
+    uint64 keyframe = 14;
   }
 }
 

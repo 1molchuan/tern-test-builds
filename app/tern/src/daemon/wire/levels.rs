@@ -215,13 +215,25 @@ use super::*;
 /// ([`Request::HistoryPage`]'s and [`Reply::History`]'s `request`).
 /// 98: why omp gave no usage report comes typed, for the window to word
 /// ([`super::super::omp::OmpFailure`], [`OMP_FAILURE_LEVEL`]).
+/// 99: remote screen sessions limit bytes in flight ([`SCREEN_FLOW_LEVEL`]).
+/// 100: negotiated screen video.
+/// 101: independent screen keyframe requests ([`SCREEN_VIDEO_LEVEL`]).
+/// 102: adaptive remote screen credit ([`SCREEN_ADAPTIVE_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 98;
+pub const VERSION: u32 = 102;
+/// Remote viewers accepting a larger window on delayed paths.
+pub const SCREEN_ADAPTIVE_LEVEL: u32 = 102;
+
+/// Negotiate H.264 only with peers that can request a new IDR.
+pub const SCREEN_VIDEO_LEVEL: u32 = 101;
+
+/// The first level using byte credit alongside the remote screen frame window.
+pub const SCREEN_FLOW_LEVEL: u32 = 99;
 
 /// The first level whose windows read
 /// [`OmpFailure::Failed`](super::super::omp::OmpFailure::Failed) and

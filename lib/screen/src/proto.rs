@@ -22,8 +22,10 @@ use crate::{
 	pb::{self, event, request, tile},
 };
 
-/// Most frames a server keeps in flight without an [`Request::Ack`].
+/// Default number of frames in flight before waiting for [`Request::Ack`].
 pub const WINDOW: u64 = 2;
+/// Maximum window negotiated by adaptive remote sessions.
+pub const MAX_WINDOW: u64 = 4;
 
 /// Sample rate of shared sound, in Hz.
 pub const AUDIO_RATE: u32 = 48_000;
@@ -98,10 +100,12 @@ pub enum Codec {
 	Lossless,
 	/// Photographic tiles as JPEG, where that is smaller than LZ4 by half.
 	Jpeg,
+	/// Motion-adaptive H.264 plus lossless tiles.
+	H264,
 }
 
 impl Codec {
-	/// Every codec this build encodes and decodes, as a host lists them
+	/// Baseline codecs every build supports, as a host lists them
 	/// ([`Event::Host::codecs`]).
 	pub const ALL: [Self; 2] = [Self::Lossless, Self::Jpeg];
 }
@@ -177,6 +181,10 @@ pub enum Request {
 	Fit(Option<[u32; 2]>),
 	/// Frame `seq` and every one before it are shown: credit for more.
 	Ack(u64),
+	/// Release credit through this failed frame and request a lossless baseline.
+	Recover(u64),
+	/// Release credit through this frame and restart video with an IDR.
+	Keyframe(u64),
 	/// The pointer is at (`x`, `y`) with `buttons` held: the host moves its
 	/// pointer there and presses or releases what changed.
 	Pointer {
@@ -243,6 +251,27 @@ pub enum TileData {
 	Lz4(Vec<u8>),
 	/// Lossy: a JPEG of the tile.
 	Jpeg(Vec<u8>),
+	/// One AVCC access unit for the session's moving region.
+	H264 {
+		/// Sequence of the stream's first key frame.
+		generation: u64,
+		/// Independently decodable with prefixed SPS/PPS.
+		key:        bool,
+		/// Length-prefixed NAL units.
+		data:       Vec<u8>,
+	},
+}
+
+/// Bound compressed input and decoded scratch before allocating either
+/// a hardware session or a patch in the mirror.
+pub(crate) const MAX_VIDEO_PACKET: usize = 8 << 20;
+
+pub(crate) const fn video_size(r: Rect) -> bool {
+	r.width >= 320
+		&& r.height >= 256
+		&& r.width <= 4096
+		&& r.height <= 4096
+		&& r.width * r.height <= 4096 * 2304
 }
 
 /// One changed region of a frame.
@@ -430,6 +459,7 @@ impl From<Codec> for pb::Codec {
 		match codec {
 			Codec::Lossless => Self::Lossless,
 			Codec::Jpeg => Self::Jpeg,
+			Codec::H264 => Self::H264,
 		}
 	}
 }
@@ -440,6 +470,7 @@ fn codec_of(v: i32) -> Option<Codec> {
 	match pb::Codec::try_from(v).ok()? {
 		pb::Codec::Unspecified => None,
 		pb::Codec::Lossless => Some(Codec::Lossless),
+		pb::Codec::H264 => Some(Codec::H264),
 		pb::Codec::Jpeg => Some(Codec::Jpeg),
 	}
 }
@@ -464,6 +495,7 @@ impl TryFrom<pb::Quality> for Quality {
 			pb::Codec::Unspecified => unreachable!("enum_of rejects it"),
 			pb::Codec::Lossless => Codec::Lossless,
 			pb::Codec::Jpeg => Codec::Jpeg,
+			pb::Codec::H264 => Codec::H264,
 		};
 		let jpeg = match pb.jpeg_quality {
 			0 => Self::JPEG_DEFAULT,
@@ -563,6 +595,11 @@ impl From<&Tile> for pb::Tile {
 		let data = match &t.data {
 			TileData::Solid(Rgb8([r, g, b])) => tile::Data::Solid(u32::from_be_bytes([0, *r, *g, *b])),
 			TileData::Lz4(bytes) => tile::Data::Lz4(bytes.clone()),
+			TileData::H264 { generation, key, data } => tile::Data::H264(tile::Video {
+				generation: *generation,
+				key:        *key,
+				data:       data.clone(),
+			}),
 			TileData::Jpeg(bytes) => tile::Data::Jpeg(bytes.clone()),
 		};
 		Self { rect: Some(t.rect.into()), data: Some(data) }
@@ -579,6 +616,9 @@ impl TryFrom<pb::Tile> for Tile {
 				TileData::Solid(Rgb8([r, g, b]))
 			},
 			tile::Data::Lz4(bytes) => TileData::Lz4(bytes),
+			tile::Data::H264(v) => {
+				TileData::H264 { generation: v.generation, key: v.key, data: v.data }
+			},
 			tile::Data::Jpeg(bytes) => TileData::Jpeg(bytes),
 		};
 		Ok(Self { rect: pb.rect.ok_or(DecodeError::Malformed)?.into(), data })
@@ -658,6 +698,8 @@ impl From<&Request> for pb::Request {
 			Request::Release => Kind::Release(request::Release {}),
 			Request::Close => Kind::Close(request::Close {}),
 			Request::Quality(quality) => Kind::Quality((*quality).into()),
+			Request::Recover(seq) => Kind::Recover(*seq),
+			Request::Keyframe(seq) => Kind::Keyframe(*seq),
 			Request::Audio(bitrate) => {
 				Kind::Audio(request::Audio { bitrate: bitrate.map_or(0, NonZeroU32::get) })
 			},
@@ -707,6 +749,8 @@ impl TryFrom<pb::Request> for Request {
 			Kind::Release(request::Release {}) => Self::Release,
 			Kind::Close(request::Close {}) => Self::Close,
 			Kind::Quality(m) => Self::Quality(m.try_into()?),
+			Kind::Recover(seq) => Self::Recover(seq),
+			Kind::Keyframe(seq) => Self::Keyframe(seq),
 			Kind::Audio(m) => Self::Audio(NonZeroU32::new(m.bitrate)),
 		})
 	}
@@ -862,6 +906,9 @@ mod tests {
 			Request::Release,
 			Request::Close,
 			Request::Quality(Quality::LOSSLESS),
+			Request::Recover(7),
+			Request::Keyframe(8),
+			Request::Quality(Quality { codec: Codec::H264, ..Quality::LOSSY }),
 			Request::Audio(Some(NonZeroU32::MIN)),
 			Request::Audio(None),
 			Request::Quality(Quality {
@@ -889,6 +936,13 @@ mod tests {
 			Event::Host { os: Os::Mac, displays: vec![], codecs: vec![], audio: false },
 			Event::Started { display: display(), width: 1920, height: 1080 },
 			Event::Started { display: Display::default(), width: 0, height: 0 },
+			Event::Frame {
+				seq:   7,
+				tiles: vec![Tile {
+					rect: Rect { x: 0, y: 0, width: 640, height: 384 },
+					data: TileData::H264 { generation: 7, key: true, data: vec![1, 2, 3] },
+				}],
+			},
 			Event::Frame { seq: 7, tiles: vec![] },
 			Event::Frame {
 				seq:   8,

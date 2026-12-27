@@ -121,6 +121,8 @@ struct Local {
 
 /// Where a block's frames come from.
 enum Link {
+	#[cfg(test)]
+	Record(flume::Sender<Request>),
 	/// The pane's host's daemon.
 	Daemon(ScreenSession),
 	/// This process (headless runs, which attach no daemon).
@@ -132,6 +134,8 @@ impl Link {
 	/// Sends `request` to the host.
 	fn send(&self, request: Request) {
 		match self {
+			#[cfg(test)]
+			Self::Record(tx) => tx.send(request).unwrap(),
 			Self::Daemon(session) => session.send(request),
 			#[cfg(desktop)]
 			Self::Local(local) => local.server.send(request),
@@ -142,6 +146,8 @@ impl Link {
 	/// shown.
 	fn try_recv(&self) -> Option<Event> {
 		match self {
+			#[cfg(test)]
+			Self::Record(_) => None,
 			Self::Daemon(session) => session.try_recv(),
 			#[cfg(desktop)]
 			Self::Local(local) => loop {
@@ -159,6 +165,8 @@ impl Link {
 	/// The frames received so far.
 	fn mirror(&self) -> &Mirror {
 		match self {
+			#[cfg(test)]
+			Self::Record(_) => unreachable!("input recorder has no frames"),
 			Self::Daemon(session) => session.mirror(),
 			#[cfg(desktop)]
 			Self::Local(local) => &local.mirror,
@@ -651,6 +659,9 @@ pub struct ScreenView {
 	fit_at:        f64,
 	/// Input state: physical keys and buttons sent, and the last pointer.
 	held:          input::Held,
+	/// Coalesce unbuttoned motion only across a remote connection.
+	remote:        bool,
+	motion:        input::Motion,
 	/// Maps viewer key events to host shortcuts.
 	translator:    Translator,
 	/// The viewer and host conventions and whether translation is enabled.
@@ -796,6 +807,9 @@ impl ScreenView {
 	/// Opens or restarts the display, with the current quality and sound
 	/// settings.
 	fn send_open(&mut self, block: &ScreenBlock, fit: Option<[u32; 2]>) {
+		input::flush_move(self);
+		self.held.at = None;
+		self.grab = None;
 		if let Some(link) = &self.link {
 			let open = open_request(self.id, block, fit, self.wanted_audio(block));
 			self.asked = Some(open.quality);
@@ -808,6 +822,8 @@ impl ScreenView {
 	/// Clears link-specific state after a session closes.
 	fn forget_link(&mut self, ui: &mut Document) {
 		input::forget(ui, self);
+		#[cfg(target_os = "macos")]
+		set_video(ui, &self.scene, self.canvas(ui), None);
 		self.opened = false;
 		self.applied = None;
 		self.asked = None;
@@ -866,6 +882,8 @@ pub fn mount(ui: &mut Document, body: NodeId, id: u64, block: &ScreenBlock) -> S
 		fit: None,
 		fit_at: f64::NEG_INFINITY,
 		held: input::Held::default(),
+		remote: false,
+		motion: input::Motion::default(),
 		translator: Translator::default(),
 		keymap: None,
 		released: None,
@@ -1054,7 +1072,14 @@ pub(crate) fn reattach(app: &mut Tern, host: hosts::HostId, client: &Client) {
 		if hosts::host_of(view.id) == host
 			&& let Some(Link::Daemon(link)) = &mut view.link
 		{
+			view.motion.reset();
+			view.held.at = None;
 			link.reattach(client);
+			#[cfg(target_os = "macos")]
+			{
+				let canvas = view.canvas(&app.ui);
+				set_video(&mut app.ui, &view.scene, canvas, None);
+			}
 		}
 	}
 }
@@ -1079,6 +1104,12 @@ fn connect(app: &mut Tern, id: u64, shown: bool, block: &ScreenBlock, reach: &Re
 			view.forget_link(ui);
 		}
 		return;
+	}
+	view.remote = !(here || hosts::on_this_machine(host));
+	if matches!(reach, Reach::Lost(_)) {
+		#[cfg(target_os = "macos")]
+		set_video(ui, &view.scene, view.canvas(ui), None);
+		view.motion.reset();
 	}
 	match (&mut view.link, session.screen_client(host)) {
 		(Some(Link::Daemon(_)), Some(_)) => {},
@@ -1105,8 +1136,6 @@ fn connect(app: &mut Tern, id: u64, shown: bool, block: &ScreenBlock, reach: &Re
 		},
 		_ => {},
 	}
-	#[cfg(not(desktop))]
-	let _ = here;
 	let Some(applied) = view
 		.applied
 		.clone()
@@ -1294,12 +1323,19 @@ fn receive(
 			Event::Host { os, displays, codecs, audio } => {
 				view.os = Some(os);
 				view.displays = displays;
+				if view.asked.is_some_and(|q| q.codec == Codec::H264) {
+					view.asked = None;
+				}
 				view.codecs = codecs;
 				view.host_audio = audio;
 				listed = true;
 			},
 			Event::Started { display, width, height } => {
 				tracing::debug!(id = view.id, width, height, "screen sharing started");
+				#[cfg(target_os = "macos")]
+				if link.mirror().size().is_none() {
+					set_video(ui, &view.scene, view.canvas(ui), None);
+				}
 				let mut scene = view.scene.borrow_mut();
 				scene.display = [display.width, display.height];
 				drop(scene);
@@ -1353,9 +1389,28 @@ fn receive(
 		return changed;
 	};
 	let canvas = view.canvas(ui);
-	let shown = link
-		.mirror()
-		.drain(|size, region| upload(ui, &view.scene, canvas, size, region));
+	#[cfg(target_os = "macos")]
+	if let Link::Daemon(session) = link {
+		session.recover_video();
+	}
+	let shown = link.mirror().drain_layers(|size, layer| match layer {
+		stencil_screen::Layer::Pixels(region) => upload(ui, &view.scene, canvas, size, region),
+		#[cfg(target_os = "macos")]
+		stencil_screen::Layer::Video(frame) => {
+			let image = frame.map(|frame| {
+				let rect = frame.rect();
+				let keep = frame.clone();
+				let image = gfx::ExternalImage::iosurface(frame.surface(), move || drop(keep))
+					.with_rgba_fallback(move || frame.fallback_rgba());
+				(rect, image)
+			});
+			set_video(ui, &view.scene, canvas, image);
+		},
+	});
+	#[cfg(target_os = "macos")]
+	if matches!(view.phase, Phase::Failed(_)) {
+		set_video(ui, &view.scene, canvas, None);
+	}
 	if let Some(seq) = shown {
 		link.send(Request::Ack(seq));
 		view.frames += 1;
@@ -1366,6 +1421,23 @@ fn receive(
 		}
 	}
 	changed
+}
+
+#[cfg(target_os = "macos")]
+fn set_video(
+	ui: &mut Document,
+	scene: &RefCell<Scene>,
+	canvas: NodeId,
+	frame: Option<(stencil_screen::Rect, gfx::ExternalImage)>,
+) {
+	let mut scene = scene.borrow_mut();
+	if let Some((_, old)) = scene.video.take() {
+		ui.release_image_for(canvas, old);
+	} else if frame.is_none() {
+		return;
+	}
+	scene.video = frame.map(|(rect, image)| (rect, ui.add_external_image_for(canvas, image)));
+	ui.mark_paint(canvas);
 }
 
 /// Writes `region` of a `size` frame into the canvas's image, making a new
@@ -1818,6 +1890,7 @@ pub fn grab(app: &mut Tern, id: u64, on: bool) {
 	else {
 		return;
 	};
+	input::flush_move(view);
 	if on && view.live(control) {
 		let display = view.scene.borrow().display;
 		tracing::debug!(id, "screen pointer grabbed");
@@ -2026,6 +2099,7 @@ fn bitrate_text(kbps: u32) -> String {
 fn quality_detail(q: Quality) -> String {
 	let codec = match q.codec {
 		Codec::Lossless => tr!("widgets.screen.codec_lossless").into_owned(),
+		Codec::H264 => "H.264".to_owned(),
 		Codec::Jpeg => format!("{} {}", tr!("widgets.screen.codec_jpeg"), q.jpeg),
 	};
 	let cap = bitrate_text(q.bitrate.map_or(0, std::num::NonZeroU32::get));
@@ -2330,10 +2404,17 @@ pub fn paste(app: &mut Tern, text: &str) -> bool {
 	else {
 		return false;
 	};
-	if let Some(link) = &view.link
-		&& !text.is_empty()
-	{
-		link.send(Request::Clipboard(text.to_owned()));
+	if matches!(&view.link, Some(Link::Daemon(session)) if !session.can_paste(text.len())) {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			stencil_kit::ToastLevel::Error,
+			&tr!("stage.ask.the_text_to_paste_is_very_large"),
+			"",
+		);
+		return true;
+	}
+	if !text.is_empty() {
+		input::send(view, Request::Clipboard(text.to_owned()));
 	}
 	input::chord(view, stencil_screen::keys::Code(input::HID_V));
 	true

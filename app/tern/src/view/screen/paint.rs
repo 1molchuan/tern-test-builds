@@ -45,6 +45,9 @@ pub const MAX_SCALE: f32 = STEPS[STEPS.len() - 1];
 pub struct Scene {
 	/// The frame (premultiplied RGBA), once one arrived.
 	pub image:   Option<ImageKey>,
+	/// Opaque video above the persistent tiles, below the pointer.
+	#[cfg(target_os = "macos")]
+	pub video:   Option<(stencil_screen::Rect, ImageKey)>,
 	/// The frame's size in its own px.
 	pub frame:   [u32; 2],
 	/// The shared display's size in px (what pointer positions speak).
@@ -210,6 +213,16 @@ pub fn pinched(zoom: Zoom, fit: f32, factor: f32) -> Zoom {
 	Zoom::Scale(to)
 }
 
+/// Fit can downsample the frame independently of the display dimensions.
+#[cfg(target_os = "macos")]
+fn video_rect(place: Rect, frame: [u32; 2], region: stencil_screen::Rect) -> Rect {
+	let (fw, fh) = dims(frame);
+	let (x, y) = dims([region.x, region.y]);
+	let (w, h) = dims([region.width, region.height]);
+	let (sx, sy) = (place.w / fw, place.h / fh);
+	Rect::new(place.x + x * sx, place.y + y * sy, w * sx, h * sy)
+}
+
 /// A canvas showing the scene its view shares.
 pub struct Canvas(pub Rc<RefCell<Scene>>);
 
@@ -227,6 +240,13 @@ impl Painted for Canvas {
 			_ => Sampling::Linear,
 		};
 		cx.scene.image(rect, Radii::ZERO, image, 1.0, sampling);
+		#[cfg(target_os = "macos")]
+		if let Some((region, key)) = s.video
+			&& let Some(video) = cx.image(key)
+		{
+			cx.scene
+				.image(video_rect(rect, s.frame, region), Radii::ZERO, video, 1.0, sampling);
+		}
 		let Some(shape) = s.shape else {
 			return;
 		};
@@ -263,6 +283,135 @@ impl Painted for Canvas {
 
 #[cfg(test)]
 mod tests {
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn screen_video_covers_old_tiles_below_cursor_and_releases_images() {
+		use std::{cell::RefCell, rc::Rc, sync::Arc};
+
+		use objc2_core_foundation::{CFDictionary, CFNumber, CFType};
+		use objc2_io_surface::{
+			IOSurfaceLockOptions, IOSurfaceRef, kIOSurfaceBytesPerElement, kIOSurfaceHeight,
+			kIOSurfacePixelFormat, kIOSurfaceWidth,
+		};
+		use stencil_color::Rgba;
+		use stencil_ui::{Document, Tag, gfx};
+
+		let Ok(gpu) = gfx::Gpu::new() else { return };
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		assert!(
+			doc.add_sheet("screen.css", "body{margin:0} div{width:16px;height:12px}")
+				.is_empty()
+		);
+		doc.set_viewport(16.0, 12.0, 1.0);
+		let node = doc.create(Tag::Div);
+		doc.append(doc.body(), node);
+		let image = doc.add_image_for(node, gfx::ImageData {
+			width:  16,
+			height: 12,
+			format: gfx::ImageFormat::Rgba8Premul,
+			bytes:  [255, 0, 0, 255].repeat(192),
+		});
+		let cursor = doc.add_image_for(node, gfx::ImageData {
+			width:  2,
+			height: 2,
+			format: gfx::ImageFormat::Rgba8Premul,
+			bytes:  [0, 255, 0, 255].repeat(4),
+		});
+		let scene = Rc::new(RefCell::new(super::Scene {
+			image: Some(image),
+			frame: [16, 12],
+			display: [16, 12],
+			shape: Some(super::Shape { key: cursor, size: [2, 2], hotspot: [0, 0] }),
+			at: Some(Vec2::new(7.0, 5.0)),
+			..Default::default()
+		}));
+		doc.set_painted(node, super::Canvas(scene.clone()));
+		let four = CFNumber::new_i32(4);
+		let bgra = CFNumber::new_i32(i32::from_be_bytes(*b"BGRA"));
+		// SAFETY: Immutable framework keys for a packed BGRA surface.
+		let keys = unsafe {
+			[kIOSurfaceWidth, kIOSurfaceHeight, kIOSurfaceBytesPerElement, kIOSurfacePixelFormat]
+		};
+		let values: [&CFType; 4] = [&four, &four, &four, &bgra];
+		let properties = CFDictionary::from_slices(&keys, &values);
+		// SAFETY: Each key above takes a CFNumber.
+		let surface = unsafe { IOSurfaceRef::new(properties.as_opaque()) }.unwrap();
+		// SAFETY: Exclusively initialize the four rows while locked, before
+		// import.
+		unsafe {
+			assert_eq!(surface.lock(IOSurfaceLockOptions::empty(), std::ptr::null_mut()), 0);
+			for y in 0..4 {
+				let row = surface
+					.base_address()
+					.as_ptr()
+					.cast::<u8>()
+					.add(y * surface.bytes_per_row());
+				row.copy_from_nonoverlapping([255, 0, 0, 255].repeat(4).as_ptr(), 16);
+			}
+			assert_eq!(surface.unlock(IOSurfaceLockOptions::empty(), std::ptr::null_mut()), 0);
+		}
+		let lease = Arc::new(());
+		let video = || {
+			let keep = lease.clone();
+			let image = gfx::ExternalImage::iosurface(surface.clone(), move || drop(keep));
+			Some((stencil_screen::Rect { x: 6, y: 4, width: 4, height: 4 }, image))
+		};
+		for _ in 0..8 {
+			super::super::set_video(&mut doc, &scene, node, video());
+			assert_eq!(Arc::strong_count(&lease), 2);
+		}
+		let mut render = |doc: &mut Document, now| {
+			doc.update(now);
+			let (list, fonts) = doc.frame(&gpu, &mut renderer);
+			renderer.render_to_image(&gpu, list, fonts, 16, 12, 1.0, Rgba::BLACK)
+		};
+		let frame = render(&mut doc, 0.0);
+		assert_eq!(frame.pixel(5, 4).0, [255, 0, 0, 255]);
+		assert_eq!(frame.pixel(6, 4).0, [0, 0, 255, 255]);
+		assert_eq!(frame.pixel(7, 5).0, [0, 255, 0, 255]);
+		super::super::set_video(&mut doc, &scene, node, None);
+		assert_eq!(render(&mut doc, 16.0).pixel(6, 4).0, [255, 0, 0, 255]);
+		assert_eq!(Arc::strong_count(&lease), 1);
+		super::super::set_video(&mut doc, &scene, node, video());
+		// An incompatible surface forces the renderer to use the supplied pixels.
+		let one = CFNumber::new_i32(1);
+		let values: [&CFType; 3] = [&four, &four, &one];
+		let properties = CFDictionary::from_slices(&keys[..3], &values);
+		// SAFETY: Width, height and bytes per element are positive CFNumbers.
+		let incompatible = unsafe { IOSurfaceRef::new(properties.as_opaque()) }.unwrap();
+		let fallback = gfx::ExternalImage::iosurface(incompatible, || {})
+			.with_rgba_fallback(|| Some([255, 255, 0, 255].repeat(16)));
+		super::super::set_video(
+			&mut doc,
+			&scene,
+			node,
+			Some((stencil_screen::Rect { x: 6, y: 4, width: 4, height: 4 }, fallback)),
+		);
+		assert_eq!(render(&mut doc, 32.0).pixel(6, 4).0, [255, 255, 0, 255]);
+		super::super::set_video(&mut doc, &scene, node, video());
+		doc.remove(node);
+		assert_eq!(Arc::strong_count(&lease), 1);
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn screen_video_follows_scaled_frame_and_pan() {
+		let region = stencil_screen::Rect { x: 200, y: 100, width: 400, height: 300 };
+		let canvas = Size::new(800.0, 600.0);
+		let fit = placement(canvas, [2000, 1000], Zoom::Fit, None, 2.0);
+		assert_eq!(
+			super::video_rect(fit, [1000, 500], region),
+			super::Rect::new(160.0, 180.0, 320.0, 240.0)
+		);
+		let zoom =
+			placement(canvas, [2000, 1000], Zoom::Scale(2.0), Some(Vec2::new(800.0, 400.0)), 2.0);
+		assert_eq!(
+			super::video_rect(zoom, [1000, 500], region),
+			super::Rect::new(0.0, 100.0, 800.0, 600.0)
+		);
+	}
+
 	use stencil_math::{Size, Vec2};
 
 	use super::{Zoom, pan, pinched, placement, step, zoom_at};
