@@ -93,6 +93,11 @@ versions (`src/changelog.rs`).
 - Reopened agent chats showed as working until their first turn, and lost their session's title
 - Stopping an agent with `tern agents` could start leaving its chat instead of ending its turn
 - The shortcuts sheet left out what some shortcuts do
+- Pasting a screenshot into an agent chat no longer froze the chat until the image finished uploading; the chip shows at once and its thumbnail follows
+
+#### Remote
+
+- Pasting an image or uploading a file to a remote host no longer held up other actions until the transfer finished
 
 #### Windows
 

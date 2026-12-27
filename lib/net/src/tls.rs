@@ -68,7 +68,7 @@ use crate::{NodeKey, hybrid::HybridKey};
 /// stalled path: see [`live`](crate::live)).
 pub const KEEP_ALIVE: Duration = Duration::from_secs(1);
 /// The QUIC datagrams a connection buffers for its application
-/// ([`crate::direct`]'s candidates datagrams).
+/// ([`crate::direct`]'s candidates and live audio).
 const DATAGRAM_BUFFER: usize = 4096;
 /// The congestion window a connection starts with, in bytes.
 ///
@@ -77,6 +77,18 @@ const DATAGRAM_BUFFER: usize = 4096;
 /// trip instead of trickling out at slow start's pace (the default is
 /// about 14 KB). Only the host sends that much at once.
 pub const INITIAL_WINDOW: u64 = 64 * 1024;
+/// How many bytes one stream may have in flight before its writer waits for
+/// the reader: 16 MiB, so a screenshot-sized paste or image blob crosses in
+/// one window.
+///
+/// noq's default (1.25 MB, its expected 100 ms round trip at 100 Mbit/s)
+/// splits a several-megabyte frame across window updates a round trip
+/// apart, and on the control stream holds every later request behind it.
+pub const STREAM_WINDOW: u32 = 16 << 20;
+/// How many bytes a connection may have in flight across all its streams
+/// before its writer waits for acknowledgements: four stream windows, so a
+/// stream's window, not this, is what one frame meets.
+pub const SEND_WINDOW: u64 = 4 * STREAM_WINDOW as u64;
 /// The range a reconnect's first round-trip guess is clamped to.
 ///
 /// The RTT the link last measured ([`client_transport`]): QUIC retries a lost
@@ -481,9 +493,10 @@ fn provider() -> Arc<CryptoProvider> {
 /// dead, `opts`' congestion controller ([`TlsOpts::congestion`]) and MTU
 /// bound, stream limits (`uni`: how many streams the peer may open toward
 /// us at once; `opts`' for a server, [`client_settings`]' for a client),
-/// and the paths a connection may add beside its handshake's
-/// ([`crate::direct`]: multipath and n0's NAT traversal, negotiated, so a
-/// peer without them keeps one path).
+/// the per-stream receive window ([`STREAM_WINDOW`]) and the connection's
+/// send window ([`SEND_WINDOW`]), and the paths a connection may add beside
+/// its handshake's ([`crate::direct`]: multipath and n0's NAT traversal,
+/// negotiated, so a peer without them keeps one path).
 pub(crate) fn transport(opts: &TlsOpts, bidi: u32, uni: u32) -> TransportConfig {
 	let mut config = TransportConfig::default();
 	let mut mtu = MtuDiscoveryConfig::default();
@@ -497,13 +510,14 @@ pub(crate) fn transport(opts: &TlsOpts, bidi: u32, uni: u32) -> TransportConfig 
 	// No per-path keep-alive or idle timeout by default: a connection on
 	// one path lives and dies by the connection's own (as without
 	// multipath); `crate::direct` sets them on the paths it adds.
-	// Datagrams carry only a dialer's direct candidates (a few hundred
-	// bytes), which the acceptor reads now and then.
+	// Dialers send direct candidates, hosts send live audio.
 	config.datagram_receive_buffer_size(Some(DATAGRAM_BUFFER));
 	config.congestion_controller_factory(opts.congestion.factory());
 	config.max_idle_timeout(IdleTimeout::try_from(opts.idle).ok());
 	config.max_concurrent_bidi_streams(VarInt::from_u32(bidi));
 	config.max_concurrent_uni_streams(VarInt::from_u32(uni));
+	config.stream_receive_window(VarInt::from_u32(STREAM_WINDOW));
+	config.send_window(SEND_WINDOW);
 	config
 }
 
@@ -599,7 +613,11 @@ fn server_config_on(
 	tls.max_early_data_size = if opts.early_data { u32::MAX } else { 0 };
 	let quic = QuicServerConfig::try_from(tls).map_err(|e| io::Error::other(e.to_string()))?;
 	let mut config = noq::ServerConfig::with_crypto(Arc::new(quic));
-	config.transport_config(Arc::new(transport(opts, opts.bidi, opts.uni)));
+	let mut settings = transport(opts, opts.bidi, opts.uni);
+	// Bound host audio by both bytes and time (five 20 ms packets).
+	settings.datagram_send_buffer_size(DATAGRAM_BUFFER);
+	settings.datagram_send_lifetime(Duration::from_millis(100));
+	config.transport_config(Arc::new(settings));
 	Ok(config)
 }
 
@@ -1675,5 +1693,67 @@ mod tests {
 		}
 		let stats = dialed.link_stats();
 		assert!(stats.cwnd >= INITIAL_WINDOW, "the window after keystrokes: {stats}");
+	}
+
+	/// A picture-sized frame goes out whole while the peer reads none of it,
+	/// in either direction: the stream's receive window ([`STREAM_WINDOW`])
+	/// fits it. Under noq's 1.25 MB default the sender stalls after one
+	/// window, waiting for updates the unread stream never sends.
+	#[tokio::test]
+	async fn a_picture_sized_frame_crosses_a_stream_without_a_reader() {
+		const SIZE: usize = 2 << 20;
+		const PIECE: usize = 8 << 10;
+		let key = NodeKey::generate_ephemeral().expect("key");
+		let server = serve(&key);
+		let client = client();
+		let config = client_config(vec![key.fingerprint().to_owned()], Arc::default(), &node_opts())
+			.expect("client config");
+		let dialing = client
+			.connect_with(config, server.local_addr().expect("addr"), "node")
+			.expect("dial");
+		let (dialed, accepted) = tokio::join!(dialing, accept(&server));
+		let dialed = Conn::from(dialed.expect("dialed"));
+		let host = accepted.expect("accepted");
+
+		// A loopback socket overflows if a whole frame is written before its
+		// driver runs; a piece at a time lets both drivers keep up, as two
+		// processes' would.
+		async fn send(send: &mut noq::SendStream) {
+			let piece = vec![1; PIECE];
+			for _ in 0..SIZE / PIECE {
+				tokio::time::timeout(Duration::from_secs(5), send.write_all(&piece))
+					.await
+					.expect("the whole frame fits the stream's window")
+					.expect("write");
+				tokio::time::sleep(Duration::from_millis(1)).await;
+			}
+			send.finish().expect("finish");
+		}
+
+		async fn wait_sent(conn: &Conn, at_least: u64) {
+			let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+			loop {
+				let stats = conn.link_stats();
+				if stats.sent_bytes >= at_least {
+					return;
+				}
+				assert!(
+					tokio::time::Instant::now() < deadline,
+					"only {} of {at_least} bytes went out while the peer read none: {stats}",
+					stats.sent_bytes
+				);
+				tokio::time::sleep(Duration::from_millis(10)).await;
+			}
+		}
+
+		// Client to host: the host never reads, still its window takes it all.
+		let mut up = dialed.open_uni().await.expect("open");
+		send(&mut up).await;
+		wait_sent(&dialed, SIZE as u64).await;
+
+		// Host to client: a relayed blob's way, likewise unread.
+		let mut down = host.open_uni().await.expect("open");
+		send(&mut down).await;
+		wait_sent(&host, SIZE as u64).await;
 	}
 }

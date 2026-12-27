@@ -393,10 +393,18 @@ struct Out {
 	enc:    Encoder,
 	/// The recording, when on.
 	record: Option<Recorder>,
+	/// Blob messages waiting for the next message to go ahead of them.
+	held:   Vec<Vec<u8>>,
 }
 
 impl Out {
 	/// Encodes, records and writes one message.
+	///
+	/// A blob is held back and written after the next message that is not
+	/// one, so the frame naming it reaches Tern first: the chip shows at
+	/// once (the image's placeholder while the blob is missing) and the
+	/// picture fills in as the blob lands. Tern asks for a blob a frame
+	/// named before it arrived, and takes it in when it does.
 	fn send(&mut self, message: &Message) -> Result<(), Error> {
 		let bytes = self.enc.encode(message)?;
 		if let Some(record) = &mut self.record {
@@ -406,7 +414,19 @@ impl Out {
 			};
 			record.log("out", message.verb(), &message.params(), body);
 		}
-		self.term.write(&bytes)?;
+		if matches!(message, Message::Blob(_)) {
+			self.held.push(bytes);
+			return Ok(());
+		}
+		self.term.write_owned(bytes)?;
+		self.release_held()
+	}
+
+	/// Writes the held blobs, in the order they were sent.
+	fn release_held(&mut self) -> Result<(), Error> {
+		for bytes in self.held.drain(..) {
+			self.term.write_owned(bytes)?;
+		}
 		Ok(())
 	}
 
@@ -618,7 +638,7 @@ impl<M> Session<M> {
 		let record = options.record.as_deref().map(Recorder::open).transpose()?;
 		let waker = term.waker();
 		let mut session = Self {
-			out: Out { term: Box::new(term), enc: Encoder::default(), record },
+			out: Out { term: Box::new(term), enc: Encoder::default(), record, held: Vec::new() },
 			parser: Parser::new(),
 			parsed: VecDeque::new(),
 			keys: Decoder::new(),
@@ -1214,6 +1234,8 @@ impl<M> Session<M> {
 				note(self.close_surface(Surface(i), keep));
 			}
 		}
+		// A blob no message followed goes out before the modes reset.
+		note(self.out.release_held());
 		let reset = term::mode_reset(self.modes.0, self.modes.1);
 		if !reset.is_empty() {
 			note(self.out.term.write(reset).map_err(Error::from));
@@ -1329,6 +1351,48 @@ mod tests {
 		assert!(
 			matches!(session.next(Some(Duration::ZERO)).unwrap(), Some(super::Input::Key(k)) if k.is("x"))
 		);
+	}
+
+	/// A blob goes out after the message sent next, so the frame that names
+	/// it reaches Tern before the bytes do: the chip shows at once and the
+	/// picture fills in as the blob lands.
+	#[test]
+	fn a_blob_follows_the_message_after_it() {
+		take_log();
+		let term = Script(VecDeque::from([HELLO]));
+		let mut session = Session::<()>::with_terminal(term, Options::new().record(None))
+			.unwrap()
+			.unwrap();
+		take_log();
+		let id = session
+			.blob(vec![1, 2, 3], Some("image/png"))
+			.expect("blob");
+		assert_eq!(id.len(), 64);
+		assert!(take_log().is_empty(), "the blob waits for a message to go first");
+		session.open(super::SurfaceOptions::inline()).expect("open");
+		let log = take_log();
+		assert_eq!(log.len(), 2, "{log:?}");
+		assert!(log[0].starts_with("out \x1b_tsp;o;"), "{log:?}");
+		assert!(log[1].starts_with("out \x1b_tsp;b;"), "{log:?}");
+	}
+
+	/// A blob that no message follows still goes out when the session
+	/// closes.
+	#[test]
+	fn a_blob_no_message_follows_goes_out_on_close() {
+		take_log();
+		let term = Script(VecDeque::from([HELLO]));
+		let mut session = Session::<()>::with_terminal(term, Options::new().record(None))
+			.unwrap()
+			.unwrap();
+		take_log();
+		session.blob(vec![4, 5, 6], None).expect("blob");
+		assert!(take_log().is_empty());
+		session.close().expect("closed");
+		let log = take_log();
+		assert_eq!(log.len(), 2, "{log:?}");
+		assert!(log[0].starts_with("out \x1b_tsp;b;"), "{log:?}");
+		assert_eq!(log[1], "out \x1b[<u\x1b[?2004l", "{log:?}");
 	}
 
 	/// The pane `%3`, run by `run`.

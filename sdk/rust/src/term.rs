@@ -86,11 +86,22 @@ impl Drop for Ownership {
 
 /// A byte stream to a terminal with a timed read.
 pub trait Terminal {
-	/// Writes all of `bytes` and flushes.
+	/// Writes all of `bytes` and flushes. A terminal may queue them for a
+	/// thread of its own, still in order; [`restore`](Self::restore) waits
+	/// for what it queued.
 	///
 	/// # Errors
 	/// When the output fails.
 	fn write(&mut self, bytes: &[u8]) -> io::Result<()>;
+
+	/// [`write`](Self::write) from a vector the terminal may take over
+	/// without copying; the default passes it on to `write`.
+	///
+	/// # Errors
+	/// When the output fails.
+	fn write_owned(&mut self, bytes: Vec<u8>) -> io::Result<()> {
+		self.write(&bytes)
+	}
 
 	/// Reads available input into `buf`, waiting at most `timeout` (`None`
 	/// waits for input). `Ok(None)` means the wait timed out; `Ok(Some(0))`
@@ -139,12 +150,15 @@ pub fn columns() -> Option<u16> {
 }
 
 /// The process's own terminal (stdin and stdout), in raw mode while it
-/// lives.
+/// lives. Output is written on a thread of its own: `write` queues and
+/// returns at once, and restoring the terminal waits for it to drain.
 #[cfg(any(unix, windows))]
 #[derive(Debug)]
 pub struct Tty {
 	/// The platform state.
 	inner:     sys::Raw,
+	/// Output, written on a thread of its own.
+	out:       Writer,
 	/// Restored already.
 	restored:  bool,
 	/// Held until restoration finishes.
@@ -163,17 +177,20 @@ impl Tty {
 	pub fn open() -> io::Result<Self> {
 		let ownership = Ownership::acquire()?;
 		let waker = Waker::new()?;
-		Ok(Self { inner: sys::Raw::enter()?, restored: false, ownership: Some(ownership), waker })
+		let out = Writer::start()?;
+		let inner = sys::Raw::enter()?;
+		Ok(Self { inner, out, restored: false, ownership: Some(ownership), waker })
 	}
 }
 
 #[cfg(any(unix, windows))]
 impl Terminal for Tty {
 	fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
-		use io::Write as _;
-		let mut out = io::stdout().lock();
-		out.write_all(bytes)?;
-		out.flush()
+		self.out.write(bytes.to_vec())
+	}
+
+	fn write_owned(&mut self, bytes: Vec<u8>) -> io::Result<()> {
+		self.out.write(bytes)
 	}
 
 	fn read(&mut self, buf: &mut [u8], timeout: Option<Duration>) -> io::Result<Option<usize>> {
@@ -189,9 +206,11 @@ impl Terminal for Tty {
 			return Ok(());
 		}
 		self.restored = true;
-		let result = self.inner.leave();
+		// Everything queued goes out before the terminal is handed back.
+		let flushed = self.out.finish();
+		let left = self.inner.leave();
 		self.ownership.take();
-		result
+		flushed.and(left)
 	}
 
 	fn modes(&mut self, paste: bool, kitty: bool) {
@@ -208,9 +227,176 @@ impl Drop for Tty {
 	}
 }
 
+/// Writes queued output on a thread of its own: `write` queues and returns
+/// at once, so a reader slow to take it (a full pty buffer behind a remote
+/// link, say) never holds up the session's thread. Jobs are written in the
+/// order they were queued, each whole.
+#[cfg(any(unix, windows))]
+#[derive(Debug)]
+#[allow(
+	clippy::disallowed_types,
+	reason = "tern-sdk stays standalone, without the workspace's stencil-thread and flume"
+)]
+struct Writer {
+	/// What the thread takes, in order; `None` once finished.
+	jobs:   Option<std::sync::mpsc::Sender<Job>>,
+	/// The thread, joined by [`Writer::finish`] or the drop.
+	thread: Option<std::thread::JoinHandle<()>>,
+	/// The first write error the thread met.
+	failed: std::sync::Arc<std::sync::Mutex<Option<io::Error>>>,
+}
+
+/// One item for [`Writer`]'s thread.
+#[cfg(any(unix, windows))]
+#[derive(Debug)]
+#[allow(
+	clippy::disallowed_types,
+	reason = "tern-sdk stays standalone, without the workspace's stencil-thread and flume"
+)]
+enum Job {
+	/// Bytes to write and flush.
+	Bytes(Vec<u8>),
+	/// Everything queued before is out: answer with the first error met.
+	Flush(std::sync::mpsc::Sender<io::Result<()>>),
+}
+
+#[cfg(any(unix, windows))]
+#[allow(
+	clippy::disallowed_methods,
+	clippy::disallowed_types,
+	reason = "tern-sdk stays standalone, without the workspace's stencil-thread and flume"
+)]
+impl Writer {
+	/// Starts the thread writing to stdout.
+	fn start() -> io::Result<Self> {
+		Self::on(io::stdout())
+	}
+
+	/// Starts the thread writing to `sink`.
+	fn on(sink: impl io::Write + Send + 'static) -> io::Result<Self> {
+		use std::{
+			sync::{Arc, Mutex, mpsc},
+			thread,
+		};
+		let (jobs, queue) = mpsc::channel::<Job>();
+		let failed = Arc::new(Mutex::new(None));
+		let slot = Arc::clone(&failed);
+		let thread = thread::Builder::new()
+			.name(String::from("tern-tty-out"))
+			.spawn(move || run(sink, queue, slot))?;
+		Ok(Self { jobs: Some(jobs), thread: Some(thread), failed })
+	}
+
+	/// Queues `bytes` to be written and flushed; returns at once unless the
+	/// thread already failed.
+	fn write(&self, bytes: Vec<u8>) -> io::Result<()> {
+		if let Some(error) = self.failure() {
+			return Err(error);
+		}
+		let jobs = self.jobs.as_ref().ok_or_else(closed)?;
+		jobs.send(Job::Bytes(bytes)).map_err(|_| closed())
+	}
+
+	/// Waits until everything queued was written, stops the thread and
+	/// returns the first error, if any.
+	fn finish(&mut self) -> io::Result<()> {
+		use std::sync::mpsc;
+		let Some(jobs) = self.jobs.take() else {
+			return self.failure().map_or(Ok(()), Err);
+		};
+		let (ack, done) = mpsc::channel();
+		let outcome = match jobs.send(Job::Flush(ack)) {
+			Ok(()) => done.recv().unwrap_or_else(|_| Err(closed())),
+			Err(_) => Err(closed()),
+		};
+		drop(jobs);
+		if let Some(thread) = self.thread.take() {
+			let _ = thread.join();
+		}
+		outcome?;
+		self.failure().map_or(Ok(()), Err)
+	}
+
+	/// The first write error, as a fresh error of the same kind.
+	fn failure(&self) -> Option<io::Error> {
+		let failed = self
+			.failed
+			.lock()
+			.unwrap_or_else(std::sync::PoisonError::into_inner);
+		failed
+			.as_ref()
+			.map(|error| io::Error::new(error.kind(), error.to_string()))
+	}
+}
+
+#[cfg(any(unix, windows))]
+impl Drop for Writer {
+	fn drop(&mut self) {
+		let _ = self.finish();
+	}
+}
+
+/// The output thread: writes each job to `sink` and flushes it, in order,
+/// recording the first error.
+#[cfg(any(unix, windows))]
+#[allow(
+	clippy::disallowed_methods,
+	clippy::disallowed_types,
+	reason = "tern-sdk stays standalone, without the workspace's stencil-thread and flume"
+)]
+fn run(
+	mut sink: impl io::Write,
+	queue: std::sync::mpsc::Receiver<Job>,
+	failed: std::sync::Arc<std::sync::Mutex<Option<io::Error>>>,
+) {
+	while let Ok(job) = queue.recv() {
+		match job {
+			Job::Bytes(bytes) => {
+				if let Err(error) = sink.write_all(&bytes).and_then(|()| sink.flush()) {
+					let mut slot = failed
+						.lock()
+						.unwrap_or_else(std::sync::PoisonError::into_inner);
+					if slot.is_none() {
+						*slot = Some(io::Error::new(error.kind(), error.to_string()));
+					}
+				}
+			},
+			Job::Flush(ack) => {
+				let failed = failed
+					.lock()
+					.unwrap_or_else(std::sync::PoisonError::into_inner);
+				let outcome = match failed.as_ref() {
+					Some(error) => Err(io::Error::new(error.kind(), error.to_string())),
+					None => Ok(()),
+				};
+				let _ = ack.send(outcome);
+			},
+		}
+	}
+}
+
+/// Output that can no longer be queued or written.
+#[cfg(any(unix, windows))]
+fn closed() -> io::Error {
+	io::Error::new(io::ErrorKind::BrokenPipe, "the output thread ended")
+}
+
 #[cfg(all(test, any(unix, windows)))]
+#[allow(
+	clippy::disallowed_methods,
+	clippy::disallowed_types,
+	reason = "tern-sdk stays standalone, without the workspace's stencil-thread and flume"
+)]
 mod tests {
-	use super::Ownership;
+	use std::{
+		io,
+		sync::{
+			Arc, Condvar, Mutex,
+			atomic::{AtomicBool, Ordering},
+		},
+	};
+
+	use super::{Ownership, Writer};
 
 	#[test]
 	fn tty_ownership_is_exclusive_and_released_by_drop() {
@@ -218,6 +404,111 @@ mod tests {
 		assert!(Ownership::acquire().is_err());
 		drop(first);
 		assert!(Ownership::acquire().is_ok());
+	}
+
+	/// A sink that holds writes until opened, collects what it got and
+	/// fails once `fail` is set.
+	struct Held {
+		open:  Arc<(Mutex<bool>, Condvar)>,
+		bytes: Arc<Mutex<Vec<u8>>>,
+		fail:  Arc<AtomicBool>,
+	}
+
+	impl io::Write for Held {
+		fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+			let (lock, ready) = &*self.open;
+			let mut opened = lock
+				.lock()
+				.unwrap_or_else(std::sync::PoisonError::into_inner);
+			while !*opened {
+				opened = ready
+					.wait(opened)
+					.unwrap_or_else(std::sync::PoisonError::into_inner);
+			}
+			drop(opened);
+			if self.fail.load(Ordering::Relaxed) {
+				return Err(io::Error::new(io::ErrorKind::BrokenPipe, "closed"));
+			}
+			self
+				.bytes
+				.lock()
+				.unwrap_or_else(std::sync::PoisonError::into_inner)
+				.extend_from_slice(buf);
+			Ok(buf.len())
+		}
+
+		fn flush(&mut self) -> io::Result<()> {
+			Ok(())
+		}
+	}
+
+	/// Writes queue and return while the sink is stalled; once it opens,
+	/// every piece arrives whole, in order, and `finish` waits for it.
+	#[test]
+	fn output_is_queued_in_order_without_waiting_for_the_sink() {
+		let open = Arc::new((Mutex::new(false), Condvar::new()));
+		let bytes = Arc::new(Mutex::new(Vec::new()));
+		let fail = Arc::new(AtomicBool::new(false));
+		let mut writer = Writer::on(Held {
+			open:  Arc::clone(&open),
+			bytes: Arc::clone(&bytes),
+			fail:  Arc::clone(&fail),
+		})
+		.expect("writer thread");
+		for piece in [b"first".as_slice(), b"second", b"third"] {
+			writer.write(piece.to_vec()).expect("queued");
+		}
+		// The sink never took a byte, yet every write returned.
+		assert!(
+			bytes
+				.lock()
+				.unwrap_or_else(std::sync::PoisonError::into_inner)
+				.is_empty()
+		);
+		{
+			let (lock, ready) = &*open;
+			*lock
+				.lock()
+				.unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+			ready.notify_all();
+		}
+		writer.finish().expect("written");
+		assert_eq!(
+			*bytes
+				.lock()
+				.unwrap_or_else(std::sync::PoisonError::into_inner),
+			b"firstsecondthird"
+		);
+	}
+
+	/// A failed write reaches `finish` and every write after it.
+	#[test]
+	fn a_failed_write_is_reported() {
+		let open = Arc::new((Mutex::new(true), Condvar::new()));
+		let bytes = Arc::new(Mutex::new(Vec::new()));
+		let fail = Arc::new(AtomicBool::new(true));
+		let mut writer = Writer::on(Held {
+			open:  Arc::clone(&open),
+			bytes: Arc::clone(&bytes),
+			fail:  Arc::clone(&fail),
+		})
+		.expect("writer thread");
+		writer.write(b"lost".to_vec()).expect("queued");
+		let err = writer.finish().expect_err("the sink refused it");
+		assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
+		let err = writer
+			.write(b"more".to_vec())
+			.expect_err("the thread failed");
+		assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
+	}
+
+	/// A writer finishes once and does nothing more.
+	#[test]
+	fn finishing_twice_is_harmless() {
+		let mut writer = Writer::on(io::sink()).expect("writer thread");
+		writer.write(b"x".to_vec()).expect("queued");
+		writer.finish().expect("written");
+		writer.finish().expect("still written");
 	}
 }
 
