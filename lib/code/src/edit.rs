@@ -1002,26 +1002,29 @@ pub fn toggle_comment(cx: &Ctx<'_>) -> Outcome {
 			}
 		}
 	} else if let Some((open, close)) = cx.block {
-		for sel in cx.sels {
-			let r = if sel.is_empty() {
+		// Expanding carets to lines can overlap other targets. Merge those,
+		// but map the original selections through the edits below.
+		let mut targets = cx.sels.clone();
+		targets.transform(|sel| {
+			if sel.is_empty() {
 				let line = text.byte_to_line(sel.head);
-				leading(text, line).end..text.line_range(line).end
+				Selection::new(leading(text, line).end, text.line_range(line).end)
 			} else {
-				sel.range()
-			};
+				sel
+			}
+		});
+		for target in &targets {
+			let r = target.range();
 			let s = text.text(r.clone());
 			let inner = s.trim();
-			if inner.starts_with(open)
-				&& inner.ends_with(close)
-				&& inner.len() >= open.len() + close.len()
-			{
-				let lead = s.len() - s.trim_start().len();
-				let start = r.start + lead;
-				let end = r.start + lead + inner.len();
-				let o = open.len() + usize::from(text.text(start + open.len()..end).starts_with(' '));
-				let c = close.len() + usize::from(text.text(start..end - close.len()).ends_with(' '));
-				b.delete(start..start + o);
-				b.delete(end - c..end);
+			if let Some(body) = inner.strip_prefix(open).and_then(|s| s.strip_suffix(close)) {
+				let start = r.start + (s.len() - s.trim_start().len());
+				let end = start + inner.len();
+				// A single padding space belongs to the opener only.
+				let left = usize::from(body.starts_with(' '));
+				let right = usize::from(body[left..].ends_with(' '));
+				b.delete(start..start + open.len() + left);
+				b.delete(end - close.len() - right..end);
 			} else {
 				b.insert(r.start, format!("{open} "));
 				b.insert(r.end, format!(" {close}"));
@@ -1117,16 +1120,16 @@ pub fn cut(cx: &Ctx<'_>) -> Outcome {
 		if last == Some(line) {
 			continue;
 		}
-		last = Some(line);
 		let r = text.line_range(line);
-		let end = r.end + text.line_end_len(line);
-		// The last line takes the break before it instead.
-		let start = if text.line_end_len(line) == 0 && line > 0 {
+		let eol = text.line_end_len(line);
+		// The last line takes the preceding break only if still available.
+		let start = if eol == 0 && line > 0 && last != Some(line - 1) {
 			text.line_range(line - 1).end
 		} else {
 			r.start
 		};
-		b.delete(start..end);
+		b.delete(start..r.end + eol);
+		last = Some(line);
 	}
 	let changes = b.finish();
 	let mut after = cx.sels.clone();
@@ -1532,6 +1535,27 @@ mod tests {
 		assert_eq!(run("a|", toggle_comment), "a|");
 	}
 
+	fn block_comment(marked: &str, tokens: (&str, &str)) -> String {
+		run(marked, |cx| toggle_comment(&Ctx { block: Some(tokens), ..*cx }))
+	}
+
+	#[test]
+	fn empty_block_comments_remove_padding_once() {
+		assert_eq!(block_comment("|/* */", ("/*", "*/")), "|");
+		assert_eq!(block_comment("  <!-- |-->  ", ("<!--", "-->")), "  |  ");
+		assert_eq!(block_comment("|/**/", ("/*", "*/")), "|");
+		assert_eq!(block_comment("/* |  */", ("/*", "*/")), "| ");
+	}
+
+	#[test]
+	fn block_comments_toggle_overlapping_targets_once() {
+		let css = |m: &str| block_comment(m, ("/*", "*/"));
+		assert_eq!(css("|a |b"), "/* |a |b */");
+		assert_eq!(css("/* |a |b */"), "|a |b");
+		assert_eq!(css("  [a] |b"), "  /* [a] |b */");
+		assert_eq!(css("[a][b]"), "/* [a] *//* [b] */");
+	}
+
 	#[test]
 	fn paste_distributes_one_line_per_caret() {
 		assert_eq!(run("a|\nb|\nc|", |cx| paste(cx, "1\n2\n3\n")), "a1|\nb2|\nc3|");
@@ -1545,6 +1569,10 @@ mod tests {
 		assert_eq!(copied(&text, &sels), "a\nc\n");
 		assert_eq!(run("a\nb|\nc", cut), "a\n|c");
 		assert_eq!(run("a\nb|", cut), "a|");
+		let (text, sels) = parse("|foo\n|bar");
+		assert_eq!(copied(&text, &sels), "foo\nbar\n");
+		assert_eq!(run("|foo\n|bar", cut), "|");
+		assert_eq!(run("keep\r\n|foo\r\n|bar", cut), "keep\r\n|");
 	}
 
 	#[test]

@@ -2817,6 +2817,9 @@
 				svg {
 					max-height: var(--swipe-diagram-h);
 				}
+				&.mmd > svg {
+					--fig-paper: rgb(from var(--bg-2) r g b/1);
+				}
 			}
 		}
 		> .sf-text[data-role='omp.ask.text'] {

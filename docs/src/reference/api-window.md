@@ -2142,8 +2142,10 @@ prints the same rows, `tern agents transcript AGENT` an agent's messages, and
   Tern resolves the parent before switching hosts. The rows in `list()`
   include `host`, `session` and, for linked or named tasks, `thread`.
   Match `thread.parent` to the parent's `thread.id` across reconnects.
-- `ask(agent, text)`: dispatches one prompt when ready or queues it until the
-  pane is ready. Returns no value; raises if the prompt cannot be admitted.
+- `ask(agent, text)`: dispatches one prompt when ready or queues it for that
+  chat. If the recipient chat closes or is replaced before delivery, the
+  prompt is discarded and `wait` rejects. Returns no value; raises if the
+  prompt cannot be admitted.
 - `try_ask(agent, text) -> {status: string}`: same dispatch and queue behavior,
   with a locale-independent admission status:
   - `"accepted"`: Tern dispatched the prompt. This does not mean the agent

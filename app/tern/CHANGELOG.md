@@ -76,6 +76,30 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Cutting the last two lines with multiple cursors could crash the code editor when the file had no trailing newline
+- The editor could crash when toggling an empty block comment or toggling comments with multiple cursors on the same line in files such as CSS and HTML
+- Searching a font picker could crash Tern when a listed font's name starts with `İ`
+- Opening NumPy archives or PyTorch checkpoints could crash when archive entries had non-ASCII names
+- Org files with accented or non-Latin letters in a `#+` line could not be shown formatted
+- Listing files with `eza -l` could crash Tern when one row had a much longer size or user name
+- Spreadsheets with certain custom number formats (for example a CJK date format) could fail to open
+- Notebook HTML outputs with some non-English text or emoji could crash the notebook
+- A MediaWiki page with a stray slash inside a tag never finished rendering and kept a CPU core busy
+- A program that asked to move by a huge number of tab stops could freeze its pane
+- Resizing a terminal pane while in a full-screen program could push shell output into scrollback and leave a blank screen on exit
+- Scrolling back down in a terminal app could replace its fixed header with a line from scrollback
+- Panes could be missing after a session daemon restart when an earlier update had failed to switch the daemon to the new build
+- An update could end your programs when the session daemon was slow to save its sessions
+- Password and secret fields could leak their text into surrounding accessibility labels and descriptions
+- Compare with disk: Take disk could join two lines, or do nothing, at the end of a file without a final newline
+- Damaged session snapshots that report impossible text lengths are refused instead of being restored as wrong text
+- Exporting a notebook as Markdown could save images and attachments outside the chosen folder, or overwrite one image with another
+- Pages opened through a remote host could receive a malformed request that the website read differently than Tern did
+- Using Replace in the code editor could skip the next match
+- Making a terminal pane shorter or narrower could move the cursor or shell prompt to the wrong line
+- Mermaid diagrams could become unreadable in floating panels
+- Pressing Escape while a statusbar widget card was open sent Escape to the focused terminal instead of closing the card
+
 #### omp & agent chats
 
 - An omp chat reopened after a compaction had lost most of what came before it; scroll up to read all of it
@@ -93,6 +117,8 @@ versions (`src/changelog.rs`).
 - Reopened agent chats showed as working until their first turn, and lost their session's title
 - Stopping an agent with `tern agents` could start leaving its chat instead of ending its turn
 - The shortcuts sheet left out what some shortcuts do
+- Prompts queued by plugins could be sent to a different chat, or run at the shell, after the intended chat closed
+- An approval's Needs you card could offer a text reply instead of Allow and Deny until you switched panes
 
 #### Windows
 

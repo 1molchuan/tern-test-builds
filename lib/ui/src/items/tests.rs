@@ -102,6 +102,9 @@ fn projected_prefix_follows_reordered_owner_and_detaches_on_release() {
 	d.append(c, b);
 	d.set_projected_item_prefix(c, a, &[head, line]);
 	assert_eq!(d.children(c), &[head, line, a, b]);
+	d.set_projected_item_prefix(c, a, &[head, line, c]);
+	assert_eq!(d.projected_owner(c), None);
+	assert_eq!(d.projected_prefix(a), &[head, line]);
 	d.append(c, a);
 	assert_eq!(d.children(c), &[b, head, line, a]);
 	d.set_projected_item_prefix(c, b, &[head]);

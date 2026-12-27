@@ -452,11 +452,12 @@ fn token() -> io::Result<String> {
 }
 
 /// Whether `given` is `token`, in time independent of where they differ.
-fn token_matches(given: &str, token: &str) -> bool {
+pub(super) fn token_matches(given: impl AsRef<[u8]>, token: impl AsRef<[u8]>) -> bool {
+	let (given, token) = (given.as_ref(), token.as_ref());
 	given.len() == token.len()
 		&& given
-			.bytes()
-			.zip(token.bytes())
+			.iter()
+			.zip(token)
 			.fold(0u8, |diff, (a, b)| diff | (a ^ b))
 			== 0
 }

@@ -1150,6 +1150,58 @@ mod folding {
 	}
 }
 
+#[test]
+fn replace_selects_the_next_match_once() {
+	let (mut app, _) = app("foo foo foo", Layout::Block, 320.0, 200.0);
+	app.code
+		.with(&mut app.ui, |ui, view, doc| {
+			view.search(ui, doc, "foo", true, false);
+			ui.set_input_value(view.search.find.nodes().replace, "bar");
+			view.find_replace(ui, doc, false).expect("first match");
+			assert_eq!(view.selections().primary().range(), 4..7);
+
+			ui.set_input_value(view.search.find.nodes().replace, "foobar");
+			view.find_replace(ui, doc, false).expect("second match");
+			assert_eq!(doc.text.text(0..doc.text.len()), "bar foobar foo");
+			assert_eq!(view.selections().primary().range(), 11..14);
+		})
+		.expect("mounted");
+}
+
+#[test]
+fn replace_stays_in_the_selection_as_it_shrinks() {
+	let (mut app, _) = app("foofoofoo", Layout::Block, 320.0, 200.0);
+	app.code
+		.with(&mut app.ui, |ui, view, doc| {
+			view.set_selections(ui, doc, Selections::single(Selection::new(0, 6)));
+			view.search.find.opts.within = true;
+			view.search(ui, doc, "foo", true, false);
+			view.find_step(ui, doc, false);
+			assert_eq!(view.selections().primary().range(), 3..6);
+
+			ui.set_input_value(view.search.find.nodes().replace, "");
+			view.find_replace(ui, doc, false).expect("second match");
+			assert_eq!(doc.text.text(0..doc.text.len()), "foofoo");
+			assert_eq!(view.selections().primary().range(), 0..3, "3..6 was never selected");
+		})
+		.expect("mounted");
+}
+
+#[test]
+fn replace_goes_on_after_the_replacement_wherever_the_caret_is() {
+	let (mut app, _) = app("x foo foo", Layout::Block, 320.0, 200.0);
+	app.code
+		.with(&mut app.ui, |ui, view, doc| {
+			view.search(ui, doc, "foo", true, false);
+			view.set_selections(ui, doc, Selections::single(Selection::new(0, 0)));
+			ui.set_input_value(view.search.find.nodes().replace, "foobar");
+			view.find_replace(ui, doc, false).expect("first match");
+			assert_eq!(doc.text.text(0..doc.text.len()), "x foobar foo");
+			assert_eq!(view.selections().primary().range(), 9..12);
+		})
+		.expect("mounted");
+}
+
 /// The selection's other occurrences on a mounted block view: tinted rows
 /// at once, scrollbar ticks once the selection rests, nothing under find.
 mod occurrences {

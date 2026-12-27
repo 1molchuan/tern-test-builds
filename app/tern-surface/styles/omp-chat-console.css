@@ -983,7 +983,7 @@
 	/* mermaid figures read as their fence: ```mermaid · kind, the diagram behind a left rule, ```;
 	   drawn straight on the transcript, the pane's ground their paper */
 	:scope .sf-md {
-		--fig-paper: var(--bg-3);
+		--fig-paper: rgb(from var(--bg-3) r g b/1);
 	}
 	:scope .sf-md .md .mfig {
 		margin: 2px 0;

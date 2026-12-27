@@ -150,6 +150,7 @@ impl Screen {
 			.unwrap_or_else(|| std::mem::take(&mut self.grid));
 		let grid_content = reflow::content_rows(main_grid.iter());
 		let content_before = history_len + grid_content;
+		let main_cursor = main_active.then_some(cursor);
 		let mut track = vec![
 			// The main savepoint, then the cursor (which is only tracked on
 			// the main screen), then where the source grid begins: kitty keeps
@@ -159,7 +160,7 @@ impl Screen {
 				history_len + main_saved.map_or_default(|saved| saved.0),
 				main_saved.map_or_default(|saved| saved.1),
 			),
-			(history_len + cursor.0, cursor.1),
+			(history_len + main_cursor.map_or_default(|c| c.0), main_cursor.map_or_default(|c| c.1)),
 			(history_len, 0),
 		];
 		let seam_clean = history_len == 0
@@ -179,7 +180,7 @@ impl Screen {
 		};
 		let height_only =
 			cols == old_cols && !self.scroll.blocks && seam_clean && content >= history_len;
-		let (main_len, grid_start, main_fitted) = if height_only {
+		let (main_len, split) = if height_only {
 			let end = reflow::content_end(content, &track, |row| match row.checked_sub(history_len) {
 				Some(row) => main_grid.get(row),
 				None => self.scroll.history.get(row),
@@ -197,8 +198,6 @@ impl Screen {
 			} else {
 				history_len.min(main_len)
 			};
-			let main_fitted =
-				Fitted { content_before, content_after: main_len.saturating_sub(grid_start).min(rows) };
 			let split = main_len.saturating_sub(rows).max(grid_start).min(main_len);
 			let spill = split.saturating_sub(history_len);
 			for _ in 0..spill {
@@ -214,7 +213,7 @@ impl Screen {
 				}
 			}
 			main_grid.truncate(main_len.saturating_sub(split));
-			(main_len, grid_start, main_fitted)
+			(main_len, split)
 		} else {
 			// Width changed (or seam/block requires full rewrap): rewrap
 			// scrollback and grid together.
@@ -248,12 +247,6 @@ impl Screen {
 			} else {
 				track[2].0 + usize::from(track[2].1 > 0)
 			};
-			let main_fitted = Fitted {
-				content_before,
-				// The rows written into the destination grid are counted, capped
-				// at its height.
-				content_after: main_len.saturating_sub(grid_start).min(rows),
-			};
 			let split = main_len.saturating_sub(rows).max(grid_start).min(main_len);
 			main_grid = out.grid_from(split);
 			let Rewrapped { history, surfaces, bars, .. } = out;
@@ -269,8 +262,9 @@ impl Screen {
 			self.bar_history_rebuilt(bars);
 			self.elide_rebuilt(&track[3..covered_base]);
 			self.covered_rebuilt(&covered, &track[covered_base..]);
-			(main_len, grid_start, main_fitted)
+			(main_len, split)
 		};
+		let main_fitted = Fitted { content_before, content_after: main_len - split };
 		// Rewrapped narrower, the scrollback can hold more rows than its cap.
 		self.trim_history();
 		// The reflow leaves its rows unpadded; the grid's take the full width.
@@ -278,9 +272,9 @@ impl Screen {
 			line.pad(cols);
 		}
 		main_grid.resize_with(rows, || Line::blank(cols, Color::Default));
-		// A tracked row of the reflow is a row of the whole stream: the grid's
-		// rows start at `grid_start`.
-		let to_grid_row = |row: usize| row.saturating_sub(grid_start).min(rows - 1);
+		// Tracked rows count the whole stream, including any rows that just
+		// spilled into scrollback. The first retained row is `split`.
+		let to_grid_row = |row: usize| row.saturating_sub(split).min(rows - 1);
 
 		// The alternate buffer: fitted, never rewrapped. Rows it loses at the
 		// bottom may hold part of an OSC 66 block, which only makes sense
@@ -359,7 +353,8 @@ impl Screen {
 		}
 		// A taller window is filled with lines from the scrollback when asked.
 		if main_active && self.config.scrollback_fill_enlarged_window {
-			while self.cursor.row + 1 < rows && rows - self.cursor.row > lines_after_cursor {
+			let extra = (rows - self.cursor.row).saturating_sub(lines_after_cursor);
+			for _ in 0..extra.min(rows - main_fitted.content_after) {
 				if !self.pull_down_from_history() {
 					break;
 				}
@@ -381,6 +376,8 @@ impl Screen {
 		// before the shell redraws it.
 		if !prompt_lines.is_empty() {
 			let start = self.cursor.row.saturating_sub(prompt_above_cursor);
+			// A prompt clipped at the top is pasted starting at row zero instead.
+			self.cursor.row = (start + prompt_above_cursor).min(rows - 1);
 			for (offset, line) in prompt_lines.into_iter().enumerate() {
 				let Some(row) = self.grid.get_mut(start + offset) else {
 					break;
