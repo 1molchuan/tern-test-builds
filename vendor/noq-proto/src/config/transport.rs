@@ -54,6 +54,7 @@ pub struct TransportConfig {
     pub(crate) allow_spin: bool,
     pub(crate) datagram_receive_buffer_size: Option<usize>,
     pub(crate) datagram_send_buffer_size: usize,
+    pub(crate) datagram_send_lifetime: Option<Duration>,
     #[cfg(test)]
     pub(crate) deterministic_packet_numbers: bool,
     #[cfg(test)]
@@ -327,6 +328,13 @@ impl TransportConfig {
     /// The amount of payload data buffered may be smaller than `value` due to overhead.
     pub fn datagram_send_buffer_size(&mut self, value: usize) -> &mut Self {
         self.datagram_send_buffer_size = value;
+        self
+    }
+
+    /// stencil patch: discard unsent datagrams older than this duration
+    /// before packetization. By default only the byte budget limits them.
+    pub fn datagram_send_lifetime(&mut self, value: Duration) -> &mut Self {
+        self.datagram_send_lifetime = Some(value);
         self
     }
 
@@ -605,6 +613,7 @@ impl Default for TransportConfig {
             allow_spin: true,
             datagram_receive_buffer_size: Some(STREAM_RWND as usize),
             datagram_send_buffer_size: 1024 * 1024,
+            datagram_send_lifetime: None,
             #[cfg(test)]
             deterministic_packet_numbers: false,
             #[cfg(test)]
@@ -656,6 +665,7 @@ impl fmt::Debug for TransportConfig {
             allow_spin,
             datagram_receive_buffer_size,
             datagram_send_buffer_size,
+            datagram_send_lifetime,
             #[cfg(test)]
                 deterministic_packet_numbers: _,
             #[cfg(test)]
@@ -701,6 +711,7 @@ impl fmt::Debug for TransportConfig {
             .field("allow_spin", allow_spin)
             .field("datagram_receive_buffer_size", datagram_receive_buffer_size)
             .field("datagram_send_buffer_size", datagram_send_buffer_size)
+            .field("datagram_send_lifetime", datagram_send_lifetime)
             // congestion_controller_factory not debug
             .field("enable_segmentation_offload", enable_segmentation_offload)
             .field("address_discovery_role", address_discovery_role)

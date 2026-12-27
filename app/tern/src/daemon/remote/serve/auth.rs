@@ -23,7 +23,7 @@ use crate::daemon::{
 	identity::{Hop, Identity, Method, sanitize},
 	remote::{
 		pair, profile,
-		proto::{self, ClientMsg, Codec, ServerMsg},
+		proto::{self, ClientMsg, Encoding, ServerMsg},
 	},
 };
 
@@ -60,10 +60,12 @@ pub(super) async fn authenticate(
 	else {
 		return Err(Cause::Handshake(String::from("did not start with hello")));
 	};
-	let codec = if update {
-		Codec::None
+	let encoding = if update {
+		Encoding::default()
 	} else {
-		Codec::pick(&compress)
+		let mut encoding = Encoding::pick(version, &compress);
+		encoding.negotiate_audio(conn.quic().max_datagram_size());
+		encoding
 	};
 	attempt.hello = true;
 	attempt.user.clone_from(&user);
@@ -143,11 +145,12 @@ pub(super) async fn authenticate(
 							&account.name,
 						);
 						return Ok(Authed {
+							screen_input: proto::screen_input(version),
 							identity: Identity::chain(prior, hop),
 							account,
 							update,
 							greeting,
-							codec,
+							encoding,
 						});
 					},
 					Some((Err(refusal), target)) => {
@@ -221,7 +224,14 @@ pub(super) async fn authenticate(
 	})?;
 	let principal = proof::ssh::principal(&key);
 	let hop = Hop::new(&principal, Method::SshKey, &from, &server.host, &account.name);
-	Ok(Authed { identity: Identity::chain(prior, hop), account, update, greeting, codec })
+	Ok(Authed {
+		screen_input: proto::screen_input(version),
+		identity: Identity::chain(prior, hop),
+		account,
+		update,
+		greeting,
+		encoding,
+	})
 }
 
 /// A hello carrying a "Connect from mobile" secret: consumes the offer and

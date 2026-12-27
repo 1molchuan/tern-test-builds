@@ -73,7 +73,7 @@ pub mod tailscale;
 pub mod testing;
 pub mod tls;
 
-pub use conn::{ActivePath, BiStream, Conn, LinkStats, PathKind};
+pub use conn::{AUDIO_DATAGRAM, ActivePath, BiStream, Conn, LinkStats, PathKind};
 pub use id::{KeyFiles, NodeId, NodeIdKind, NodeKey, ParseNodeIdError};
 pub use network::{Interfaces, Network};
 pub use node::{DEFAULT_MESH_PORT, ListenError, NetError, ProtocolOpts, WayError, close};

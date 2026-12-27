@@ -26,6 +26,10 @@ pub(in crate::daemon) trait Transport: Send + Sync {
 	fn send_pull(&self, request: &Request, _generation: u64) {
 		self.send(request);
 	}
+	/// A screen request with its playback epoch on negotiated remote links.
+	fn send_screen(&self, request: &Request, generation: u64, _audio_epoch: u64) {
+		self.send_pull(request, generation);
+	}
 	/// Ends the connection; the daemon keeps every program running.
 	fn close(&self);
 	/// Whether a daemon answers what it sends: not a replayed recording's

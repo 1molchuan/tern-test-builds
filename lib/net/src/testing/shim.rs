@@ -95,6 +95,7 @@ struct Wire {
 	latency: Mutex<[Duration; 2]>,
 	/// How many datagrams were dropped toward the target, and back.
 	dropped: [AtomicU64; 2],
+	bytes:   [AtomicU64; 2],
 }
 
 /// A UDP forwarder on loopback in front of a target.
@@ -161,6 +162,13 @@ impl Shim {
 	/// back to the senders.
 	pub fn dropped(&self) -> (u64, u64) {
 		let count = |way: usize| self.wire.dropped[way].load(Ordering::Relaxed);
+		(count(TOWARD), count(BACK))
+	}
+
+	/// UDP payload bytes offered to the link, including losses and retries,
+	/// toward the target and back respectively.
+	pub fn bytes(&self) -> (u64, u64) {
+		let count = |way: usize| self.wire.bytes[way].load(Ordering::Relaxed);
 		(count(TOWARD), count(BACK))
 	}
 }
@@ -243,6 +251,7 @@ impl Line {
 		wire: &Wire,
 		way: usize,
 	) {
+		wire.bytes[way].fetch_add(datagram.len() as u64, Ordering::Relaxed);
 		self.seen = self.seen.wrapping_add(1);
 		let fault = *wire.fault.lock();
 		let Some(delay) = fault.delay(self.seen) else {

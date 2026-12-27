@@ -28,7 +28,7 @@ use crate::daemon::{
 	identity::Identity,
 	remote::{
 		access::Forward,
-		proto::{self, Codec, ServerMsg},
+		proto::{self, Encoding, ServerMsg},
 	},
 };
 
@@ -133,13 +133,18 @@ async fn handle(server: Arc<Server>, direct: Option<Direct>, arriving: Arriving)
 		},
 	};
 	let forward = server.forward();
+	if authed.screen_input {
+		conn.set_stream_limits(2 + crate::daemon::remote::profile::TUNNELS, 1);
+	}
 	let accepted = ServerMsg::Accepted {
-		identity: authed.identity.clone(),
-		compress: authed.codec,
-		service:  Some(server.service(forward != Forward::Off)),
+		screen_input: authed.screen_input,
+		identity:     authed.identity.clone(),
+		encoding:     authed.encoding,
+		service:      Some(server.service(forward != Forward::Off)),
 	};
 	if proto::write_msg(&mut send, &accepted).await.is_ok() {
-		let streams = Streams { codec: authed.codec, forward };
+		let streams =
+			Streams { screen_input: authed.screen_input, encoding: authed.encoding, forward };
 		let outcome =
 			proxy(&conn, send, recv, attached.daemon, authed.identity, authed.greeting, streams).await;
 		log(
@@ -266,17 +271,18 @@ async fn sign_in(
 
 /// An authenticated client.
 pub(super) struct Authed {
+	/// The client understands the screen input stream.
+	pub(super) screen_input: bool,
 	/// Its chain, with the hop just verified.
-	pub(super) identity: Identity,
+	pub(super) identity:     Identity,
 	/// The local user it acts as.
-	pub(super) account:  Account,
+	pub(super) account:      Account,
 	/// Its hello asked to update the service, not for a session.
-	pub(super) update:   bool,
+	pub(super) update:       bool,
 	/// The daemon's hello its hello carried
 	/// ([`ClientMsg::Hello`](proto::ClientMsg::Hello)'s `greeting`): the
 	/// first frame the session gets.
-	pub(super) greeting: Option<Bytes>,
-	/// What the session's replies go in: the codec picked among those its
-	/// hello offered ([`Codec::None`] for an update).
-	pub(super) codec:    Codec,
+	pub(super) greeting:     Option<Bytes>,
+	/// Reply stream format negotiated with the client.
+	pub(super) encoding:     Encoding,
 }

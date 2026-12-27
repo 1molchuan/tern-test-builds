@@ -35,7 +35,9 @@ import "daemon.proto";
 message ClientMsg {
   // The opening.
   message Hello {
-    // `remote::proto::VERSION` as the client knows it.
+    // `remote::proto::VERSION` as the client knows it. Version 10+ offers
+    // typed server stream headers (see Accepted.typed_streams). Version
+    // 11+ also offers Accepted.audio_datagrams.
     uint32 version = 1;
     // The local user to act as; the policy's default when unset.
     optional string user = 2;
@@ -196,12 +198,29 @@ message ServerMsg {
     tern.daemon.Identity identity = 1;
     // What the service is; unset from a build before updates over the link.
     Service service = 2;
-    // The codec of everything the host sends after this message, one of the
+    // The default codec the host uses after this message, one of the
     // hello's `compress` (empty: none, as from builds before it): the
     // control stream from the next frame on, and each stream the host
     // opens after its `u64` header. `"zstd"`: one Zstandard stream per
     // QUIC stream, flushed at the end of every frame.
     string compress = 3;
+    // Handshake 9+. The first client-initiated unidirectional stream carries
+    // only length-prefixed daemon Screen requests (up to 1 MiB each), in
+    // order for the lifetime of this connection. False uses control.
+    bool screen_input = 4;
+    // Only for Hello.version >= 10. Each server-opened unidirectional
+    // stream starts with the usual little-endian u64 id, then two raw
+    // bytes: kind (1 pane, 2 history, 3 screen, 4 audio), codec (0 raw,
+    // 1 zstd if negotiated). False: only the id, followed immediately
+    // by frames in compress. Control always uses compress without a header.
+    bool typed_streams = 5;
+    // Version 11+, only with screen_input. An Open or Audio request
+    // enabling sound is followed by a fresh nonzero little-endian u64
+    // epoch outside the length-prefixed frame. No other input has one.
+    // Server audio datagrams: kind 2, little-endian u64 screen id, epoch
+    // and sequence, then one Opus packet. Reliable streams remain valid
+    // for any packet, including those exceeding the current path MTU.
+    bool audio_datagrams = 6;
   }
   // Not authenticated; the connection closes.
   message Denied {

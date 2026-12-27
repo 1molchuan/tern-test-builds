@@ -27,19 +27,18 @@ use crate::daemon::{
 	outbox::{Budget, Inbox, Outbox, SendError},
 	remote::{
 		access::Forward,
-		proto::{Codec, Compressor, Tally},
+		proto::{AudioPacket, Compressor, Encoding, Tally},
 		tunnel,
 	},
 	transport::AsyncClientStream,
 	wire::{self, Reply, Request, Route},
 };
 
-/// The highest send priority: screen sound packets go ahead of frames
-/// so playback doesn't stall behind them.
+/// Sound and control replies go ahead of screen frames.
 pub(super) const AUDIO_PRIORITY: i32 = 3;
 
 /// The send priority (noq sends higher first, the same round robin) of
-/// control, screen sharing frames and the streams of the panes the client
+/// screen sharing frames and the streams of the panes the client
 /// shows ([`Request::Shown`]): what the user waits on.
 pub(super) const FRONT_PRIORITY: i32 = 2;
 
@@ -66,30 +65,35 @@ pub(super) struct Lane {
 /// The reply streams of one connection besides control.
 #[derive(Default)]
 pub(super) struct Lanes {
+	/// Input frames carry audio epochs only after negotiation.
+	pub(super) audio_datagrams: bool,
+	/// Open screens and their accepted audio epochs (zero while muted).
+	pub(super) audio: HashMap<u64, u64>,
 	/// Each stream's writer, by what it carries.
 	pub(super) open: HashMap<Route, Lane>,
 	/// Screen sharing sessions the client closed: what they still report is
 	/// dropped rather than opening their streams again (a client never reuses
 	/// a session id).
-	closed:          HashSet<u64>,
+	closed: HashSet<u64>,
 	/// Panes the client killed ([`Request::Kill`]): their replies still in
 	/// flight are dropped rather than opening their streams again, until the
 	/// client starts or syncs that id again or the daemon announces it
 	/// (`Snapshot` or `Synced { gone: false }`).
-	closed_panes:    HashSet<u64>,
+	closed_panes: HashSet<u64>,
 	/// Live tmux mirror shadow panes indexed by their host pane (`Reply::Tmux`),
 	/// whose `Request::Kill` is ignored by the daemon (`server.rs`).
-	tmux_mirrors:    HashMap<u64, HashSet<u64>>,
+	tmux_mirrors: HashMap<u64, HashSet<u64>>,
 	/// Completion signals of retired route writers that are still draining
 	/// so a reused pane id waits for its predecessor stream to finish first.
-	draining:        HashMap<Route, oneshot::Receiver<()>>,
+	draining: HashMap<Route, oneshot::Receiver<()>>,
 	/// Whether pages travel independently of the pane's stream. Older
 	/// handshake snapshots and metered checkpoints order pages with the pane.
-	history:         bool,
+	history: bool,
+	adaptive_screen: bool,
 	/// The panes the client shows ([`Request::Shown`]): their streams go
 	/// ahead of the other panes'. None until it says (a client before
 	/// [`wire::PULL_LEVEL`] never does).
-	shown:           HashSet<u64>,
+	shown: HashSet<u64>,
 }
 
 impl Lanes {
@@ -98,6 +102,7 @@ impl Lanes {
 		// In-place checkpoints replace a mirror's history. Use the same
 		// ordered stream for their pages so an earlier page cannot overtake
 		// its replacement checkpoint.
+		self.adaptive_screen = version >= wire::SCREEN_ADAPTIVE_LEVEL;
 		self.history = (wire::LATE_SNAPSHOTS..wire::CREDIT_LEVEL).contains(&version);
 	}
 
@@ -233,18 +238,22 @@ impl Lanes {
 /// How a session's streams beside control go, as its login was accepted.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Streams {
-	/// The codec of the replies.
-	pub(super) codec:   Codec,
+	/// A dedicated client-initiated screen stream was negotiated.
+	pub(super) screen_input: bool,
+	/// The encoding of the replies.
+	pub(super) encoding:     Encoding,
 	/// Where the tunnel streams the client opens may connect.
-	pub(super) forward: Forward,
+	pub(super) forward:      Forward,
 }
 
 /// Relays between the client and its daemon until either leaves: requests
-/// up the control stream (the hello stamped with the verified identity),
-/// replies down in `streams.codec` — each pane's, each pane's scrollback
+/// up control (the hello stamped with the verified identity) and the
+/// optional screen input stream,
+/// replies down in `streams.encoding` — each pane's, each pane's scrollback
 /// and each screen sharing session's on its own stream, with a separate
-/// higher-priority sound stream, the rest on control — and serves the
-/// tunnel streams the client opens as `streams.forward` allows ([`tunnel`]).
+/// higher-priority sound stream backing up audio datagrams, the rest on control
+/// — and serves the tunnel streams the client opens as `streams.forward` allows
+/// ([`tunnel`]).
 pub(super) async fn proxy(
 	conn: &Conn,
 	send: SendStream,
@@ -254,23 +263,23 @@ pub(super) async fn proxy(
 	greeting: Option<Bytes>,
 	streams: Streams,
 ) -> io::Result<()> {
-	let Streams { codec, forward } = streams;
+	let Streams { encoding, forward, screen_input } = streams;
 	#[cfg(unix)]
 	let (from_daemon, to_daemon) = daemon.into_split();
 	#[cfg(windows)]
 	let (from_daemon, to_daemon) = tokio::io::split(daemon);
-	let lanes = Mutex::new(Lanes::default());
+	let lanes = Mutex::new(Lanes { audio_datagrams: encoding.audio, ..Default::default() });
 	let tally = Arc::new(Tally::default());
-	let writers = Writers::new(Budget::default(), codec, Arc::clone(&tally));
+	let writers = Writers::new(Budget::default(), encoding, Arc::clone(&tally));
 	let outcome = tokio::select! {
-		result = upstream(recv, greeting, to_daemon, identity, &lanes) => result,
+		result = upstream(screen_input.then_some(conn), recv, greeting, to_daemon, identity, &lanes) => result,
 		result = downstream(conn, send, from_daemon, &lanes, writers) => result,
 		result = tunnel::accept(conn, forward) => result,
 	};
 	tracing::debug!(
 		stats = %conn.link_stats(),
 		sent = %tally,
-		?codec,
+		?encoding,
 		"remote session ended"
 	);
 	outcome
@@ -281,43 +290,138 @@ pub(super) async fn proxy(
 /// its streams (once what is queued on them went out).
 #[tracing::instrument(level = "trace", skip_all, name = "remote_upstream")]
 pub(super) async fn upstream(
-	mut recv: RecvStream,
+	input: Option<&Conn>,
+	recv: RecvStream,
+	greeting: Option<Bytes>,
+	to_daemon: impl AsyncWrite + Unpin,
+	identity: Identity,
+	lanes: &Mutex<Lanes>,
+) -> io::Result<()> {
+	let accept = async {
+		match input {
+			Some(conn) => conn.accept_uni().await.ok(),
+			None => None,
+		}
+	};
+	merge(recv, greeting, to_daemon, identity, lanes, accept).await
+}
+
+/// Own the reader across selection so a partial length or body survives
+/// another stream winning. EOF or malformed input retires only this reader.
+async fn next_input<R: AsyncRead + Unpin>(
+	reader: Option<R>,
+	audio: bool,
+) -> Option<(R, Request, u64)> {
+	use stencil_screen::proto as screen;
+	use tokio::io::AsyncReadExt as _;
+	let mut stream = reader?;
+	let payload = read_frame(&mut stream, crate::daemon::remote::proto::MAX_SCREEN_INPUT)
+		.await
+		.ok()?;
+	let Request::Screen { id, request } = Request::decode(payload.into()).ok()? else {
+		return None;
+	};
+	let enabled = matches!(
+		request,
+		screen::Request::Open(screen::Open { audio: Some(_), .. }) | screen::Request::Audio(Some(_))
+	);
+	let epoch = if audio && enabled {
+		stream.read_u64_le().await.ok()?
+	} else {
+		0
+	};
+	Some((stream, Request::Screen { id, request }, epoch))
+}
+
+/// The daemon sees its stamped greeting first, then complete frames.
+pub(super) async fn merge<R: AsyncRead + Unpin>(
+	mut recv: impl AsyncRead + Unpin,
 	mut greeting: Option<Bytes>,
 	mut to_daemon: impl AsyncWrite + Unpin,
 	identity: Identity,
 	lanes: &Mutex<Lanes>,
+	accept: impl Future<Output = Option<R>>,
 ) -> io::Result<()> {
 	let mut greeted = false;
+	let mut accept = std::pin::pin!(accept);
+	let mut accepting = true;
+	let audio = lanes.lock().audio_datagrams;
+	let mut input = std::pin::pin!(next_input::<R>(None, audio));
+	let mut reading = false;
 	loop {
-		let payload = match greeting.take() {
-			Some(frame) => frame,
-			None => Bytes::from(read_frame(&mut recv, wire::MAX_FRAME).await?),
-		};
-		// A newer protocol's request decodes to nothing here and passes
-		// as it is: the daemon decides what it is.
-		let request = Request::decode(payload.clone()).ok();
-		let payload = stamp(payload, request.as_ref(), &identity, &mut greeted)?;
-		// Before the hello reaches the daemon, so before any reply to it.
-		match &request {
-			Some(Request::Hello { version, .. }) => lanes.lock().greeted(*version),
-			// It passes all the same: the daemon notes what its windows show.
-			Some(Request::Shown { panes }) => lanes.lock().show(panes),
-			Some(Request::Spawn(spawn) | Request::RestartPane { spawn, .. }) => {
-				lanes.lock().reopen_pane(spawn.pane);
-			},
-			Some(Request::Sync { pane, .. }) => lanes.lock().reopen_pane(*pane),
-			_ => {},
-		}
-		if let Some(id) = request.as_ref().and_then(Request::closes_screen) {
-			let mut lanes = lanes.lock();
-			lanes.closed.insert(id);
-			// Each writer finishes its stream when its sender drops.
-			lanes.open.remove(&Route::Screen(id));
-			lanes.open.remove(&Route::Audio(id));
-		}
-		write_frame(&mut to_daemon, &payload).await?;
-		if let Some(Request::Kill { pane }) = &request {
-			lanes.lock().kill_pane(*pane);
+		// Keep the same control read alive while servicing screen requests.
+		let mut control = std::pin::pin!(async {
+			match greeting.take() {
+				Some(frame) => Ok::<_, io::Error>(frame),
+				None => read_frame(&mut recv, wire::MAX_FRAME)
+					.await
+					.map(Bytes::from),
+			}
+		});
+		loop {
+			let (payload, request, from_control, epoch) = tokio::select! {
+				biased;
+				stream = &mut accept, if greeted && accepting => {
+					accepting = false;
+					reading = stream.is_some();
+					input.set(next_input(stream, audio));
+					continue;
+				}
+				frame = &mut input, if reading => {
+					let Some((stream, request, epoch)) = frame else {
+						reading = false;
+						continue;
+					};
+					input.set(next_input(Some(stream), audio));
+					// Forward only the validated variant, even to a newer daemon.
+					(Bytes::from(request.encode()), Some(request), false, epoch)
+				}
+				frame = &mut control => {
+					let payload = frame?;
+					let request = Request::decode(payload.clone()).ok();
+					(payload, request, true, 0)
+				}
+			};
+			let payload = stamp(payload, request.as_ref(), &identity, &mut greeted)?;
+			// Before the hello reaches the daemon, so before any reply to it.
+			match &request {
+				Some(Request::Hello { version, .. }) => lanes.lock().greeted(*version),
+				Some(Request::Screen { id, request: stencil_screen::proto::Request::Open(_) }) => {
+					let mut lanes = lanes.lock();
+					lanes.closed.remove(id);
+					if audio {
+						lanes.audio.insert(*id, epoch);
+					}
+				},
+				Some(Request::Screen { id, request: stencil_screen::proto::Request::Audio(_) })
+					if audio =>
+				{
+					if let Some(current) = lanes.lock().audio.get_mut(id) {
+						*current = epoch;
+					}
+				},
+				Some(Request::Shown { panes }) => lanes.lock().show(panes),
+				Some(Request::Spawn(spawn) | Request::RestartPane { spawn, .. }) => {
+					lanes.lock().reopen_pane(spawn.pane);
+				},
+				Some(Request::Sync { pane, .. }) => lanes.lock().reopen_pane(*pane),
+				_ => {},
+			}
+			if let Some(id) = request.as_ref().and_then(Request::closes_screen) {
+				let mut lanes = lanes.lock();
+				lanes.closed.insert(id);
+				lanes.audio.remove(&id);
+				// Each writer finishes its stream when its sender drops.
+				lanes.retire_route(Route::Screen(id));
+				lanes.retire_route(Route::Audio(id));
+			}
+			write_frame(&mut to_daemon, &payload).await?;
+			if let Some(Request::Kill { pane }) = &request {
+				lanes.lock().kill_pane(*pane);
+			}
+			if from_control {
+				break;
+			}
 		}
 	}
 }
@@ -367,7 +471,7 @@ pub(super) async fn downstream(
 	lanes: &Mutex<Lanes>,
 	mut writers: Writers,
 ) -> io::Result<()> {
-	let control = writers.spawn(async move { Ok(send) }, FRONT_PRIORITY, None);
+	let control = writers.spawn(async move { Ok(send) }, None, AUDIO_PRIORITY, None);
 	loop {
 		let payload = match read_frame(&mut from_daemon, wire::MAX_FRAME).await {
 			Ok(payload) => Bytes::from(payload),
@@ -377,6 +481,15 @@ pub(super) async fn downstream(
 		// A reply this build cannot read goes down control: the client
 		// decides what it is.
 		let reply = Reply::decode(payload.clone()).ok();
+		#[cfg(feature = "screen-bench")]
+		if let Some(Reply::Screen { event: stencil_screen::proto::Event::Frame { seq, .. }, .. }) =
+			&reply
+			&& stencil_screen::bench::active()
+		{
+			let stats = conn.link_stats();
+			stencil_screen::bench::mark("proxy", *seq, stats.lost_packets as usize);
+			stencil_screen::bench::mark("cwnd", *seq, stats.cwnd as usize);
+		}
 		let Some(route) = reply.as_ref().and_then(Reply::route) else {
 			if let Some(Reply::Panes { panes, .. }) = &reply {
 				lanes.lock().retain_panes(panes);
@@ -391,6 +504,18 @@ pub(super) async fn downstream(
 		{
 			continue;
 		}
+		if writers.encoding.audio
+			&& let Some(Reply::Screen { id, event: stencil_screen::proto::Event::Audio { seq, data } }) =
+				&reply
+		{
+			let Some(epoch) = lanes.audio.get(id).copied().filter(|&epoch| epoch != 0) else {
+				continue;
+			};
+			let audio = AudioPacket { id: *id, epoch, seq: *seq, data };
+			if writers.send_audio(conn, &audio) {
+				continue;
+			}
+		}
 		if let Route::Pane(pane) | Route::History(pane) = route
 			&& lanes.closed_panes.contains(&pane)
 		{
@@ -404,19 +529,13 @@ pub(super) async fn downstream(
 		}
 		let priority = lanes.priority(route);
 		if !lanes.open.contains_key(&route) {
-			let (Route::Pane(id) | Route::History(id) | Route::Screen(id) | Route::Audio(id)) = route;
+			if lanes.adaptive_screen && matches!(route, Route::Screen(_)) {
+				conn.revalidate_min_rtt();
+			}
 			let conn = conn.clone();
 			let prev = lanes.take_draining(route);
-			let open = async move {
-				let mut stream = conn.open_uni().await.map_err(io::Error::other)?;
-				// The header is raw: the codec starts behind it.
-				stream
-					.write_all(&id.to_le_bytes())
-					.await
-					.map_err(io::Error::other)?;
-				Ok(stream)
-			};
-			let spawned = writers.spawn(open, priority, prev);
+			let open = async move { conn.open_uni().await.map_err(io::Error::other) };
+			let spawned = writers.spawn(open, Some(route), priority, prev);
 			lanes.open.insert(route, spawned);
 		}
 		let lane = lanes.open.get(&route).expect("lane opened");
@@ -456,16 +575,33 @@ pub(super) struct Writers {
 	budget:          Budget,
 	/// Writer tasks, scoped to this viewer.
 	pub(super) jobs: JoinSet<()>,
-	/// The negotiated codec, with a separate compressor for each stream.
-	codec:           Codec,
+	/// The negotiated encoding, with a separate compressor for each stream.
+	encoding:        Encoding,
 	/// Bytes written by this connection.
 	tally:           Arc<Tally>,
 }
 
 impl Writers {
 	/// One attachment's writers; no other viewer spends this budget.
-	pub(super) fn new(budget: Budget, codec: Codec, tally: Arc<Tally>) -> Self {
-		Self { budget, jobs: JoinSet::new(), codec, tally }
+	pub(super) fn new(budget: Budget, encoding: Encoding, tally: Arc<Tally>) -> Self {
+		Self { budget, jobs: JoinSet::new(), encoding, tally }
+	}
+
+	/// Send immediately, without queuing behind any reliable writer. Under
+	/// congestion noq evicts old datagrams to admit the newest packet.
+	fn send_audio(&self, conn: &Conn, packet: &AudioPacket<'_>) -> bool {
+		let bytes = packet.data.len() + AudioPacket::HEADER;
+		let maximum = conn.quic().max_datagram_size();
+		if !packet.fits(maximum) {
+			tracing::debug!(bytes, ?maximum, "screen audio exceeds datagram limit, using stream");
+			return false;
+		}
+		if let Err(error) = conn.quic().send_datagram(packet.encode()) {
+			tracing::debug!(%error, "screen audio datagram failed, using stream");
+			return false;
+		}
+		self.tally.add(bytes as u64, bytes as u64);
+		true
 	}
 
 	/// Starts a writer at `priority` for the stream `open` yields, waiting for
@@ -474,6 +610,7 @@ impl Writers {
 	pub(super) fn spawn(
 		&mut self,
 		open: impl Future<Output = io::Result<SendStream>> + Send + 'static,
+		route: Option<Route>,
 		priority: i32,
 		prev: Option<oneshot::Receiver<()>>,
 	) -> Lane {
@@ -482,7 +619,7 @@ impl Writers {
 		let (frames, rx) = self.budget.channel();
 		let (priority, mut asked) = watch::channel(priority);
 		let (done_tx, done_rx) = oneshot::channel();
-		let codec = self.codec;
+		let encoding = self.encoding;
 		let tally = Arc::clone(&self.tally);
 		self.jobs.spawn(tracing::Instrument::instrument(
 			async move {
@@ -492,6 +629,10 @@ impl Writers {
 						let _ = prev.await;
 					}
 					let mut stream = open.await?;
+					let codec = match route {
+						Some(route) => encoding.write_header(&mut stream, route).await?,
+						None => encoding.control,
+					};
 					let mut compressor = Compressor::new(codec)?;
 					write_lane(&mut stream, &rx, &mut asked, &mut compressor, &tally).await?;
 					stream.finish().map_err(io::Error::other)?;
@@ -533,8 +674,19 @@ async fn write_lane(
 				};
 				let payload = frame.bytes.len() + 4;
 				// Move the bytes, not the charge: it lives through the last chunk's write.
-				let mut wire = compressor.frame(frame.bytes.into_bytes())?;
+				let payload_bytes = frame.bytes.into_bytes();
+				#[cfg(feature = "screen-bench")]
+				let sequence = if stencil_screen::bench::active()
+					&& let Ok(Reply::Screen { event: stencil_screen::proto::Event::Frame { seq, .. }, .. }) = Reply::decode(payload_bytes.clone())
+				{
+					Some(seq)
+				} else {
+					None
+				};
+				let mut wire = compressor.frame(payload_bytes)?;
 				tally.add(wire.bytes() as u64, payload as u64);
+				#[cfg(feature = "screen-bench")]
+				let size = wire.bytes();
 				let mut chunks = wire.chunks();
 				while !chunks.is_empty() {
 					tokio::select! {
@@ -546,6 +698,10 @@ async fn write_lane(
 							written.map_err(io::Error::other)?;
 						},
 					}
+				}
+				#[cfg(feature = "screen-bench")]
+				if let Some(seq) = sequence {
+					stencil_screen::bench::mark("written", seq, size);
 				}
 			},
 		}

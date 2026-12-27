@@ -23,7 +23,7 @@ use crate::{
 	daemon::{
 		identity::{Identity, sanitize},
 		remote::{
-			proto::{self, Build, ClientMsg, Codec, ServerMsg},
+			proto::{self, Build, ClientMsg, Encoding, ServerMsg},
 			update,
 		},
 	},
@@ -211,8 +211,12 @@ async fn update_service(
 	send: &mut SendStream,
 	recv: &mut RecvStream,
 ) -> io::Result<Option<PathBuf>> {
-	let accepted =
-		ServerMsg::Accepted { identity, compress: Codec::None, service: Some(server.service(false)) };
+	let accepted = ServerMsg::Accepted {
+		screen_input: false,
+		identity,
+		encoding: Encoding::default(),
+		service: Some(server.service(false)),
+	};
 	proto::write_msg(send, &accepted).await?;
 	let asked = match tokio::time::timeout(UPDATE_WAIT, proto::read_client(recv)).await {
 		Ok(Ok(asked @ (ClientMsg::Update(_) | ClientMsg::Fetch))) => asked,

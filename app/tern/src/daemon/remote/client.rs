@@ -28,7 +28,7 @@ use stencil_hash::HashMap;
 use stencil_net::PathKind;
 use stencil_net::{
 	Conn, Interfaces, Network, NodeId, NodeIdKind,
-	frame::{read_frame, read_stream_header, write_frame},
+	frame::{read_frame, write_frame},
 	live::{self, Liveness, Watchdog},
 	pins::KnownHosts,
 	proof::{
@@ -547,7 +547,9 @@ pub fn connect_with(spec: &HostSpec, options: &Options) -> Result<(Client, Welco
 	let (pinned, seen, trusted) = (link.pinned.clone(), Arc::clone(&link.seen), link.trusted());
 	let (tx, rx) = mpsc::unbounded_channel();
 	let (retry, retries) = mpsc::unbounded_channel();
+	let (input, screen) = mpsc::unbounded_channel();
 	let mut shared = Shared::new(Remote {
+		input,
 		tx,
 		queued: Arc::clone(&link.queued),
 		rtt: Arc::clone(&link.rtt),
@@ -570,7 +572,7 @@ pub fn connect_with(spec: &HostSpec, options: &Options) -> Result<(Client, Welco
 					return;
 				},
 			};
-			runtime.block_on(link.run(weak, rx, retries, first_tx));
+			runtime.block_on(link.run(weak, Pending { control: rx, screen }, retries, first_tx));
 		})
 		.map_err(ConnectError::unreachable)?;
 	match first_rx.recv() {
@@ -876,15 +878,15 @@ enum Outgoing {
 		/// Its epoch.
 		epoch: u64,
 	},
-	/// An encoded sync request ([`Request::Sync`], [`Request::HistoryPage`],
-	/// [`Request::Shown`]) and the connection it was made for
+	/// An encoded sync or screen request and the connection it was made for
 	/// ([`Shared::pull_current`]): once the link dropped since, it is
 	/// dropped instead of reaching the next connection, which syncs afresh.
 	Pull {
 		/// The request.
-		frame:      Vec<u8>,
+		frame:       Vec<u8>,
+		audio_epoch: u64,
 		/// Its connection.
-		generation: u64,
+		generation:  u64,
 	},
 	/// Disconnect for good.
 	Close,
@@ -903,7 +905,7 @@ impl Outgoing {
 	/// [`Outgoing::Close`], and for a git request from before the link last
 	/// dropped (its engine or find ended with that connection; the reopen
 	/// asks again what still matters, and a mutation's failure was
-	/// reported) or a sync request from before then.
+	/// reported) or a sync or screen request from before then.
 	fn current(self, shared: &Weak<Shared>) -> Option<Vec<u8>> {
 		match self {
 			Self::Frame(frame) => Some(frame),
@@ -911,7 +913,7 @@ impl Outgoing {
 				.upgrade()
 				.is_some_and(|state| state.git_current(epoch))
 				.then_some(frame),
-			Self::Pull { frame, generation } => shared
+			Self::Pull { frame, generation, .. } => shared
 				.upgrade()
 				.is_some_and(|state| state.pull_current(generation))
 				.then_some(frame),
@@ -933,9 +935,11 @@ enum Ask {
 /// The [`Transport`] of a remote client: requests queue for the link's
 /// thread (and wait out outages there).
 struct Remote {
+	/// Ordered screen requests, independent of a blocked control write.
+	input:   mpsc::UnboundedSender<Outgoing>,
 	/// To the link.
 	tx:      mpsc::UnboundedSender<Outgoing>,
-	/// Non-blocking byte budget for `tx`.
+	/// Non-blocking byte budget shared by both queues.
 	queued:  Arc<BoundedQueue>,
 	/// Smoothed RTT in microseconds (0: unknown).
 	rtt:     Arc<AtomicU64>,
@@ -947,13 +951,12 @@ struct Remote {
 }
 
 impl Remote {
-	/// Enqueues `item` of `len` bytes under the shared non-blocking byte
+	/// Enqueues `item` under the shared non-blocking byte
 	/// budget; on overflow, closes the queue, logs a warning, and sends
 	/// [`Ask::Retry`] so the link resets and reconnects without blocking.
-	fn enqueue(&self, len: usize, item: Outgoing) {
-		if let PushOutcome::Overflow { waiting } =
-			self.queued.push(len, || self.tx.send(item).is_ok())
-		{
+	fn enqueue(&self, tx: &mpsc::UnboundedSender<Outgoing>, item: Outgoing) {
+		let len = item.len();
+		if let PushOutcome::Overflow { waiting } = self.queued.push(len, || tx.send(item).is_ok()) {
 			tracing::warn!(
 				waiting,
 				frame = len,
@@ -968,17 +971,26 @@ impl Remote {
 impl Transport for Remote {
 	fn send(&self, request: &Request) {
 		let frame = request.encode();
-		self.enqueue(frame.len(), Outgoing::Frame(frame));
+		self.enqueue(&self.tx, Outgoing::Frame(frame));
 	}
 
 	fn send_git(&self, request: &Request, epoch: u64) {
 		let frame = request.encode();
-		self.enqueue(frame.len(), Outgoing::Git { frame, epoch });
+		self.enqueue(&self.tx, Outgoing::Git { frame, epoch });
 	}
 
 	fn send_pull(&self, request: &Request, generation: u64) {
+		if matches!(request, Request::Screen { .. }) {
+			self.send_screen(request, generation, 0);
+			return;
+		}
 		let frame = request.encode();
-		self.enqueue(frame.len(), Outgoing::Pull { frame, generation });
+		self.enqueue(&self.tx, Outgoing::Pull { frame, generation, audio_epoch: 0 });
+	}
+
+	fn send_screen(&self, request: &Request, generation: u64, audio_epoch: u64) {
+		let frame = request.encode();
+		self.enqueue(&self.input, Outgoing::Pull { frame, generation, audio_epoch });
 	}
 
 	fn close(&self) {
@@ -1024,21 +1036,30 @@ impl Transport for Remote {
 
 /// A live, authenticated connection.
 struct Session {
+	/// Whether the host accepted a dedicated stream.
+	screen_input:    bool,
+	audio_datagrams: bool,
 	/// The QUIC connection.
-	conn:      Conn,
+	conn:            Conn,
 	/// Frames for the control stream's writer ([`write_control`]).
-	frames:    mpsc::UnboundedSender<Vec<u8>>,
+	frames:          mpsc::UnboundedSender<Vec<u8>>,
 	/// How each frame handed to the writer went, in order.
-	written:   mpsc::UnboundedReceiver<io::Result<()>>,
+	written:         mpsc::UnboundedReceiver<io::Result<()>>,
 	/// Replies from the control and pane streams, in stream order.
-	replies:   mpsc::UnboundedReceiver<Reply>,
+	replies:         mpsc::UnboundedReceiver<Received>,
 	/// This connection's scrollback, kept behind each pane's screen.
-	histories: HistoryGate,
+	histories:       HistoryGate,
 	/// What the host's streams carried, compressed and not.
-	tally:     Arc<proto::Tally>,
+	tally:           Arc<proto::Tally>,
 }
 
 impl Session {
+	fn apply(&mut self, state: &Arc<Shared>, Received { reply, mut permit }: Received) {
+		self
+			.histories
+			.pass(reply, |r| state.apply_received(r, permit.take()));
+	}
+
 	/// Logs how the connection went as it ends (`why`): the path's
 	/// statistics and what the host's streams carried.
 	fn ended(&self, why: &str) {
@@ -1075,6 +1096,64 @@ fn write_control(
 		tracing::trace_span!("remote_control_writer"),
 	));
 	(frames, written)
+}
+
+/// Both lanes share the link's nonblocking byte budget.
+struct Pending {
+	control: mpsc::UnboundedReceiver<Outgoing>,
+	screen:  mpsc::UnboundedReceiver<Outgoing>,
+}
+
+/// A legacy host takes both queues on the control stream.
+async fn next_control(
+	control: &mut mpsc::UnboundedReceiver<Outgoing>,
+	legacy: Option<&mut mpsc::UnboundedReceiver<Outgoing>>,
+) -> Option<Outgoing> {
+	let Some(screen) = legacy else {
+		return control.recv().await;
+	};
+	tokio::select! {
+		item = screen.recv() => item,
+		item = control.recv() => item,
+	}
+}
+
+/// Drain this connection's screen queue independently of the control writer.
+async fn write_input(
+	conn: &Conn,
+	audio_datagrams: bool,
+	requests: Option<&mut mpsc::UnboundedReceiver<Outgoing>>,
+	queued: &BoundedQueue,
+	shared: &Weak<Shared>,
+) -> io::Result<()> {
+	let Some(requests) = requests else {
+		return std::future::pending().await;
+	};
+	let mut stream = conn.open_uni().await.map_err(io::Error::other)?;
+	let _ = stream.set_priority(1);
+	while let Some(item) = requests.recv().await {
+		queued.took(item.len());
+		let epoch = match &item {
+			Outgoing::Pull { audio_epoch, .. } => *audio_epoch,
+			_ => 0,
+		};
+		if let Some(frame) = item.current(shared) {
+			if frame.len() > proto::MAX_SCREEN_INPUT {
+				tracing::warn!(bytes = frame.len(), "remote screen request too large");
+				continue;
+			}
+			write_frame(&mut stream, &frame).await?;
+			#[cfg(feature = "screen-bench")]
+			stencil_screen::bench::mark("input", 0, frame.len());
+			if audio_datagrams && epoch != 0 {
+				stream
+					.write_all(&epoch.to_le_bytes())
+					.await
+					.map_err(io::Error::other)?;
+			}
+		}
+	}
+	Ok(())
 }
 
 /// The link: connects and reconnects.
@@ -1403,26 +1482,28 @@ impl Dialer {
 /// A connection authenticated by [`Link::login`], its control stream
 /// ready for the daemon's hello (or already carrying it).
 struct Login {
+	/// Whether the host accepted a dedicated stream.
+	screen_input: bool,
 	/// The QUIC connection.
-	conn:     Conn,
+	conn:         Conn,
 	/// The control stream's sending half.
-	send:     SendStream,
+	send:         SendStream,
 	/// Its receiving half.
-	recv:     RecvStream,
+	recv:         RecvStream,
 	/// The identity chain the host verified.
 	#[cfg_attr(not(desktop), expect(dead_code, reason = "only the desktop probes read it"))]
-	identity: Identity,
+	identity:     Identity,
 	/// What the service said it is (`None`: a build before updates over
 	/// the link).
-	service:  Option<Service>,
+	service:      Option<Service>,
 	/// What the host sends in from here on, as it accepted.
-	codec:    proto::Codec,
+	encoding:     proto::Encoding,
 	/// Whether nothing is left of the daemon's hello to write: it went out
 	/// with the hello or right behind the proof, or [`Link::login`] was
 	/// given none.
-	greeted:  bool,
+	greeted:      bool,
 	/// Where its time went.
-	timing:   Timing,
+	timing:       Timing,
 }
 
 impl Link {
@@ -1486,7 +1567,7 @@ impl Link {
 	async fn run(
 		self,
 		shared: Weak<Shared>,
-		mut requests: mpsc::UnboundedReceiver<Outgoing>,
+		mut requests: Pending,
 		mut retry: mpsc::UnboundedReceiver<Ask>,
 		first: Sender<Result<Welcome, ConnectError>>,
 	) {
@@ -1520,6 +1601,7 @@ impl Link {
 				Pumped::Lost(why) => {
 					tracing::warn!("remote connection lost");
 					session.ended(&why);
+					session.conn.close(0, b"reconnecting");
 					why
 				},
 				Pumped::Done => {
@@ -1706,12 +1788,13 @@ impl Link {
 	/// If the send queue overflowed, drains stale queued frames and reopens
 	/// the budget for the next connection; returns `false` if
 	/// [`Outgoing::Close`] was queued so the link exits cleanly.
-	fn drain_overflow(&self, requests: &mut mpsc::UnboundedReceiver<Outgoing>) -> bool {
+	fn drain_overflow(&self, requests: &mut Pending) -> bool {
 		if !self.queued.is_closed() {
 			return true;
 		}
 		let mut closed = false;
-		while let Ok(item) = requests.try_recv() {
+		while requests.screen.try_recv().is_ok() {}
+		while let Ok(item) = requests.control.try_recv() {
 			if matches!(item, Outgoing::Close) {
 				closed = true;
 			}
@@ -1728,7 +1811,7 @@ impl Link {
 		dialer: &Dialer,
 		session: &mut Session,
 		shared: &Weak<Shared>,
-		requests: &mut mpsc::UnboundedReceiver<Outgoing>,
+		requests: &mut Pending,
 		retry: &mut mpsc::UnboundedReceiver<Ask>,
 	) -> Pumped {
 		// The first look is immediate; each look schedules the next
@@ -1742,8 +1825,34 @@ impl Link {
 		// A frame is with the writer: the next request waits in the queue.
 		let mut writing = false;
 		let gone = || String::from("the control stream closed");
+		let (dedicated, mut legacy) = if session.screen_input {
+			(Some(&mut requests.screen), None)
+		} else {
+			(None, Some(&mut requests.screen))
+		};
+		let conn = session.conn.clone();
+		let mut input = std::pin::pin!(write_input(
+			&conn,
+			session.audio_datagrams,
+			dedicated,
+			&self.queued,
+			shared
+		));
 		loop {
 			tokio::select! {
+				packet = conn.read_audio(), if session.audio_datagrams => {
+					let Ok(bytes) = packet else {
+						session.audio_datagrams = false;
+						continue;
+					};
+					if let Some(audio) = proto::AudioPacket::decode(&bytes)
+						&& let Some(state) = shared.upgrade() {
+						session.tally.add(bytes.len() as u64, bytes.len() as u64);
+						#[cfg(feature = "screen-bench")]
+						stencil_screen::bench::mark("audio", audio.seq, bytes.len());
+						state.screen_audio(audio.id, audio.epoch, audio.seq, audio.data);
+					}
+				},
 				reply = session.replies.recv() => {
 					let Some(reply) = reply else {
 						let why = session.conn.close_reason().map_or_else(|| String::from("the connection dropped"), |e| e.to_string());
@@ -1752,13 +1861,17 @@ impl Link {
 					let Some(state) = shared.upgrade() else {
 						return Pumped::Done;
 					};
-					session.histories.pass(reply, |r| state.apply(r));
+					session.apply(&state, reply);
 					while let Ok(more) = session.replies.try_recv() {
-						session.histories.pass(more, |r| state.apply(r));
+						session.apply(&state, more);
 					}
 					state.wake();
 				},
-				outgoing = requests.recv(), if !writing => match outgoing {
+				result = &mut input => return match result {
+					Ok(()) => Pumped::Done,
+					Err(error) => Pumped::Lost(error.to_string()),
+				},
+				outgoing = next_control(&mut requests.control, legacy.as_deref_mut()), if !writing => match outgoing {
 					Some(Outgoing::Close) | None => return Pumped::Done,
 					Some(outgoing) => {
 						self.queued.took(outgoing.len());
@@ -1857,7 +1970,7 @@ impl Link {
 		&self,
 		dialer: &mut Dialer,
 		shared: &Weak<Shared>,
-		requests: &mut mpsc::UnboundedReceiver<Outgoing>,
+		requests: &mut Pending,
 		retry: &mut mpsc::UnboundedReceiver<Ask>,
 		mut error: String,
 	) -> Option<Session> {
@@ -1882,7 +1995,7 @@ impl Link {
 				retries.restart();
 				continue;
 			}
-			if requests.is_closed() || shared.strong_count() == 0 {
+			if requests.control.is_closed() || shared.strong_count() == 0 {
 				return None;
 			}
 			if !self.drain_overflow(requests) {
@@ -1959,13 +2072,18 @@ impl Link {
 				every:    self.options.every,
 			}
 			.encode();
-			let Login { conn, mut send, recv, greeted, service, codec, timing, .. } = self
+			let Login {
+				conn, mut send, recv, greeted, service, encoding, screen_input, timing, ..
+			} = self
 				.login(dialer, &progress, rtt, Some(hello.as_slice()))
 				.await?;
 			// Before the welcome reaches the session: what it shows of the
 			// host's Tern is this connection's.
 			if let Some(state) = shared.upgrade() {
-				state.serviced(service.unwrap_or_default());
+				state.serviced(
+					service.unwrap_or_default(),
+					screen_input.then_some(proto::MAX_SCREEN_INPUT),
+				);
 			}
 			self.tunnels.connected(&conn);
 			if !greeted {
@@ -1974,10 +2092,23 @@ impl Link {
 					.map_err(ConnectError::unreachable)?;
 			}
 			let tally = Arc::new(proto::Tally::default());
-			let replies = receive(&conn, recv, codec, &tally).map_err(ConnectError::unreachable)?;
+			let replies = receive(&conn, recv, encoding, &tally, shared.clone())
+				.map_err(ConnectError::unreachable)?;
 			let (frames, written) = write_control(send);
 			let histories = HistoryGate::new();
-			Ok((Session { conn, frames, written, replies, histories, tally }, timing))
+			Ok((
+				Session {
+					screen_input,
+					audio_datagrams: encoding.audio,
+					conn,
+					frames,
+					written,
+					replies,
+					histories,
+					tally,
+				},
+				timing,
+			))
 		};
 		let outcome = tokio::time::timeout(deadline, login).await;
 		let (mut session, mut timing) = settle(outcome, &progress, deadline)?;
@@ -2086,7 +2217,7 @@ impl Link {
 			credentials,
 			signing: &progress.signing,
 		};
-		let (identity, service, codec) =
+		let (identity, service, encoding, screen_input) =
 			authenticate(&conn, &mut send, &mut recv, &asked, &mut hello).await?;
 		// The host took the code: it is spent.
 		self.pair.lock().take();
@@ -2097,7 +2228,17 @@ impl Link {
 			logged_in: attempt.start.elapsed(),
 			welcomed: Duration::ZERO,
 		};
-		Ok(Login { conn, send, recv, identity, service, codec, greeted: hello.is_none(), timing })
+		Ok(Login {
+			conn,
+			send,
+			recv,
+			identity,
+			service,
+			encoding,
+			screen_input,
+			greeted: hello.is_none(),
+			timing,
+		})
 	}
 
 	/// The keys to offer in `attempt` and those skipped, loaded when a way
@@ -2578,7 +2719,7 @@ async fn authenticate(
 	recv: &mut RecvStream,
 	asked: &Asked<'_>,
 	hello: &mut Option<&[u8]>,
-) -> Result<(Identity, Option<Service>, proto::Codec), ConnectError> {
+) -> Result<(Identity, Option<Service>, proto::Encoding, bool), ConnectError> {
 	let broken = |e: io::Error| ConnectError::unreachable(e);
 	let credentials = asked.credentials;
 	// The key challenged and the user it was for.
@@ -2612,8 +2753,8 @@ async fn authenticate(
 					write_frame(send, frame).await.map_err(broken)?;
 				}
 			},
-			ServerMsg::Accepted { identity, compress, service } => {
-				return Ok((identity, service, compress));
+			ServerMsg::Accepted { identity, encoding, service, screen_input } => {
+				return Ok((identity, service, encoding, screen_input));
 			},
 			ServerMsg::UpdateProgress { .. } | ServerMsg::Updated(_) => {
 				return Err(ConnectError::Protocol(String::from("update news before the acceptance")));
@@ -2663,9 +2804,46 @@ async fn sign(
 		.map_err(|e| ConnectError::NoCredentials(e.to_string()))
 }
 
+struct Received {
+	reply:  Reply,
+	permit: Option<tokio::sync::OwnedSemaphorePermit>,
+}
+
+/// Wait on the session's screen stream, leaving the pump, pane streams
+/// and audio stream free. The worker returns the slot after committing.
+async fn forward(
+	tx: &mpsc::UnboundedSender<Received>,
+	shared: &Weak<Shared>,
+	reply: Reply,
+) -> bool {
+	let mut permit = None;
+	if let Reply::Screen { id, event } = &reply {
+		let slots = shared
+			.upgrade()
+			.and_then(|state| state.screen_slots(*id, event));
+		if let Some(slots) = slots {
+			tokio::select! {
+				() = tx.closed() => return false,
+				slot = slots.acquire_owned() => match slot {
+					Ok(slot) => permit = Some(slot),
+					Err(_) => return true,
+				}
+			}
+		} else if matches!(
+			event,
+			stencil_screen::proto::Event::Frame { .. }
+				| stencil_screen::proto::Event::Started { .. }
+				| stencil_screen::proto::Event::Failed(_)
+		) {
+			return true;
+		}
+	}
+	tx.send(Received { reply, permit }).is_ok()
+}
+
 /// Starts the readers: the control stream's frames, and every pane and
 /// screen stream the server opens, into one channel (each stream's order
-/// kept). What the host sends is in `codec` (the control stream from here
+/// kept). What the host sends is in `encoding` (the control stream from here
 /// on, each stream it opens after its header), its bytes counted in
 /// `tally`.
 ///
@@ -2674,19 +2852,21 @@ async fn sign(
 fn receive(
 	conn: &Conn,
 	control: RecvStream,
-	codec: proto::Codec,
+	encoding: proto::Encoding,
 	tally: &Arc<proto::Tally>,
-) -> io::Result<mpsc::UnboundedReceiver<Reply>> {
+	shared: Weak<Shared>,
+) -> io::Result<mpsc::UnboundedReceiver<Received>> {
 	let (tx, rx) = mpsc::unbounded_channel();
 	let tx_control = tx.clone();
-	let mut control = proto::Reader::new(control, codec, Arc::clone(tally))?;
+	let control_shared = shared.clone();
+	let mut control = proto::Reader::new(control, encoding.control, Arc::clone(tally))?;
 	tokio::spawn(tracing::Instrument::instrument(
 		async move {
 			while let Ok(payload) = read_frame(&mut control, wire::MAX_FRAME).await {
 				let bytes = payload.len();
 				match Reply::decode(Bytes::from(payload)) {
 					Ok(reply) => {
-						if tx_control.send(reply).is_err() {
+						if !forward(&tx_control, &control_shared, reply).await {
 							return;
 						}
 					},
@@ -2706,13 +2886,14 @@ fn receive(
 	tokio::spawn(tracing::Instrument::instrument(
 		async move {
 			while let Ok(mut stream) = conn.accept_uni().await {
+				let shared = shared.clone();
 				let tx = tx.clone();
 				let tally = Arc::clone(&tally);
 				tokio::spawn(tracing::Instrument::instrument(
 					async move {
-						if read_stream_header(&mut stream).await.is_err() {
+						let Ok(codec) = encoding.read_header(&mut stream).await else {
 							return;
-						}
+						};
 						let mut stream = match proto::Reader::new(stream, codec, tally) {
 							Ok(stream) => stream,
 							Err(error) => {
@@ -2724,7 +2905,20 @@ fn receive(
 							let bytes = payload.len();
 							match Reply::decode(Bytes::from(payload)) {
 								Ok(reply) => {
-									if tx.send(reply).is_err() {
+									#[cfg(feature = "screen-bench")]
+									if let Reply::Screen {
+										event: stencil_screen::proto::Event::Frame { seq, tiles },
+										..
+									} = &reply
+									{
+										stencil_screen::bench::mark("receive", *seq, bytes);
+										if tiles.iter().any(|tile| {
+											matches!(tile.data, stencil_screen::proto::TileData::H264 { .. })
+										}) {
+											stencil_screen::bench::mark("video", *seq, 1);
+										}
+									}
+									if !forward(&tx, &shared, reply).await {
 										return;
 									}
 								},
@@ -2756,7 +2950,8 @@ fn receive(
 async fn welcome(session: &mut Session, shared: &Weak<Shared>) -> Result<Welcome, ConnectError> {
 	let closed = || ConnectError::unreachable("the host closed the connection");
 	loop {
-		match session.replies.recv().await.ok_or_else(closed)? {
+		let Received { reply, permit } = session.replies.recv().await.ok_or_else(closed)?;
+		match reply {
 			Reply::Welcome {
 				ids,
 				layout,
@@ -2780,7 +2975,7 @@ async fn welcome(session: &mut Session, shared: &Weak<Shared>) -> Result<Welcome
 			},
 			other => {
 				let state = shared.upgrade().ok_or_else(closed)?;
-				session.histories.pass(other, |r| state.apply(r));
+				session.apply(&state, Received { reply: other, permit });
 			},
 		}
 	}
@@ -2800,6 +2995,94 @@ mod tests {
 
 	use super::*;
 	use crate::daemon::git::GitRequest;
+
+	#[tokio::test(flavor = "current_thread")]
+	async fn remote_screen_permits_bound_ingress_and_queued_acks_expire() {
+		use stencil_screen::proto::{Event, Request as Ask};
+		let (input, mut outgoing) = mpsc::unbounded_channel();
+		let (tx, mut control) = mpsc::unbounded_channel();
+		let shared = Arc::new(Shared::new(Remote {
+			input,
+			tx,
+			queued: Arc::new(BoundedQueue::new(SEND_BUDGET)),
+			rtt: Arc::default(),
+			retry: mpsc::unbounded_channel().0,
+			tunnels: Arc::default(),
+		}));
+		let weak = Arc::downgrade(&shared);
+		let client = Client::from_shared(shared.clone());
+		let screen = client.screen_session();
+		assert!(screen.can_paste(proto::MAX_SCREEN_INPUT));
+		shared.serviced(Service::default(), Some(proto::MAX_SCREEN_INPUT));
+		assert!(!screen.can_paste(proto::MAX_SCREEN_INPUT));
+		assert!(screen.can_paste(4096));
+		screen.send(Ask::Open(stencil_screen::proto::Open {
+			audio: std::num::NonZeroU32::new(96),
+			..Default::default()
+		}));
+		assert!(control.try_recv().is_err());
+		let input = next_control(&mut control, Some(&mut outgoing))
+			.await
+			.unwrap();
+		let Outgoing::Pull { audio_epoch, .. } = input else {
+			panic!("expected screen input");
+		};
+		assert_ne!(audio_epoch, 0);
+		let open = input.current(&weak).unwrap();
+		let Request::Screen { id, .. } = Request::decode(Bytes::from(open)).unwrap() else {
+			panic!("expected open");
+		};
+		let (tx, mut rx) = mpsc::unbounded_channel();
+		let frame = |seq| Reply::Screen { id, event: Event::Frame { seq, tiles: vec![] } };
+		for seq in 1..=2 {
+			assert!(forward(&tx, &weak, frame(seq)).await);
+		}
+		let mut third = std::pin::pin!(forward(&tx, &weak, frame(3)));
+		tokio::select! {
+			biased;
+			_=&mut third=>panic!("third frame admitted before a slot was returned"),
+			()=tokio::task::yield_now()=>{}
+		}
+		assert!(
+			forward(&tx, &weak, Reply::Screen { id, event: Event::Audio { seq: 1, data: vec![] } })
+				.await
+		);
+		drop(rx.try_recv().unwrap());
+		assert!(third.await);
+		assert_eq!(rx.len(), 3);
+		screen
+			.mirror()
+			.apply(Event::Started { display: Default::default(), width: 1, height: 1 });
+		screen
+			.mirror()
+			.apply(Event::Frame { seq: 100, tiles: vec![] });
+		let seq = screen.mirror().drain(|_, _| {}).unwrap();
+		screen.send(Ask::Ack(seq));
+		let ack = outgoing.try_recv().unwrap();
+		screen.send(Ask::Release);
+		let stale = outgoing.try_recv().unwrap();
+		let reopened = client.screen_session();
+		reopened.send(Ask::Close);
+		let closed = outgoing.try_recv().unwrap();
+		assert!(matches!(ack, Outgoing::Pull { .. }));
+		shared.end_pending("lost");
+		shared.reconnected();
+		assert!(ack.current(&weak).is_none());
+		assert!(stale.current(&weak).is_none());
+		assert!(closed.current(&weak).is_none());
+		reopened.send(Ask::Open(Default::default()));
+		drop(reopened);
+		let fresh = outgoing.try_recv().unwrap();
+		assert!(matches!(fresh, Outgoing::Pull { audio_epoch: next, .. } if next > audio_epoch));
+		assert!(fresh.current(&weak).is_some());
+		for expected in [Ask::Open(Default::default()), Ask::Close] {
+			let frame = outgoing.try_recv().unwrap().current(&weak).unwrap();
+			assert!(
+				matches!(Request::decode(frame.into()), Ok(Request::Screen { request, .. }) if request == expected)
+			);
+		}
+		assert!(outgoing.is_empty());
+	}
 
 	/// The git requests the link writes from what its queue holds, in
 	/// order, as its pump would on the current connection.
@@ -2826,6 +3109,7 @@ mod tests {
 		let rtt = Arc::new(AtomicU64::new(0));
 		let (retry, _) = mpsc::unbounded_channel();
 		let shared = Arc::new(Shared::new(Remote {
+			input: tx.clone(),
 			tx,
 			queued: Arc::new(BoundedQueue::new(SEND_BUDGET)),
 			rtt,
@@ -2942,6 +3226,7 @@ mod tests {
 		let (retry, mut asked) = mpsc::unbounded_channel();
 		let queued = Arc::new(BoundedQueue::new(1024));
 		let remote = Remote {
+			input: tx.clone(),
 			tx,
 			queued: Arc::clone(&queued),
 			rtt: Arc::new(AtomicU64::new(0)),
@@ -3052,6 +3337,7 @@ mod tests {
 		let (retry, mut asked) = mpsc::unbounded_channel();
 		let rtt = Arc::new(AtomicU64::new(0));
 		let shared = Arc::new(Shared::new(Remote {
+			input: tx.clone(),
 			tx,
 			queued: Arc::new(BoundedQueue::new(SEND_BUDGET)),
 			rtt,
@@ -3083,6 +3369,7 @@ mod tests {
 		let (retry, mut asked) = mpsc::unbounded_channel();
 		let rtt = Arc::new(AtomicU64::new(0));
 		let shared = Arc::new(Shared::new(Remote {
+			input: tx.clone(),
 			tx,
 			queued: Arc::new(BoundedQueue::new(SEND_BUDGET)),
 			rtt,

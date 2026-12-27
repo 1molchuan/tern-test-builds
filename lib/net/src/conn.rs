@@ -6,11 +6,12 @@ use std::{
 	fmt, io,
 	net::SocketAddr,
 	pin::Pin,
-	sync::Arc,
+	sync::{Arc, OnceLock},
 	task::{Context, Poll},
 	time::Duration,
 };
 
+use bytes::Bytes;
 use noq::{ConnectionError, PathId, PathStats, RecvStream, SendStream, VarInt};
 use rustls::pki_types::CertificateDer;
 use tokio::{
@@ -115,9 +116,64 @@ impl ActivePath {
 	}
 }
 
+/// Application audio. Kind 1 is reserved for direct path discovery.
+pub const AUDIO_DATAGRAM: u8 = 2;
+
+type Inbox = (flume::Sender<Bytes>, flume::Receiver<Bytes>);
+
+/// One waiter reads QUIC and hands other kinds to bounded inboxes.
+struct Datagrams {
+	reader:     tokio::sync::Mutex<()>,
+	candidates: Inbox,
+	audio:      Inbox,
+}
+
+impl Default for Datagrams {
+	fn default() -> Self {
+		Self {
+			reader:     tokio::sync::Mutex::new(()),
+			candidates: flume::bounded(4),
+			audio:      flume::bounded(6),
+		}
+	}
+}
+
+impl Datagrams {
+	async fn read(&self, quic: &noq::Connection, kind: u8) -> Result<Bytes, ConnectionError> {
+		let inbox = if kind == AUDIO_DATAGRAM {
+			&self.audio
+		} else {
+			&self.candidates
+		};
+		loop {
+			let _reader = tokio::select! {
+				biased;
+				Ok(packet) = inbox.1.recv_async() => return Ok(packet),
+				guard = self.reader.lock() => guard,
+			};
+			// The previous reader may have queued ours while releasing the lock.
+			if let Ok(packet) = inbox.1.try_recv() {
+				return Ok(packet);
+			}
+			let packet = quic.read_datagram().await?;
+			let queue = match packet.first().copied() {
+				Some(tag) if tag == kind => return Ok(packet),
+				Some(crate::direct::CANDIDATES) => &self.candidates,
+				Some(AUDIO_DATAGRAM) => &self.audio,
+				_ => continue,
+			};
+			if let Err(flume::TrySendError::Full(packet)) = queue.0.try_send(packet) {
+				let _ = queue.1.try_recv();
+				let _ = queue.0.try_send(packet);
+			}
+		}
+	}
+}
+
 /// Which path carries a connection, shared by its handles and the task
 /// that selects it.
 pub struct PathState {
+	datagrams:     Arc<OnceLock<Datagrams>>,
 	/// Whether a task selects the path (else it is the handshake's, read
 	/// each time).
 	live:          bool,
@@ -133,16 +189,26 @@ impl PathState {
 	/// `active`.
 	pub fn live(active: ActivePath) -> Self {
 		Self {
+			datagrams: Arc::default(),
 			live:      true,
 			active:    watch::channel(active).0,
 			advertise: watch::channel(false).0,
 		}
 	}
 
+	pub(crate) async fn candidates(&self, quic: &noq::Connection) -> Result<Bytes, ConnectionError> {
+		self
+			.datagrams
+			.get_or_init(Datagrams::default)
+			.read(quic, crate::direct::CANDIDATES)
+			.await
+	}
+
 	/// The state of a connection on its handshake's path.
 	fn fixed(quic: &noq::Connection) -> Self {
 		let active = ActivePath::of(quic, PathId::ZERO);
 		Self {
+			datagrams: Arc::default(),
 			live:      false,
 			active:    watch::channel(active).0,
 			advertise: watch::channel(false).0,
@@ -168,13 +234,31 @@ impl fmt::Debug for Conn {
 }
 
 impl Conn {
+	/// The next audio datagram, including its kind byte.
+	///
+	/// # Errors
+	/// Returns the connection error when QUIC closes.
+	pub async fn read_audio(&self) -> Result<Bytes, ConnectionError> {
+		self
+			.paths
+			.datagrams
+			.get_or_init(Datagrams::default)
+			.read(&self.quic, AUDIO_DATAGRAM)
+			.await
+	}
+
+	pub(crate) fn watched(&self, active: ActivePath) -> Self {
+		let mut paths = PathState::live(active);
+		paths.datagrams = Arc::clone(&self.paths.datagrams);
+		Self::with_paths(self.quic.clone(), Arc::new(paths))
+	}
+
 	/// `quic` with the path state `paths` a task keeps.
 	pub(crate) const fn with_paths(quic: noq::Connection, paths: Arc<PathState>) -> Self {
 		Self { quic, paths }
 	}
 
 	/// Its path state, which a weak handle keeps beside the connection's.
-	#[cfg(feature = "server")]
 	pub(crate) const fn path_state(&self) -> &Arc<PathState> {
 		&self.paths
 	}
@@ -251,6 +335,16 @@ impl Conn {
 	/// The round-trip time of the path carrying the connection.
 	pub fn rtt(&self) -> Option<Duration> {
 		self.quic.rtt(self.active().id)
+	}
+
+	/// Recheck a stale BBR path minimum when starting latency-sensitive traffic.
+	/// Only the request flag is shared with the live controller.
+	pub fn revalidate_min_rtt(&self) {
+		if let Some(state) = self.quic.congestion_state(self.active().id)
+			&& let Ok(bbr) = state.into_any().downcast::<noq::congestion::Bbr3>()
+		{
+			bbr.revalidate_min_rtt();
+		}
 	}
 
 	/// The counters of the path carrying the connection: its MTU,

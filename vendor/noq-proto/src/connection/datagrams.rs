@@ -6,7 +6,7 @@ use tracing::{debug, trace};
 
 use super::Connection;
 use crate::{
-    FrameStats, TransportError,
+    FrameStats, Instant, TransportError,
     connection::PacketBuilder,
     frame::{Datagram, FrameStruct},
 };
@@ -49,7 +49,15 @@ impl Datagrams<'_> {
             self.conn.datagrams.send_blocked = true;
             return Err(SendDatagramError::Blocked(data));
         }
-        self.conn.datagrams.outgoing.push_back(Datagram { data });
+        let deadline = self
+            .conn
+            .config
+            .datagram_send_lifetime
+            .and_then(|ttl| Instant::now().checked_add(ttl));
+        self.conn
+            .datagrams
+            .outgoing
+            .push_back(Datagram { data }, deadline);
         Ok(())
     }
 
@@ -90,6 +98,11 @@ impl Datagrams<'_> {
             return Err(SendDatagramError::TooLarge);
         }
 
+        let deadline = self
+            .conn
+            .config
+            .datagram_send_lifetime
+            .and_then(|ttl| Instant::now().checked_add(ttl));
         let mut queued = 0usize;
         for data in datagrams {
             if drop {
@@ -107,7 +120,7 @@ impl Datagrams<'_> {
             self.conn
                 .datagrams
                 .outgoing
-                .push_back(Datagram { data: data.clone() });
+                .push_back(Datagram { data: data.clone() }, deadline);
             queued += 1;
         }
 
@@ -166,15 +179,14 @@ impl Datagrams<'_> {
         self.conn
             .config
             .datagram_send_buffer_size
-            .saturating_sub(self.conn.datagrams.outgoing.payload_bytes)
-            .saturating_sub(size_of::<Datagram>())
+            .saturating_sub(self.conn.datagrams.outgoing.memory_used())
     }
 }
 
 #[derive(Default)]
 pub(super) struct DatagramState {
     pub(super) incoming: DatagramBuffer,
-    pub(super) outgoing: DatagramBuffer,
+    pub(super) outgoing: DatagramBuffer<Option<Instant>>,
     pub(super) send_blocked: bool,
 }
 
@@ -205,13 +217,24 @@ impl DatagramState {
             self.recv();
         }
 
-        self.incoming.push_back(datagram);
+        self.incoming.push_back(datagram, ());
         Ok(was_empty)
+    }
+
+    // stencil patch: deadlines follow enqueue order. Drop before deciding
+    // whether the connection has anything to send, including after a stall.
+    pub(super) fn expire(&mut self, now: Instant) -> bool {
+        let mut dropped = false;
+        while matches!(self.outgoing.queue.front(), Some((_, Some(until))) if *until <= now) {
+            self.outgoing.pop_front();
+            dropped = true;
+        }
+        dropped
     }
 
     fn make_space_for(&mut self, datagram_len: usize, send_buffer_size: usize) {
         while !self.has_send_buffer_space(datagram_len, send_buffer_size) {
-            let Some(prev) = self.outgoing.pop_front() else {
+            let Some((prev, _)) = self.outgoing.pop_front() else {
                 break;
             };
             trace!(len = prev.data.len(), "dropping outgoing datagram");
@@ -234,7 +257,7 @@ impl DatagramState {
     /// queued but can't send it.
     pub(super) fn drop_oversized(&mut self, max_payload: usize) -> bool {
         let mut dropped_any = false;
-        self.outgoing.queue.retain(|datagram| {
+        self.outgoing.queue.retain(|(datagram, _)| {
             let result = datagram.data.len() < max_payload;
             if !result {
                 trace!(
@@ -259,14 +282,14 @@ impl DatagramState {
         buf: &mut PacketBuilder<'a, 'b>,
         stat: &mut FrameStats,
     ) -> bool {
-        let Some(datagram) = self.outgoing.pop_front() else {
+        let Some((datagram, deadline)) = self.outgoing.pop_front() else {
             return false;
         };
 
         if buf.frame_space_remaining() < datagram.size(true) {
             // Future work: we could be more clever about cramming small datagrams into
             // mostly-full packets when a larger one is queued first
-            self.outgoing.push_front(datagram);
+            self.outgoing.push_front(datagram, deadline);
             return false;
         }
 
@@ -275,7 +298,7 @@ impl DatagramState {
     }
 
     pub(super) fn recv(&mut self) -> Option<Bytes> {
-        let x = self.incoming.pop_front()?.data;
+        let x = self.incoming.pop_front()?.0.data;
         Some(x)
     }
 
@@ -293,35 +316,37 @@ impl DatagramState {
 }
 
 #[derive(Default)]
-pub(super) struct DatagramBuffer {
-    queue: VecDeque<Datagram>,
+pub(super) struct DatagramBuffer<T = ()> {
+    queue: VecDeque<(Datagram, T)>,
     payload_bytes: usize,
 }
 
-impl DatagramBuffer {
-    fn push_back(&mut self, datagram: Datagram) {
+impl<T> DatagramBuffer<T> {
+    fn push_back(&mut self, datagram: Datagram, stamp: T) {
         self.payload_bytes += datagram.data.len();
-        self.queue.push_back(datagram);
+        self.queue.push_back((datagram, stamp));
     }
 
-    fn pop_front(&mut self) -> Option<Datagram> {
-        let datagram = self.queue.pop_front()?;
+    fn pop_front(&mut self) -> Option<(Datagram, T)> {
+        let (datagram, stamp) = self.queue.pop_front()?;
         self.payload_bytes -= datagram.data.len();
-        Some(datagram)
+        Some((datagram, stamp))
     }
 
-    fn push_front(&mut self, datagram: Datagram) {
+    fn push_front(&mut self, datagram: Datagram, stamp: T) {
         self.payload_bytes += datagram.data.len();
-        self.queue.push_front(datagram);
+        self.queue.push_front((datagram, stamp));
     }
 
     fn memory_used(&self) -> usize {
         self.payload_bytes
-            .saturating_add(self.queue.len() * size_of::<Datagram>())
+            .saturating_add(self.queue.len() * size_of::<(Datagram, T)>())
     }
 
     pub(super) fn can_send_1rtt(&self, max_size: usize) -> bool {
-        self.queue.front().is_some_and(|x| x.size(true) <= max_size)
+        self.queue
+            .front()
+            .is_some_and(|(x, _)| x.size(true) <= max_size)
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -335,8 +360,9 @@ impl DatagramBuffer {
     /// Removes and returns the first `n` datagrams, in arrival order.
     fn drain_front(&mut self, n: usize) -> impl Iterator<Item = Datagram> + '_ {
         let payload_bytes = &mut self.payload_bytes;
-        self.queue.drain(..n).inspect(|datagram| {
+        self.queue.drain(..n).map(|(datagram, _)| {
             *payload_bytes -= datagram.data.len();
+            datagram
         })
     }
 }
@@ -348,26 +374,35 @@ mod tests {
     #[test]
     fn make_space_for_accounts_for_new_datagram() {
         let mut state = DatagramState::default();
-        state.outgoing.push_back(Datagram {
-            data: Bytes::from_static(&[0; 7]),
-        });
-        state.outgoing.push_back(Datagram {
-            data: Bytes::from_static(&[0; 2]),
-        });
+        state.outgoing.push_back(
+            Datagram {
+                data: Bytes::from_static(&[0; 7]),
+            },
+            None,
+        );
+        state.outgoing.push_back(
+            Datagram {
+                data: Bytes::from_static(&[0; 2]),
+            },
+            None,
+        );
 
-        state.make_space_for(4, 10 + 2 * size_of::<Datagram>());
+        state.make_space_for(4, 10 + 2 * size_of::<(Datagram, Option<Instant>)>());
 
         assert_eq!(state.outgoing.queue.len(), 1);
-        assert_eq!(state.outgoing.queue[0].data.len(), 2);
+        assert_eq!(state.outgoing.queue[0].0.data.len(), 2);
         assert_eq!(state.outgoing.payload_bytes, 2);
     }
 
     #[test]
     fn make_space_for_handles_overflowing_capacity_check() {
         let mut state = DatagramState::default();
-        state.outgoing.queue.push_back(Datagram {
-            data: Bytes::from_static(&[0]),
-        });
+        state.outgoing.push_back(
+            Datagram {
+                data: Bytes::from_static(&[0]),
+            },
+            None,
+        );
         state.outgoing.payload_bytes = usize::MAX - 1;
 
         state.make_space_for(2, usize::MAX);

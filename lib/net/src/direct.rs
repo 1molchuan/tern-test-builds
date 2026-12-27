@@ -100,7 +100,7 @@ const HEARD_FOR: Duration = Duration::from_secs(120);
 /// before it forgets the stale ones.
 const MAX_ADDRESSES: usize = 1 << 16;
 /// The first byte of a candidates datagram.
-const CANDIDATES: u8 = 1;
+pub(crate) const CANDIDATES: u8 = 1;
 /// How many paths a connection may hold (noq's multipath limit; the
 /// transport says so).
 pub(crate) const MAX_PATHS: u32 = 8;
@@ -573,8 +573,8 @@ impl Direct {
 		if !relayed {
 			return conn.clone();
 		}
-		let state = Arc::new(PathState::live(ActivePath::of(quic, PathId::ZERO)));
-		let watched = Conn::with_paths(quic.clone(), Arc::clone(&state));
+		let watched = conn.watched(ActivePath::of(quic, PathId::ZERO));
+		let state = watched.path_state().clone();
 		tokio::spawn(run(quic.weak_handle(), state, side, self.clone()));
 		watched
 	}
@@ -757,9 +757,9 @@ async fn next_observed(observed: &mut Option<watch::Receiver<Option<SocketAddr>>
 
 /// A datagram from the peer of the connection `weak` names, waiting at
 /// most [`READ_FOR`].
-async fn read_one(weak: &noq::WeakConnectionHandle) -> Option<Bytes> {
+async fn read_one(weak: &noq::WeakConnectionHandle, state: &PathState) -> Option<Bytes> {
 	let quic = weak.upgrade()?;
-	tokio::time::timeout(READ_FOR, quic.read_datagram())
+	tokio::time::timeout(READ_FOR, state.candidates(&quic))
 		.await
 		.ok()?
 		.ok()
@@ -846,7 +846,7 @@ async fn run(weak: noq::WeakConnectionHandle, state: Arc<PathState>, side: Side,
 					observed_changed = None;
 				}
 			},
-			read = read_one(&weak), if reading => datagram = read,
+			read = read_one(&weak, &book.state), if reading => datagram = read,
 			() = sleep_until(wake) => {},
 		}
 		let Some(quic) = weak.upgrade() else {
@@ -1711,6 +1711,20 @@ mod relay_tests {
 			!acceptor_permits.allows(discovered, Instant::now()),
 			"dialer should not send candidates datagram before local discovery completes"
 		);
+
+		// Both consumers wait on the same connection while candidates arrive.
+		let audio = async {
+			client_conn
+				.quic()
+				.send_datagram(Bytes::from_static(&[99, 0]))
+				.unwrap();
+			client_conn
+				.quic()
+				.send_datagram(Bytes::from_static(&[2, 7]))
+				.unwrap();
+			assert_eq!(&server_conn.read_audio().await.unwrap()[..], &[2, 7]);
+		};
+		tokio::time::timeout(WAIT, audio).await.unwrap();
 
 		let extra = dialer.direct.0.extra.as_ref().expect("extra candidates");
 		*extra.write() = vec![discovered];

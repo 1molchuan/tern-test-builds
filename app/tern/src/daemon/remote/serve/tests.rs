@@ -40,6 +40,56 @@ use crate::daemon::{
 	wire::{self, Reply, Request, Route},
 };
 
+#[tokio::test]
+async fn remote_screen_input_precedes_bulk_and_rejects_foreign_frames() {
+	use stencil_screen::proto::Request as Screen;
+	let (mut control, recv) = tokio::io::duplex(4096);
+	let (mut input, reader) = tokio::io::duplex(4096);
+	let (daemon, mut heard) = tokio::io::duplex(4096);
+	let hello = Request::Hello {
+		version:  wire::VERSION,
+		identity: None,
+		kind:     wire::ClientKind::Window,
+		window:   String::new(),
+		fresh:    false,
+		every:    false,
+	}
+	.encode();
+	let bulk = Request::Paste { pane: 1, text: "bulk".into(), flavors: vec![] }.encode();
+	write_frame(&mut control, &bulk).await.unwrap();
+	let mut expected = vec![];
+	for request in [
+		Screen::Open(Default::default()),
+		Screen::Text("a".into()),
+		Screen::Close,
+		Screen::Open(Default::default()),
+		Screen::Release,
+	] {
+		let frame = Request::Screen { id: 7, request }.encode();
+		write_frame(&mut input, &frame).await.unwrap();
+		expected.push(frame);
+	}
+	write_frame(&mut input, &Request::Kill { pane: 1 }.encode())
+		.await
+		.unwrap();
+	let lanes = Mutex::new(Lanes::default());
+	let run = proxy::merge(recv, Some(hello.into()), daemon, Identity::local(), &lanes, async {
+		Some(reader)
+	});
+	let check = async {
+		let first = read_frame(&mut heard, 4096).await.unwrap();
+		assert!(matches!(Request::decode(first.into()), Ok(Request::Hello { .. })));
+		for frame in expected.into_iter().chain([bulk]) {
+			assert_eq!(read_frame(&mut heard, 4096).await.unwrap(), frame);
+		}
+	};
+	tokio::select! {
+		result = run => panic!("{result:?}"),
+		() = check => {},
+		() = tokio::time::sleep(Duration::from_secs(3)) => panic!("merge blocked"),
+	}
+}
+
 #[test]
 fn arguments_parse_and_authorized_keys_are_user_mode_only() {
 	let args = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
@@ -312,7 +362,7 @@ fn only_clients_that_take_late_screens_get_scrollback_on_a_stream_of_its_own() {
 	assert_eq!(lanes.lane(Route::Audio(3)), Route::Audio(3));
 }
 
-/// Screen sound goes first, then control, screen frames and the shown
+/// Screen sound and control go first, then screen frames and the shown
 /// panes, the other panes next, scrollback last. A pane's open stream
 /// moves as it comes on screen and leaves it; the others stay where they are.
 #[test]
@@ -361,10 +411,7 @@ fn sound_goes_ahead_of_frames_and_shown_panes_go_ahead_of_the_others() {
 	assert_eq!(now(), background);
 }
 
-/// The same two frames fit separately, but not together. Either send
-/// path must end the attachment if the other spent its headroom first.
-#[tokio::test(flavor = "current_thread")]
-async fn control_and_pane_backlogs_share_one_remote_attachment_limit() {
+async fn reply_connections() -> (Endpoint, Endpoint, Conn, Conn) {
 	let dir = tempfile::tempdir().expect("tmp");
 	let host = NodeKey::load_or_create(dir.path(), HOST_KEYS).expect("host key");
 	let bind = SocketAddr::from(([127, 0, 0, 1], 0));
@@ -385,22 +432,184 @@ async fn control_and_pane_backlogs_share_one_remote_attachment_limit() {
 		accept,
 		dial(&client, host.fingerprint(), endpoint.local_addr().expect("addr")),
 	);
-	let stream = || async {
-		let (mut request, recv) = peer.open_bi().await.expect("control");
-		request.write_all(b"!").await.expect("opens the stream");
-		let (send, _request) = conn.accept_bi().await.expect("control");
-		(send, recv)
+	(endpoint, client, conn, peer)
+}
+
+async fn reply_control(conn: &Conn, peer: &Conn) -> (noq::SendStream, noq::RecvStream) {
+	let (mut request, recv) = peer.open_bi().await.expect("control");
+	request.write_all(b"!").await.expect("opens the stream");
+	let (send, _request) = conn.accept_bi().await.expect("control");
+	(send, recv)
+}
+
+/// Stall the single-threaded driver with two packets well within the
+/// byte budget. Only the newer one should reach the other endpoint.
+#[tokio::test(flavor = "current_thread")]
+async fn remote_screen_audio_expires_while_waiting_for_quic() {
+	let (_server, _client, conn, peer) = reply_connections().await;
+	let send = |seq| {
+		let packet = proto::AudioPacket { id: 1, epoch: 7, seq, data: &[1; 40] };
+		conn.quic().send_datagram(packet.encode()).unwrap();
 	};
+	send(1);
+	std::thread::sleep(Duration::from_millis(150));
+	send(2);
+	let bytes = tokio::time::timeout(Duration::from_secs(3), peer.read_audio())
+		.await
+		.unwrap()
+		.unwrap();
+	assert_eq!(proto::AudioPacket::decode(&bytes).unwrap().seq, 2);
+}
+
+#[tokio::test]
+async fn remote_screen_audio_datagrams_bypass_streams_but_status_and_large_packets_stay_reliable() {
+	use stencil_screen::proto::Event;
+	let (_server, _client, conn, peer) = reply_connections().await;
+	let (send, _recv) = reply_control(&conn, &peer).await;
+	let encoding = proto::Encoding::pick(11, &[]);
+	let writers = Writers::new(Budget::default(), encoding, Arc::default());
+	let lanes = Mutex::new(Lanes::default());
+	lanes.lock().audio_datagrams = encoding.audio;
+	conn.set_stream_limits(2 + profile::TUNNELS, 1);
+	let hello = Request::Hello {
+		version:  wire::VERSION,
+		identity: None,
+		kind:     wire::ClientKind::Window,
+		window:   String::new(),
+		fresh:    false,
+		every:    false,
+	}
+	.encode();
+	let open = Request::Screen {
+		id:      7,
+		request: stencil_screen::proto::Request::Open(stencil_screen::proto::Open {
+			audio: std::num::NonZeroU32::new(96),
+			..Default::default()
+		}),
+	}
+	.encode();
+	let (_control, recv) = tokio::io::duplex(512);
+	let (out, mut heard) = tokio::io::duplex(512);
+	let run = proxy::merge(recv, Some(hello.into()), out, Identity::local(), &lanes, async {
+		conn.accept_uni().await.ok()
+	});
+	let request = async {
+		let mut input = peer.open_uni().await.unwrap();
+		write_frame(&mut input, &open).await.unwrap();
+		input.write_all(&41_u64.to_le_bytes()).await.unwrap();
+		read_frame(&mut heard, 512).await.unwrap();
+		assert_eq!(read_frame(&mut heard, 512).await.unwrap(), open);
+		for (bitrate, epoch) in [(None, 0_u64), (std::num::NonZeroU32::new(128), 42)] {
+			let update =
+				Request::Screen { id: 7, request: stencil_screen::proto::Request::Audio(bitrate) }
+					.encode();
+			write_frame(&mut input, &update).await.unwrap();
+			if epoch != 0 {
+				input.write_all(&epoch.to_le_bytes()).await.unwrap();
+			}
+			assert_eq!(read_frame(&mut heard, 512).await.unwrap(), update);
+			assert_eq!(lanes.lock().audio.get(&7).copied(), Some(epoch));
+		}
+	};
+	tokio::select! {
+		result = run => panic!("{result:?}"),
+		() = request => {},
+		() = tokio::time::sleep(Duration::from_secs(5)) => panic!("screen open timed out"),
+	}
+	let status = Event::AudioStatus(None);
+	let large = Event::Audio { seq: 3, data: vec![1; 1500] };
+	let mut daemon = Vec::new();
+	for event in [status.clone(), Event::Audio { seq: 2, data: vec![1; 240] }, large.clone()] {
+		write_frame(&mut daemon, &Reply::Screen { id: 7, event }.encode())
+			.await
+			.unwrap();
+	}
+	let read = async {
+		let packet = peer.read_audio().await.unwrap();
+		assert_eq!(
+			proto::AudioPacket::decode(&packet),
+			Some(proto::AudioPacket { id: 7, epoch: 42, seq: 2, data: &[1; 240] })
+		);
+		let mut replies = std::collections::HashMap::new();
+		for _ in 0..2 {
+			let mut stream = peer.accept_uni().await.unwrap();
+			assert_eq!(read_stream_header(&mut stream).await.unwrap(), 7);
+			let mut tags = [0; 2];
+			stream.read_exact(&mut tags).await.unwrap();
+			let frame = read_frame(&mut stream, wire::MAX_FRAME).await.unwrap();
+			replies.insert(tags, Reply::decode(frame.into()).unwrap());
+		}
+		assert_eq!(replies[&[3, 0]], Reply::Screen { id: 7, event: status });
+		assert_eq!(replies[&[4, 0]], Reply::Screen { id: 7, event: large });
+	};
+	let (ended, heard) = tokio::join!(
+		downstream(&conn, send, &daemon[..], &lanes, writers),
+		tokio::time::timeout(Duration::from_secs(5), read)
+	);
+	ended.unwrap();
+	heard.unwrap();
+}
+
+#[tokio::test]
+async fn remote_audio_is_raw_only_on_typed_streams_while_control_stays_compressed() {
+	let (_server, _client, conn, peer) = reply_connections().await;
+	let control = Reply::Error { id: 3, error: "x".repeat(320) }.encode();
+	// Read the actual QUIC output independently of the host's header parser.
+	for version in [9, 10, proto::VERSION] {
+		let mut encoding = proto::Encoding::pick(version, &Codec::offers());
+		if version >= 11 {
+			encoding.negotiate_audio(None);
+		}
+		let audio = Reply::Screen {
+			id:    7,
+			event: stencil_screen::proto::Event::Audio { seq: 1, data: vec![1; 240] },
+		}
+		.encode();
+		let mut daemon = Vec::new();
+		write_frame(&mut daemon, &control).await.unwrap();
+		write_frame(&mut daemon, &audio).await.unwrap();
+		let (send, recv) = reply_control(&conn, &peer).await;
+		let writers = Writers::new(Budget::default(), encoding, Arc::default());
+		let lanes = Mutex::default();
+		let read = async {
+			let mut ctl = proto::Reader::new(recv, Codec::Zstd, Arc::default()).unwrap();
+			assert_eq!(read_frame(&mut ctl, wire::MAX_FRAME).await.unwrap(), control);
+			let mut uni = peer.accept_uni().await.unwrap();
+			assert_eq!(read_stream_header(&mut uni).await.unwrap(), 7);
+			if version == 9 {
+				let mut reader = proto::Reader::new(uni, Codec::Zstd, Arc::default()).unwrap();
+				assert_eq!(read_frame(&mut reader, wire::MAX_FRAME).await.unwrap(), audio);
+			} else {
+				let mut tags = [0; 2];
+				uni.read_exact(&mut tags).await.unwrap();
+				assert_eq!(tags, [4, 0]);
+				assert_eq!(read_frame(&mut uni, wire::MAX_FRAME).await.unwrap(), audio);
+			}
+		};
+		let (ended, heard) = tokio::join!(
+			downstream(&conn, send, &daemon[..], &lanes, writers),
+			tokio::time::timeout(Duration::from_secs(5), read)
+		);
+		ended.unwrap();
+		heard.unwrap();
+	}
+}
+
+/// The same two frames fit separately, but not together. Either send
+/// path must end the attachment if the other spent its headroom first.
+#[tokio::test(flavor = "current_thread")]
+async fn control_and_pane_backlogs_share_one_remote_attachment_limit() {
+	let (_server, _client, conn, peer) = reply_connections().await;
 	let pane =
 		Reply::Output { pane: 7, bytes: Bytes::from(vec![7; 320]), seq: 0, credit: 0 }.encode();
 	let control = Reply::Error { id: 3, error: "x".repeat(320) }.encode();
-	let writers = || Writers::new(Budget::new(512), Codec::None, Arc::default());
+	let writers = || Writers::new(Budget::new(512), proto::Encoding::default(), Arc::default());
 
 	// A daemon that closes right behind its last reply still gets it
 	// through the writer and onto the peer's control stream.
 	let mut daemon = Vec::new();
 	write_frame(&mut daemon, &control).await.expect("frame");
-	let (send, mut recv) = stream().await;
+	let (send, mut recv) = reply_control(&conn, &peer).await;
 	let lanes = Mutex::default();
 	let (ended, heard) = tokio::join!(
 		downstream(&conn, send, &daemon[..], &lanes, writers()),
@@ -415,7 +624,7 @@ async fn control_and_pane_backlogs_share_one_remote_attachment_limit() {
 		daemon.clear();
 		write_frame(&mut daemon, first).await.expect("first");
 		write_frame(&mut daemon, second).await.expect("second");
-		let (send, _recv) = stream().await;
+		let (send, _recv) = reply_control(&conn, &peer).await;
 		let ended = downstream(&conn, send, &daemon[..], &Mutex::default(), writers())
 			.await
 			.expect_err("the attachment must end rather than skip a frame");
@@ -430,9 +639,9 @@ async fn control_and_pane_backlogs_share_one_remote_attachment_limit() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_stopped_reply_lane_releases_its_backlog_for_other_streams() {
-	let mut writers = Writers::new(Budget::new(512), Codec::None, Arc::default());
+	let mut writers = Writers::new(Budget::new(512), proto::Encoding::default(), Arc::default());
 	let stopped = async { Err(io::ErrorKind::BrokenPipe.into()) };
-	let lane = writers.spawn(stopped, PANE_PRIORITY, None);
+	let lane = writers.spawn(stopped, Some(Route::Pane(7)), PANE_PRIORITY, None);
 	let frame = Bytes::from(vec![0; 400]);
 	lane.frames.send(frame.clone()).expect("queued before stop");
 	writers
@@ -448,6 +657,7 @@ async fn a_stopped_reply_lane_releases_its_backlog_for_other_streams() {
 			let _opening = opening;
 			std::future::pending().await
 		},
+		Some(Route::Pane(8)),
 		FRONT_PRIORITY,
 		None,
 	);
@@ -500,26 +710,7 @@ fn lanes_close_and_retain_pane_routes_without_touching_screens() {
 #[tokio::test(flavor = "current_thread")]
 async fn closing_panes_finish_remote_streams_while_connection_stays_open() {
 	const TEST_WAIT: Duration = Duration::from_secs(5);
-	let dir = tempfile::tempdir().expect("tmp");
-	let host = NodeKey::load_or_create(dir.path(), HOST_KEYS).expect("host key");
-	let bind = SocketAddr::from(([127, 0, 0, 1], 0));
-	let config = tls::server_config(&host, &profile::tls(IDLE, true)).expect("config");
-	let endpoint = Endpoint::server(config, bind).expect("bind");
-	let client = Endpoint::client(bind).expect("client");
-	let accept = async {
-		Conn::from(
-			endpoint
-				.accept()
-				.await
-				.expect("connection")
-				.await
-				.expect("handshake"),
-		)
-	};
-	let (conn, peer) = tokio::join!(
-		accept,
-		dial(&client, host.fingerprint(), endpoint.local_addr().expect("addr")),
-	);
+	let (_server, _client, conn, peer) = reply_connections().await;
 	let (mut req_tx, control_rx) = peer.open_bi().await.expect("control");
 	tokio::io::AsyncWriteExt::write_all(&mut req_tx, b"!")
 		.await
@@ -531,7 +722,8 @@ async fn closing_panes_finish_remote_streams_while_connection_stays_open() {
 
 	let (from_daemon, mut daemon_tx) = tokio::io::duplex(64 << 10);
 	let lanes = Arc::new(Mutex::new(Lanes::default()));
-	let writers = Writers::new(Budget::default(), Codec::Zstd, Arc::default());
+	let writers =
+		Writers::new(Budget::default(), proto::Encoding::pick(9, &Codec::offers()), Arc::default());
 	let downstream_lanes = Arc::clone(&lanes);
 	let downstream_conn = conn.clone();
 	let downstream_task = tokio::spawn(async move {
@@ -669,8 +861,11 @@ async fn closing_panes_finish_remote_streams_while_connection_stays_open() {
 		Identity { hops: vec![Hop::new("SHA256:k", Method::SshKey, "192.0.2.1", "server", "can")] };
 	let (to_daemon_proxy, mut to_daemon_host) = tokio::io::duplex(8 << 10);
 	let upstream_lanes = Arc::clone(&lanes);
+	conn.set_stream_limits(2 + profile::TUNNELS, 1);
+	let input_conn = conn.clone();
 	let upstream_task = tokio::spawn(async move {
-		upstream(control_recv, None, to_daemon_proxy, identity, &upstream_lanes).await
+		upstream(Some(&input_conn), control_recv, None, to_daemon_proxy, identity, &upstream_lanes)
+			.await
 	});
 	let hello = Request::Hello {
 		version:  wire::VERSION,
@@ -682,13 +877,40 @@ async fn closing_panes_finish_remote_streams_while_connection_stays_open() {
 	}
 	.encode();
 	write_frame(&mut req_tx, &hello).await.expect("hello");
-	write_frame(&mut req_tx, &Request::Kill { pane: 10 }.encode())
+	// Leave a partial control request in flight. Input must pass it,
+	// then a rejected screen frame must leave control usable.
+	let kill = Request::Kill { pane: 10 }.encode();
+	req_tx
+		.write_all(&u32::try_from(kill.len()).unwrap().to_le_bytes())
 		.await
-		.expect("kill 10");
+		.unwrap();
 	let _ = tokio::time::timeout(TEST_WAIT, read_frame(&mut to_daemon_host, wire::MAX_FRAME))
 		.await
 		.expect("host hello timeout")
 		.expect("host reads hello");
+	let mut screen = tokio::time::timeout(TEST_WAIT, peer.open_uni())
+		.await
+		.unwrap()
+		.unwrap();
+	for request in [
+		stencil_screen::proto::Request::Open(Default::default()),
+		stencil_screen::proto::Request::Release,
+	] {
+		let frame = Request::Screen { id: 42, request }.encode();
+		write_frame(&mut screen, &frame).await.unwrap();
+		let heard = tokio::time::timeout(TEST_WAIT, read_frame(&mut to_daemon_host, 4096))
+			.await
+			.unwrap()
+			.unwrap();
+		assert_eq!(heard, frame);
+	}
+	screen.write_all(&u32::MAX.to_le_bytes()).await.unwrap();
+	tokio::time::timeout(TEST_WAIT, screen.stopped())
+		.await
+		.unwrap()
+		.unwrap()
+		.expect("oversized stream stopped");
+	req_tx.write_all(&kill).await.unwrap();
 	let killed = tokio::time::timeout(TEST_WAIT, read_frame(&mut to_daemon_host, wire::MAX_FRAME))
 		.await
 		.expect("host kill timeout")
@@ -1306,9 +1528,10 @@ fn a_page_proxy_tunnels_to_a_tcp_server_through_the_host_as_its_policy_allows() 
 				};
 				let forward = server.forward();
 				let accepted = ServerMsg::Accepted {
-					identity: admitted.authed.identity.clone(),
-					compress: Codec::None,
-					service:  Some(server.service(forward != Forward::Off)),
+					screen_input: false,
+					identity:     admitted.authed.identity.clone(),
+					encoding:     proto::Encoding::default(),
+					service:      Some(server.service(forward != Forward::Off)),
 				};
 				proto::write_msg(&mut admitted.send, &accepted)
 					.await
@@ -1492,9 +1715,10 @@ fn a_remote_pages_localhost_loads_from_the_host_only_through_its_gate() {
 				panic!("not logged in");
 			};
 			let accepted = ServerMsg::Accepted {
-				identity: admitted.authed.identity.clone(),
-				compress: Codec::None,
-				service:  Some(server.service(true)),
+				screen_input: false,
+				identity:     admitted.authed.identity.clone(),
+				encoding:     proto::Encoding::default(),
+				service:      Some(server.service(true)),
 			};
 			proto::write_msg(&mut admitted.send, &accepted)
 				.await
@@ -1639,7 +1863,7 @@ fn a_bound_hello_whose_first_key_is_not_let_in_has_the_next_challenged() {
 			let mut heard = Vec::new();
 			let lanes = Mutex::new(Lanes::default());
 			let Authed { identity, greeting, .. } = admitted.authed;
-			let _ = upstream(admitted.recv, greeting, &mut heard, identity, &lanes).await;
+			let _ = upstream(None, admitted.recv, greeting, &mut heard, identity, &lanes).await;
 			heard
 		};
 		let ask = async {

@@ -8,6 +8,12 @@ path's: Startup ended at the trickle's rate, max_bw became it, and the window
 sank to four packets, pacing a later bulk transfer at a fraction of a megabit.
 Mark the sender again in the same ACK. Drop it once upstream does.
 
+A path with a sharp RTT increase can keep a stale BBR minimum for ten
+seconds. Allow a connection to request a short check on sparse traffic,
+updating the minimum only after repeated large samples. The request bit is
+shared with the controller snapshot returned by congestion_state. Drop this
+once upstream supports revalidating the path minimum.
+
 A passive migration keeps the replaced path data to restore if the new address
 fails validation; one cloned from a path with an MTU probe in flight keeps that
 probe as in flight, while its ACK or loss reaches the data that replaced it.
@@ -16,12 +22,105 @@ the abandoned path then took the probe from them unchecked: an `unwrap` on
 `None` in `handle_lost_packets`, crashing `tern-remote`. The restored data now
 counts such a probe lost. Drop it once upstream does.
 
+The optional datagram send lifetime expires queued audio before packetization,
+including when congestion stalls a path. Drop this patch once upstream can
+expire unsent datagrams by age.
+
 Reapply on a fresh copy of a newer noq-proto:
 `patch -p1 -d vendor/noq-proto < vendor/noq-proto.patch`.
 
 --- a/src/congestion/bbr3/mod.rs
 +++ b/src/congestion/bbr3/mod.rs
-@@ -1740,7 +1740,13 @@
+@@ -2,6 +2,7 @@
+
+ use alloc::{boxed::Box, collections::VecDeque, sync::Arc};
+ use core::any::Any;
++use core::sync::atomic::{AtomicBool, Ordering};
+
+ use rand::{RngExt, SeedableRng};
+ use rand_pcg::Pcg32;
+@@ -395,6 +396,10 @@
+     /// allows full throughput if there are legacy loss-based Reno or CUBIC flows sharing the
+     /// bottleneck.
+     min_rtt: Duration,
++    // stencil patch: the connection exposes a clone of the controller.
++    revalidate: Arc<AtomicBool>,
++    checking_since: Option<Instant>,
++    rtt_step: Option<(Instant, Duration, u32)>,
+     /// equivalent to BBR.bdp: The estimate of the network path's BDP (Bandwidth-Delay Product),
+     /// computed as: BBR.bdp = BBR.bw * BBR.min_rtt.
+     bdp: u64,
+@@ -643,6 +648,9 @@
+             undo_bw_shortterm: f64::INFINITY,
+             bw: 0.0,
+             min_rtt: Duration::from_secs(u64::MAX),
++            revalidate: Arc::new(AtomicBool::new(false)),
++            checking_since: None,
++            rtt_step: None,
+             bdp: 0,
+             extra_acked: 0,
+             offload_budget: 0,
+@@ -1115,6 +1123,48 @@
+         }
+     }
+
++    /// Ask the live path to verify a possible RTT increase on sparse traffic.
++    /// Only this request flag is shared with snapshots from congestion_state.
++    pub fn revalidate_min_rtt(&self) {
++        self.revalidate.store(true, Ordering::Relaxed);
++    }
++
++    // stencil patch: after a path change the old minimum can suppress BDP
++    // for ten seconds. Require several independent observations spanning
++    // three new RTTs, with little data in flight. Retain all loss bounds.
++    fn check_rtt_step(&mut self, now: Instant, rtt: Duration, sparse: bool) {
++        if self.revalidate.load(Ordering::Relaxed) {
++            self.revalidate.store(false, Ordering::Relaxed);
++            self.checking_since = Some(now);
++        }
++        let Some(start) = self.checking_since else {
++            return;
++        };
++        if now.duration_since(start) > Duration::from_secs(3) {
++            self.checking_since = None;
++            self.rtt_step = None;
++            return;
++        }
++        if rtt < Duration::from_millis(30) || rtt < self.min_rtt.saturating_mul(8) {
++            self.rtt_step = None;
++            return;
++        }
++        if !sparse {
++            return;
++        }
++        let (since, low, count) = self.rtt_step.get_or_insert((now, rtt, 0));
++        *low = (*low).min(rtt);
++        *count += 1;
++        if *count >= 4 && now.duration_since(*since) >= low.saturating_mul(3) {
++            self.probe_rtt_min_delay = *low;
++            self.probe_rtt_min_stamp = Some(now);
++            self.min_rtt = *low;
++            self.min_rtt_stamp = Some(now);
++            self.rtt_step = None;
++            self.checking_since = None;
++        }
++    }
++
+     /// equivalent to BBRUpdateMinRTT <https://www.ietf.org/archive/id/draft-ietf-ccwg-bbr-06.html#section-5.3.4.3>
+     ///
+     /// The draft stamps `probe_rtt_min_stamp` at connection init, so the first ProbeRTT falls due
+@@ -1123,6 +1173,10 @@
+     /// as expired instead would dip every connection into ProbeRTT on its very first ack, and so
+     /// into `min_pipe_cwnd`, since `bw` is still 0.
+     fn update_min_rtt(&mut self, now: Instant) {
++        if let Some(sample) = self.rs {
++            let sparse = sample.is_app_limited && sample.tx_in_flight <= self.min_pipe_cwnd;
++            self.check_rtt_step(now, sample.rtt, sparse);
++        }
+         self.probe_rtt_expired = match self.probe_rtt_min_stamp {
+             Some(probe_rtt_min_stamp) => {
+                 now > probe_rtt_min_stamp
+@@ -1740,7 +1794,13 @@
          if largest_packet_num_acked.is_some() {
              if self.app_limited != 0 && self.delivered > self.app_limited {
                  self.app_limited = 0;
@@ -36,9 +135,54 @@ Reapply on a fresh copy of a newer noq-proto:
                  self.app_limited = Ord::max(self.delivered + self.inflight, 1);
              }
              let round_count = self.round_count;
+@@ -2204,6 +2264,32 @@
+             }
+             panic!("simulation exceeded {max_iters} iterations without reaching the target state");
+         }
++    }
++
++    #[test]
++    fn sustained_sparse_rtt_step_needs_a_request() {
++        let mut bbr = Bbr3::new(Arc::new(Bbr3Config::default()), 1200);
++        let start = Instant::now();
++        let local = Duration::from_millis(1);
++        let remote = Duration::from_millis(40);
++        bbr.min_rtt = local;
++        for i in 0..4 {
++            bbr.check_rtt_step(start + remote * i, remote, true);
++        }
++        assert_eq!(bbr.min_rtt, local);
++        bbr.clone().revalidate_min_rtt();
++        for i in 4..8 {
++            bbr.check_rtt_step(start + remote * i, remote, false);
++        }
++        bbr.check_rtt_step(start + remote * 8, remote, true);
++        bbr.check_rtt_step(start + remote * 9, local, true);
++        for i in 10..13 {
++            bbr.check_rtt_step(start + remote * i, remote, true);
++        }
++        assert_eq!(bbr.min_rtt, local);
++        bbr.check_rtt_step(start + remote * 13, remote, true);
++        assert_eq!(bbr.min_rtt, remote);
++        assert_eq!(bbr.bdp_multiple(1_000_000.0, 1.0), 40_000);
+     }
+
+     #[test]
 --- a/src/connection/mod.rs
 +++ b/src/connection/mod.rs
-@@ -2586,7 +2586,24 @@
+@@ -1046,6 +1046,11 @@
+         max_datagrams: NonZeroUsize,
+         buf: &mut Vec<u8>,
+     ) -> Option<Transmit> {
++        // stencil patch: expiration releases capacity just like transmission.
++        if self.datagrams.expire(now) && self.datagrams.send_blocked {
++            self.datagrams.send_blocked = false;
++            self.events.push_back(Event::DatagramsUnblocked);
++        }
+         let max_datagrams = match self.config.enable_segmentation_offload {
+             false => NonZeroUsize::MIN,
+             true => max_datagrams,
+@@ -2586,7 +2591,24 @@
                              );
                              debug!("path migration validation failed");
                              path.data.reset_on_path_challenges();
@@ -64,3 +208,293 @@ Reapply on a fresh copy of a newer noq-proto:
                                  path.data = prev;
                                  self.set_loss_detection_timer(now, path_id);
                              }
+--- a/src/config/transport.rs
++++ b/src/config/transport.rs
+@@ -54,6 +54,7 @@
+     pub(crate) allow_spin: bool,
+     pub(crate) datagram_receive_buffer_size: Option<usize>,
+     pub(crate) datagram_send_buffer_size: usize,
++    pub(crate) datagram_send_lifetime: Option<Duration>,
+     #[cfg(test)]
+     pub(crate) deterministic_packet_numbers: bool,
+     #[cfg(test)]
+@@ -327,6 +328,13 @@
+     /// The amount of payload data buffered may be smaller than `value` due to overhead.
+     pub fn datagram_send_buffer_size(&mut self, value: usize) -> &mut Self {
+         self.datagram_send_buffer_size = value;
++        self
++    }
++
++    /// stencil patch: discard unsent datagrams older than this duration
++    /// before packetization. By default only the byte budget limits them.
++    pub fn datagram_send_lifetime(&mut self, value: Duration) -> &mut Self {
++        self.datagram_send_lifetime = Some(value);
+         self
+     }
+
+@@ -605,6 +613,7 @@
+             allow_spin: true,
+             datagram_receive_buffer_size: Some(STREAM_RWND as usize),
+             datagram_send_buffer_size: 1024 * 1024,
++            datagram_send_lifetime: None,
+             #[cfg(test)]
+             deterministic_packet_numbers: false,
+             #[cfg(test)]
+@@ -656,6 +665,7 @@
+             allow_spin,
+             datagram_receive_buffer_size,
+             datagram_send_buffer_size,
++            datagram_send_lifetime,
+             #[cfg(test)]
+                 deterministic_packet_numbers: _,
+             #[cfg(test)]
+@@ -701,6 +711,7 @@
+             .field("allow_spin", allow_spin)
+             .field("datagram_receive_buffer_size", datagram_receive_buffer_size)
+             .field("datagram_send_buffer_size", datagram_send_buffer_size)
++            .field("datagram_send_lifetime", datagram_send_lifetime)
+             // congestion_controller_factory not debug
+             .field("enable_segmentation_offload", enable_segmentation_offload)
+             .field("address_discovery_role", address_discovery_role)
+--- a/src/connection/datagrams.rs
++++ b/src/connection/datagrams.rs
+@@ -6,7 +6,7 @@
+
+ use super::Connection;
+ use crate::{
+-    FrameStats, TransportError,
++    FrameStats, Instant, TransportError,
+     connection::PacketBuilder,
+     frame::{Datagram, FrameStruct},
+ };
+@@ -49,7 +49,15 @@
+             self.conn.datagrams.send_blocked = true;
+             return Err(SendDatagramError::Blocked(data));
+         }
+-        self.conn.datagrams.outgoing.push_back(Datagram { data });
++        let deadline = self
++            .conn
++            .config
++            .datagram_send_lifetime
++            .and_then(|ttl| Instant::now().checked_add(ttl));
++        self.conn
++            .datagrams
++            .outgoing
++            .push_back(Datagram { data }, deadline);
+         Ok(())
+     }
+
+@@ -90,6 +98,11 @@
+             return Err(SendDatagramError::TooLarge);
+         }
+
++        let deadline = self
++            .conn
++            .config
++            .datagram_send_lifetime
++            .and_then(|ttl| Instant::now().checked_add(ttl));
+         let mut queued = 0usize;
+         for data in datagrams {
+             if drop {
+@@ -107,7 +120,7 @@
+             self.conn
+                 .datagrams
+                 .outgoing
+-                .push_back(Datagram { data: data.clone() });
++                .push_back(Datagram { data: data.clone() }, deadline);
+             queued += 1;
+         }
+
+@@ -166,15 +179,14 @@
+         self.conn
+             .config
+             .datagram_send_buffer_size
+-            .saturating_sub(self.conn.datagrams.outgoing.payload_bytes)
+-            .saturating_sub(size_of::<Datagram>())
++            .saturating_sub(self.conn.datagrams.outgoing.memory_used())
+     }
+ }
+
+ #[derive(Default)]
+ pub(super) struct DatagramState {
+     pub(super) incoming: DatagramBuffer,
+-    pub(super) outgoing: DatagramBuffer,
++    pub(super) outgoing: DatagramBuffer<Option<Instant>>,
+     pub(super) send_blocked: bool,
+ }
+
+@@ -205,13 +217,24 @@
+             self.recv();
+         }
+
+-        self.incoming.push_back(datagram);
++        self.incoming.push_back(datagram, ());
+         Ok(was_empty)
++    }
++
++    // stencil patch: deadlines follow enqueue order. Drop before deciding
++    // whether the connection has anything to send, including after a stall.
++    pub(super) fn expire(&mut self, now: Instant) -> bool {
++        let mut dropped = false;
++        while matches!(self.outgoing.queue.front(), Some((_, Some(until))) if *until <= now) {
++            self.outgoing.pop_front();
++            dropped = true;
++        }
++        dropped
+     }
+
+     fn make_space_for(&mut self, datagram_len: usize, send_buffer_size: usize) {
+         while !self.has_send_buffer_space(datagram_len, send_buffer_size) {
+-            let Some(prev) = self.outgoing.pop_front() else {
++            let Some((prev, _)) = self.outgoing.pop_front() else {
+                 break;
+             };
+             trace!(len = prev.data.len(), "dropping outgoing datagram");
+@@ -234,7 +257,7 @@
+     /// queued but can't send it.
+     pub(super) fn drop_oversized(&mut self, max_payload: usize) -> bool {
+         let mut dropped_any = false;
+-        self.outgoing.queue.retain(|datagram| {
++        self.outgoing.queue.retain(|(datagram, _)| {
+             let result = datagram.data.len() < max_payload;
+             if !result {
+                 trace!(
+@@ -259,14 +282,14 @@
+         buf: &mut PacketBuilder<'a, 'b>,
+         stat: &mut FrameStats,
+     ) -> bool {
+-        let Some(datagram) = self.outgoing.pop_front() else {
++        let Some((datagram, deadline)) = self.outgoing.pop_front() else {
+             return false;
+         };
+
+         if buf.frame_space_remaining() < datagram.size(true) {
+             // Future work: we could be more clever about cramming small datagrams into
+             // mostly-full packets when a larger one is queued first
+-            self.outgoing.push_front(datagram);
++            self.outgoing.push_front(datagram, deadline);
+             return false;
+         }
+
+@@ -275,7 +298,7 @@
+     }
+
+     pub(super) fn recv(&mut self) -> Option<Bytes> {
+-        let x = self.incoming.pop_front()?.data;
++        let x = self.incoming.pop_front()?.0.data;
+         Some(x)
+     }
+
+@@ -293,35 +316,37 @@
+ }
+
+ #[derive(Default)]
+-pub(super) struct DatagramBuffer {
+-    queue: VecDeque<Datagram>,
++pub(super) struct DatagramBuffer<T = ()> {
++    queue: VecDeque<(Datagram, T)>,
+     payload_bytes: usize,
+ }
+
+-impl DatagramBuffer {
+-    fn push_back(&mut self, datagram: Datagram) {
++impl<T> DatagramBuffer<T> {
++    fn push_back(&mut self, datagram: Datagram, stamp: T) {
+         self.payload_bytes += datagram.data.len();
+-        self.queue.push_back(datagram);
+-    }
+-
+-    fn pop_front(&mut self) -> Option<Datagram> {
+-        let datagram = self.queue.pop_front()?;
++        self.queue.push_back((datagram, stamp));
++    }
++
++    fn pop_front(&mut self) -> Option<(Datagram, T)> {
++        let (datagram, stamp) = self.queue.pop_front()?;
+         self.payload_bytes -= datagram.data.len();
+-        Some(datagram)
+-    }
+-
+-    fn push_front(&mut self, datagram: Datagram) {
++        Some((datagram, stamp))
++    }
++
++    fn push_front(&mut self, datagram: Datagram, stamp: T) {
+         self.payload_bytes += datagram.data.len();
+-        self.queue.push_front(datagram);
++        self.queue.push_front((datagram, stamp));
+     }
+
+     fn memory_used(&self) -> usize {
+         self.payload_bytes
+-            .saturating_add(self.queue.len() * size_of::<Datagram>())
++            .saturating_add(self.queue.len() * size_of::<(Datagram, T)>())
+     }
+
+     pub(super) fn can_send_1rtt(&self, max_size: usize) -> bool {
+-        self.queue.front().is_some_and(|x| x.size(true) <= max_size)
++        self.queue
++            .front()
++            .is_some_and(|(x, _)| x.size(true) <= max_size)
+     }
+
+     pub(super) fn is_empty(&self) -> bool {
+@@ -335,8 +360,9 @@
+     /// Removes and returns the first `n` datagrams, in arrival order.
+     fn drain_front(&mut self, n: usize) -> impl Iterator<Item = Datagram> + '_ {
+         let payload_bytes = &mut self.payload_bytes;
+-        self.queue.drain(..n).inspect(|datagram| {
++        self.queue.drain(..n).map(|(datagram, _)| {
+             *payload_bytes -= datagram.data.len();
++            datagram
+         })
+     }
+ }
+@@ -348,26 +374,35 @@
+     #[test]
+     fn make_space_for_accounts_for_new_datagram() {
+         let mut state = DatagramState::default();
+-        state.outgoing.push_back(Datagram {
+-            data: Bytes::from_static(&[0; 7]),
+-        });
+-        state.outgoing.push_back(Datagram {
+-            data: Bytes::from_static(&[0; 2]),
+-        });
+-
+-        state.make_space_for(4, 10 + 2 * size_of::<Datagram>());
++        state.outgoing.push_back(
++            Datagram {
++                data: Bytes::from_static(&[0; 7]),
++            },
++            None,
++        );
++        state.outgoing.push_back(
++            Datagram {
++                data: Bytes::from_static(&[0; 2]),
++            },
++            None,
++        );
++
++        state.make_space_for(4, 10 + 2 * size_of::<(Datagram, Option<Instant>)>());
+
+         assert_eq!(state.outgoing.queue.len(), 1);
+-        assert_eq!(state.outgoing.queue[0].data.len(), 2);
++        assert_eq!(state.outgoing.queue[0].0.data.len(), 2);
+         assert_eq!(state.outgoing.payload_bytes, 2);
+     }
+
+     #[test]
+     fn make_space_for_handles_overflowing_capacity_check() {
+         let mut state = DatagramState::default();
+-        state.outgoing.queue.push_back(Datagram {
+-            data: Bytes::from_static(&[0]),
+-        });
++        state.outgoing.push_back(
++            Datagram {
++                data: Bytes::from_static(&[0]),
++            },
++            None,
++        );
+         state.outgoing.payload_bytes = usize::MAX - 1;
+
+         state.make_space_for(2, usize::MAX);

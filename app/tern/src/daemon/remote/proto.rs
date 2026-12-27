@@ -36,12 +36,17 @@
 //! ([`read_stream_header`](stencil_net::frame::read_stream_header)); each
 //! bidirectional stream the client opens beside control starts with an
 //! [`Open`] frame, which the host answers with an [`Opened`] frame
-//! ([`super::tunnel`]).
+//! ([`super::tunnel`]). With `Accepted.screen_input` the client's first
+//! unidirectional stream carries only framed screen requests, including
+//! open and close, in order across all sessions on this connection.
+//! With `Accepted.audio_datagrams`, requests enabling sound carry an extra
+//! epoch after the frame. The host echoes it in every audio datagram.
 //!
 //! What the host sends after `Accepted` is in the [`Codec`] that message
 //! names, one the hello offered (none for a peer before version 6): the
 //! control stream from the next frame on, and each server-opened stream
-//! after its header. With [`Codec::Zstd`] each stream is one Zstandard
+//! after its header unless `Accepted.typed_streams` selects per-stream
+//! codecs ([`Encoding`]). With [`Codec::Zstd`] each stream is one Zstandard
 //! stream flushed at the end of every frame ([`Compressor`]), so a reader
 //! ([`Reader`]) has each frame whole as soon as its bytes arrive.
 
@@ -81,11 +86,19 @@ use crate::{
 /// says whether it forwards connections, and the client opens [`Open`]
 /// streams; 8: the system service fetches the newest build itself,
 /// [`ClientMsg::Fetch`], which carried an access token until the build
-/// service answered anyone).
+/// service answered anyone; 9: independent screen input stream;
+/// 10: typed reply streams with individual codecs; 11: audio datagrams).
 ///
 /// Bumped when a message, a field or a value is added, never a gate: the
 /// server serves a client of any version, skipping what it does not know.
-pub(super) const VERSION: u32 = 8;
+pub(super) const VERSION: u32 = 11;
+/// Largest encoded screen request on the dedicated stream.
+pub(super) const MAX_SCREEN_INPUT: usize = 1 << 20;
+/// Older clients send every request on control.
+#[cfg(any(hosts, test))]
+pub(super) const fn screen_input(version: u32) -> bool {
+	version >= 9
+}
 /// The largest frame accepted before authentication completes.
 pub(super) const MAX_AUTH_FRAME: usize = 64 << 10;
 /// What [`read_server`] says of an answer in JSON: the service there is
@@ -213,15 +226,15 @@ pub(super) enum ServerMsg {
 	/// Authenticated: the daemon protocol starts (or, on a connection
 	/// whose hello said `update`, the update).
 	Accepted {
+		/// The client may open a unidirectional screen request stream.
+		screen_input: bool,
 		/// The chain, as the daemon records it.
-		identity: Identity,
-		/// The codec of everything the host sends after this message, one
-		/// the hello offered ([`Codec::None`] from a host before handshake
-		/// 6, and on a connection that updates the service).
-		compress: Codec,
+		identity:     Identity,
+		/// The default codec and the format of server-opened streams.
+		encoding:     Encoding,
 		/// What the service is; `None` from a build before updates over the
 		/// link.
-		service:  Option<Service>,
+		service:      Option<Service>,
 	},
 	/// Not authenticated; the connection closes.
 	Denied {
@@ -380,11 +393,14 @@ impl From<&ServerMsg> for pb::ServerMsg {
 					user:  user.clone(),
 				})
 			},
-			ServerMsg::Accepted { identity, compress, service } => {
+			ServerMsg::Accepted { identity, encoding, service, screen_input } => {
 				server_msg::Kind::Accepted(server_msg::Accepted {
-					identity: Some(identity.into()),
-					service:  service.as_ref().map(pb::Service::from),
-					compress: compress.name().to_owned(),
+					screen_input:    *screen_input,
+					identity:        Some(identity.into()),
+					service:         service.as_ref().map(pb::Service::from),
+					compress:        encoding.control.name().to_owned(),
+					typed_streams:   encoding.typed,
+					audio_datagrams: encoding.audio,
 				})
 			},
 			ServerMsg::Denied { reason, detail } => server_msg::Kind::Denied(server_msg::Denied {
@@ -419,9 +435,14 @@ impl TryFrom<pb::ServerMsg> for ServerMsg {
 				user:  m.user,
 			},
 			server_msg::Kind::Accepted(m) => Self::Accepted {
-				identity: m.identity.ok_or(DecodeError::Malformed)?.try_into()?,
-				compress: Codec::named(&m.compress)?,
-				service:  m.service.map(Service::from),
+				screen_input: m.screen_input,
+				identity:     m.identity.ok_or(DecodeError::Malformed)?.try_into()?,
+				encoding:     Encoding {
+					control: Codec::named(&m.compress)?,
+					typed:   m.typed_streams,
+					audio:   m.audio_datagrams && m.screen_input,
+				},
+				service:      m.service.map(Service::from),
 			},
 			server_msg::Kind::Denied(m) => Self::Denied { reason: m.reason, detail: m.detail },
 			server_msg::Kind::UpdateProgress(m) => {
@@ -602,14 +623,137 @@ pub(super) async fn write_msg(w: &mut (impl AsyncWrite + Unpin), msg: &impl Msg)
 	write_frame(w, &msg.encode()).await
 }
 
-/// What the host compresses everything it sends after
-/// [`ServerMsg::Accepted`] with (handshake 6): the client offers the codecs
+/// A single independently playable Opus packet, scoped to a viewer request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct AudioPacket<'a> {
+	pub(super) id:    u64,
+	pub(super) epoch: u64,
+	pub(super) seq:   u64,
+	pub(super) data:  &'a [u8],
+}
+
+impl<'a> AudioPacket<'a> {
+	#[cfg(any(hosts, test))]
+	pub(super) const HEADER: usize = 25;
+	const MAX_OPUS: usize = 1276;
+
+	#[cfg(any(hosts, test))]
+	pub(super) fn fits(&self, maximum: Option<usize>) -> bool {
+		(1..=Self::MAX_OPUS).contains(&self.data.len())
+			&& maximum.is_some_and(|max| Self::HEADER + self.data.len() <= max)
+	}
+
+	#[cfg(any(hosts, test))]
+	pub(super) fn encode(&self) -> Bytes {
+		let mut bytes = Vec::with_capacity(Self::HEADER + self.data.len());
+		bytes.push(stencil_net::AUDIO_DATAGRAM);
+		for field in [self.id, self.epoch, self.seq] {
+			bytes.extend_from_slice(&field.to_le_bytes());
+		}
+		bytes.extend_from_slice(self.data);
+		bytes.into()
+	}
+
+	pub(super) fn decode(bytes: &'a [u8]) -> Option<Self> {
+		let (&kind, rest) = bytes.split_first()?;
+		let (id, rest) = rest.split_first_chunk()?;
+		let (epoch, rest) = rest.split_first_chunk()?;
+		let (seq, data) = rest.split_first_chunk()?;
+		let epoch = u64::from_le_bytes(*epoch);
+		let seq = u64::from_le_bytes(*seq);
+		if kind != stencil_net::AUDIO_DATAGRAM
+			|| epoch == 0
+			|| seq == 0
+			|| !(1..=Self::MAX_OPUS).contains(&data.len())
+		{
+			return None;
+		}
+		Some(Self { id: u64::from_le_bytes(*id), epoch, seq, data })
+	}
+}
+
+/// The control codec and whether server-opened streams name their own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Encoding {
+	/// Control and the default for all other replies.
+	pub(super) control: Codec,
+	typed:              bool,
+	/// Audio epochs on input and Opus datagrams on output.
+	pub(super) audio:   bool,
+}
+
+impl Encoding {
+	/// The hello version offers typed headers independently of compression.
+	#[cfg(any(hosts, test))]
+	pub(super) fn pick(version: u32, offered: &[String]) -> Self {
+		Self { control: Codec::pick(offered), typed: version >= 10, audio: version >= 11 }
+	}
+
+	#[cfg(any(hosts, test))]
+	pub(super) fn negotiate_audio(&mut self, maximum: Option<usize>) {
+		self.audio &= maximum.is_some_and(|size| size > AudioPacket::HEADER);
+	}
+
+	/// Write the entire raw header before starting the stream's compressor.
+	#[cfg(any(hosts, test))]
+	pub(super) async fn write_header(
+		self,
+		stream: &mut (impl AsyncWrite + Unpin),
+		route: crate::daemon::wire::Route,
+	) -> io::Result<Codec> {
+		use tokio::io::AsyncWriteExt as _;
+
+		use crate::daemon::wire::Route;
+		// Opus packets are already compressed. Screen tiles and metadata
+		// still repeat substantially across frames, especially while typing.
+		let (id, kind, codec) = match route {
+			Route::Pane(id) => (id, 1, self.control),
+			Route::History(id) => (id, 2, self.control),
+			Route::Screen(id) => (id, 3, self.control),
+			Route::Audio(id) => (id, 4, Codec::None),
+		};
+		if !self.typed {
+			stream.write_all(&id.to_le_bytes()).await?;
+			return Ok(self.control);
+		}
+		let mut header = [0; 10];
+		header[..8].copy_from_slice(&id.to_le_bytes());
+		header[8] = kind;
+		header[9] = u8::from(codec == Codec::Zstd);
+		stream.write_all(&header).await?;
+		Ok(codec)
+	}
+
+	/// Reply frames carry their own ids. Consume the stream id even when
+	/// it shares its value with another lane, then read only negotiated tags.
+	pub(super) async fn read_header(
+		self,
+		stream: &mut (impl AsyncRead + Unpin),
+	) -> io::Result<Codec> {
+		use tokio::io::AsyncReadExt as _;
+		stencil_net::frame::read_stream_header(stream).await?;
+		if !self.typed {
+			return Ok(self.control);
+		}
+		let mut tags = [0; 2];
+		stream.read_exact(&mut tags).await?;
+		match tags {
+			[1..=4, 0] => Ok(Codec::None),
+			[1..=4, 1] if self.control == Codec::Zstd => Ok(Codec::Zstd),
+			_ => Err(io::ErrorKind::InvalidData.into()),
+		}
+	}
+}
+
+/// The default compression for replies after
+/// [`ServerMsg::Accepted`] (handshake 6): the client offers the codecs
 /// it reads ([`ClientMsg::Hello`]'s `compress`), the host picks one and
 /// names it in the acceptance.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Codec {
-	/// Raw frames: a peer before handshake 6, a connection that updates
-	/// the service, or a client that offered nothing this build writes.
+	/// Raw frames: an uncompressed lane, a peer before handshake 6, a connection
+	/// that updates the service, or a client that offered nothing this build
+	/// writes.
 	#[default]
 	None,
 	/// One Zstandard stream per QUIC stream ([`ZSTD_LEVEL`]), flushed at
@@ -911,7 +1055,128 @@ impl<R: AsyncRead + Unpin> AsyncRead for Reader<R> {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::daemon::identity::Method;
+	use crate::daemon::{
+		identity::Method,
+		wire::{Reply, Route},
+	};
+
+	#[test]
+	fn remote_audio_datagrams_validate_kind_header_and_opus() {
+		let audio = AudioPacket { id: u64::MAX, epoch: 17, seq: 259, data: &[4, 5] };
+		assert!(!audio.fits(None));
+		assert!(!audio.fits(Some(26)));
+		assert!(audio.fits(Some(27)));
+		let bytes = audio.encode();
+		assert_eq!(AudioPacket::decode(&bytes), Some(audio));
+		for len in 0..=25 {
+			assert_eq!(AudioPacket::decode(&bytes[..len]), None);
+		}
+		for offset in [0, 9, 17] {
+			let mut bad = bytes.to_vec();
+			bad[offset..offset + 8].fill(0);
+			assert_eq!(AudioPacket::decode(&bad), None);
+		}
+		assert_eq!(AudioPacket::decode(&AudioPacket { data: &[1; 1277], ..audio }.encode()), None);
+	}
+
+	#[tokio::test]
+	async fn reply_streams_negotiate_headers_and_codecs() {
+		let old_host = pb::ServerMsg {
+			kind: Some(server_msg::Kind::Accepted(server_msg::Accepted {
+				identity: Some((&Identity::local()).into()),
+				compress: "zstd".into(),
+				screen_input: true,
+				..Default::default()
+			})),
+		};
+		let ServerMsg::Accepted { encoding: legacy, .. } = ServerMsg::try_from(old_host).unwrap()
+		else {
+			panic!("expected acceptance");
+		};
+		let id = u64::MAX;
+		let frames = frames();
+		for version in [9, 10] {
+			let host = Encoding::pick(version, &Codec::offers());
+			assert_eq!(host.control, Codec::Zstd);
+			for (route, kind) in [
+				(Route::Pane(id), 1),
+				(Route::History(id), 2),
+				(Route::Screen(id), 3),
+				(Route::Audio(id), 4),
+			] {
+				let mut stream = Vec::new();
+				let codec = host.write_header(&mut stream, route).await.unwrap();
+				let mut expected = id.to_le_bytes().to_vec();
+				if version >= 10 {
+					expected.extend([kind, u8::from(kind != 4)]);
+				}
+				assert_eq!(stream, expected);
+				let raw = version >= 10 && matches!(route, Route::Audio(_));
+				assert_eq!(codec, if raw { Codec::None } else { Codec::Zstd });
+				let (wire, total) = written(codec, &frames);
+				stream.extend(wire.concat());
+				let mut input = stream.as_slice();
+				let client = if version == 9 { legacy } else { host };
+				let decoded = client.read_header(&mut input).await.unwrap();
+				assert_eq!(decoded, codec);
+				let tally = Arc::new(Tally::default());
+				let mut reader = Reader::new(input, decoded, tally.clone()).unwrap();
+				for frame in &frames {
+					assert_eq!(read_frame(&mut reader, 1 << 20).await.unwrap(), frame[..]);
+				}
+				assert_eq!(tally.wire.load(Ordering::Relaxed), total as u64);
+				assert_eq!(
+					tally.payload.load(Ordering::Relaxed),
+					frames.iter().map(|f| f.len() as u64 + 4).sum::<u64>()
+				);
+			}
+		}
+	}
+
+	#[tokio::test]
+	async fn typed_raw_screen_reads_large_frames() {
+		use stencil_screen::{
+			Rect,
+			proto::{Event, Tile, TileData},
+		};
+		let encoding = Encoding::pick(VERSION, &Codec::offers());
+		let reply = Reply::Screen {
+			id:    7,
+			event: Event::Frame {
+				seq:   1,
+				tiles: vec![Tile {
+					rect: Rect { x: 0, y: 0, width: 512, height: 512 },
+					data: TileData::Lz4(vec![42; 512 << 10]),
+				}],
+			},
+		};
+		let mut stream = 7u64.to_le_bytes().to_vec();
+		stream.extend([3, 0]);
+		let payload = reply.encode();
+		write_frame(&mut stream, &payload).await.unwrap();
+		let mut input = stream.as_slice();
+		let codec = encoding.read_header(&mut input).await.unwrap();
+		let tally = Arc::new(Tally::default());
+		let mut reader = Reader::new(input, codec, tally.clone()).unwrap();
+		let back = read_frame(&mut reader, 1 << 20).await.unwrap();
+		assert_eq!(Reply::decode(back.into()).unwrap().encode(), payload);
+		assert_eq!(tally.wire.load(Ordering::Relaxed), payload.len() as u64 + 4);
+		assert_eq!(tally.payload.load(Ordering::Relaxed), payload.len() as u64 + 4);
+	}
+
+	#[tokio::test]
+	async fn typed_streams_reject_unknown_truncated_and_unnegotiated_tags() {
+		let encoding = Encoding::pick(VERSION, &Codec::offers());
+		let raw = Encoding::pick(VERSION, &[]);
+		let mut unexpected = 7u64.to_le_bytes().to_vec();
+		unexpected.extend([3, 1]);
+		assert!(raw.read_header(&mut unexpected.as_slice()).await.is_err());
+		for suffix in [&[3][..], &[0, 0], &[3, 2]] {
+			let mut header = 7u64.to_le_bytes().to_vec();
+			header.extend(suffix);
+			assert!(encoding.read_header(&mut header.as_slice()).await.is_err());
+		}
+	}
 
 	#[tokio::test(flavor = "current_thread")]
 	async fn handshake_messages_round_trip_and_big_frames_are_refused() {
@@ -940,16 +1205,28 @@ mod tests {
 		}
 		let answers = [
 			ServerMsg::Challenge { nonce: [7; 32], key: 1, user: String::from("me") },
-			ServerMsg::Accepted { identity: Identity::local(), compress: Codec::None, service: None },
 			ServerMsg::Accepted {
-				identity: Identity::local(),
-				compress: Codec::Zstd,
-				service:  Some(service()),
+				screen_input: false,
+				identity:     Identity::local(),
+				encoding:     Encoding::default(),
+				service:      None,
 			},
 			ServerMsg::Accepted {
-				identity: Identity::local(),
-				compress: Codec::None,
-				service:  Some(Service { system: true, updates: false, fetches: true, ..service() }),
+				screen_input: true,
+				identity:     Identity::local(),
+				encoding:     Encoding::pick(VERSION, &Codec::offers()),
+				service:      Some(service()),
+			},
+			ServerMsg::Accepted {
+				screen_input: true,
+				identity:     Identity::local(),
+				encoding:     Encoding::default(),
+				service:      Some(Service {
+					system: true,
+					updates: false,
+					fetches: true,
+					..service()
+				}),
 			},
 			ServerMsg::Denied { reason: String::from("no"), detail: String::new() },
 			ServerMsg::Denied {
@@ -1038,9 +1315,10 @@ mod tests {
 			.await
 			.expect("write");
 		assert_eq!(read_server(&mut buf.as_slice()).await.expect("read"), ServerMsg::Accepted {
-			identity: Identity::local(),
-			compress: Codec::None,
-			service:  None,
+			screen_input: false,
+			identity:     Identity::local(),
+			encoding:     Encoding::default(),
+			service:      None,
 		});
 		// An update without its build is malformed.
 		let empty =
@@ -1114,9 +1392,12 @@ mod tests {
 		let nobody = framed(
 			&pb::ServerMsg {
 				kind: Some(server_msg::Kind::Accepted(server_msg::Accepted {
-					identity: None,
-					service:  None,
-					compress: String::new(),
+					screen_input:    false,
+					typed_streams:   false,
+					audio_datagrams: false,
+					identity:        None,
+					service:         None,
+					compress:        String::new(),
 				})),
 			}
 			.encode_to_vec(),
@@ -1126,14 +1407,23 @@ mod tests {
 		let unoffered = framed(
 			&pb::ServerMsg {
 				kind: Some(server_msg::Kind::Accepted(server_msg::Accepted {
-					identity: Some((&Identity::local()).into()),
-					service:  None,
-					compress: String::from("brotli"),
+					screen_input:    false,
+					typed_streams:   false,
+					audio_datagrams: false,
+					identity:        Some((&Identity::local()).into()),
+					service:         None,
+					compress:        String::from("brotli"),
 				})),
 			}
 			.encode_to_vec(),
 		);
 		assert!(read_server(&mut unoffered.as_slice()).await.is_err());
+	}
+
+	#[test]
+	fn remote_screen_input_requires_a_new_client() {
+		assert!(!screen_input(8));
+		assert!(screen_input(VERSION));
 	}
 
 	/// The host compresses only for a client that offered Zstandard; a

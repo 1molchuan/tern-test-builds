@@ -683,10 +683,9 @@
 //! mirror, so its UI thread only uploads the regions that changed.
 //!
 //! Frames flow under credit: the window acknowledges each frame it showed
-//! and the host keeps at most `stencil_screen::proto::WINDOW` frames
+//! and the host keeps at most `stencil_screen::proto::MAX_WINDOW` frames
 //! unacknowledged, merging what changes meanwhile, so a slow link gets
-//! fewer, newer frames instead of a queue (frame tiles are compressed
-//! already: nothing compresses them again). Over the network each session
+//! fewer, newer frames instead of a queue. Over the network each session
 //! has a QUIC stream of its own, so frames never hold up a pane's output.
 //!
 //! Each host asks its own permission once: macOS for Screen Recording (to

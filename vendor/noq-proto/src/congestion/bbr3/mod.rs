@@ -2,6 +2,7 @@ mod max_filter;
 
 use alloc::{boxed::Box, collections::VecDeque, sync::Arc};
 use core::any::Any;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use rand::{RngExt, SeedableRng};
 use rand_pcg::Pcg32;
@@ -395,6 +396,10 @@ pub struct Bbr3 {
     /// allows full throughput if there are legacy loss-based Reno or CUBIC flows sharing the
     /// bottleneck.
     min_rtt: Duration,
+    // stencil patch: the connection exposes a clone of the controller.
+    revalidate: Arc<AtomicBool>,
+    checking_since: Option<Instant>,
+    rtt_step: Option<(Instant, Duration, u32)>,
     /// equivalent to BBR.bdp: The estimate of the network path's BDP (Bandwidth-Delay Product),
     /// computed as: BBR.bdp = BBR.bw * BBR.min_rtt.
     bdp: u64,
@@ -643,6 +648,9 @@ impl Bbr3 {
             undo_bw_shortterm: f64::INFINITY,
             bw: 0.0,
             min_rtt: Duration::from_secs(u64::MAX),
+            revalidate: Arc::new(AtomicBool::new(false)),
+            checking_since: None,
+            rtt_step: None,
             bdp: 0,
             extra_acked: 0,
             offload_budget: 0,
@@ -1115,6 +1123,48 @@ impl Bbr3 {
         }
     }
 
+    /// Ask the live path to verify a possible RTT increase on sparse traffic.
+    /// Only this request flag is shared with snapshots from congestion_state.
+    pub fn revalidate_min_rtt(&self) {
+        self.revalidate.store(true, Ordering::Relaxed);
+    }
+
+    // stencil patch: after a path change the old minimum can suppress BDP
+    // for ten seconds. Require several independent observations spanning
+    // three new RTTs, with little data in flight. Retain all loss bounds.
+    fn check_rtt_step(&mut self, now: Instant, rtt: Duration, sparse: bool) {
+        if self.revalidate.load(Ordering::Relaxed) {
+            self.revalidate.store(false, Ordering::Relaxed);
+            self.checking_since = Some(now);
+        }
+        let Some(start) = self.checking_since else {
+            return;
+        };
+        if now.duration_since(start) > Duration::from_secs(3) {
+            self.checking_since = None;
+            self.rtt_step = None;
+            return;
+        }
+        if rtt < Duration::from_millis(30) || rtt < self.min_rtt.saturating_mul(8) {
+            self.rtt_step = None;
+            return;
+        }
+        if !sparse {
+            return;
+        }
+        let (since, low, count) = self.rtt_step.get_or_insert((now, rtt, 0));
+        *low = (*low).min(rtt);
+        *count += 1;
+        if *count >= 4 && now.duration_since(*since) >= low.saturating_mul(3) {
+            self.probe_rtt_min_delay = *low;
+            self.probe_rtt_min_stamp = Some(now);
+            self.min_rtt = *low;
+            self.min_rtt_stamp = Some(now);
+            self.rtt_step = None;
+            self.checking_since = None;
+        }
+    }
+
     /// equivalent to BBRUpdateMinRTT <https://www.ietf.org/archive/id/draft-ietf-ccwg-bbr-06.html#section-5.3.4.3>
     ///
     /// The draft stamps `probe_rtt_min_stamp` at connection init, so the first ProbeRTT falls due
@@ -1123,6 +1173,10 @@ impl Bbr3 {
     /// as expired instead would dip every connection into ProbeRTT on its very first ack, and so
     /// into `min_pipe_cwnd`, since `bw` is still 0.
     fn update_min_rtt(&mut self, now: Instant) {
+        if let Some(sample) = self.rs {
+            let sparse = sample.is_app_limited && sample.tx_in_flight <= self.min_pipe_cwnd;
+            self.check_rtt_step(now, sample.rtt, sparse);
+        }
         self.probe_rtt_expired = match self.probe_rtt_min_stamp {
             Some(probe_rtt_min_stamp) => {
                 now > probe_rtt_min_stamp
@@ -2210,6 +2264,32 @@ mod test {
             }
             panic!("simulation exceeded {max_iters} iterations without reaching the target state");
         }
+    }
+
+    #[test]
+    fn sustained_sparse_rtt_step_needs_a_request() {
+        let mut bbr = Bbr3::new(Arc::new(Bbr3Config::default()), 1200);
+        let start = Instant::now();
+        let local = Duration::from_millis(1);
+        let remote = Duration::from_millis(40);
+        bbr.min_rtt = local;
+        for i in 0..4 {
+            bbr.check_rtt_step(start + remote * i, remote, true);
+        }
+        assert_eq!(bbr.min_rtt, local);
+        bbr.clone().revalidate_min_rtt();
+        for i in 4..8 {
+            bbr.check_rtt_step(start + remote * i, remote, false);
+        }
+        bbr.check_rtt_step(start + remote * 8, remote, true);
+        bbr.check_rtt_step(start + remote * 9, local, true);
+        for i in 10..13 {
+            bbr.check_rtt_step(start + remote * i, remote, true);
+        }
+        assert_eq!(bbr.min_rtt, local);
+        bbr.check_rtt_step(start + remote * 13, remote, true);
+        assert_eq!(bbr.min_rtt, remote);
+        assert_eq!(bbr.bdp_multiple(1_000_000.0, 1.0), 40_000);
     }
 
     #[test]
