@@ -412,8 +412,11 @@ the menu and leaves your text in place.
 
 - Pick an agent to name it in your message: `#codex` on this machine,
   `#devbox/codex` on another. Typing or pasting the name works too.
-- Pick a chat to refer to it, so the agent can read its latest reply.
-  Shift+Enter on a chat asks for the work to go to that chat instead.
+- Under **Existing chats**, click **Delegate** beside an open chat or highlight
+  it and press Shift+Enter. Type the task after the inserted chat name and
+  send your message. The current agent asks that chat to continue the work.
+  Click the chat title or **Reference** to let the agent read its latest reply.
+  A chat on a remote host can only choose chats it already has tasks with.
 
 Your message goes to the chat you are in, word for word, with a short note
 on how to call the agents you named. That agent decides what each one does,
@@ -422,7 +425,11 @@ so you can write "`#claude` designs it, `#codex` builds it" in one message. A
 
 The agent starts the others with `tern agents start`, each in a chat of its
 own that the Agents sidebar shows under the original (**Show/hide agents** in
-the palette). Each also has a card above the message box of the chat that
+the palette). A child chat gets a tab in the top bar while you view it.
+Use **Back to parent chat** above the draft to return one level, or press
+Escape with an empty draft while the child is idle. On a phone, use Back
+in the top bar or swipe from the left edge.
+Each also has a card above the message box of the chat that
 started it. Click the card for a closer look, double-click it to open the
 chat, and right-click it to send a message, switch the model, stop the turn or
 finish and archive the task. The agent can ask to be woken
