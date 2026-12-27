@@ -464,6 +464,19 @@ fn thumbnail_reads_reject_oversized_or_overlapping_replies() {
 }
 
 #[test]
+fn a_read_without_a_host_wakes_the_window_with_its_failure() {
+	let mut files = Files::new();
+	let (tx, rx) = flume::bounded(1);
+	files.set_wake(stencil_thread::Wake::Channel(tx));
+	let file = FileRef { host: 1, path: PathBuf::from("image.png") };
+	let ticket = files.bytes(&file, 0..u64::MAX);
+	assert!(rx.try_recv().is_ok());
+	assert!(
+		matches!(files.poll().next(), Some(FileEvent::Failed { ticket: id, .. }) if id == ticket)
+	);
+}
+
+#[test]
 fn an_older_daemon_fails_a_thumbnail_without_waiting_for_a_reply() {
 	use crate::daemon::{client::Client, wire as daemon};
 

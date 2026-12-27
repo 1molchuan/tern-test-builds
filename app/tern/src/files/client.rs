@@ -1068,9 +1068,9 @@ impl Files {
 			self.forget(ticket);
 		}
 		self.events.push(FileEvent::Failed { ticket, error });
-		if matches!(what, Some(Ticket::Thumbnail(..))) {
-			// A disconnected or older host never sends a reply to wake the
-			// Files subscriber that delivers this thumbnail's callback.
+		if matches!(what, Some(Ticket::Thumbnail(..) | Ticket::Bytes(_))) {
+			// A disconnected or older host sends no reply to wake the Files
+			// subscriber that delivers this failure.
 			Wake::Later(self.wake.clone()).wake();
 		}
 	}

@@ -399,6 +399,13 @@ impl Images {
 			Src::Path(path) => Source::Path(path.to_owned()),
 			Src::Host(block, path) => {
 				state.wanted.push((block, path.to_owned()));
+				// Only the window can start a host read. Wake it for the first
+				// request in the batch, even in a chat with no notebook open.
+				if state.wanted.len() == 1 {
+					let wake = state.wake.clone();
+					drop(state);
+					wake.wake();
+				}
 				return;
 			},
 			#[cfg(wasm)]
@@ -959,6 +966,27 @@ mod tests {
 		assert_eq!(header_size(Src::Base64(&b64)), Some(gfx::Size::new(640.0, 480.0)));
 		assert_eq!(dimensions(b"GIF89a\x10\x00\x20\x00"), Some([16, 32]));
 		assert_eq!(dimensions(b"<svg"), None);
+	}
+
+	#[test]
+	fn remote_markdown_images_wake_the_reader_once_per_batch() {
+		let images = Images::default();
+		let (tx, wakes) = flume::unbounded();
+		images.set_wake(stencil_thread::Wake::Channel(tx));
+		let mut doc = Document::new();
+		let pane = hosts::tagged(1, 7);
+		let resolve = images.resolver(pane, PathBuf::from("/work"), None);
+		for src in ["a.png", "a.png", "b.png"] {
+			assert!(matches!(resolve(&mut doc, src).picture, Picture::Loading { .. }));
+		}
+		assert_eq!(wakes.try_iter().count(), 1);
+		assert_eq!(images.wanted(), [
+			(pane, PathBuf::from("/work/a.png")),
+			(pane, PathBuf::from("/work/b.png")),
+		]);
+		resolve(&mut doc, "c.png");
+		assert!(wakes.try_recv().is_ok());
+		assert_eq!(images.wanted(), [(pane, PathBuf::from("/work/c.png"))]);
 	}
 
 	#[test]
