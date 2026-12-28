@@ -58,8 +58,13 @@ Encoder *screen_encoder_new(int width, int height, int bitrate) {
 	CFMutableDictionaryRef spec = CFDictionaryCreateMutable(NULL, 0,
 		&kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
 	CFDictionarySetValue(spec, kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder, kCFBooleanTrue);
-	if (__builtin_available(macOS 11.3, *))
+	// Null before macOS 11.3. `__builtin_available` would need compiler-rt,
+	// which cross builds from Linux link without.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
+	if (&kVTVideoEncoderSpecification_EnableLowLatencyRateControl != NULL)
 		CFDictionarySetValue(spec, kVTVideoEncoderSpecification_EnableLowLatencyRateControl, kCFBooleanTrue);
+#pragma clang diagnostic pop
 	OSStatus status = VTCompressionSessionCreate(NULL, width, height, kCMVideoCodecType_H264,
 		spec, NULL, NULL, NULL, NULL, &encoder->session);
 	CFRelease(spec);
