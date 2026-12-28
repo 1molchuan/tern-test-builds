@@ -47170,6 +47170,71 @@ zh-Hans = "正在转成文字…"
 zh-Hant = "正在轉成文字…"
 
 [files_carly.explorer.transfer]
-en = "Transfer Files"
-zh-Hans = "传输文件"
-zh-Hant = "傳輸檔案"
+en = "File Transfer"
+zh-Hans = "文件传输"
+zh-Hant = "檔案傳輸"
+
+[files_carly.explorer.download_local]
+en = "Download to This Computer…"
+zh-Hans = "下载到本地…"
+zh-Hant = "下載到本機…"
+
+[files_carly.explorer.choose_download]
+en = "Choose a Download Folder"
+zh-Hans = "选择下载文件夹"
+zh-Hant = "選擇下載資料夾"
+
+[files_carly.explorer.choose_local]
+en = "Choose Local Folder…"
+zh-Hans = "选择本地文件夹…"
+zh-Hant = "選擇本機資料夾…"
+
+[files_carly.explorer.local_machine]
+en = "Local"
+zh-Hans = "本机"
+zh-Hant = "本機"
+
+[files_carly.explorer.reading_folder]
+en = "Loading folder…"
+zh-Hans = "正在读取文件夹…"
+zh-Hant = "正在讀取資料夾…"
+
+[files_carly.explorer.transfers]
+en = "Transfers"
+zh-Hans = "传输列表"
+zh-Hant = "傳輸列表"
+
+[files_carly.explorer.clear_finished]
+en = "Clear Finished"
+zh-Hans = "清除已结束任务"
+zh-Hant = "清除已結束的工作"
+
+[files_carly.explorer.drop_hint]
+en = "Drag files between the two folders to transfer them."
+zh-Hans = "在两侧文件夹之间拖拽文件即可传输"
+zh-Hant = "在兩側資料夾之間拖曳檔案即可傳輸"
+
+[files_carly.explorer.completed]
+en = "Completed"
+zh-Hans = "已完成"
+zh-Hant = "已完成"
+
+[files_carly.explorer.uploading]
+en = "Uploading"
+zh-Hans = "上传中"
+zh-Hant = "上傳中"
+
+[files_carly.explorer.downloading]
+en = "Downloading"
+zh-Hans = "下载中"
+zh-Hant = "下載中"
+
+[files_carly.explorer.batch_name]
+en = "{name} and others ({count} items)"
+zh-Hans = "{name} 等 {count} 项"
+zh-Hant = "{name} 等 {count} 項"
+
+[files_carly.explorer.modified_date]
+en = "Date Modified"
+zh-Hans = "修改日期"
+zh-Hant = "修改日期"

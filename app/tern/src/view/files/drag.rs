@@ -107,6 +107,21 @@ pub struct DragSession {
 	directories: Vec<bool>,
 }
 
+#[cfg(desktop)]
+impl DragSession {
+	pub(crate) fn remote_files(&self) -> Vec<crate::daemon::open::Remote> {
+		self
+			.paths
+			.iter()
+			.zip(&self.directories)
+			.map(|(path, &dir)| crate::daemon::open::Remote {
+				path: path.to_string_lossy().into_owned(),
+				dir,
+			})
+			.collect()
+	}
+}
+
 /// Puts back the multi-selection a press collapsed, so the drag it starts
 /// shows what it carries.
 pub type Restore = Box<dyn FnOnce(&mut Tern)>;
@@ -582,16 +597,12 @@ pub(crate) fn landing(
 						None,
 					);
 				} else if hosts::on_this_machine(host) {
-					let files = s
-						.paths
-						.iter()
-						.zip(&s.directories)
-						.map(|(path, &dir)| crate::daemon::open::Remote {
-							path: path.to_string_lossy().into_owned(),
-							dir,
-						})
-						.collect();
-					crate::view::transfer::download_into(app, s.host, files, dir.to_owned(), None);
+					crate::view::transfer::pick_download(
+						app,
+						s.host,
+						s.remote_files(),
+						Some(dir.to_owned()),
+					);
 				}
 			}
 			return None;

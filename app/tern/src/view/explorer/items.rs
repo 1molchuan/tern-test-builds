@@ -87,7 +87,7 @@ impl Press {
 	/// press is its tap (`Click`), so a swipe that starts on an item scrolls
 	/// the view instead of selecting, opening or dragging the item; every
 	/// other press is its `PointerDown`.
-	fn of(ev: &Event) -> Option<Self> {
+	pub(super) fn of(ev: &Event) -> Option<Self> {
 		let touch = ev.pointer.kind == PointerType::Touch;
 		let tap = touch && ev.button == PointerButton::Primary;
 		(tap == (ev.kind == EventKind::Click)).then_some(Self {
@@ -754,7 +754,7 @@ pub(super) fn build_stage_props(
 	}
 }
 
-fn entry_stamp(e: &EntryItem) -> u64 {
+pub(super) fn entry_stamp(e: &EntryItem) -> u64 {
 	stencil_hash::hash((
 		(&e.path, e.size, e.mtime, e.mode, e.has_meta),
 		(e.status, e.kind_label, stencil_i18n::revision()),

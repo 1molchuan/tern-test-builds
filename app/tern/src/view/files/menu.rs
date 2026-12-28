@@ -103,7 +103,7 @@ fn transfer_rows(local: bool, folder: bool) -> Vec<MenuItem> {
 			));
 		}
 		items.push(row(
-			&stencil_i18n::tr!("files_carly.files_menu.download"),
+			&stencil_i18n::tr!("files_carly.explorer.download_local"),
 			Icon::Download,
 			"",
 			ops::download,

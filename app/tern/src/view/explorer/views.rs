@@ -48,8 +48,7 @@ pub(super) enum PaneAct {
 	ClearFilter,
 	SetMode(ViewMode),
 	ShowSortMenu(NodeId),
-	ShowTransfers(NodeId),
-	Download,
+	ShowTransfers,
 	ToggleHidden,
 	NewFolder,
 	TogglePreview,
@@ -168,7 +167,6 @@ pub(super) struct ExplorerProps {
 	filter_count:     Option<usize>,
 	editing_path:     bool,
 	remote_name:      Option<String>,
-	has_selection:    bool,
 	crumbs:           Vec<CrumbData>,
 	branch:           Option<String>,
 
@@ -277,7 +275,7 @@ impl RetainedComponent for Divider {
 	}
 }
 
-const EXPLORER: stencil_ui::Sheet = stencil_ui::sheet!("../../../styles/explorer.css");
+pub(super) const EXPLORER: stencil_ui::Sheet = stencil_ui::sheet!("../../../styles/explorer.css");
 
 /// Root retained component for a Files (Explorer) block.
 pub(super) struct ExplorerPane;
@@ -440,13 +438,9 @@ impl RetainedComponent for ExplorerPane {
 							title={tr!("files_carly.explorer.new_folder_shortcut", shortcut = chord_label("shift+cmd+n"))} aria-label={tr!("files_carly.files_menu.new_folder")}
 							on:click={PaneAct::NewFolder}><i:folder-plus/></button>
 						if cfg!(desktop) && p.remote_name.is_some() {
-							<button class="icon-btn sm ex-tbtn ex-download" type="button"
-								class:dis={!p.has_selection} disabled={(!p.has_selection).then_some("")}
-								title={tr!("files_carly.files_menu.download")} aria-label={tr!("files_carly.files_menu.download")}
-								on:click={PaneAct::Download}><i:download/></button>
 							<button class="icon-btn sm ex-tbtn ex-transfer" type="button"
 								title={tr!("files_carly.explorer.transfer")} aria-label={tr!("files_carly.explorer.transfer")}
-								on:click={|doc, ev| doc.emit(ev.current, PaneAct::ShowTransfers(ev.current))}><i:swap/></button>
+								on:click={PaneAct::ShowTransfers}><i:swap/></button>
 						}
 						<button class="icon-btn sm ex-tbtn" class:on={p.preview_open} type="button"
 							title={tr!("files_carly.explorer.toggle_preview_inspector_shortcut", shortcut = chord_label("alt+cmd+p"))} aria-label={tr!("files_carly.explorer.toggle_preview")}
@@ -708,21 +702,9 @@ fn pane_action(app: &mut Tern, pane_id: u64, act: &PaneAct) {
 				.update_explorer(pane_id, |b| b.show_hidden = !b.show_hidden);
 			app.render();
 		},
-		PaneAct::ShowTransfers(button) => {
+		PaneAct::ShowTransfers => {
 			#[cfg(desktop)]
-			super::menu::show_transfers(app, pane_id, *button);
-			#[cfg(not(desktop))]
-			let _ = button;
-		},
-		PaneAct::Download => {
-			#[cfg(desktop)]
-			{
-				let host = hosts::host_of(pane_id);
-				let files = ops::download_files(app, pane_id, None);
-				if !hosts::on_this_machine(host) && !files.is_empty() {
-					crate::view::transfer::download(app, host, files, None);
-				}
-			}
+			super::transfers::open(app, pane_id);
 		},
 		PaneAct::NewFolder => ops::create_new(app, pane_id, true),
 		PaneAct::TogglePreview => {
@@ -1181,7 +1163,6 @@ pub fn sync_pane(app: &mut Tern, pane_id: u64, block: &ExplorerBlock) {
 			filter_count,
 			editing_path: view.editing_path,
 			remote_name,
-			has_selection: n_sel > 0,
 			crumbs,
 			branch,
 			insp_open: insp,

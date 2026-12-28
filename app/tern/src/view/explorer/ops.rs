@@ -142,7 +142,7 @@ pub fn open_git_block(app: &mut Tern, pane_id: u64, repo: PathBuf) {
 pub(super) fn download_files(
 	app: &Tern,
 	pane: u64,
-	clicked: Option<&EntryItem>,
+	clicked: &EntryItem,
 ) -> Vec<crate::daemon::open::Remote> {
 	let Some(view) = app.stage.registered::<super::ExplorerView>(pane) else {
 		return Vec::new();
@@ -151,10 +151,8 @@ pub(super) fn download_files(
 		path: entry.path.to_string_lossy().into_owned(),
 		dir:  entry.is_dir(),
 	};
-	if let Some(entry) = clicked
-		&& !view.selected.contains(&entry.path)
-	{
-		return vec![remote(entry)];
+	if !view.selected.contains(&clicked.path) {
+		return vec![remote(clicked)];
 	}
 	view.selected_entries().map(remote).collect()
 }

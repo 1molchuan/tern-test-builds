@@ -65,20 +65,99 @@ const OPEN_LIMIT: u64 = 2_000_000_000;
 /// The window's transfers (on [`Tern::transfers`]).
 pub struct Transfers {
 	/// The workers' side.
-	tx:   Sender<News>,
+	tx:                  Sender<News>,
 	/// The window's side.
-	rx:   Receiver<News>,
+	rx:                  Receiver<News>,
 	/// The last job id given out.
-	last: u64,
+	last:                u64,
 	/// The jobs under way, by id.
-	jobs: HashMap<u64, Job>,
+	jobs:                HashMap<u64, Job>,
+	pub(super) activity: VecDeque<Activity>,
 }
 
 impl Default for Transfers {
 	fn default() -> Self {
 		let (tx, rx) = flume::unbounded();
-		Self { tx, rx, last: 0, jobs: HashMap::new() }
+		Self { tx, rx, last: 0, jobs: HashMap::new(), activity: VecDeque::new() }
 	}
+}
+
+/// One user-initiated batch, kept across closing and reopening Files.
+pub(super) struct Activity {
+	pub id:          u64,
+	pub host:        HostId,
+	pub upload:      bool,
+	pub name:        String,
+	pub source:      Option<PathBuf>,
+	pub destination: PathBuf,
+	pub progress:    String,
+	pub result:      Option<Result<(), String>>,
+}
+
+fn common_parent<'a>(mut paths: impl Iterator<Item = &'a Path>) -> Option<PathBuf> {
+	let parent = paths.next()?.parent()?;
+	paths
+		.all(|p| p.parent() == Some(parent))
+		.then(|| parent.to_owned())
+}
+
+fn track(
+	app: &mut Tern,
+	id: u64,
+	host: HostId,
+	upload: bool,
+	names: &[String],
+	source: Option<PathBuf>,
+	destination: PathBuf,
+) {
+	let name = match names {
+		[first, rest @ ..] if !rest.is_empty() => {
+			tr!("files_carly.explorer.batch_name", name = first.as_str(), count = names.len())
+		},
+		_ => what(names),
+	};
+	let activity = &mut app.desktop.transfers.activity;
+	activity.push_front(Activity {
+		id,
+		host,
+		upload,
+		name,
+		source,
+		destination,
+		progress: String::new(),
+		result: None,
+	});
+	super::explorer::transfers::sync_activity(app);
+}
+
+fn progress(app: &mut Tern, id: u64, text: String) {
+	if let Some(row) = app
+		.desktop
+		.transfers
+		.activity
+		.iter_mut()
+		.find(|row| row.id == id)
+	{
+		row.progress = text;
+		super::explorer::transfers::sync_activity(app);
+	}
+}
+
+fn ended(app: &mut Tern, id: u64, result: Result<(), String>) {
+	let history = &mut app.desktop.transfers.activity;
+	let Some(row) = history.iter_mut().find(|row| row.id == id) else {
+		return;
+	};
+	row.result = Some(result);
+	let mut completed = 0;
+	history.retain(|row| {
+		if row.result.is_none() {
+			return true;
+		}
+		completed += 1;
+		completed <= 50
+	});
+	super::explorer::transfers::sync_activity(app);
 }
 
 /// A transfer under way.
@@ -202,6 +281,7 @@ impl Current {
 enum News {
 	/// Upload `job` sent `sent` of `total` bytes.
 	Sent {
+		host:  HostId,
 		/// The job.
 		job:   u64,
 		/// Bytes sent so far.
@@ -371,13 +451,17 @@ pub fn upload(
 		what_names = stencil_i18n::Arg::display(&(what(&names))),
 		name = AsRef::<str>::as_ref(&name),
 	);
-	stencil_kit::toast_level(
-		&mut app.ui,
-		ToastLevel::Info,
-		&tr!("stage.transfer.uploading", label = AsRef::<str>::as_ref(&label),),
-		"",
-	);
+	if !super::explorer::transfers::showing(app, host) {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			&tr!("stage.transfer.uploading", label = AsRef::<str>::as_ref(&label),),
+			"",
+		);
+	}
 	let job = add(app, label, name, reply, None);
+	let source = common_parent(files.iter().map(PathBuf::as_path));
+	track(app, job, host, true, &names, source, PathBuf::from(&into));
 	let tx = app.desktop.transfers.tx.clone();
 	let wake = app.service_wake(super::services::Capability::Upload);
 	let spawned =
@@ -391,7 +475,7 @@ pub fn upload(
 				// Progress at most every 100 ms, and the last.
 				if sent == total || last.elapsed() >= Duration::from_millis(100) {
 					last = Instant::now();
-					tell(News::Sent { job, sent, total });
+					tell(News::Sent { job, host, sent, total });
 				}
 			});
 			tell(match sent {
@@ -405,7 +489,44 @@ pub fn upload(
 	}
 }
 
-/// Downloads `files` (files and folders on host `host`) into this
+/// Ask once per interactive download, before listing or writing any files.
+pub(super) fn pick_download(
+	app: &mut Tern,
+	host: HostId,
+	files: Vec<Remote>,
+	directory: Option<PathBuf>,
+) {
+	if !files.is_empty() {
+		choose_download(app, directory.unwrap_or_else(downloads_dir), move |app, into| {
+			download_into(app, host, files, into, None);
+		});
+	}
+}
+
+pub(super) fn choose_download(
+	app: &mut Tern,
+	directory: PathBuf,
+	picked: impl FnOnce(&mut Tern, PathBuf) + 'static,
+) {
+	use stencil_window::system::{DialogResult, OpenDialog, Pick};
+	let dialog = OpenDialog {
+		title: Some(tr!("files_carly.explorer.choose_download").into_owned()),
+		button: Some(tr!("files_carly.files_menu.download").into_owned()),
+		directory: Some(directory),
+		pick: Pick::Directories,
+		..OpenDialog::default()
+	};
+	app.system
+		.open_dialog_then(dialog, move |app: &mut Tern, result| {
+			if let DialogResult::Open { files: destinations, .. } = result
+				&& let Some(into) = destinations.into_iter().next()
+			{
+				picked(app, into);
+			}
+		});
+}
+
+/// Downloads files (files and folders on host `host`) into this
 /// machine's Downloads folder, each under a name free there; `reply` hears
 /// where they went.
 pub fn download(app: &mut Tern, host: HostId, files: Vec<Remote>, reply: Option<Replier>) {
@@ -439,12 +560,14 @@ pub(super) fn download_into(
 		what_names = stencil_i18n::Arg::display(&(what(&names))),
 		name = AsRef::<str>::as_ref(&name),
 	);
-	stencil_kit::toast_level(
-		&mut app.ui,
-		ToastLevel::Info,
-		&tr!("stage.transfer.downloading", label = AsRef::<str>::as_ref(&label),),
-		"",
-	);
+	if !super::explorer::transfers::showing(app, host) {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			&tr!("stage.transfer.downloading", label = AsRef::<str>::as_ref(&label),),
+			"",
+		);
+	}
 	let fetch = Fetch {
 		host,
 		queue: VecDeque::new(),
@@ -457,6 +580,8 @@ pub(super) fn download_into(
 		open: false,
 	};
 	let job = add(app, label, name, reply, Some(fetch));
+	let source = common_parent(files.iter().map(|file| Path::new(&file.path)));
+	track(app, job, host, false, &names, source, into.clone());
 	let tx = app.desktop.transfers.tx.clone();
 	let wake = app.service_wake(super::services::Capability::Upload);
 	let spawned =
@@ -606,7 +731,7 @@ fn progress_label(sub: String, bytes: u64, elapsed_ms: f64) -> String {
 pub fn poll(app: &mut Tern) {
 	while let Ok(news) = app.desktop.transfers.rx.try_recv() {
 		match news {
-			News::Sent { job, sent, total } => {
+			News::Sent { job, host, sent, total } => {
 				let Some(j) = app.desktop.transfers.jobs.get(&job) else {
 					continue;
 				};
@@ -618,18 +743,24 @@ pub fn poll(app: &mut Tern) {
 					human_total = stencil_i18n::Arg::display(&(human(total))),
 				);
 				let sub = progress_label(sub, sent, app.ui.now - j.started);
-				stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &text, &sub);
+				if !super::explorer::transfers::showing(app, host) {
+					stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &text, &sub);
+				}
+				progress(app, job, if sent == total { human(total) } else { sub });
 			},
 			News::Uploaded { job, host, into, paths } => {
 				let Some(mut j) = app.desktop.transfers.jobs.remove(&job) else {
 					continue;
 				};
+				ended(app, job, Ok(()));
 				super::explorer::transferred_into(app, host, Path::new(&into));
-				stencil_kit::toast(
-					&mut app.ui,
-					&tr!("stage.transfer.uploaded", j_label = j.label.as_str(),),
-					&into,
-				);
+				if !super::explorer::transfers::showing(app, host) {
+					stencil_kit::toast(
+						&mut app.ui,
+						&tr!("stage.transfer.uploaded", j_label = j.label.as_str(),),
+						&into,
+					);
+				}
 				if let Some(reply) = j.reply.as_mut() {
 					reply.send(&Reply::Transferred { paths });
 				}
@@ -856,7 +987,11 @@ fn written(app: &mut Tern, job: u64, done: u64, output: Option<NamedTempFile>) {
 	};
 	let sub = progress_label(sub, fetch.completed_bytes.saturating_add(done), now - j.started);
 	let text = tr!("stage.transfer.downloading_2", j_label = j.label.as_str());
-	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &text, &sub);
+	let host = fetch.host;
+	if !super::explorer::transfers::showing(app, host) {
+		stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &text, &sub);
+	}
+	progress(app, job, sub);
 	write_ready(app, job);
 }
 
@@ -881,6 +1016,16 @@ fn finished(app: &mut Tern, job: u64) {
 	let Some(mut j) = app.desktop.transfers.jobs.remove(&job) else {
 		return;
 	};
+	let in_panel = j
+		.fetch
+		.as_ref()
+		.is_some_and(|f| !f.open && super::explorer::transfers::showing(app, f.host));
+	if let Some(fetch) = &j.fetch
+		&& !fetch.open
+	{
+		progress(app, job, stencil_editor::file::human_size(fetch.completed_bytes));
+		ended(app, job, Ok(()));
+	}
 	let (tops, open) = j.fetch.take().map_or_default(|f| (f.tops, f.open));
 	if open && let Some(copy) = tops.first().cloned() {
 		app.system.open_path(&copy);
@@ -915,6 +1060,9 @@ fn finished(app: &mut Tern, job: u64) {
 			.collect();
 		reply.send(&Reply::Transferred { paths });
 	}
+	if in_panel {
+		return;
+	}
 	let Some(first) = tops.first().cloned() else {
 		stencil_kit::toast(&mut app.ui, &text, &sub);
 		return;
@@ -940,6 +1088,7 @@ fn failed(app: &mut Tern, job: u64, failure: Failure) {
 		return;
 	};
 	let Failure { name, error } = failure;
+	ended(app, job, Err(format!("{name} · {error}")));
 	let text = match &j.fetch {
 		Some(f) if f.open => tr!(
 			"stage.transfer.couldn_t_open_a_copy_of_from",

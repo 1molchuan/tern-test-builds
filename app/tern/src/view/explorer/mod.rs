@@ -16,6 +16,8 @@ mod model;
 mod ops;
 mod preview;
 mod thumbs;
+#[cfg(desktop)]
+pub(super) mod transfers;
 mod views;
 #[cfg(native)]
 pub mod world;
@@ -69,6 +71,8 @@ pub(super) enum GripDrag {
 pub struct ExplorerView {
 	/// The retained component owner and keyboard navigation surface.
 	root: NodeId,
+	#[cfg(desktop)]
+	transfers: Option<transfers::Panel>,
 	/// Filesystem worker & tree cache.
 	pub(crate) backend: ExplorerBackend,
 	/// Embedded live `FileView` preview host.
@@ -115,10 +119,17 @@ pub struct ExplorerView {
 }
 
 impl ExplorerView {
+	fn active_root(&self) -> NodeId {
+		#[cfg(desktop)]
+		if let Some(panel) = &self.transfers {
+			return panel.root;
+		}
+		self.root
+	}
+
 	/// Whether keyboard focus is currently anywhere inside this Files block.
 	pub fn holds_focus(&self, ui: &Document) -> bool {
-		ui.focused()
-			.is_some_and(|f| f == self.root || ui.ancestors(f).any(|a| a == self.root))
+		ui.focused_within(self.active_root()).is_some()
 	}
 
 	/// Whether an editable text input inside this block currently owns focus.
@@ -126,12 +137,13 @@ impl ExplorerView {
 		let Some(f) = ui.focused() else {
 			return false;
 		};
-		views::is_input(ui, f) && ui.ancestors(f).any(|a| a == self.root)
+		(views::is_input(ui, f) || ui.has_class(f, "xf-path"))
+			&& ui.ancestors(f).any(|a| a == self.active_root())
 	}
 
 	/// Focuses the block's main keyboard navigation surface.
 	pub fn focus(&self, ui: &mut Document) {
-		ui.focus(self.root);
+		ui.focus(self.active_root());
 	}
 
 	/// Returns the primary (cursor) selected entry, or the first selected entry.
@@ -191,6 +203,8 @@ fn mount(
 
 	ExplorerView {
 		root,
+		#[cfg(desktop)]
+		transfers: None,
 		backend: ExplorerBackend::new(host, dir),
 		preview,
 		visible: Vec::new(),
@@ -285,11 +299,18 @@ pub fn sync(app: &mut Tern, pane_id: u64) {
 		);
 	}
 	views::sync_pane(app, pane_id, &block);
+	#[cfg(desktop)]
+	if let Some(view) = app.stage.registered::<ExplorerView>(pane_id)
+		&& view.transfers.is_some()
+	{
+		app.ui.set_attr(view.root, "hidden", true);
+	}
 }
 
 /// Transfers bypass the Explorer worker, so request the new listing explicitly.
 #[cfg(desktop)]
 pub(super) fn transferred_into(app: &mut Tern, host: HostId, dir: &std::path::Path) {
+	transfers::refresh(app, host, dir);
 	for pane in &app.session.panes {
 		if pane.explorer().is_some_and(|block| block.dir == dir)
 			&& hosts::host_of(pane.id) == host
@@ -314,6 +335,8 @@ pub fn poll(app: &mut Tern) -> bool {
 	let mut changed = false;
 
 	for id in ids {
+		#[cfg(desktop)]
+		transfers::poll(app, id);
 		let (ev_changed, ops_done) = app
 			.stage
 			.registered_mut::<crate::view::explorer::ExplorerView>(id)
@@ -436,7 +459,7 @@ pub fn focus_content(app: &mut Tern, pane_id: u64) {
 	if let Some(root) = app
 		.stage
 		.registered::<crate::view::explorer::ExplorerView>(pane_id)
-		.map(|v| v.root)
+		.map(ExplorerView::active_root)
 	{
 		app.ui.focus(root);
 	}

@@ -1189,7 +1189,7 @@ pub fn download_selection(app: &Tern) -> Option<(hosts::HostId, Vec<crate::daemo
 #[cfg(desktop)]
 pub fn download(app: &mut Tern) {
 	match download_selection(app) {
-		Some((host, files)) => crate::view::transfer::download(app, host, files, None),
+		Some((host, files)) => crate::view::transfer::pick_download(app, host, files, None),
 		None => app.system.beep(),
 	}
 }
