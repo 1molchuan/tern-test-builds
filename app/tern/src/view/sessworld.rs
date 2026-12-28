@@ -158,13 +158,9 @@ pub(crate) fn operate(
 				api::Start { agent, node: host, cwd: cwd.map(Into::into), title, prompt, watch };
 			api::start(session, &parent, start)?
 		},
-		Operation::Send { spec, prompt, interrupt, watch } => {
+		Operation::Send { spec, prompt, delivery, interrupt, watch } => {
 			let caller = Caller::Agent(caller(session)?);
-			let delivery = if interrupt {
-				Delivery::Interrupt
-			} else {
-				Delivery::Queue
-			};
+			let delivery = Delivery::requested(delivery, interrupt);
 			api::send(session, &caller, &spec, prompt, delivery, watch)?
 		},
 		Operation::Answer { spec, request, reply } => {

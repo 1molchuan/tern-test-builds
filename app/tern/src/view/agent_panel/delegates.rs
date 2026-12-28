@@ -36,8 +36,9 @@ use crate::{plugins::ops::agents, session::orchestration::api};
 /// Both directions of the chat links drawn in the dock.
 #[derive(Default, PartialEq)]
 pub(in crate::view) struct ByPane {
-	pub cards:   HashMap<u64, Rc<[Delegate]>>,
-	pub parents: HashMap<u64, Rc<str>>,
+	pub cards:    HashMap<u64, Rc<[Delegate]>>,
+	pub parents:  HashMap<u64, Rc<str>>,
+	pub handoffs: HashMap<u64, (Rc<str>, usize)>,
 }
 
 /// The least time between looks at the agents' output (ms).
@@ -128,6 +129,11 @@ pub(in crate::view) fn all(app: &mut Tern) -> Rc<ByPane> {
 	trays.told.retain(|&id, _| session.pane(id).is_some());
 	let mut by_pane = ByPane::default();
 	for pane in session.panes.iter().filter(|p| p.is_agent()) {
+		if let Some(pending) = pane.pending_handoff() {
+			by_pane
+				.handoffs
+				.insert(pane.id, (Rc::from(pending.source.as_str()), pending.turn));
+		}
 		if let Some(parent) = session.parent_chat(pane) {
 			let title = super::parent_title(session, parent);
 			by_pane.parents.insert(pane.id, Rc::from(title));

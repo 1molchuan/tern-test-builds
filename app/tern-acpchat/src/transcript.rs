@@ -1416,6 +1416,7 @@ impl Transcript {
 	/// footer covers the whole turn). With no live turn it is only the user
 	/// card.
 	pub fn steer_user(&mut self, mut user: User) {
+		user.steer = self.live.is_some();
 		let now = user.at;
 		self.name_taken(&mut user);
 		let user = Entry::User(user);

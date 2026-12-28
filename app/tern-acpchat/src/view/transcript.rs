@@ -323,6 +323,9 @@ fn user_card(
 		.tone("user")
 		.children(tools)
 		.child(body(user));
+	if user.steer {
+		card = card.prop("steer", true);
+	}
 	if !user.blobs.is_empty() {
 		card = card.child(
 			ui::row()

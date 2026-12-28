@@ -139,8 +139,24 @@ pub(crate) enum Delivery {
 	/// Send once the turn ends.
 	#[default]
 	Queue,
+	/// A message from the user or the task's owner into its current turn.
+	Steer,
 	/// Stop the turn first.
 	Interrupt,
+}
+
+impl Delivery {
+	pub(crate) const fn requested(
+		mode: Option<crate::daemon::agents::SendMode>,
+		interrupt: bool,
+	) -> Self {
+		use crate::daemon::agents::SendMode;
+		match (mode, interrupt) {
+			(_, true) => Self::Interrupt,
+			(Some(SendMode::Steer), false) => Self::Steer,
+			_ => Self::Queue,
+		}
+	}
 }
 
 /// A task with what its chat shows.
@@ -481,6 +497,7 @@ fn record(
 		turn: 1,
 		prompts: vec![prompt],
 		interrupt: false,
+		join: None,
 		mark: None,
 		delivered: false,
 		stalled: false,
@@ -772,7 +789,9 @@ pub(crate) fn send(
 		(Some((_, task)), Caller::Agent(_)) if task.launch || !task.state.ended() => {
 			return Err(Error::NotYours(spec.to_owned()));
 		},
-		(_, Caller::Agent(parent)) => return ask_chat(session, parent, spec, prompt, watch),
+		(_, Caller::Agent(parent)) => {
+			return ask_chat(session, parent, spec, prompt, delivery, watch);
+		},
 		(None, Caller::User) => return Err(Error::Unknown(spec.to_owned())),
 	};
 	ask(session, host, &task, prompt, delivery, watch)
@@ -799,7 +818,41 @@ fn ask(
 		None => {},
 	}
 	let (id, interrupt) = (task.id.clone(), delivery == Delivery::Interrupt);
-	session.change_task(host, Op::Ask { task: id.clone(), prompt, interrupt, watch })?;
+	let target = session.task_pane(host, task);
+	if delivery == Delivery::Steer
+		&& !task.launch
+		&& session.task_records().any(|(_, other)| {
+			other.chat == task.chat && other.parent != task.parent && !other.state.ended()
+		}) {
+		return Err(Error::NotYours(id));
+	}
+	// A correction may also pass a queued task in an existing chat.
+	// Leave its waiting prompt and watch in the ledger.
+	if delivery == Delivery::Steer
+		&& !task.interrupt
+		&& let Some(pane) = target
+		&& session
+			.host(hosts::host_of(pane.id))
+			.is_some_and(|h| h.link.state == HostState::Connected)
+		&& pane.working()
+		&& ((task.state == State::Running && task.delivered && tasks::same_turn(task, pane))
+			|| (!task.launch && task.state == State::Queued && task.join.is_none()))
+		&& let Some(event) = agents::user_message(pane, &prompt)
+	{
+		let pane_id = pane.id;
+		if watch && !task.watched {
+			session.change_task(host, Op::Watch { task: id.clone(), on: true })?;
+		}
+		let pane = session.pane_mut(pane_id).ok_or(Error::Unreachable)?;
+		agents::deliver_chat(pane, event);
+		return view(session, host, &id);
+	}
+	let join = if task.state.ended() && !task.launch && delivery == Delivery::Steer {
+		target.filter(|pane| pane.working()).map(tasks::mark_of)
+	} else {
+		None
+	};
+	session.change_task(host, Op::Ask { task: id.clone(), prompt, interrupt, join, watch })?;
 	session.drive_tasks();
 	view(session, host, &id)
 }
@@ -810,6 +863,7 @@ fn ask_chat(
 	parent: &ChatRef,
 	spec: &str,
 	prompt: String,
+	delivery: Delivery,
 	watch: bool,
 ) -> Result<Task, Error> {
 	let home = home_of(session, parent)?;
@@ -843,8 +897,9 @@ fn ask_chat(
 		.unwrap_or_default()
 		.to_owned();
 	let (at, cwd) = (hosts::host_of(pane.id), pane.dir.path.clone());
+	let join = (delivery == Delivery::Steer && pane.working()).then(|| tasks::mark_of(pane));
 	let task =
-		Record { cwd, agent, ..record(session, home, at, parent, chat, title, prompt, watch) };
+		Record { cwd, agent, join, ..record(session, home, at, parent, chat, title, prompt, watch) };
 	add(session, home, task)
 }
 
@@ -1147,6 +1202,7 @@ fn cancel_task(
 	session.change_task(host, Op::Cancel { task: task.id.clone(), known })?;
 	let pane = session.task_pane(host, task).map(|p| p.id);
 	if task.delivered
+		&& !(known && task.join.is_some())
 		&& let Some(pane) = pane.and_then(|id| session.pane_mut(id))
 	{
 		if pane.working() {

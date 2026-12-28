@@ -12,7 +12,7 @@ use std::io::{self, BufRead, Write};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
-use super::{Answer, Operation};
+use super::{Answer, Operation, SendMode};
 
 /// The protocol revisions it speaks, the newest first: what it uses of them
 /// is the same in each.
@@ -200,6 +200,7 @@ struct Send {
 	#[serde(rename = "ref")]
 	spec:      String,
 	prompt:    String,
+	delivery:  Option<SendMode>,
 	#[serde(default)]
 	interrupt: bool,
 	#[serde(default)]
@@ -245,11 +246,8 @@ fn operation(name: &str, arguments: Value) -> Option<Result<Operation, String>> 
 			Some(turns) => Operation::History { spec, turns },
 			None => Operation::Read(spec),
 		}),
-		"send" => read(arguments).map(|Send { spec, prompt, interrupt, watch }| Operation::Send {
-			spec,
-			prompt,
-			interrupt,
-			watch,
+		"send" => read(arguments).map(|Send { spec, prompt, delivery, interrupt, watch }| {
+			Operation::Send { spec, prompt, delivery, interrupt, watch }
 		}),
 		"answer" => read(arguments).and_then(|Reply { spec, request, option, text }| {
 			let reply = Answer::one_of(option, text)
@@ -328,11 +326,15 @@ fn tools() -> Value {
 		),
 		tool(
 			"send",
-			"Send a follow-up prompt, which waits for the current turn to end",
+			"Queue a follow-up or steer a running task or chat. Its user keeps any pending approvals.",
 			json!({
 				"ref": task(),
 				"prompt": text("The follow-up prompt"),
-				"interrupt": flag("Stop the current turn instead of waiting for it"),
+				"delivery": {
+					"type": "string", "enum": ["queue", "steer"],
+					"description": "queue (default) waits for the turn to finish. steer sends into the current turn."
+				},
+				"interrupt": flag("Stop the current turn first. Omit delivery when using this option."),
 				"watch": watch(),
 			}),
 			&["ref", "prompt"],
@@ -432,9 +434,10 @@ mod tests {
 			let schema = &tool["inputSchema"];
 			let mut whole = json!({});
 			for (key, property) in schema["properties"].as_object().unwrap() {
-				// An answer is one or the other.
-				if (name, key.as_str()) != ("answer", "text") {
+				// Alternate ways to answer or send are mutually exclusive.
+				if !matches!((name, key.as_str()), ("answer", "text") | ("send", "interrupt")) {
 					whole[key] = match property["type"].as_str() {
+						Some("string") if property["enum"].is_array() => property["enum"][0].clone(),
 						Some("boolean") => true.into(),
 						Some("integer") => 1.into(),
 						_ => "x".into(),
@@ -505,6 +508,8 @@ mod tests {
 			("send", json!({"ref": "t", "prompt": "\n"})),
 			("start", json!({"agent": "", "prompt": "go"})),
 			("start", json!({"agent": "a", "host": "", "prompt": "go"})),
+			("send", json!({"ref":"t", "prompt":"go", "delivery":"unknown"})),
+			("send", json!({"ref":"t", "prompt":"go", "delivery":"steer", "interrupt":true})),
 			("answer", json!({"ref": "t", "request": "r"})),
 			("answer", json!({"ref": "t", "request": "r", "option": "a", "text": "b"})),
 			("watch", json!({"ref": 7})),

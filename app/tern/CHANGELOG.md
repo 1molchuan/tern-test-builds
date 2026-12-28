@@ -22,6 +22,7 @@ versions (`src/changelog.rs`).
 - Files blocks support dragging files and folders between local and remote views, with a transfer menu and speed readout for large copies.
 - **OpenCode**: typing `opencode` in a Tern shell opens it in Tern's chat, with its subagents, permissions, sessions and sign-in (OpenCode 2.4 or later).
 - **Delegate with `#`**: start a new chat or choose Delegate or Reference beside an existing one. Local and remote agents appear by icon and name in drafts and sent messages. The chat resumes in the background when they finish.
+- **Hand off a chat** — choose Hand off beside an agent in the `#` menu or right-click a message to continue through that turn in a new chat.
 - **Delegated agents beside the chat**: message, stop, archive or switch models from cards above the composer. Child chats appear in the top tab bar only while you view them. Use Back to parent chat above the draft to return.
 - `tern agents` can start agents, send them follow-ups, answer their approvals, switch their model, read their last turns and archive their tasks.
 - **MCP tools for delegation**: `tern agents mcp` gives an agent the same commands as MCP tools; add it to the agent's own MCP settings.
@@ -71,6 +72,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- Enter and Send queue messages while an agent works. Ctrl+Enter steers the current turn. Task cards, `tern agents send` and MCP offer both options.
 - Needs-you cards, notifications and the Lock Screen offer Allow only when they show the whole request; open a longer one on its card to read it first.
 - Notifications and the Notification Center say what an agent is doing and how it finished, and count a sign-in as a sign-in, not a question
 - Ctrl+T shows or hides thinking in agent chats, as in omp; the to-do list moved to Alt+Shift+T

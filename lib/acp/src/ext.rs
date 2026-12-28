@@ -98,13 +98,12 @@ pub fn message_cut(init: &acp::InitializeResponse) -> bool {
 /// `_session/steering` (request).
 pub const STEERING: &str = "_session/steering";
 
-/// Whether `initialize` advertised steering (`_meta.steering.supported ==
-/// true`).
+/// Some adapters advertise steering on the capabilities object itself.
 pub fn steering(init: &acp::InitializeResponse) -> bool {
-	init
-		.meta
-		.as_ref()
-		.and_then(|meta| meta.get("steering"))
+	[init.meta.as_ref(), init.agent_capabilities.meta.as_ref()]
+		.into_iter()
+		.flatten()
+		.find_map(|meta| meta.get("steering"))
 		.and_then(|steering| steering.get("supported"))
 		.and_then(Value::as_bool)
 		.unwrap_or(false)
@@ -1130,6 +1129,12 @@ mod tests {
 		}))
 		.unwrap();
 		assert!(steering(&init));
+		let nested = serde_json::from_value(json!({
+			"protocolVersion": 1,
+			"agentCapabilities": { "_meta": { "steering": { "supported": true } } },
+		}))
+		.unwrap();
+		assert!(steering(&nested));
 		let plain: acp::InitializeResponse =
 			serde_json::from_value(json!({ "protocolVersion": 1 })).unwrap();
 		assert!(!steering(&plain));

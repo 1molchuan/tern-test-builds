@@ -59,8 +59,9 @@ pub(super) enum Shortcut {
 	CycleMode,
 	/// Alt+↑: the last queued prompt back into the composer.
 	Unqueue,
-	/// Ctrl+Enter or Ctrl+Q: sends the draft once the running turn ends
-	/// instead of interrupting it, as omp's follow-up.
+	/// Ctrl+Enter: insert the draft into the running turn.
+	Steer,
+	/// Ctrl+Q: queue the draft, as Enter does.
 	FollowUp,
 	/// Ctrl+D on an empty draft: quits.
 	Quit,
@@ -103,7 +104,7 @@ pub(super) fn shortcut(key: &Key, empty: bool) -> Option<Shortcut> {
 		("escape", Shortcut::Escape),
 		("alt+m", Shortcut::CycleMode),
 		("alt+up", Shortcut::Unqueue),
-		("ctrl+enter", Shortcut::FollowUp),
+		("ctrl+enter", Shortcut::Steer),
 		("ctrl+q", Shortcut::FollowUp),
 		("ctrl+r", Shortcut::SearchHistory),
 		("alt+p", Shortcut::PickModel),
@@ -194,6 +195,14 @@ impl App {
 	pub(super) fn input(&mut self, ui: &mut Ui, input: Input<Msg>) {
 		match input {
 			Input::Key(key) => self.key(ui, &key),
+			// The window annotates a draft containing mentions or a handoff
+			// before submitting it. Keep the delivery chosen at the keyboard.
+			Input::Msg(Msg::Dock(dock::Action::Send(text)), wire::Event::Send(event))
+				if self.screen.child.is_none()
+					&& event.raw.get("queue") == Some(&Value::Bool(true)) =>
+			{
+				self.send_text(ui, text, Delivery::FollowUp);
+			},
 			Input::Msg(msg, _) => self.msg(ui, msg),
 			Input::Event(event) => self.tern_event(ui, &event),
 			// A message to a subagent takes text alone.
@@ -315,7 +324,7 @@ impl App {
 			return;
 		}
 		if self.draft.composer.key(key) == KeyResult::Submit {
-			self.send_draft(ui, Delivery::Interrupt);
+			self.send_draft(ui, Delivery::FollowUp);
 		}
 	}
 
@@ -354,6 +363,7 @@ impl App {
 			},
 			Shortcut::CycleMode => self.cycle_mode(),
 			Shortcut::Unqueue => self.unqueue(),
+			Shortcut::Steer => self.send_draft(ui, Delivery::Interrupt),
 			Shortcut::FollowUp => self.send_draft(ui, Delivery::FollowUp),
 			Shortcut::Quit => self.leave.exit = Some(Exit::Quit(0)),
 			Shortcut::SearchHistory => {
@@ -575,17 +585,8 @@ impl App {
 					delivery: Delivery::FollowUp,
 				});
 			},
-			dock::Action::Send(text) => {
-				// What another program sends is a prompt, never a command to
-				// run; pastes folded in it go whole.
-				let whole = if text == self.draft.composer.text {
-					self.draft.composer.take()
-				} else {
-					self.draft.composer.expand(&text)
-				};
-				self.submit(ui, &whole, Delivery::Interrupt);
-			},
-			dock::Action::Submit => self.send_draft(ui, Delivery::Interrupt),
+			dock::Action::Send(text) => self.send_text(ui, text, Delivery::Interrupt),
+			dock::Action::Submit => self.send_draft(ui, Delivery::FollowUp),
 			dock::Action::Model => self.open_model(),
 			dock::Action::Effort => self.press_effort(),
 			dock::Action::SetEffort(level) => self.pick_effort(&level),
@@ -628,6 +629,21 @@ impl App {
 			.draft
 			.composer
 			.upload_previews(|bytes, mime| upload(ui, bytes, mime));
+	}
+
+	/// Expand only the original draft. History and delegation instructions
+	/// are literal, including pasted-text labels. An external instruction
+	/// leaves the user's draft and attachments in place.
+	fn send_text(&mut self, ui: &mut Ui, text: String, delivery: Delivery) {
+		let visible = tern_mentions::visible(&text);
+		if visible == self.draft.composer.text || text == self.draft.composer.text {
+			let suffix = &text[self.draft.composer.text.len()..];
+			let mut whole = self.draft.composer.take();
+			whole.push_str(suffix);
+			self.submit(ui, &whole, delivery);
+		} else if !self.command(ui, &text) {
+			self.dispatch(ui, Queued { text, attachments: Vec::new(), delivery });
+		}
 	}
 
 	/// Takes image file `path` out of the draft's text; whether it named it.

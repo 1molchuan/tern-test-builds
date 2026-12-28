@@ -6,9 +6,37 @@ use std::ops::Range;
 /// The boundary before the instructions appended by the window.
 pub const INSTRUCTIONS: &str = "\n\n[tern orchestration]";
 
+/// A handoff travels after the actual draft and any orchestration note.
+/// The byte count distinguishes the generated trailer from a quoted example.
+const HANDOFF: &str = "\n\n[tern handoff ";
+/// Maximum UTF-8 bytes of historical context per transfer.
+pub const HANDOFF_LIMIT: usize = 16_000;
+
+/// Add the one-time historical context to the new prompt.
+#[must_use]
+pub fn with_handoff(prompt: &str, context: &str) -> String {
+	format!("{prompt}{HANDOFF}{}]\n{context}", context.len())
+}
+
+/// Separate history before parsing file mentions, commands or other notes.
+#[must_use]
+pub fn split_handoff(text: &str) -> (&str, Option<&str>) {
+	if let Some((draft, trailer)) = text.rsplit_once(HANDOFF)
+		&& let Some((size, context)) = trailer.split_once("]\n")
+		&& context.len() <= HANDOFF_LIMIT
+		&& size.parse::<usize>() == Ok(context.len())
+		&& context.starts_with("[Tern] <handoff_context>\n")
+		&& context.ends_with("\n</handoff_context>")
+	{
+		return (draft, Some(context));
+	}
+	(text, None)
+}
+
 /// A wake carries a 12-hex-digit receipt and the watched tasks.
 #[must_use]
 pub fn wake(text: &str) -> Option<&str> {
+	let (text, _) = split_handoff(text);
 	let (id, rest) = text
 		.trim_start()
 		.strip_prefix("[tern wake ")?
@@ -23,6 +51,7 @@ pub fn wake(text: &str) -> Option<&str> {
 /// Split only a generated suffix so an example in the draft stays intact.
 #[must_use]
 pub fn split(text: &str) -> (&str, Option<&str>) {
+	let (text, _) = split_handoff(text);
 	if let Some((draft, instructions)) = text.rsplit_once(INSTRUCTIONS)
 		&& (instructions
 			.starts_with("\nDelegate to the requested agent(s) using \"$TERN_EXE\" agents")

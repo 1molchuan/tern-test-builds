@@ -58,8 +58,6 @@ pub(super) struct Overlay {
 	#[cfg(native)]
 	field:      Option<FieldHandle>,
 	#[cfg(native)]
-	interrupt:  bool,
-	#[cfg(native)]
 	snapshot:   Option<Snapshot>,
 	/// The request an approval popover shows ([`api::Question::request`]).
 	#[cfg(native)]
@@ -98,8 +96,7 @@ enum PopAction {
 	SwitchTo(PopoverKind),
 	Answer { request: String, option: String },
 	Renew,
-	ToggleInterrupt,
-	SubmitFollowUp,
+	SubmitFollowUp(Delivery),
 }
 
 impl Overlay {
@@ -145,7 +142,6 @@ pub(super) fn close(app: &mut Tern, restore_focus: bool) {
 	let from_tray = std::mem::take(&mut app.agent_panel.overlay.from_tray);
 	app.agent_panel.overlay.kind = None;
 	app.agent_panel.overlay.field = None;
-	app.agent_panel.overlay.interrupt = false;
 	app.agent_panel.overlay.snapshot = None;
 	app.agent_panel.overlay.asked = None;
 	app.agent_panel.overlay.replaced = false;
@@ -358,7 +354,6 @@ fn open_at(
 		task_id: Some(task_id),
 		anchor_key,
 		field: None,
-		interrupt: false,
 		snapshot: Some(snap),
 		asked: request_of(&reading),
 		replaced: false,
@@ -748,7 +743,6 @@ fn push_phone_followup(app: &mut Tern, task_id: &str) {
 	};
 	let active = !reading.task.state.ended();
 	let tid = task_id.to_owned();
-	app.agent_panel.overlay.interrupt = false;
 	phone_sheet::push(app, tr!("stage.tasks.action_follow_up"), move |app, page| {
 		let doc = &mut app.ui;
 		let mut slot = None;
@@ -767,53 +761,73 @@ fn push_phone_followup(app: &mut Tern, task_id: &str) {
 			.component_state::<TextField>(field_root)
 			.expect("phone follow-up field")
 			.field();
-		let tid_submit = tid.clone();
-		doc.on_action::<FieldAction>(field.root, move |doc, act| {
-			if matches!(act, FieldAction::Submit(_)) {
-				let tid = tid_submit.clone();
-				let input = field.input;
-				super::super::defer(doc, move |app| submit_phone_followup(app, &tid, input));
-				return true;
+		let input = field.input;
+		let submit = move |doc: &mut Document, delivery| {
+			let tid = tid.clone();
+			super::super::defer(doc, move |app| submit_phone_followup(app, &tid, input, delivery));
+		};
+		bind_followup(doc, field, submit.clone());
+		let group = phone_sheet::group(doc, page, &tr!("stage.tasks.action_send"));
+		let queue = if active {
+			tr!("stage.tasks.follow_up_queue")
+		} else {
+			tr!("stage.tasks.action_send")
+		};
+		for (delivery, label, icon, key) in [
+			(Delivery::Queue, queue, Icon::Send, "ap-ps-send"),
+			(Delivery::Steer, tr!("stage.tasks.follow_up_steer"), Icon::ArrowUp, "ap-ps-steer"),
+			(
+				Delivery::Interrupt,
+				tr!("stage.tasks.follow_up_interrupt"),
+				Icon::Stop,
+				"ap-ps-interrupt",
+			),
+		] {
+			if !active && delivery != Delivery::Queue {
+				continue;
 			}
-			false
-		});
-		if active {
-			let group = phone_sheet::group(doc, page, &tr!("stage.tasks.follow_up_interrupt"));
-			phone_sheet::Row::new(tr!("stage.tasks.follow_up_interrupt"))
-				.key("ap-ps-interrupt")
-				.switch(false, |doc, on| {
-					super::super::defer(doc, move |app| {
-						app.agent_panel.overlay.interrupt = on;
-					});
-				})
+			let send = submit.clone();
+			phone_sheet::Row::new(label)
+				.icon(icon)
+				.key(key)
+				.on_click(move |doc| send(doc, delivery))
 				.mount(doc, group);
 		}
-		let group = phone_sheet::group(doc, page, &tr!("stage.tasks.action_send"));
-		let tid_btn = tid;
-		let input = field.input;
-		phone_sheet::Row::new(tr!("stage.tasks.action_send"))
-			.icon(Icon::Send)
-			.key("ap-ps-send")
-			.on_click(move |doc| {
-				let tid = tid_btn.clone();
-				super::super::defer(doc, move |app| submit_phone_followup(app, &tid, input));
-			})
-			.mount(doc, group);
 		doc.focus(field.input);
 	});
 }
 
 #[cfg(native)]
-fn submit_phone_followup(app: &mut Tern, task_id: &str, input: NodeId) {
+fn bind_followup(
+	doc: &mut Document,
+	field: FieldHandle,
+	submit: impl Fn(&mut Document, Delivery) + Clone + 'static,
+) {
+	let steer = submit.clone();
+	doc.on_capture_event(field.root, EventKind::KeyDown, move |doc, ev| {
+		if ev.key == Some(Key::Enter)
+			&& ev.mods == super::super::delegate::control()
+			&& doc.node(field.input).input().preedit().is_none()
+		{
+			ev.prevent();
+			ev.stop();
+			steer(doc, Delivery::Steer);
+		}
+	});
+	doc.on_action::<FieldAction>(field.root, move |doc, act| {
+		if matches!(act, FieldAction::Submit(_)) {
+			submit(doc, Delivery::Queue);
+			return true;
+		}
+		false
+	});
+}
+
+#[cfg(native)]
+fn submit_phone_followup(app: &mut Tern, task_id: &str, input: NodeId, delivery: Delivery) {
 	let prompt = app.ui.input_value(input).trim().to_owned();
-	let delivery = if app.agent_panel.overlay.interrupt {
-		Delivery::Interrupt
-	} else {
-		Delivery::Queue
-	};
 	match api::send(&mut app.session, &Caller::User, task_id, prompt, delivery, false) {
 		Ok(_) => {
-			app.agent_panel.overlay.interrupt = false;
 			phone_sheet::close(app);
 			app.render();
 		},
@@ -850,7 +864,6 @@ fn handle_pop_action(app: &mut Tern, action: PopAction) {
 			app.agent_panel.overlay.kind = Some(kind);
 			app.agent_panel.overlay.anchor_key = anchor_key;
 			app.agent_panel.overlay.field = None;
-			app.agent_panel.overlay.interrupt = false;
 			app.agent_panel.overlay.snapshot = Some(snapshot_of(&reading, pane_id.is_some()));
 			app.agent_panel.overlay.asked = request_of(&reading);
 			app.agent_panel.overlay.replaced = false;
@@ -873,30 +886,11 @@ fn handle_pop_action(app: &mut Tern, action: PopAction) {
 				},
 			}
 		},
-		PopAction::ToggleInterrupt => {
-			app.agent_panel.overlay.interrupt = !app.agent_panel.overlay.interrupt;
-			if let Some(root) = app.agent_panel.overlay.root
-				&& let Ok(nodes) = app.ui.query_all_in(root, ".ap-pop-toggle")
-				&& let Some(&btn) = nodes.first()
-			{
-				let pressed = if app.agent_panel.overlay.interrupt {
-					"true"
-				} else {
-					"false"
-				};
-				app.ui.patch_attr(btn, "aria-pressed", pressed);
-			}
-		},
-		PopAction::SubmitFollowUp => {
+		PopAction::SubmitFollowUp(delivery) => {
 			let Some(field) = app.agent_panel.overlay.field else {
 				return;
 			};
 			let prompt = app.ui.input_value(field.input).trim().to_owned();
-			let delivery = if app.agent_panel.overlay.interrupt {
-				Delivery::Interrupt
-			} else {
-				Delivery::Queue
-			};
 			match api::send(&mut app.session, &Caller::User, &task_id, prompt, delivery, false) {
 				Ok(_) => close(app, true),
 				Err(err) => {
@@ -1079,7 +1073,6 @@ fn paint_popover(
 		},
 		PopoverKind::FollowUp => {
 			let active = !reading.task.state.ended();
-			let interrupt = app.agent_panel.overlay.interrupt;
 			let mut slot = None;
 			ui!(patch doc, root =>
 				<div id="tn-ap-pop" class="pop ap-pop ap-pop-followup" role="dialog" aria-modal="false"
@@ -1091,18 +1084,21 @@ fn paint_popover(
 					</div>
 					<div class="ap-pop-body">
 						<div ref={&mut slot} class="ap-pop-field"/>
-						if active {
-							<button class="ap-pop-toggle" aria-pressed={if interrupt { "true" } else { "false" }}
-								on:click={PopAction::ToggleInterrupt}>
-								<span class="ap-pop-check" aria-hidden="true"><i:check/></span>
-								<span>{tr!("stage.tasks.follow_up_interrupt")}</span>
-							</button>
-						}
 					</div>
 					<div class="ap-pop-foot">
-						<button class="btn sm accent ap-pop-end" data-ap-pop-act="send"
-							on:click={PopAction::SubmitFollowUp}>
-							<span>{tr!("stage.tasks.action_send")}</span>
+						if active {
+							<button class="btn sm quiet" data-ap-pop-act="interrupt"
+								on:click={PopAction::SubmitFollowUp(Delivery::Interrupt)}>
+								<span>{tr!("stage.tasks.follow_up_interrupt")}</span>
+							</button>
+							<button class="btn sm quiet ap-pop-end" data-ap-pop-act="steer" aria-keyshortcuts="Control+Enter"
+								on:click={PopAction::SubmitFollowUp(Delivery::Steer)}>
+								<span>{tr!("stage.tasks.follow_up_steer")}</span>
+							</button>
+						}
+						<button class="btn sm accent" class:ap-pop-end={!active} data-ap-pop-act="send"
+							on:click={PopAction::SubmitFollowUp(Delivery::Queue)}>
+							<span>{if active {tr!("stage.tasks.follow_up_queue")} else {tr!("stage.tasks.action_send")}}</span>
 						</button>
 					</div>
 				</div>
@@ -1117,12 +1113,10 @@ fn paint_popover(
 				.component_state::<TextField>(field_root)
 				.expect("follow-up field")
 				.field();
-			doc.on_action::<FieldAction>(field.root, |doc, act| {
-				if matches!(act, FieldAction::Submit(_)) {
-					super::super::defer(doc, |app| handle_pop_action(app, PopAction::SubmitFollowUp));
-					return true;
-				}
-				false
+			bind_followup(doc, field, |doc, delivery| {
+				super::super::defer(doc, move |app| {
+					handle_pop_action(app, PopAction::SubmitFollowUp(delivery))
+				});
 			});
 			app.agent_panel.overlay.field = Some(field);
 		},
@@ -1154,7 +1148,7 @@ fn focus_popover(app: &mut Tern, root: NodeId, kind: PopoverKind) {
 
 #[cfg(native)]
 fn cycle_pop_focus(doc: &mut Document, root: NodeId, delta: isize) {
-	let Ok(buttons) = doc.query_all_in(root, ".ap-pop-row, .btn, .ap-pop-toggle") else {
+	let Ok(buttons) = doc.query_all_in(root, ".ap-pop-row, .btn") else {
 		return;
 	};
 	if buttons.is_empty() {

@@ -406,6 +406,7 @@ fn a_restart_keeping_programs_never_stops_a_daemon_that_cannot_hand_over() {
 fn only_a_daemon_that_says_so_orchestrates() {
 	let (client, _sent) = recording(wire::VERSION - 1, None);
 	for (level, orchestration, does) in [
+		(wire::VERSION, wire::TASKS_LEVEL, true),
 		(wire::VERSION, wire::ORCHESTRATION, true),
 		(wire::VERSION, 0, false),
 		(wire::VERSION, wire::ORCHESTRATION, true),

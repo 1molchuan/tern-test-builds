@@ -133,13 +133,9 @@ fn operate(
 			let start = Start { agent, node: None, cwd, title, prompt, watch };
 			start_at(session, home, me, at, start)?
 		},
-		Operation::Send { spec, prompt, interrupt, watch } => {
+		Operation::Send { spec, prompt, delivery, interrupt, watch } => {
 			let task = own(session, home, me, &spec)?;
-			let delivery = if interrupt {
-				Delivery::Interrupt
-			} else {
-				Delivery::Queue
-			};
+			let delivery = Delivery::requested(delivery, interrupt);
 			ask(session, home, &task, prompt, delivery, watch).map_err(|error| match error {
 				// As though it had gone.
 				Error::Private(_) => Error::UnknownNode(task.node.clone()),

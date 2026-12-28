@@ -866,6 +866,9 @@ impl Pane {
 			self.recover_wake_input();
 			return true;
 		}
+		// A failed wake recovers only the user's text. Attach pending history
+		// after the destination session and its editor have been verified.
+		let carrying = send && self.pending_handoff().is_some();
 		let term = self.term.as_mut().expect("live editor");
 		term.defer_input(None);
 		for input in self.wake_input.take().expect("held input").take() {
@@ -879,6 +882,15 @@ impl Pane {
 					term.respond(|s| s.surface_event(&edit));
 					if submit {
 						if send {
+							let text = if carrying
+								&& orchestration::carries_history(&text)
+								&& let Some(history) =
+									self.agent.thread.as_mut().and_then(|t| t.handoff.take())
+							{
+								tern_mentions::with_handoff(&text, &history.context)
+							} else {
+								text
+							};
 							let event = json!({"ev":"send", "sf":sf, "id":id, "text":text});
 							term.respond(|s| s.surface_event(&event));
 						} else {
@@ -1617,7 +1629,7 @@ impl Pane {
 
 	/// Whether its program is a chat whose composer Tern knows: omp, or
 	/// Tern's own chat for another agent. Both take the `interrupt` action as
-	/// Stop, and send a follow-up on Ctrl+Enter or Ctrl+Q.
+	/// Stop and accept follow-ups on Ctrl+Q.
 	pub(crate) fn native_chat(&self) -> bool {
 		self
 			.term

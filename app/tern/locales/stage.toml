@@ -50,6 +50,31 @@ en = "New chat"
 zh-Hans = "新建会话"
 zh-Hant = "新增對話"
 
+[stage.delegate.handoff]
+en = "Hand off"
+zh-Hans = "交接"
+zh-Hant = "交接"
+
+[stage.delegate.hand_to]
+en = "Hand off this conversation to {title}"
+zh-Hans = "将当前会话交接给「{title}」"
+zh-Hant = "將目前對話交接給「{title}」"
+
+[stage.delegate.through_turn]
+en = "Hand off through this turn"
+zh-Hans = "交接到这一轮"
+zh-Hant = "交接至這一輪"
+
+[stage.delegate.handoff_shortcut]
+en = "{keys} to hand off"
+zh-Hans = "{keys} 交接"
+zh-Hant = "{keys} 交接"
+
+[stage.delegate.no_turn]
+en = "Choose a completed turn to hand off."
+zh-Hans = "请选择已完成的对话轮次进行交接。"
+zh-Hant = "請選擇已完成的對話輪次進行交接。"
+
 [stage.delegate.existing]
 en = "Existing chats"
 zh-Hans = "已有会话"
@@ -58000,9 +58025,19 @@ zh-Hans = "输入追加指令…"
 zh-Hant = "輸入追加指令…"
 
 [stage.tasks.follow_up_interrupt]
-en = "Interrupt current turn"
-zh-Hans = "先中断当前轮次"
-zh-Hant = "先中斷目前輪次"
+en = "Stop and send"
+zh-Hans = "中断后发送"
+zh-Hant = "中斷後傳送"
+
+[stage.tasks.follow_up_queue]
+en = "Queue"
+zh-Hans = "排队发送"
+zh-Hant = "排隊傳送"
+
+[stage.tasks.follow_up_steer]
+en = "Steer"
+zh-Hans = "立即插话"
+zh-Hant = "立即插話"
 
 [stage.tasks.result_empty]
 en = "No reply yet."

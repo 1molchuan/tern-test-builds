@@ -545,7 +545,7 @@ impl Args {
 }
 
 fn agent_operation(args: &Args, stdin: impl io::Read) -> Result<Option<agents::Operation>, Fail> {
-	use agents::{Answer, Operation};
+	use agents::{Answer, Operation, SendMode};
 	let words: Vec<_> = args
 		.words
 		.iter()
@@ -613,12 +613,19 @@ fn agent_operation(args: &Args, stdin: impl io::Read) -> Result<Option<agents::O
 			}
 		},
 		["send", spec, text] => {
-			args.allow(&["--interrupt", "--watch"])?;
+			args.allow(&["--queue", "--steer", "--interrupt", "--watch"])?;
+			let delivery = match (args.has("--queue"), args.has("--steer")) {
+				(true, true) => return Err(Fail::Usage("choose --queue or --steer".into())),
+				(true, false) => Some(SendMode::Queue),
+				(false, true) => Some(SendMode::Steer),
+				(false, false) => None,
+			};
 			Operation::Send {
-				spec:      (*spec).to_owned(),
-				prompt:    prompt(text)?,
+				delivery,
+				spec: (*spec).to_owned(),
+				prompt: prompt(text)?,
 				interrupt: args.has("--interrupt"),
-				watch:     args.has("--watch"),
+				watch: args.has("--watch"),
 			}
 		},
 		["answer", spec] => {
@@ -2343,10 +2350,31 @@ mod tests {
 			(&["archive", "t"], Some(Archive("t".into()))),
 			(&["model", "t", "opus"], Some(Model { spec: "t".into(), model: "opus".into() })),
 			(
+				&["send", "t", "--steer", "now"],
+				Some(Send {
+					spec:      "t".into(),
+					prompt:    "now".into(),
+					delivery:  Some(agents::SendMode::Steer),
+					interrupt: false,
+					watch:     false,
+				}),
+			),
+			(
+				&["send", "t", "--queue", "later"],
+				Some(Send {
+					spec:      "t".into(),
+					prompt:    "later".into(),
+					delivery:  Some(agents::SendMode::Queue),
+					interrupt: false,
+					watch:     false,
+				}),
+			),
+			(
 				&["send", "t", "--watch", "--interrupt", "-"],
 				Some(Send {
 					spec:      "t".into(),
 					prompt:    " #1\n\"hi\"\n".into(),
+					delivery:  None,
 					watch:     true,
 					interrupt: true,
 				}),
@@ -2390,6 +2418,9 @@ mod tests {
 			&["read"],
 			&["send", "t"],
 			&["send", "t", "--watch=no", "hi"],
+			&["send", "t", "--queue", "--steer", "hi"],
+			&["send", "t", "--queue", "--interrupt", "hi"],
+			&["send", "t", "--steer", "--interrupt", "hi"],
 			&["answer", "t", "--request", "r"],
 			&["answer", "t", "--option", "ok"],
 			&["answer", "t", "--request", "r", "--option", "ok", "--text", "no"],

@@ -522,7 +522,7 @@ impl Shared {
 	/// Whether the daemon keeps agents' tasks and passes on what they ask
 	/// about them, as its last welcome said ([`wire::ORCHESTRATION`]).
 	pub(super) fn orchestrates(&self) -> bool {
-		self.meta.orchestration.load(Ordering::Relaxed) >= wire::ORCHESTRATION
+		self.meta.orchestration.load(Ordering::Relaxed) >= wire::TASKS_LEVEL
 	}
 
 	/// Notes that connecting moved the remote host to its new key, which

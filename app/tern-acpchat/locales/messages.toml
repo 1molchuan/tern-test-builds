@@ -5188,8 +5188,13 @@ vi = "Gửi tin nhắn"
 zh-Hans = "发送消息"
 zh-Hant = "傳送訊息"
 
+[overlays_help.steer]
+en = "Send now during the current turn"
+zh-Hans = "立即插入当前轮次"
+zh-Hant = "立即插入目前輪次"
+
 [overlays_help.send_after_the_turn]
-en = "Send after the turn instead of interrupting it"
+en = "Send or queue while the agent works"
 ar = "إرسال بعد انتهاء الدور بدلًا من مقاطعته"
 bg = "Изпрати след края на хода, вместо да го прекъсваш"
 bn = "টার্ন থামিয়ে না দিয়ে সেটি শেষ হলে পাঠান"
@@ -5230,8 +5235,8 @@ tr = "Turu kesmek yerine bittikten sonra gönder"
 uk = "Надіслати після ходу, не перериваючи його"
 ur = "باری روکنے کے بجائے اس کے بعد بھیجیں"
 vi = "Gửi sau khi hết lượt thay vì ngắt lượt"
-zh-Hans = "在本轮结束后发送，而不是打断它"
-zh-Hant = "在這一輪結束後傳送，而不是打斷它"
+zh-Hans = "发送消息，智能体工作时排队"
+zh-Hant = "傳送訊息，智慧代理工作時排隊"
 
 [overlays_help.new_line]
 en = "New line"
@@ -19110,9 +19115,9 @@ zh-Hans = "点输入框里的图片，发送前可以在上面标注"
 zh-Hant = "點輸入框裡的圖片，傳送前可以在上面標註"
 
 [welcome.tip_follow_up]
-en = "Ctrl+Enter sends your message once the agent is done, without interrupting it"
-zh-Hans = "按 Ctrl+Enter，消息会等智能体做完再发，不打断它"
-zh-Hant = "按 Ctrl+Enter，訊息會等智慧代理做完再傳，不打斷它"
+en = "While the agent works, Enter queues your message and Ctrl+Enter sends it now"
+zh-Hans = "智能体工作时，按 Enter 排队发送，按 Ctrl+Enter 立即插话"
+zh-Hant = "智慧代理工作時，按 Enter 排隊傳送，按 Ctrl+Enter 立即插話"
 
 [welcome.tip_history]
 en = "Ctrl+R searches the messages you sent before"

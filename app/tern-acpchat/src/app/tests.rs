@@ -78,7 +78,7 @@ fn claude_code_keys_reach_their_shortcuts() {
 		("shift+tab", Shortcut::CycleThinking),
 		("alt+m", Shortcut::CycleMode),
 		("alt+up", Shortcut::Unqueue),
-		("ctrl+enter", Shortcut::FollowUp),
+		("ctrl+enter", Shortcut::Steer),
 		("ctrl+q", Shortcut::FollowUp),
 		("ctrl+r", Shortcut::SearchHistory),
 		("alt+p", Shortcut::PickModel),
@@ -311,7 +311,7 @@ fn an_unanswered_steer_holds_every_submission_and_the_queue() {
 }
 
 #[test]
-fn enter_interrupts_a_running_turn_and_a_follow_up_waits_for_it() {
+fn ctrl_enter_interrupts_a_running_turn_and_a_follow_up_waits_for_it() {
 	let running = Gate { turn: true, ..IDLE };
 	let plain = Gate { steers: false, ..running };
 	// Without steering the turn stops so the prompt goes next.
@@ -328,7 +328,7 @@ fn enter_interrupts_a_running_turn_and_a_follow_up_waits_for_it() {
 	assert!(!Gate { session: false, ..IDLE }.drains());
 }
 
-/// A queued prompt `text` without images, sent with Enter.
+/// A queued prompt `text` without images, sent with Ctrl+Enter.
 fn queued(text: &str) -> Queued {
 	Queued {
 		text:        text.to_owned(),
@@ -337,7 +337,7 @@ fn queued(text: &str) -> Queued {
 	}
 }
 
-/// A queued follow-up `text` without images, sent with Ctrl+Enter.
+/// A queued follow-up `text` without images, sent with Enter.
 fn follow_up(text: &str) -> Queued {
 	Queued { delivery: Delivery::FollowUp, ..queued(text) }
 }
@@ -1313,12 +1313,111 @@ fn a_stop_from_tern_ends_the_turn_and_never_arms_leaving() {
 }
 
 #[test]
+fn enter_and_send_wait_while_ctrl_enter_steers_ahead_of_them() {
+	let mut chat = Chat::with(json!({
+		"protocolVersion": 1, "_meta": {"steering": {"supported": true}}
+	}));
+	chat.app.draft.composer.set("first", None);
+	chat.app.key(&mut chat.ui, &chord("enter"));
+	chat.app.draft.composer.set("ordinary", None);
+	chat.app.key(&mut chat.ui, &chord("enter"));
+	chat.app.draft.composer.set("button", None);
+	chat.act("dock.composer.editor.bar.send", "click", Value::Null);
+	chat.app.draft.composer.set("now", None);
+	chat.app.key(&mut chat.ui, &chord("ctrl+enter"));
+	assert_eq!(texts(&chat.app.prompts.queue), ["ordinary", "button"]);
+	let sent = chat.wire(2);
+	assert_eq!(sent[0]["params"]["prompt"][0]["text"], "first");
+	assert_eq!(sent[1]["method"], "_session/steering");
+	assert_eq!(sent[1]["params"]["prompt"][0]["text"], "now");
+	chat.reply(|p| matches!(p, Pending::Steer), Ok(json!({"outcome":"injected"})));
+	chat.answer(Some("first"), Ok(json!({"stopReason":"end_turn"})));
+	assert_eq!(chat.wire(3)[2]["params"]["prompt"][0]["text"], "ordinary");
+	chat.answer(Some("ordinary"), Ok(json!({"stopReason":"end_turn"})));
+	assert_eq!(chat.wire(4)[3]["params"]["prompt"][0]["text"], "button");
+}
+
+#[test]
+fn a_window_annotated_draft_keeps_its_delivery_and_only_its_own_text_in_history() {
+	let mut chat = Chat::agy();
+	chat.submit("first", Delivery::Interrupt);
+	for queue in [true, false] {
+		let draft = if queue { "#codex later" } else { "#codex now" };
+		chat.app.draft.composer.set(draft, None);
+		chat.app.render(&mut chat.ui);
+		let text = format!(
+			"{draft}{}\nDelegate to the requested agent(s) using \"$TERN_EXE\" agents",
+			tern_mentions::INSTRUCTIONS
+		);
+		let event = json!({"ev":"send","sf":SURFACE,"id":INPUT_ID,"text":text,"queue":queue});
+		chat
+			.input
+			.send(format!("\x1b_tsp;e;{event}\x1b\\").into_bytes())
+			.unwrap();
+		let input = chat.ui.tern.next(Some(Duration::ZERO)).unwrap().unwrap();
+		chat.app.input(&mut chat.ui, input);
+		assert!(chat.app.draft.composer.text.is_empty());
+		assert_eq!(chat.app.prompts.queue.len(), 1);
+	}
+	assert_eq!(tern_mentions::visible(&chat.app.prompts.queue[0].text), "#codex later");
+	assert_eq!(chat.app.transcript.prompts().next_back(), Some("#codex now"));
+}
+
+#[test]
+fn a_refused_steer_replaces_the_running_prompt_before_queued_followups() {
+	let mut chat = Chat::with(json!({
+		"protocolVersion": 1, "_meta": {"steering": {"supported": true}}
+	}));
+	chat.submit("start", Delivery::Interrupt);
+	chat.submit("later", Delivery::FollowUp);
+	chat.submit("instead", Delivery::Interrupt);
+	chat.reply(|p| matches!(p, Pending::Steer), Ok(json!({"outcome": "failed"})));
+	assert_eq!(chat.sent(3)[2], "session/cancel");
+	chat.answer(Some("start"), Ok(json!({"stopReason": "cancelled"})));
+	assert_eq!(chat.wire(4)[3]["params"]["prompt"][0]["text"], "instead");
+	assert_eq!(texts(&chat.app.prompts.queue), ["later"]);
+	let next = chat
+		.app
+		.transcript
+		.items()
+		.iter()
+		.rev()
+		.find_map(|item| match &item.entry {
+			Entry::User(user) => Some(user),
+			_ => None,
+		})
+		.unwrap();
+	assert!(next.steer);
+}
+
+#[test]
+fn consecutive_steers_join_the_same_turn_in_order_ahead_of_followups() {
+	let mut chat = Chat::with(json!({
+		"protocolVersion": 1, "_meta": {"steering": {"supported": true}}
+	}));
+	chat.submit("start", Delivery::Interrupt);
+	chat.submit("later", Delivery::FollowUp);
+	for text in ["one", "two", "three"] {
+		chat.submit(text, Delivery::Interrupt);
+	}
+	for (i, text) in ["one", "two", "three"].into_iter().enumerate() {
+		let wire = chat.wire(i + 2);
+		assert_eq!(wire[i + 1]["method"], "_session/steering");
+		assert_eq!(wire[i + 1]["params"]["prompt"][0]["text"], text);
+		chat.reply(|p| matches!(p, Pending::Steer), Ok(json!({"outcome": "injected"})));
+	}
+	assert_eq!(texts(&chat.app.prompts.queue), ["later"]);
+	chat.answer(Some("start"), Ok(json!({"stopReason": "end_turn"})));
+	assert_eq!(chat.wire(5)[4]["params"]["prompt"][0]["text"], "later");
+}
+
+#[test]
 fn antigravity_turns_take_a_second_prompt_and_end_with_its_answer() {
 	let end_turn = || Ok(json!({"stopReason": "end_turn"}));
 	let mut chat = Chat::agy();
 	chat.submit("A", Delivery::Interrupt);
 	chat.submit("later", Delivery::FollowUp);
-	// Enter steers the running turn with another prompt; nothing stops it.
+	// Ctrl+Enter steers the running turn with another prompt.
 	chat.submit("B", Delivery::Interrupt);
 	assert_eq!(chat.sent(2), ["session/prompt", "session/prompt"]);
 	// The agent answers the first prompt at once and works on.

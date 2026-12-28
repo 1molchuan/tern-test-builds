@@ -441,6 +441,8 @@ const COMMANDS: &[Cmd] = &[
 			},
 			Cmd {
 				flags: &[
+					flag("--queue", "send after the current turn (default)"),
+					flag("--steer", "send into the running turn"),
 					flag("--interrupt", "stop the current turn first"),
 					flag("--watch", "notify the parent when the turn ends"),
 				],

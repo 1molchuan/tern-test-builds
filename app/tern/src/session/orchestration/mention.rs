@@ -29,6 +29,7 @@ impl Session {
 		origin: u64,
 		text: &str,
 		selected: impl Iterator<Item = (Range<usize>, &'a Target, bool)>,
+		steer: bool,
 	) -> Option<String> {
 		let home = hosts::host_of(origin);
 		let available: Vec<_> = self
@@ -72,7 +73,7 @@ impl Session {
 					if reference {
 						Action::Read(key)
 					} else {
-						Action::Send(key)
+						Action::Send { key, steer }
 					}
 				},
 				Target::Launch { host, address, agent } => {
@@ -98,7 +99,7 @@ impl Session {
 #[derive(PartialEq)]
 enum Action<'a> {
 	Start(&'a Launch),
-	Send(String),
+	Send { key: String, steer: bool },
 	Read(String),
 	Literal,
 }
@@ -146,7 +147,10 @@ fn rewrite<'a>(
 				}
 				call
 			},
-			Action::Send(key) => format!("{exe} send {key}"),
+			Action::Send { key, steer } => {
+				let mode = if steer { "--steer" } else { "--queue" };
+				format!("{exe} send {key} {mode}")
+			},
 			Action::Read(key) => {
 				if !reads.contains(&key) {
 					reads.push(key);
@@ -251,11 +255,14 @@ mod tests {
 		let sent = rewrite(
 			text,
 			&[],
-			vec![(0..4, Action::Send("one".into())), (5..9, Action::Read("two".into()))],
+			vec![
+				(0..4, Action::Send { key: "one".into(), steer: false }),
+				(5..9, Action::Read("two".into())),
+			],
 			Shells::Posix,
 		);
 		assert!(sent.starts_with(text));
-		assert!(sent.contains("agents send one"));
+		assert!(sent.contains("agents send one --queue"));
 		assert!(sent.contains("agents read <ref>:\n- two"));
 	}
 

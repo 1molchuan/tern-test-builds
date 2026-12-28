@@ -1247,6 +1247,8 @@ impl Views {
 					(Rc::clone(title), idle)
 				});
 				m.view.set_parent_chat(parent);
+				m.view
+					.set_handoff(cx.delegates.handoffs.get(&pane.id).cloned());
 				let none = Rc::default();
 				let agents = cx.delegates.cards.get(&pane.id).unwrap_or(&none);
 				m.view.set_delegates(ui, agents, unix_ms());
@@ -3661,7 +3663,9 @@ pub fn turn_items(app: &Tern, pane: u64, at: Vec2) -> Vec<stencil_kit::MenuItem>
 		.zip(app.stage.surfaces(pane))
 		.and_then(|(term, views)| views.turn_at(&app.ui, term.screen().surfaces(), at));
 	turn.map_or_default(|(key, turn)| {
-		kit_menu(pane, key, &turn.node, None, turn.items, Detail::Tooltip)
+		let mut items = kit_menu(pane, key, &turn.node, None, turn.items, Detail::Tooltip);
+		items.extend(super::delegate::handoff_menu(app, pane, &turn.node));
+		items
 	})
 }
 

@@ -23,7 +23,7 @@ const DRAWS: &str = "Your replies are shown in Tern's chat, not in a plain termi
                      plain text or in code blocks.";
 
 /// `text` as a block the agent reads and no transcript shows.
-fn for_the_model(text: String) -> acp::ContentBlock {
+pub(super) fn for_the_model(text: String) -> acp::ContentBlock {
 	acp::ContentBlock::Text(
 		acp::TextContent::new(text)
 			.annotations(acp::Annotations::new().audience(vec![acp::Role::Assistant])),

@@ -6,6 +6,8 @@ pub(crate) mod api;
 pub(crate) mod defaults;
 pub(crate) mod delegated;
 pub(crate) mod discover;
+mod handoff;
+pub(crate) use handoff::carries_history;
 pub(crate) mod ledger;
 mod mention;
 pub(crate) use tern_mentions::exact_mentions;
@@ -28,26 +30,29 @@ pub(crate) const PS5_PIPE: &str = "In Windows PowerShell 5, run $OutputEncoding 
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Thread {
-	pub id:     String,
+	pub id:             String,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub parent: Option<String>,
+	pub parent:         Option<String>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub title:  Option<String>,
+	pub title:          Option<String>,
 	/// How many calls deep it is (0: nobody called it). It travels with the
 	/// chat, whose machine does not know the ledger it was called from.
 	#[serde(default, skip_serializing_if = "is_zero")]
-	pub depth:  u8,
+	pub depth:          u8,
 	/// The user keeps it at the top of the navigator.
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
-	pub pinned: bool,
+	pub pinned:         bool,
+	/// A snapshot for the first message of an independent chat.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) handoff: Option<Box<handoff::Handoff>>,
 	/// The session the chat is ([`Pane::chat_session`]), once something was
 	/// said in it: with another one loaded, the pane shows another chat
 	/// ([`Self::follow`]).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	session:    Option<String>,
+	session:            Option<String>,
 	/// The chats of the sessions the pane showed before, the latest last.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
-	before:     Vec<Self>,
+	before:             Vec<Self>,
 }
 
 /// How many chats of a pane's earlier sessions are remembered.
@@ -73,7 +78,16 @@ impl Thread {
 	}
 
 	pub(super) const fn with_id(id: String, parent: Option<String>, title: Option<String>) -> Self {
-		Self { id, parent, title, depth: 0, pinned: false, session: None, before: Vec::new() }
+		Self {
+			id,
+			parent,
+			title,
+			depth: 0,
+			pinned: false,
+			session: None,
+			before: Vec::new(),
+			handoff: None,
+		}
 	}
 
 	/// Becomes the chat of session `now`, which the pane shows: the one it was
@@ -97,7 +111,9 @@ impl Thread {
 			};
 			Self::with_id(format!("{:016x}{:016x}", half("a"), half("b")), None, None)
 		} else {
-			let spoken = spoken();
+			// Bind pending history to the first session, even before the
+			// user speaks. Opening a different session must not inherit it.
+			let spoken = self.handoff.is_some() || spoken();
 			if spoken {
 				self.session = Some(now.to_owned());
 			}

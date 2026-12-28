@@ -532,7 +532,10 @@ impl App {
 			},
 			Pending::Steer => {
 				tracing::debug!(code = err.code, message = %err.message, "a steer was refused");
-				self.steered(ui, None);
+				if auth {
+					self.owe_sign_in(err);
+				}
+				self.steered(ui, Some(SteerOutcome::Failed));
 			},
 			Pending::Rename { .. } => self
 				.overlays

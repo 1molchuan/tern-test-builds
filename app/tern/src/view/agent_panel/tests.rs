@@ -1373,6 +1373,33 @@ fn result_popover_truncation_copy_followup_cancel_and_escape_restore_focus() {
 }
 
 #[test]
+fn followup_field_queues_enter_and_steers_with_ctrl_enter() {
+	let mut r = task_rig();
+	let (task, _, worker) = r.make_running("Review", "review");
+	redraw(&mut r.app);
+	assert_eq!(sent_texts(&worker), ["review"]);
+	for (mods, text) in
+		[(stencil_ui::Modifiers::default(), "later"), (crate::view::delegate::control(), "now")]
+	{
+		click(&mut r.app, ".sf-tray-hosted .sf-tray-act[data-act='message']");
+		redraw(&mut r.app);
+		let input = r.app.ui.query_all("#tn-ap-pop input").unwrap()[0];
+		r.app.ui.set_input_value(input, text);
+		r.app.ui.handle_input(stencil_ui::InputEvent::KeyDown {
+			key: Key::Enter,
+			mods,
+			repeat: false,
+			physical: Default::default(),
+		});
+		r.app.drain_deferred();
+		redraw(&mut r.app);
+		assert!(r.app.ui.get_element_by_id("tn-ap-pop").is_none());
+		assert_eq!(api::read(&r.app.session, &task.id).unwrap().task.queued, 1);
+	}
+	assert_eq!(sent_texts(&worker), ["now"]);
+}
+
+#[test]
 fn keyboard_drives_subtask_actions_popovers_and_escape_with_valid_aria() {
 	let mut r = task_rig();
 	let (task, pane, _) = r.make_running("Schema check", "audit tables");
@@ -2148,11 +2175,24 @@ fn an_agent_shows_in_the_tray_of_the_chat_that_started_it_until_it_is_put_away()
 	click(&mut r.app, ".sf-tray-hosted .sf-tray-act[data-act='message']");
 	redraw(&mut r.app);
 	let input = r.app.ui.query_all("#tn-ap-pop input").unwrap()[0];
-	r.app.ui.set_input_value(input, "and the docs");
+	r.app.ui.set_input_value(input, "when done");
 	click(&mut r.app, "#tn-ap-pop [data-ap-pop-act='send']");
 	redraw(&mut r.app);
-	let queued = api::read(&r.app.session, &task.id).unwrap().task.queued;
-	assert_eq!(queued, 1, "it waits for the turn to end");
+	assert_eq!(api::read(&r.app.session, &task.id).unwrap().task.queued, 1);
+	click(&mut r.app, ".sf-tray-hosted .sf-tray-act[data-act='message']");
+	redraw(&mut r.app);
+	let input = r.app.ui.query_all("#tn-ap-pop input").unwrap()[0];
+	r.app.ui.set_input_value(input, "and the docs");
+	click(&mut r.app, "#tn-ap-pop [data-ap-pop-act='steer']");
+	redraw(&mut r.app);
+	assert_eq!(api::read(&r.app.session, &task.id).unwrap().task.queued, 1);
+	let sent = heard(&worker, "send");
+	assert_eq!(sent.last().unwrap()["text"], "and the docs");
+	assert!(
+		heard(&worker, "action")
+			.iter()
+			.all(|ev| ev["act"] != "interrupt")
+	);
 
 	click(&mut r.app, ".sf-tray-hosted .sf-tray-act[data-act='stop']");
 	redraw(&mut r.app);

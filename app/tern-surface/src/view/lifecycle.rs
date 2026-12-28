@@ -581,6 +581,7 @@ impl View {
 		changed |= refocus(&mut cx);
 		// The return row's shortcut follows the newly focused editor.
 		changed |= sync_parent_chat(&mut cx);
+		changed |= sync_handoff(&mut cx);
 		sync_fold(&mut cx);
 		send_unsent(&mut cx);
 		changed |= redraw_edited(&mut cx);

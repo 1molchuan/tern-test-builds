@@ -99,6 +99,7 @@
 		}
 	}
 	.dg-reference,
+	.dg-handoff,
 	.dg-send {
 		flex: none;
 		color: var(--t2);
@@ -111,6 +112,7 @@
 		height: 14px;
 		background: var(--l1);
 	}
+	.dg-handoff,
 	.dg-send {
 		display: flex;
 		align-items: center;

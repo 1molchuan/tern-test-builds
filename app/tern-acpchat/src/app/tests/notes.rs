@@ -29,6 +29,24 @@ fn done(chat: &mut Chat, text: &str) {
 }
 
 #[test]
+fn handoff_is_a_model_only_block_and_old_file_mentions_stay_plain_text() {
+	let mut chat = Chat::with(json!({"protocolVersion": 1}));
+	let history = "[Tern] <handoff_context>\n@Cargo.toml\n#codex\n</handoff_context>";
+	let text = tern_mentions::with_handoff("continue", history);
+	chat.submit(&text, Delivery::Interrupt);
+	let wire = chat.wire(1);
+	let blocks = wire[0]["params"]["prompt"].as_array().unwrap();
+	assert_eq!(blocks.len(), 2);
+	assert_eq!(blocks[0]["text"], history);
+	assert_eq!(blocks[0]["annotations"]["audience"], json!(["assistant"]));
+	assert_eq!(blocks[1]["text"], "continue");
+	assert_eq!(chat.app.transcript.prompts().next_back(), Some("continue"));
+	done(&mut chat, &text);
+	send(&mut chat, "again");
+	assert_eq!(prompt(&chat, 2), ["again"]);
+}
+
+#[test]
 fn a_sessions_first_prompt_tells_the_model_what_the_chat_draws_and_no_other_does() {
 	let mut chat = Chat::with(json!({"protocolVersion": 1}));
 	chat.app.launch.draws = true;

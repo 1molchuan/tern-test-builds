@@ -399,19 +399,19 @@ impl App {
 			return self.drain_queue(ui);
 		}
 		match gate.lane(prompt.delivery) {
-			Lane::Steer => self.steer(prompt),
+			Lane::Steer => self.steer(prompt, ahead(&self.prompts.queue)),
 			Lane::Interrupt => {
 				enqueue(&mut self.prompts.queue, prompt);
 				self.preempt_turn(ui);
 			},
 			Lane::Queue => enqueue(&mut self.prompts.queue, prompt),
-			Lane::Prompt => self.prompt(ui, prompt),
+			Lane::Prompt => self.prompt(ui, prompt, false),
 		}
 	}
 
 	/// Runs `text` when it is a local slash command; false when it goes to
 	/// the agent.
-	fn command(&mut self, ui: &mut Ui, text: &str) -> bool {
+	pub(super) fn command(&mut self, ui: &mut Ui, text: &str) -> bool {
 		let Some(command) = text.strip_prefix('/') else {
 			return false;
 		};
@@ -470,6 +470,7 @@ impl App {
 	fn build(&mut self, text: &str, attachments: &[Attachment]) -> prompt::Prompt {
 		let none = acp::PromptCapabilities::default();
 		let caps = self.agent.caps().map_or(&none, |c| &c.prompt_capabilities);
+		let (text, history) = tern_mentions::split_handoff(text);
 		let text = self.to_agent(text);
 		let mut built = prompt::build(text, &self.launch.cwd, attachments, caps);
 		if built.dropped > 0 {
@@ -502,6 +503,11 @@ impl App {
 		// What the chat draws and how the secrets named are used, ahead of
 		// everything else the model reads.
 		if !built.blocks.is_empty() {
+			if let Some(history) = history {
+				built
+					.blocks
+					.insert(0, super::notes::for_the_model(history.to_owned()));
+			}
 			let notes = self.notes(text);
 			built.blocks.splice(0..0, notes);
 		}
@@ -511,7 +517,7 @@ impl App {
 	/// Sends `prompt` into the running turn: as `_session/steering`, which
 	/// the dock shows until the agent answers, or as another `session/prompt`
 	/// to an agent that steers with one.
-	fn steer(&mut self, prompt: Queued) {
+	fn steer(&mut self, prompt: Queued, before: usize) {
 		let Some(session) = self.session.id.clone() else {
 			return;
 		};
@@ -524,7 +530,6 @@ impl App {
 			return;
 		}
 		let request = ext::SteerRequest::new(session, built.blocks);
-		let before = ahead(&self.prompts.queue);
 		self.prompts.steering = Some(Steer {
 			prompt,
 			images: built.images,
@@ -574,6 +579,16 @@ impl App {
 				sent: steer.prompt.attachments,
 				..User::live(steer.prompt.text, steer.images, now_ms())
 			});
+			// Only prompts held behind this request can join it. Never retry
+			// an earlier refused steer or pull in an explicit follow-up.
+			if steer.before == 0
+				&& ahead(&self.prompts.queue) > 0
+				&& matches!(self.gate().lane(Delivery::Interrupt), Lane::Steer)
+				&& !self.sign_in.owed
+			{
+				let next = self.prompts.queue.remove(0);
+				return self.steer(next, 0);
+			}
 		} else {
 			steer.requeue(&mut self.prompts.queue);
 			self.keep_shell();
@@ -587,12 +602,15 @@ impl App {
 			{
 				return self.end_agent_turn(ui, (osc::State::Done, None));
 			}
+			if outcome == Some(SteerOutcome::Failed) && !self.sign_in.owed {
+				self.preempt_turn(ui);
+			}
 		}
 		self.drain_queue(ui);
 	}
 
 	/// Sends `prompt` as `session/prompt`.
-	fn prompt(&mut self, ui: &mut Ui, prompt: Queued) {
+	fn prompt(&mut self, ui: &mut Ui, prompt: Queued, continued: bool) {
 		let Some(session) = self.session.id.clone() else {
 			return;
 		};
@@ -605,6 +623,7 @@ impl App {
 			built.blocks.insert(0, history);
 		}
 		self.transcript.submit_user(User {
+			steer: continued,
 			attachments: built.media,
 			pastes: built.pastes,
 			sent: prompt.attachments,
@@ -643,6 +662,7 @@ impl App {
 			.take()
 			.is_some_and(|t| t.preempted || (!t.stopping && self.is_open_code()));
 		let end = if quiet { preempted_end(end) } else { end };
+		let continued = matches!(end, End::Preempted(_));
 		let answered = matches!(end, End::Response(_));
 		let settled = settled_of(&end);
 		self.transcript.end_turn(end, now_ms());
@@ -665,7 +685,7 @@ impl App {
 		if std::mem::take(&mut self.sign_in.restart) {
 			return self.restart_signed_in();
 		}
-		self.drain_queue(ui);
+		self.drain_after(ui, continued);
 	}
 
 	/// Keeps when the turn that just ended ran and what it used.
@@ -686,10 +706,17 @@ impl App {
 	/// and no steer is out ([`Gate::drains`]); a queued local command (the
 	/// launch's `--prompt`) runs and the next one goes.
 	pub(super) fn drain_queue(&mut self, ui: &mut Ui) {
+		self.drain_after(ui, false);
+	}
+
+	/// A replacement prompt sent as soon as a cancellation lands continues
+	/// the same task for the window, just like a native steer.
+	fn drain_after(&mut self, ui: &mut Ui, continued: bool) {
 		while self.gate().drains() && !self.prompts.queue.is_empty() {
 			let next = self.prompts.queue.remove(0);
 			if !self.command(ui, &next.text) {
-				self.prompt(ui, next);
+				let steer = continued && next.delivery == Delivery::Interrupt;
+				self.prompt(ui, next, steer);
 			}
 		}
 	}

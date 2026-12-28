@@ -1956,6 +1956,9 @@ pub(crate) struct Composer {
 	parent_chat:    Option<(Rc<str>, bool)>,
 	/// The host's return row, while the program has no exit of its own.
 	parent_row:     Option<NodeId>,
+	/// Source chat and cutoff of a pending history transfer.
+	handoff:        Option<(Rc<str>, usize)>,
+	handoff_row:    Option<NodeId>,
 	/// The dock's composer and its bar as last found ([`composer_node`]).
 	ids:            RefCell<ComposerIds>,
 	/// The folded composer's caption deco, while it is drawn.

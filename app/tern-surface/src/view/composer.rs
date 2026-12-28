@@ -8,6 +8,15 @@ use stencil_ui::{css::Transform, ui};
 use super::*;
 
 impl View {
+	/// Name the source of the history the host will attach to the next prompt.
+	pub fn set_handoff(&mut self, handoff: Option<(Rc<str>, usize)>) {
+		let mut st = self.st.borrow_mut();
+		if st.composer.handoff != handoff {
+			st.composer.handoff = handoff;
+			st.dirty = true;
+		}
+	}
+
 	/// Offer the host's parent chat above the draft. A working chat keeps
 	/// Escape for stopping its turn.
 	pub fn set_parent_chat(&mut self, parent: Option<(Rc<str>, bool)>) {
@@ -17,6 +26,50 @@ impl View {
 			st.dirty = true;
 		}
 	}
+}
+
+pub(super) fn sync_handoff(cx: &mut Cx<'_>) -> bool {
+	let old = cx
+		.st
+		.composer
+		.handoff_row
+		.take()
+		.filter(|&n| cx.ui.contains(n));
+	let Some(((source, turn), host)) = cx
+		.st
+		.composer
+		.handoff
+		.clone()
+		.filter(|_| !cx.st.composer.has_ancestors(cx.doc()))
+		.and_then(|pending| composer(cx).map(|host| (pending, host)))
+	else {
+		if let Some(row) = old {
+			cx.ui.remove(row);
+			return true;
+		}
+		return false;
+	};
+	let row = old.unwrap_or_else(|| ui!(retain cx.ui, host =>
+		<div class="sf-deco sf-row sf-handoff" data-role="omp.composer.focus" data-composer-part="fold-row"/>
+	));
+	let first = cx.ui.children(host).first().copied();
+	if first != Some(row) {
+		cx.ui.insert_before(host, row, first);
+	}
+	cx.st.composer.handoff_row = Some(row);
+	cx.ui.memo::<Composer, _>(
+		row,
+		(Rc::clone(&source), turn, stencil_i18n::revision()),
+		|ui, row| {
+			ui!(patch ui, row =>
+				<div>
+					<i:arrow-right/>
+					<span class="sf-parent-label">{tr!("view_composer.handoff", turn = turn)}</span>
+					<span class="sf-parent-name">{source.as_ref()}</span>
+				</div>
+			);
+		},
+	) || first != Some(row)
 }
 
 /// The program's own subagent exit takes precedence. The phone has Back

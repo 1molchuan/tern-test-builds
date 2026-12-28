@@ -43,14 +43,13 @@ pub struct Queued {
 	pub delivery:    Delivery,
 }
 
-/// When a prompt submitted while a turn runs reaches the agent, as omp's
-/// defaults have it.
+/// When a prompt submitted while a turn runs reaches the agent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Delivery {
-	/// Enter: now. The agent takes it into the turn as a steer when it can,
+	/// Ctrl+Enter: now. The agent takes it into the turn as a steer when it can,
 	/// else the turn stops and the prompt goes next.
 	Interrupt,
-	/// Ctrl+Enter or Ctrl+Q: once the turn ends, behind every prompt that
+	/// Enter, Send or Ctrl+Q: once the turn ends, behind every prompt that
 	/// interrupts it.
 	FollowUp,
 }
@@ -1140,7 +1139,11 @@ fn bar(cx: &Dock<'_>) -> Node<Msg> {
 				.tone("error")
 				.on_click(msg(Action::Stop)),
 		);
-	} else {
+	}
+	if cx.busy.is_none()
+		|| !cx.composer.text.trim().is_empty()
+		|| !cx.composer.attachments().is_empty()
+	{
 		bar = bar.child(send());
 	}
 	bar.into()

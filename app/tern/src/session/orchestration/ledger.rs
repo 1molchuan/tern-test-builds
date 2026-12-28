@@ -114,6 +114,10 @@ pub(crate) struct Record {
 	/// The turn under way is to be stopped for the next prompt.
 	#[serde(default)]
 	pub interrupt:  bool,
+	/// An explicit steer into an existing chat. Bind it to the prompt that
+	/// was running when requested, and leave that turn's approvals to its user.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub join:       Option<Mark>,
 	/// Where the transcript ended before the turn's prompt.
 	#[serde(default)]
 	pub mark:       Option<Mark>,
@@ -186,6 +190,7 @@ impl Record {
 		self.error = None;
 		self.by_user = false;
 		self.interrupt = false;
+		self.join = None;
 		self.mark = None;
 		self.delivered = false;
 		self.stalled = false;
@@ -234,6 +239,9 @@ pub(crate) enum Op {
 		prompt:    String,
 		/// Stop the turn under way for it.
 		interrupt: bool,
+		/// The existing chat's turn to join when reopening an ended task.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		join:      Option<Mark>,
 		/// Wake the parent as the turn ends; false leaves that as it is.
 		watch:     bool,
 	},
@@ -471,7 +479,7 @@ impl Ledger {
 				changed.push(task.id.clone());
 				self.tasks.push(Record { updated_ms: now, ..*task });
 			},
-			Op::Ask { task, prompt, interrupt, watch } => {
+			Op::Ask { task, prompt, interrupt, join, watch } => {
 				let at = self.task(&task).ok_or(Refused::Unknown)?;
 				if !fits(&prompt) || at.prompts.len() >= MAX_QUEUED {
 					return Err(Refused::Prompt);
@@ -485,6 +493,7 @@ impl Ledger {
 				at.watched |= watch;
 				if at.state.ended() {
 					at.renew();
+					at.join = join;
 				} else {
 					at.interrupt |= interrupt;
 				}
@@ -772,6 +781,7 @@ mod tests {
 			turn:       1,
 			prompts:    vec!["go".into()],
 			interrupt:  false,
+			join:       None,
 			mark:       None,
 			delivered:  false,
 			stalled:    false,
@@ -832,6 +842,7 @@ mod tests {
 			task:      "a".into(),
 			prompt:    prompt.into(),
 			interrupt: false,
+			join:      None,
 			watch:     false,
 		};
 		ledger.apply(ask("again"), 3).unwrap();
@@ -849,6 +860,7 @@ mod tests {
 			task:      "a".into(),
 			prompt:    "and then".into(),
 			interrupt: false,
+			join:      None,
 			watch:     false,
 		};
 		ledger.apply(ask, 2).unwrap();
@@ -907,6 +919,7 @@ mod tests {
 			task:      "a".into(),
 			prompt:    "x".into(),
 			interrupt: false,
+			join:      None,
 			watch:     false,
 		};
 		assert_eq!(ledger.apply(ask, 3), Err(Refused::Running), "asking again takes room too");

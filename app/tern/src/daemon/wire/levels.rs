@@ -240,6 +240,9 @@ pub const SCREEN_FLOW_LEVEL: u32 = 99;
 /// [`OmpFailure::Unread`](super::super::omp::OmpFailure::Unread).
 pub const OMP_FAILURE_LEVEL: u32 = 98;
 
+/// First level with task storage and delegation relays.
+pub const TASKS_LEVEL: u32 = 1;
+
 /// What Terns with orchestration speak beyond [`VERSION`]: a scale of its own
 /// ([`Reply::Welcome`]'s `orchestration`), with `oneof` numbers from 1000, so
 /// that neither ever means something else to Stencil's Terns, whose levels and
@@ -250,7 +253,9 @@ pub const OMP_FAILURE_LEVEL: u32 = 98;
 /// [`Reply::Tasks`]; facing one that does not, a window keeps them itself and
 /// they go with it), and pass what an agent asks about them on to a window on
 /// another machine ([`Request::Delegate`], [`Reply::DelegateCall`]).
-pub const ORCHESTRATION: u32 = 1;
+/// 2: an explicit steer can join an existing chat's running turn.
+/// Level 1 ledgers ignore the optional join mark and wait for idle.
+pub const ORCHESTRATION: u32 = 2;
 
 /// The first level whose windows say that their user viewed them
 /// ([`Request::Viewed`]) and whose daemons tell who does

@@ -216,8 +216,7 @@ impl Session {
 		self.save_delegate_defaults(host, agent, DelegateDefaults::default())
 	}
 
-	/// Only `launch_task` calls this. Hand-opened agents keep their own
-	/// arguments.
+	/// Delegations and handoffs use the destination host's defaults.
 	pub(crate) fn delegate_command(&mut self, host: HostId, agent: &str) -> String {
 		if agent == "omp" {
 			return String::from(crate::settings::DEFAULT_AGENT);

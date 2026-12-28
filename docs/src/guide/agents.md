@@ -117,9 +117,11 @@ automatically** turns the asking off.
 
 ### Writing a message
 
-Enter sends. While the agent works, your message goes into the running turn,
-or interrupts it if the agent can't take one then. Ctrl+Enter sends it once
-the turn is over, and Alt+↑ takes the last waiting message back to edit.
+While an agent works, Enter and **Send** queue your message for the next
+turn. Press Ctrl+Enter to steer the current turn immediately. If an ACP
+agent cannot take a message mid-turn, Tern stops the turn and sends the
+message next. An idle chat sends immediately either way. Alt+↑ takes the
+last waiting message back to edit.
 
 - **Shell commands**: `!git status` runs a command in the chat's folder, and
   the agent gets its output with your next message. `!!git status` keeps the
@@ -260,8 +262,8 @@ characters with your keyboard layout, set Settings › Keyboard › Option as Al
 
 | Shortcut | What it does |
 | --- | --- |
-| Enter | Send |
-| Ctrl+Enter, Ctrl+Q | Send after the turn instead of interrupting it |
+| Enter, Ctrl+Q | Send now when idle or queue while the agent works |
+| Ctrl+Enter | Send into the running turn |
 | Shift+Enter, Alt+Enter, Ctrl+J | New line |
 | ↑ ↓ | Move between lines, then through earlier messages |
 | Ctrl+R | Search the messages you sent, by text, folder or day |
@@ -402,6 +404,21 @@ cards peeking out
 above the front one; click one to bring it forward. While you type, a new one
 waits for a pause first.
 
+## Hand off a conversation
+
+Type `#` and choose **Hand off** beside an agent under **New chat**, or
+highlight the agent and press Shift+Enter. To choose an earlier stopping
+point, right-click a message and choose **Hand off through this turn**.
+
+Tern opens a new chat on the selected machine. On the same machine it
+inherits the source folder. On another it starts in the last folder used
+there. The new chat shows the source and the last included turn above the
+composer. You can choose a model there before sending your first message.
+
+That message carries up to 16,000 bytes of history from completed turns,
+including the initial request, latest plan, recent replies, file edits and
+command status. Tern assembles this locally. The original chat stays open.
+
 ## Delegate and reference chats
 
 Type `#` or `＃` in a native chat composer and keep typing to filter by
@@ -414,7 +431,8 @@ the menu and leaves your text in place.
   `#devbox/codex` on another. Typing or pasting the name works too.
 - Under **Existing chats**, click **Delegate** beside an open chat or highlight
   it and press Shift+Enter. Type the task after the inserted chat name and
-  send your message. The current agent asks that chat to continue the work.
+  send your message. Enter asks your agent to queue the task. Ctrl+Enter
+  asks it to steer the running turn in that chat.
   Click the chat title or **Reference** to let the agent read its latest reply.
   A chat on a remote host can only choose chats it already has tasks with.
 
@@ -432,7 +450,8 @@ in the top bar or swipe from the left edge.
 Each also has a card above the message box of the chat that
 started it. Click the card for a closer look, double-click it to open the
 chat, and right-click it to send a message, switch the model, stop the turn or
-finish and archive the task. The agent can ask to be woken
+finish and archive the task. For a running task, choose **Queue** (Enter),
+**Steer** (Ctrl+Enter) or **Stop and send**. The agent can ask to be woken
 when they finish, need an approval or stop making progress, and then reads
 their replies itself. Tasks keep running when you close the window. Tern
 wakes the original chat once you open it again. A machine whose Tern is too
@@ -464,6 +483,14 @@ that machine, so one never used there has none yet.
 `tern agents guide` lists the commands: an agent can also read a task's last
 turns, send follow-ups, switch its model (`tern agents model REF MODEL`) and
 archive it. `tern agents tasks` shows every task from any shell.
+
+`tern agents send REF TEXT` queues the message by default. Use `--queue`
+to request this explicitly, `--steer` to insert it into a running task or
+chat, or `--interrupt` to stop the task's current turn first. The MCP
+`send` tool takes `delivery` set to `queue` or `steer`, or `interrupt` set
+to true. When an agent joins an existing conversation mid-turn, the user
+keeps control of that turn's approvals. A chat waiting for approval takes
+the message once it can accept input.
 
 For agents that prefer tools, `tern agents mcp` is an MCP server over stdio
 with the same operations and the same limits. Add it under Settings › Agents ›

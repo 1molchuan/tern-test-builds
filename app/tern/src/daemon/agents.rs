@@ -23,6 +23,14 @@ use stencil_window::grammar::quoted;
 use super::script::{Script, spell_window};
 use crate::{plugins::cx::agents::WaitFacts, session::orchestration::PS5_PIPE};
 
+/// Delivery within a task. Older callers omit it and use the queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SendMode {
+	Queue,
+	Steer,
+}
+
 /// One operation per relay line. The pane is resolved by the receiving window.
 #[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -48,6 +56,8 @@ pub(crate) enum Operation {
 	Send {
 		spec:      String,
 		prompt:    String,
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		delivery:  Option<SendMode>,
 		interrupt: bool,
 		watch:     bool,
 	},
@@ -95,6 +105,9 @@ impl Operation {
 				prompted(prompt)
 			},
 			Self::Tasks { parent } => parent.as_deref().map_or(Ok(()), reference),
+			Self::Send { interrupt: true, delivery: Some(_), .. } => {
+				Err("choose only one of queue, steer or interrupt".into())
+			},
 			Self::Send { spec, prompt, .. } => reference(spec).and_then(|()| prompted(prompt)),
 			Self::Answer { spec, reply: Answer::Option(reply) | Answer::Text(reply), .. } => {
 				reference(spec).and_then(|()| filled(reply, "an answer"))
@@ -139,13 +152,15 @@ Append --json for structured output.
   start --agent ID [--host H] [--cwd DIR] [--title T] [--watch] PROMPT
   tasks [--parent REF]
   read REF [--turns N]
-  send REF [--interrupt] [--watch] TEXT
+  send REF [--queue | --steer | --interrupt] [--watch] TEXT
   answer REF --request ID (--option ID | --text T)
   watch REF | unwatch REF | cancel REF | archive REF
   model REF MODEL
   mcp (serves these commands as MCP tools over stdio)
 Use - for PROMPT or TEXT to read stdin. Use a task ID or chat reference as REF.
-Send queues by default. After dispatching with --watch, end your turn and do not poll.
+Send queues by default (--queue). Use --steer to insert a message into a running task or chat.
+Use --interrupt to stop your task's turn first. Approval requests in a chat you join stay with its user.
+After dispatching with --watch, end your turn and do not poll.
 You will be woken when the task finishes. Read the result with "$TERN_EXE" agents read REF.
 Read shows the last reply; with --turns N, the prompts and replies of the last N turns.
 Archive a finished task once you need nothing more of it: that closes its chat.
@@ -574,7 +589,8 @@ mod tests {
 		let op = Operation::Send {
 			spec:      "abc".into(),
 			prompt:    "  #中文\n\"a\" \\path\r\n".repeat(1024),
-			interrupt: true,
+			delivery:  Some(SendMode::Steer),
+			interrupt: false,
 			watch:     false,
 		};
 		let line = operation_line(Some(12), &op).unwrap();

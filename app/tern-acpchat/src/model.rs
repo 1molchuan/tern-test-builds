@@ -219,6 +219,8 @@ pub enum AsideState {
 /// A user prompt.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct User {
+	/// Inserted into a running turn, which continues after this message.
+	pub steer:       bool,
 	/// What the user typed.
 	pub text:        String,
 	/// How many images went with it.
@@ -270,6 +272,7 @@ impl User {
 	/// `at`.
 	pub const fn new(text: String, images: usize, at: u64) -> Self {
 		Self {
+			steer: false,
 			text,
 			images,
 			blobs: Vec::new(),

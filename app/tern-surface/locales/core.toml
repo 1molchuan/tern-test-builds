@@ -9252,6 +9252,11 @@ vi = "Bản nháp: {draft}"
 zh-Hans = "草稿：{draft}"
 zh-Hant = "草稿：{draft}"
 
+[view_composer.handoff]
+en = "Hand off through turn {turn} on send"
+zh-Hans = "发送时交接至第 {turn} 轮"
+zh-Hant = "傳送時交接至第 {turn} 輪"
+
 [view_composer.back_to_parent]
 en = "Back to parent chat"
 zh-Hans = "返回父会话"

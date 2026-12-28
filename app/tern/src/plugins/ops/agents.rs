@@ -119,15 +119,13 @@ pub(crate) fn last_reply(pane: &Pane) -> Option<&Node> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Turn {
 	Prompt {
-		id:   String,
-		text: String,
+		id:    String,
+		text:  String,
+		/// A message inserted into the preceding turn.
+		steer: bool,
 	},
 	/// `aborted`: its user stopped it, whatever it had said by then.
-	Reply {
-		id:      String,
-		text:    String,
-		aborted: bool,
-	},
+	Reply { id: String, text: String, aborted: bool },
 }
 
 /// The chat transcript's prompts and replies, in document order.
@@ -142,7 +140,11 @@ pub(crate) fn transcript(pane: &Pane) -> Vec<Turn> {
 	fn walk(doc: &Document, node: &Node, out: &mut Vec<Turn>) {
 		match part::chat(node) {
 			Some(part::Chat::Prompt) => {
-				out.push(Turn::Prompt { id: node.id().to_owned(), text: content(doc, node) });
+				out.push(Turn::Prompt {
+					id:    node.id().to_owned(),
+					text:  content(doc, node),
+					steer: node.prop("steer").and_then(Json::as_bool) == Some(true),
+				});
 				return;
 			},
 			Some(part::Chat::Reply) => {
@@ -384,10 +386,20 @@ pub(crate) enum SendState {
 /// Keeps "not ready yet" apart from "cannot send", so a caller can wait for
 /// the former and fail the latter.
 pub(crate) fn chat_send_state(pane: &Pane, prompt: &str) -> SendState {
+	chat_input(pane, prompt, false)
+}
+
+/// An explicit steer can enter a running chat. Both paths wait for
+/// approvals and require a native prompt composer.
+pub(crate) fn chat_input(pane: &Pane, prompt: &str, steer: bool) -> SendState {
 	if exited(pane) {
 		return SendState::Unsupported;
 	}
-	if pane.working() || pane.agent.pending || pane.agent.prompt.is_some() {
+	if (!steer && pane.working())
+		|| pane.agent.pending
+		|| pane.agent.prompt.is_some()
+		|| pane.state() == Some(stencil_term::status::State::Blocked)
+	{
 		return SendState::Waiting;
 	}
 	let Some(surface) = pane
@@ -413,8 +425,8 @@ pub(crate) fn chat_send_state(pane: &Pane, prompt: &str) -> SendState {
 	}
 }
 
-pub(crate) fn chat_send(pane: &Pane, prompt: &str) -> Option<Json> {
-	match chat_send_state(pane, prompt) {
+pub(crate) fn user_message(pane: &Pane, prompt: &str) -> Option<Json> {
+	match chat_input(pane, prompt, true) {
 		SendState::Ready(event) => Some(event),
 		_ => None,
 	}

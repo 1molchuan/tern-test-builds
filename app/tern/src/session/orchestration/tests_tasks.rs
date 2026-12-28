@@ -43,7 +43,7 @@ pub(super) fn add_chat(s: &mut Session, id: u64, sendable: bool) -> Arc<Mutex<Ve
 	buf
 }
 
-fn frame(s: &mut Session, id: u64, ops: serde_json::Value) {
+pub(super) fn frame(s: &mut Session, id: u64, ops: serde_json::Value) {
 	let (sf, seq) = {
 		let surface = agents::chat(s.pane(id).unwrap()).expect("chat surface");
 		(surface.id().to_owned(), surface.seq() + 1)
@@ -575,6 +575,82 @@ fn permission_for(
 const SHEET: [(&str, &str); 2] = [("deny", "Reject"), ("0", "Allow once")];
 
 #[test]
+fn steering_an_existing_chat_joins_its_turn_but_its_user_keeps_approvals() {
+	let mut r = rig();
+	r.s.new_tab();
+	let pane = r.s.focus_id().unwrap();
+	let worker = add_chat(&mut r.s, pane, true);
+	let spec = api::chat_ref(&mut r.s, pane).unwrap().to_string();
+	let caller = r.agent();
+	for turn in 1..=2 {
+		prompt(&mut r.s, pane, &format!("own-{turn}"), "user work");
+		status(&mut r.s, pane, "working");
+		r.s.poll();
+		let task =
+			api::send(&mut r.s, &caller, &spec, "check it".into(), Delivery::Steer, false).unwrap();
+		assert_eq!((task.turn, task.state), (turn, State::Running));
+		assert_eq!(texts(&worker), ["check it"]);
+		prompt(&mut r.s, pane, &format!("extra-{turn}"), "check it");
+		permission(&mut r.s, pane, "perm", &SHEET);
+		r.s.poll();
+		assert_eq!(api::read(&r.s, &task.id).unwrap().question, None);
+		let yes = Reply::Text("Allow once".into());
+		assert_eq!(answer(&mut r.s, &caller, &task.id, &yes), Err(Error::NoQuestion));
+		assert!(heard(&worker, "action").is_empty());
+		frame(&mut r.s, pane, json!([["del", "perm"]]));
+		r.finish(pane, &format!("done-{turn}"), "checked");
+		let read = api::read(&r.s, &task.id).unwrap();
+		assert_eq!(read.task.state, State::Done);
+		assert_eq!(read.reply.as_deref(), Some("checked"));
+	}
+}
+
+#[test]
+fn an_old_task_cannot_steer_another_callers_work_in_the_same_chat() {
+	let mut r = rig();
+	r.s.new_tab();
+	let pane = r.s.focus_id().unwrap();
+	let worker = add_chat(&mut r.s, pane, true);
+	let spec = api::chat_ref(&mut r.s, pane).unwrap().to_string();
+	let first = r.agent();
+	let old = api::send(&mut r.s, &first, &spec, "start".into(), Delivery::Queue, false).unwrap();
+	assert_eq!(texts(&worker), ["start"]);
+	prompt(&mut r.s, pane, "initial", "start");
+	r.finish(pane, "initial-result", "done");
+	r.s.new_tab();
+	let other = r.s.focus_id().unwrap();
+	add_chat(&mut r.s, other, true);
+	let second = Caller::Agent(api::chat_ref(&mut r.s, other).unwrap());
+	api::send(&mut r.s, &second, &spec, "other".into(), Delivery::Queue, false).unwrap();
+	assert_eq!(texts(&worker), ["other"]);
+	status(&mut r.s, pane, "working");
+	r.s.poll();
+	let result = api::send(&mut r.s, &first, &old.id, "not yours".into(), Delivery::Steer, false);
+	assert_eq!(result, Err(Error::NotYours(old.id)));
+	assert!(texts(&worker).is_empty());
+}
+
+#[test]
+fn steering_past_a_waiting_request_preserves_the_queue_and_the_original_turn() {
+	let mut r = rig();
+	r.s.new_tab();
+	let pane = r.s.focus_id().unwrap();
+	let worker = add_chat(&mut r.s, pane, true);
+	let spec = api::chat_ref(&mut r.s, pane).unwrap().to_string();
+	let me = r.agent();
+	prompt(&mut r.s, pane, "own", "user work");
+	status(&mut r.s, pane, "working");
+	r.s.poll();
+	let task = api::send(&mut r.s, &me, &spec, "later".into(), Delivery::Queue, false).unwrap();
+	assert_eq!(task.state, State::Queued);
+	assert!(texts(&worker).is_empty());
+	api::send(&mut r.s, &me, &spec, "first".into(), Delivery::Steer, false).unwrap();
+	assert_eq!(texts(&worker), ["first"]);
+	r.finish(pane, "answered", "done");
+	assert_eq!(texts(&worker), ["later"]);
+}
+
+#[test]
 fn a_permission_the_users_own_turn_asks_for_is_none_of_a_waiting_tasks() {
 	let mut r = rig();
 	r.s.new_tab();
@@ -989,6 +1065,46 @@ fn a_chat_that_takes_no_prompts_fails_at_once() {
 }
 
 #[test]
+fn an_owner_can_steer_and_start_watching_without_adding_a_turn() {
+	let mut r = rig();
+	let (task, pane, log) = r.running("review");
+	let me = r.agent();
+	api::watch(&mut r.s, &me, &task.id, false).unwrap();
+	let command = Operation::Send {
+		spec:      task.id.clone(),
+		prompt:    "also test".into(),
+		delivery:  Some(crate::daemon::agents::SendMode::Steer),
+		interrupt: false,
+		watch:     true,
+	};
+	let sent = operate(&mut r.s, Some(r.main), command).unwrap();
+	assert_eq!(sent["watched"], true);
+	assert_eq!(sent["turn"], 1);
+	assert_eq!(sent["queued"], 0);
+	assert_eq!(texts(&log), ["also test"]);
+	r.finish(pane, "answer", "all done");
+	assert_eq!(texts(&r.log).len(), 1);
+}
+
+#[test]
+fn a_card_steer_keeps_the_task_and_its_final_answer() {
+	let mut r = rig();
+	let (task, pane, log) = r.running("review");
+	reply(&mut r.s, pane, "partial", "first look");
+	let sent =
+		api::send(&mut r.s, &Caller::User, &task.id, "also test".into(), Delivery::Steer, false)
+			.unwrap();
+	assert_eq!(sent.queued, 0);
+	assert_eq!(texts(&log), ["also test"]);
+	prompt(&mut r.s, pane, "inserted", "also test");
+	frame(&mut r.s, pane, json!([["set", "inserted", {"steer": true}]]));
+	r.finish(pane, "after", "final answer");
+	let read = api::read(&r.s, &task.id).unwrap();
+	assert_eq!(read.task.state, State::Done);
+	assert_eq!(read.reply.as_deref(), Some("final answer"));
+}
+
+#[test]
 fn a_user_who_takes_the_chat_over_ends_the_task_without_a_reply() {
 	let mut r = rig();
 	let (taken, pane, _) = r.running("review");
@@ -1049,7 +1165,7 @@ fn a_chat_that_stands_still_is_reported_once() {
 }
 
 fn said(id: &str, text: &str) -> Turn {
-	Turn::Prompt { id: id.into(), text: text.into() }
+	Turn::Prompt { id: id.into(), text: text.into(), steer: false }
 }
 
 fn answered(id: &str, text: &str) -> Turn {
@@ -1486,15 +1602,29 @@ fn every_mcp_tool_does_what_its_command_does() {
 	status(&mut r.s, pane, "working");
 	r.s.poll();
 
-	let more = json!({"ref": id, "prompt": "and lint it", "watch": true});
+	let more = json!({"ref": id, "prompt": "and lint it", "watch": true, "delivery": "steer"});
 	let sent = tool(&mut r.s, me, "send", more).unwrap();
-	assert_eq!((&sent["queued"], &sent["watched"]), (&json!(1), &json!(true)));
-	r.finish(pane, "r1", "all pass");
+	assert_eq!((&sent["queued"], &sent["watched"]), (&json!(0), &json!(true)));
 	assert_eq!(texts(&worker), ["and lint it"]);
+	reply(&mut r.s, pane, "r1", "all pass");
 	prompt(&mut r.s, pane, "p2", "and lint it");
+	frame(&mut r.s, pane, json!([["set", "p2", {"steer": true}]]));
 	r.finish(pane, "r2", "no\n\"lints\"");
 	let read = tool(&mut r.s, me, "read", named).unwrap();
 	assert_eq!((&read["task"]["state"], &read["reply"]), (&json!("done"), &json!("no\n\"lints\"")));
+
+	let (queued, _, log) = r.running("other");
+	for (n, request) in [
+		json!({"ref": queued.id, "prompt": "default"}),
+		json!({"ref": queued.id, "prompt": "later", "delivery": "queue"}),
+	]
+	.into_iter()
+	.enumerate()
+	{
+		let sent = tool(&mut r.s, me, "send", request).unwrap();
+		assert_eq!(sent["queued"], n + 1);
+		assert!(texts(&log).is_empty());
+	}
 
 	let (task, ..) = r.running("one too many");
 	let cancelled = tool(&mut r.s, me, "cancel", json!({"ref": task.id})).unwrap();
@@ -1811,6 +1941,37 @@ fn acp_session(s: &mut Session, id: u64, name: &str) {
 	let said = format!("\x1b]1337;SetUserVar=tern_acp_session={value}\x07");
 	term.screen_mut().feed(said.as_bytes());
 	s.poll();
+}
+
+#[test]
+fn pending_history_stays_with_the_new_session_across_switches() {
+	let mut r = rig();
+	let source = Chat::of(&r.s, r.s.pane(r.main).unwrap()).unwrap();
+	prompt(&mut r.s, r.main, "question", "ask here");
+	reply(&mut r.s, r.main, "cutoff", "only through here");
+	prompt(&mut r.s, r.main, "later", "leave this behind");
+	reply(&mut r.s, r.main, "last", "other result");
+	let target = super::Target::Launch {
+		host:    r.devbox,
+		address: "me@devbox".into(),
+		agent:   "codex".into(),
+	};
+	let id =
+		r.s.hand_off_chat(&source, &target, Some("cutoff"), "source")
+			.unwrap();
+	add_chat(&mut r.s, id, true);
+	acp_session(&mut r.s, id, "first");
+	let pending = r.s.pane(id).unwrap().pending_handoff().unwrap();
+	assert!(pending.context.contains("only through here"));
+	assert!(!pending.context.contains("other result") && !pending.context.contains("agents read"));
+	acp_session(&mut r.s, id, "unrelated");
+	assert!(r.s.pane(id).unwrap().pending_handoff().is_none());
+	acp_session(&mut r.s, id, "first");
+	assert!(r.s.pane(id).unwrap().pending_handoff().is_some());
+	r.s.consume_handoff(id);
+	acp_session(&mut r.s, id, "unrelated");
+	acp_session(&mut r.s, id, "first");
+	assert!(r.s.pane(id).unwrap().pending_handoff().is_none());
 }
 
 #[test]

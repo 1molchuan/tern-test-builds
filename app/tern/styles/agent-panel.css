@@ -1202,49 +1202,6 @@
 			}
 		}
 	}
-	.ap-pop-toggle {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		height: 28px;
-		padding: 0;
-		font-size: 12px;
-		color: var(--t2);
-		border-radius: 6px;
-		user-select: none;
-		transition:
-			color 0.15s var(--ease),
-			background-color 0.15s var(--ease);
-		&:hover {
-			color: var(--t1);
-			transition: none;
-		}
-		&:focus-visible {
-			background: var(--row-cur);
-			color: var(--t1);
-		}
-		.ap-pop-check {
-			display: flex;
-			align-items: center;
-			justify-content: center;
-			width: 15px;
-			height: 15px;
-			border-radius: var(--ctl-r-sm);
-			background: var(--fill-2);
-			box-shadow: inset 0 0 0 1px var(--l3);
-			color: transparent;
-			.ico {
-				width: 11px;
-				height: 11px;
-			}
-		}
-		&[aria-pressed='true'] .ap-pop-check {
-			background: var(--accent-fill);
-			box-shadow: none;
-			color: #fff;
-			-stencil-vibrancy: none;
-		}
-	}
 	/* Approval choices use Tern's .pop menu row rhythm (overlays.css .pop .mi /
 	   hosts.css .tn-hp-act): concentric 7px radius inside 5px padding, hairline
 	   separated from body, never wrapping into jagged button rows. */
@@ -1456,6 +1413,10 @@
 			background: var(--fill-2);
 			border-radius: var(--ctl-r-touch);
 			box-shadow: none;
+			&:focus-within {
+				background: var(--fill-3);
+				box-shadow: none;
+			}
 		}
 	}
 }

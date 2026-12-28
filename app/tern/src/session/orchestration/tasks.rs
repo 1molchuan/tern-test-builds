@@ -360,6 +360,7 @@ pub(super) fn turn_view(turns: &[Turn], mark: &Mark) -> TurnView {
 					view.reply = Some(text.clone());
 				}
 			},
+			Turn::Prompt { steer: true, .. } => {},
 			Turn::Prompt { text, .. } => {
 				view.taken = view.reply.is_none();
 				view.by_user = view.taken && !text.trim_start().starts_with(WAKE);
@@ -395,6 +396,12 @@ pub(super) fn asks_for(task: &Record, pane: &Pane) -> bool {
 	if !task.delivered {
 		return task.launch && task.turn == 1;
 	}
+	task.join.is_none() && same_turn(task, pane)
+}
+
+/// Steering an existing chat can continue its work without taking over
+/// any permission requests of the original turn.
+pub(super) fn same_turn(task: &Record, pane: &Pane) -> bool {
 	task
 		.mark
 		.as_ref()
@@ -1265,7 +1272,7 @@ impl Session {
 			return Self::look_unsent(task, run, pane, now.saturating_sub(open), step);
 		}
 		let working = pane.working() || pane.agent.prompt.is_some();
-		if task.interrupt && may && working && !run.stopped {
+		if task.interrupt && task.join.is_none() && may && working && !run.stopped {
 			return Act::Stop;
 		}
 		let none = Mark::default();
@@ -1362,7 +1369,17 @@ impl Session {
 		if let Some(error) = agents::start_error(pane) {
 			return Act::Unstarted(error);
 		}
-		match agents::chat_send_state(pane, prompt) {
+		let current = task
+			.join
+			.as_ref()
+			.filter(|_| !task.launch && pane.working())
+			.map(|_| mark_of(pane));
+		let join = task
+			.join
+			.as_ref()
+			.zip(current.as_ref())
+			.is_some_and(|(asked, now)| asked.prompt == now.prompt && asked.prompts == now.prompts);
+		match agents::chat_input(pane, prompt, join) {
 			SendState::Unsupported => Act::End(State::Failed, Some(Reason::Unsupported)),
 			SendState::Waiting if task.launch && task.turn == 1 => {
 				if open >= READY_MS {
@@ -1377,7 +1394,7 @@ impl Session {
 				if task.mark.is_some() && !run.marked && open < SETTLE_MS {
 					return Act::Nothing;
 				}
-				let mark = mark_of(pane);
+				let mark = current.unwrap_or_else(|| mark_of(pane));
 				if run.marked && task.mark.as_ref() == Some(&mark) {
 					Act::Deliver(event)
 				} else {
@@ -1631,7 +1648,9 @@ impl Session {
 			ended_ms: record.ended_ms,
 		}
 	}
+}
 
+impl Session {
 	/// Where a task `pane`'s chat starts on `node` works: its own directory,
 	/// or on another machine that of the agent or shell used there last.
 	pub(super) fn task_dir(&self, pane: &Pane, node: HostId) -> std::path::PathBuf {
@@ -1656,6 +1675,7 @@ impl Session {
 	}
 
 	/// `dir` as the machine `node` reads it.
+	#[cfg(native)]
 	pub(super) fn task_path(node: HostId, dir: &std::path::Path) -> std::path::PathBuf {
 		crate::plugins::ops::layout::launch_dir(node, Some(dir), std::path::Path::new(""))
 	}

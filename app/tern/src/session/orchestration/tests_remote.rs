@@ -8,7 +8,7 @@ use super::{
 	api::{self, ChatRef, Error, Reason, State},
 	ledger::{self, Op, Record},
 	tasks::Shells,
-	tests_tasks::{Log, add_chat, gather, permission, prompt, reply, status, texts},
+	tests_tasks::{Log, add_chat, frame, gather, permission, prompt, reply, status, texts},
 };
 use crate::{
 	daemon::{
@@ -222,8 +222,17 @@ fn the_switch_opens_every_machine_to_one_host_and_closes_them_again() {
 			"spec": task["id"], "prompt": "more", "interrupt": false, "watch": true
 		}})
 	};
-	r.ask(send(&here)).unwrap();
+	let mut now = send(&here);
+	now["send"]["delivery"] = json!("steer");
+	let inserted = r.ask(now).unwrap();
+	assert_eq!(inserted["queued"], 0);
+	assert_eq!(texts(&here_log), ["more"]);
+	// A chat that can't take messages still has to wait. Withdrawing
+	// permission before it is ready must keep that one out of the chat.
+	frame(&mut r.s, here_pane, json!([["set", "k.line/input", {"sendable": false}]]));
+	assert_eq!(r.ask(send(&here)).unwrap()["queued"], 1);
 	r.allow(false);
+	frame(&mut r.s, here_pane, json!([["set", "k.line/input", {"sendable": true}]]));
 	assert_eq!(r.start(Some(OTHER), "codex"), Err(withheld()));
 	assert_eq!(r.ask(send(&there)), Err(withheld()));
 	reply(&mut r.s, here_pane, "r-here", "found it");
@@ -400,11 +409,13 @@ fn a_task_stopped_for_want_of_the_right_says_so() {
 	r.allow(true);
 	let task = r.start(Some(OTHER), "codex").unwrap();
 	let (pane, _) = r.running(&task);
+	frame(&mut r.s, pane, json!([["set", "k.line/input", {"sendable": false}]]));
 	r.ask(json!({"send": {
 		"spec": task["id"], "prompt": "more", "interrupt": false, "watch": true
 	}}))
 	.unwrap();
 	r.allow(false);
+	frame(&mut r.s, pane, json!([["set", "k.line/input", {"sendable": true}]]));
 	reply(&mut r.s, pane, "r1", "first");
 	status(&mut r.s, pane, "done");
 	for _ in 0..3 {
@@ -863,7 +874,7 @@ fn a_machine_goes_by_its_name_wherever_an_agent_reads_or_writes_one() {
 	assert!(shown.starts_with("local\t"), "{shown}");
 	// The note under the user's message is as short.
 	let sent =
-		r.s.annotate_mentions(r.mine, "go #ubuntu@arm-box-4c24g/codex", std::iter::empty())
+		r.s.annotate_mentions(r.mine, "go #ubuntu@arm-box-4c24g/codex", std::iter::empty(), false)
 			.unwrap();
 	assert!(sent.contains(&format!("agent=codex --host {short} ")), "{sent}");
 	assert!(!sent.contains(&address), "{sent}");

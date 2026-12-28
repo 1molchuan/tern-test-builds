@@ -9,7 +9,7 @@ use stencil_kit::ToastLevel;
 use stencil_term::surface::part;
 use stencil_termview::GridHandle;
 use stencil_ui::{
-	Document, EventKind, InputEvent, Key, NodeId, ScrollBlock,
+	Document, EventKind, InputEvent, Key, Modifiers, NodeId, ScrollBlock,
 	css::Property,
 	placement::Side,
 	top_layer::{Anchor, AnchorPlacement, AnchorSizing, InputTrap, LayerTier},
@@ -26,7 +26,7 @@ use crate::{
 	session::{
 		Session, Toast,
 		hosts::{HostId, HostState, LOCAL, host_of},
-		orchestration::{Chat, Mentionable, Target, exact_mentions},
+		orchestration::{Chat, Mentionable, Target, carries_history, exact_mentions},
 	},
 };
 
@@ -144,15 +144,20 @@ struct Showing(bool);
 /// What the keys look up to tell whether a draft mentions an agent.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Lookup {
+	/// External omp uses Enter to steer and Ctrl+Enter to queue.
+	omp_running: bool,
+	/// A new chat still waiting for the message that carries its history.
+	handoff:     bool,
+	waiting:     bool,
 	/// What names each agent a draft may mean, those its chat may not call too
 	/// ([`Session::mentions`]).
-	tokens:  Vec<String>,
+	tokens:      Vec<String>,
 	/// Whether agents of the chat's own machine, and of others, may still be
 	/// missing from [`Self::tokens`] ([`Session::finding_agents`]).
-	finding: [bool; 2],
+	finding:     [bool; 2],
 	/// The draft of a chat that is not ready to have it edited here, as it
 	/// shows it: the keys go to the chat itself meanwhile.
-	unread:  Option<String>,
+	unread:      Option<String>,
 }
 
 impl Lookup {
@@ -180,8 +185,15 @@ const FINDING_MS: f64 = 5_000.0;
 #[derive(Clone, Copy)]
 enum Via {
 	Enter,
+	CtrlEnter,
+	CtrlQ,
 	/// By this button.
 	Click(NodeId),
+}
+
+pub(super) fn control() -> Modifiers {
+	let pc = keymap::keyboard().is_pc();
+	Modifiers { primary: pc, secondary: !pc, ..Default::default() }
 }
 
 /// The draft's Enter or click goes the way it would without mentions.
@@ -334,8 +346,34 @@ fn has_mentions(doc: &Document, grid: GridHandle) -> bool {
 	});
 	picked
 		|| doc.state::<Lookup>(grid.root()).is_some_and(|lookup| {
-			!exact_mentions(text, &lookup.tokens).is_empty() || lookup.unsure(text)
+			(lookup.handoff && carries_history(text) && doc.state::<Showing>(grid.root()).is_none())
+				|| !exact_mentions(text, &lookup.tokens).is_empty()
+				|| lookup.unsure(text)
 		})
+}
+
+/// Tern's own chats handle ordinary submissions themselves. Translate the
+/// host shortcuts only for a running native omp prompt.
+fn remap_omp(doc: &Document, grid: GridHandle) -> bool {
+	doc.state::<Lookup>(grid.root())
+		.is_some_and(|l| l.omp_running)
+		&& doc.state::<Showing>(grid.root()).is_none()
+		&& draft(doc, grid).is_some_and(|s| !s.trim_start().starts_with(['/', '!']))
+}
+
+/// On a legacy terminal Ctrl+Enter encodes as plain Return. omp also
+/// accepts Ctrl+Q, which has a distinct byte in that mode.
+fn omp_followup(app: &Tern, id: u64) -> Via {
+	if app
+		.session
+		.pane(id)
+		.and_then(|p| p.term.as_ref())
+		.is_some_and(|term| term.screen().key_flags() != 0)
+	{
+		Via::CtrlEnter
+	} else {
+		Via::CtrlQ
+	}
 }
 
 /// Whether drawn overlay `node` is the chat's own list, hidden under the
@@ -445,10 +483,18 @@ pub(super) fn bind(doc: &mut Document, grid: GridHandle, id: u64) {
 			}
 			return;
 		}
-		if ev.key == Some(Key::Enter) && ev.mods == Default::default() && has_mentions(doc, grid) {
+		let via = match ev.key {
+			Some(Key::Enter) if ev.mods == Modifiers::default() => Some(Via::Enter),
+			Some(Key::Enter) if ev.mods == control() => Some(Via::CtrlEnter),
+			Some(Key::Char('q' | 'Q')) if ev.mods == control() => Some(Via::CtrlQ),
+			_ => None,
+		};
+		if let Some(via) = via
+			&& (has_mentions(doc, grid) || remap_omp(doc, grid))
+		{
 			ev.prevent();
 			ev.stop();
-			defer(doc, move |app| submit(app, id, Via::Enter));
+			defer(doc, move |app| submit(app, id, via));
 			return;
 		}
 		if let Some(Showing(has_rows)) = doc.state::<Showing>(root) {
@@ -459,7 +505,8 @@ pub(super) fn bind(doc: &mut Document, grid: GridHandle, id: u64) {
 			let action = match ev.key {
 				Some(Key::Up) => Action::Move(-1),
 				Some(Key::Down) => Action::Move(1),
-				Some(Key::Enter | Key::Tab) => Action::Accept(None, ev.mods.shift),
+				Some(Key::Enter) => Action::Accept(None, ev.mods.shift),
+				Some(Key::Tab) => Action::Accept(None, false),
 				Some(Key::Escape) => Action::Dismiss,
 				Some(Key::Left | Key::Right | Key::Home | Key::End) => {
 					defer(doc, close);
@@ -476,7 +523,7 @@ pub(super) fn bind(doc: &mut Document, grid: GridHandle, id: u64) {
 		if doc.state::<HandedBack>(root).is_none()
 			&& !other_overlay_open(doc, grid)
 			&& let Some(send) = doc.closest(ev.target, "[data-role='omp.composer.send']")
-			&& has_mentions(doc, grid)
+			&& (has_mentions(doc, grid) || remap_omp(doc, grid))
 		{
 			ev.prevent();
 			ev.stop();
@@ -567,8 +614,30 @@ pub(super) fn sync(app: &mut Tern) {
 		let agents = app.session.mentions(id);
 		let finding = [false, true].map(|away| app.session.finding_agents(id, away));
 		let unread = unread(&app.session, id);
+		let pane = app.session.pane(id);
+		let omp_running = pane.is_some_and(|p| {
+			p.state() == Some(stencil_term::status::State::Working)
+				&& p.term.as_ref().is_some_and(|t| {
+					let surfaces = t.screen().surfaces();
+					surfaces.app() == Some("omp")
+						&& surfaces.live().is_some_and(|s| {
+							s.chat()
+								&& s.listens()
+								&& !s.doc().has_blocking_overlay()
+								&& tern_surface::View::viewing(s).is_none()
+						})
+				})
+		});
+		let handoff = pane.is_some_and(|p| p.pending_handoff().is_some());
+		let waiting = handoff
+			&& pane
+				.and_then(|p| p.term.as_ref())
+				.is_some_and(|t| t.screen().surfaces().composer_unready());
 		let same = app.ui.state::<Lookup>(grid.root()).is_some_and(|held| {
 			held.finding == finding
+				&& held.omp_running == omp_running
+				&& held.handoff == handoff
+				&& held.waiting == waiting
 				&& held.unread == unread
 				&& held.tokens.len() == agents.len()
 				&& agents
@@ -580,8 +649,14 @@ pub(super) fn sync(app: &mut Tern) {
 			let tokens: Vec<_> = agents.iter().map(Mentionable::token).collect();
 			app.ui
 				.set_state(grid.root(), mention::Targets(tokens.clone()));
-			app.ui
-				.set_state(grid.root(), Lookup { tokens, finding, unread });
+			app.ui.set_state(grid.root(), Lookup {
+				tokens,
+				finding,
+				unread,
+				handoff,
+				waiting,
+				omp_running,
+			});
 		}
 		release(app, id, grid);
 		if app.delegate.is_none()
@@ -740,16 +815,27 @@ impl Picker {
 			<div id="tn-delegate" role="group" aria-label={tr!("stage.delegate.choose")} data-preserve-focus="">
 				<div class="dg-options">
 					if !agents.is_empty() {
-						<div class="dg-title">{tr!("stage.delegate.new")}</div>
+						<div class="dg-title">
+							<span>{tr!("stage.delegate.new")}</span>
+							<span class="dg-shortcut">{tr!("stage.delegate.handoff_shortcut", keys = shortcut.as_str())}</span>
+						</div>
 						for (i, row) in agents.iter().enumerate(), key = i {
-							<button class="dg-row" class:cursor={i == self.cursor} tabindex="-1"
-								aria-current={if i == self.cursor { "true" } else { "false" }}
-								on:pointermove={Action::Hover(i)} on:click={Action::Accept(Some(i), false)}>
-								<Icon props={row.icon}/>
-								<span class="dg-name">{row.title.as_str()}</span>
-								if !row.here { <i:server/> }
-								<span class="dg-hint">{if row.here {tr!("stage.delegate.local").into_owned()} else {row.host.clone()}}</span>
-							</button>
+							<div class="dg-chat" class:cursor={i == self.cursor} on:pointermove={Action::Hover(i)}>
+								<button class="dg-row" tabindex="-1"
+									aria-current={if i == self.cursor { "true" } else { "false" }}
+									on:click={Action::Accept(Some(i), false)}>
+									<Icon props={row.icon}/>
+									<span class="dg-name">{row.title.as_str()}</span>
+									if !row.here { <i:server/> }
+									<span class="dg-hint">{if row.here {tr!("stage.delegate.local").into_owned()} else {row.host.clone()}}</span>
+								</button>
+								<span class="dg-divider" aria-hidden="true"/>
+								<button class="dg-handoff" tabindex="-1" aria-keyshortcuts={(i == self.cursor).then_some("Shift+Enter")}
+									aria-label={tr!("stage.delegate.hand_to", title = row.title.as_str())}
+									on:click={Action::Accept(Some(i), true)}>
+									{tr!("stage.delegate.handoff")}
+								</button>
+							</div>
 						}
 					}
 					if !chats.is_empty() || self.query.is_empty() {
@@ -877,6 +963,17 @@ fn act(app: &mut Tern, id: u64, action: Action) {
 	let Some(field) = grid.get(&app.ui).and_then(|g| app.ui.host_text(g.input())) else {
 		return;
 	};
+	if delegate && matches!(choice.target, Target::Launch { .. }) {
+		let mut draft = field.text.clone();
+		if draft
+			.get(range.clone())
+			.is_some_and(|s| s.starts_with(['#', '＃']))
+		{
+			draft.replace_range(range.clone(), "");
+			hand_off(app, &origin, &choice.target, None, Some((draft, range.start)));
+		}
+		return;
+	}
 	let mut token = choice.token(delegate);
 	if let Some(bound) = app.ui.state::<Mentions>(grid.root()) {
 		let base = token.clone();
@@ -911,6 +1008,69 @@ fn act(app: &mut Tern, id: u64, action: Action) {
 	app.render();
 }
 
+/// An action in the turn menu is bound to the original surface, even if
+/// another session comes up before the user chooses a destination.
+pub(super) fn handoff_menu(app: &Tern, id: u64, node: &str) -> Option<stencil_kit::MenuItem> {
+	use stencil_kit::{MenuChild, MenuItem};
+	let pane = app.session.pane(id)?;
+	let origin = Chat::of(&app.session, pane)?;
+	let surface = agents::chat(pane)?;
+	if tern_surface::View::viewing(surface).is_some() {
+		return None;
+	}
+	let items: Vec<_> = choices(&app.session, id, "")
+		.into_iter()
+		.filter(|row| matches!(row.target, Target::Launch { .. }))
+		.map(|row| {
+			let origin = origin.clone();
+			let node = node.to_owned();
+			let mut item = MenuItem::new(format!("{} · {}", row.title, row.host));
+			item.lead = Some(MenuChild::new(move |doc, parent| {
+				let mark = ui!(retain doc, parent => <i:{row.icon}/>);
+				doc.style(mark)
+					.clear(Property::Width)
+					.clear(Property::Height);
+				doc.add_class(mark, "ico");
+			}));
+			item.on_click(move |doc| {
+				let origin = origin.clone();
+				let target = row.target.clone();
+				let node = node.clone();
+				// The menu restores focus to the old grid when it closes.
+				// Let that grid claim its pane before switching machines.
+				super::defer_tracked(doc, move |app| {
+					defer(&mut app.ui, move |app| hand_off(app, &origin, &target, Some(&node), None));
+				});
+			})
+		})
+		.collect();
+	(!items.is_empty())
+		.then(|| MenuItem::submenu(tr!("stage.delegate.through_turn"), items).lead(Icon::ArrowRight))
+}
+
+fn hand_off(
+	app: &mut Tern,
+	origin: &Chat,
+	target: &Target,
+	cutoff: Option<&str>,
+	draft: Option<(String, usize)>,
+) {
+	let Some(pane) = origin.current(&app.session) else {
+		return keep(app, origin.pane, tr!("stage.delegate.changed"));
+	};
+	let title = agent_panel::parent_title(&app.session, pane);
+	match app.session.hand_off_chat(origin, target, cutoff, &title) {
+		Ok(_) => {
+			if let Some((text, caret)) = draft {
+				replace(app, origin.pane, &text, caret);
+			}
+			app.render();
+			stage::focus_grid(app);
+		},
+		Err(why) => keep(app, origin.pane, why),
+	}
+}
+
 /// The draft of pane `id`'s chat while the chat takes no edits
 /// ([`Lookup::unread`]).
 fn unread(session: &Session, id: u64) -> Option<String> {
@@ -943,7 +1103,7 @@ fn reaches_composer(app: &Tern, id: u64, grid: GridHandle, via: Via) -> bool {
 	match via {
 		Via::Click(_) => true,
 		// A question docked over the composer may have lent it the keys.
-		Via::Enter => {
+		Via::Enter | Via::CtrlEnter | Via::CtrlQ => {
 			app.session.focus_id() == Some(id)
 				&& !covered(app, grid)
 				&& !layer_overlay_open(doc, !app.ui.has_class(grid.root(), OVER_OWN_LIST))
@@ -966,10 +1126,12 @@ enum Told {
 }
 
 /// What the agent of pane `id`'s chat is to be told for draft `text`.
-fn told(app: &mut Tern, id: u64, grid: GridHandle, text: &str) -> Told {
+fn told(app: &mut Tern, id: u64, grid: GridHandle, text: &str, via: Via) -> Told {
 	// Back from the queue of a chat that was not ready, it has it all already.
 	let own = text.rsplit_once(tern_mentions::INSTRUCTIONS);
-	if own.is_some_and(|(own, _)| matches!(told(app, id, grid, own), Told::Prompt(p) if p == text)) {
+	if own
+		.is_some_and(|(own, _)| matches!(told(app, id, grid, own, via), Told::Prompt(p) if p == text))
+	{
 		return Told::Plain;
 	}
 	let withheld = app
@@ -998,7 +1160,10 @@ fn told(app: &mut Tern, id: u64, grid: GridHandle, text: &str) -> Told {
 				.spans(text)
 				.map(move |span| (span, &item.choice.target, item.reference))
 		});
-	let Some(prompt) = app.session.annotate_mentions(id, text, selected) else {
+	let Some(prompt) =
+		app.session
+			.annotate_mentions(id, text, selected, matches!(via, Via::CtrlEnter))
+	else {
 		return Told::Kept(tr!("stage.delegate.changed"));
 	};
 	if prompt == text {
@@ -1026,7 +1191,7 @@ pub(super) fn sending_asleep(app: &mut Tern, id: u64, text: String) -> Option<St
 	if hold(app, id, grid, &text, Via::Enter) {
 		return None;
 	}
-	match told(app, id, grid, &text) {
+	match told(app, id, grid, &text, Via::Enter) {
 		Told::Plain => Some(text),
 		Told::Prompt(prompt) => {
 			app.ui.take_state::<Mentions>(grid.root());
@@ -1051,7 +1216,7 @@ fn hold(app: &mut Tern, id: u64, grid: GridHandle, text: &str, via: Via) -> bool
 	let again = held.is_some();
 	let until = held.map_or(now + FINDING_MS, |held| held.until);
 	let finding = lookup.unsure(text) && now < until;
-	if !finding && lookup.unread.is_none() {
+	if !finding && lookup.unread.is_none() && !(lookup.waiting && carries_history(text)) {
 		app.ui.take_state::<Held>(root);
 		return false;
 	}
@@ -1079,7 +1244,9 @@ fn release(app: &mut Tern, id: u64, grid: GridHandle) {
 		return;
 	}
 	let waits = app.ui.state::<Lookup>(root).is_some_and(|lookup| {
-		lookup.unread.is_some() || lookup.unsure(text) && app.ui.now < held.until
+		lookup.unread.is_some()
+			|| lookup.waiting && carries_history(text)
+			|| lookup.unsure(text) && app.ui.now < held.until
 	});
 	let via = held.via;
 	if !waits {
@@ -1129,7 +1296,25 @@ fn submit(app: &mut Tern, id: u64, via: Via) {
 		return;
 	}
 	// From here on it goes with what its mentions need, or not at all.
-	let prompt = match told(app, id, grid, &text) {
+	let omp = remap_omp(&app.ui, grid);
+	let prompt = match told(app, id, grid, &text, via) {
+		Told::Plain
+			if carries_history(&text)
+				&& app
+					.session
+					.pane(id)
+					.is_some_and(|p| p.pending_handoff().is_some()) =>
+		{
+			text.clone()
+		},
+		Told::Plain if omp => {
+			let key = if matches!(via, Via::CtrlEnter) {
+				Via::Enter
+			} else {
+				omp_followup(app, id)
+			};
+			return hand_back(app, id, grid, key);
+		},
 		Told::Plain => return hand_back(app, id, grid, via),
 		Told::Kept(why) => return keep(app, id, why),
 		Told::Prompt(prompt) => prompt,
@@ -1139,31 +1324,61 @@ fn submit(app: &mut Tern, id: u64, via: Via) {
 	let Some((surfaces, surface)) = surfaces.and_then(|s| Some((s, s.live()?))) else {
 		return keep(app, id, tr!("stage.delegate.changed"));
 	};
-	if pane.working() || pane.agent.pending || surface.doc().has_blocking_overlay() {
+	if pane.agent.pending || surface.doc().has_blocking_overlay() {
 		return keep(app, id, tr!("stage.delegate.busy"));
 	}
 	if origin.is_none() || !surface.listens() || tern_surface::View::viewing(surface).is_some() {
 		return keep(app, id, tr!("stage.delegate.changed"));
 	}
+	let history = pane.pending_handoff().filter(|_| carries_history(&text));
 	// Its session is still opening, or never does: the chat keeps what is sent
 	// until then in its own queue, as it does any message.
 	if surfaces.composer_unready() || !surfaces.features().send {
+		if history.is_some() {
+			return keep(app, id, tr!("stage.delegate.busy"));
+		}
 		if !there(app, id, via) || !replace(app, id, &prompt, prompt.len()) {
 			return keep(app, id, tr!("stage.delegate.changed"));
 		}
 		app.ui.take_state::<Mentions>(grid.root());
 		return hand_back(app, id, grid, via);
 	}
-	if surface
-		.composer_draft()
-		.is_some_and(|draft| draft.has_attachments)
+	if history.is_none()
+		&& surface
+			.composer_draft()
+			.is_some_and(|draft| draft.has_attachments)
 	{
 		return keep(app, id, tr!("stage.delegate.attachments"));
 	}
-	let Some(event) = agents::chat_send(pane, &prompt) else {
+	let carrying = history.is_some();
+	let prompt = if let Some(history) = history {
+		tern_mentions::with_handoff(&prompt, &history.context)
+	} else {
+		prompt
+	};
+	let Some(mut event) = agents::user_message(pane, &prompt) else {
 		return keep(app, id, tr!("stage.delegate.changed"));
 	};
+	if !matches!(via, Via::CtrlEnter) {
+		if omp {
+			// omp takes its follow-up through the editor's own key binding.
+			let key = omp_followup(app, id);
+			if !there(app, id, key) || !replace(app, id, &prompt, prompt.len()) {
+				return keep(app, id, tr!("stage.delegate.changed"));
+			}
+			app.ui.take_state::<Mentions>(grid.root());
+			hand_back(app, id, grid, key);
+			if carrying {
+				app.session.consume_handoff(id);
+			}
+			return;
+		}
+		event["queue"] = true.into();
+	}
 	agents::deliver_chat(pane, event);
+	if carrying {
+		app.session.consume_handoff(id);
+	}
 	app.ui.take_state::<Mentions>(grid.root());
 	replace(app, id, "", 0);
 	stage::focus_grid(app);
@@ -1180,7 +1395,7 @@ fn home_name(app: &Tern, id: u64) -> String {
 /// Whether pane `id`'s composer can still be given the Enter or click.
 fn there(app: &Tern, id: u64, via: Via) -> bool {
 	match via {
-		Via::Enter => composer::focused_grid(app) == Some(id),
+		Via::Enter | Via::CtrlEnter | Via::CtrlQ => composer::focused_grid(app) == Some(id),
 		Via::Click(button) => app.ui.contains(button),
 	}
 }
@@ -1194,9 +1409,17 @@ fn hand_back(app: &mut Tern, id: u64, grid: GridHandle, via: Via) {
 	app.ui.set_state(grid.root(), HandedBack);
 	app.stage.lend_terms(&mut app.session);
 	match via {
-		Via::Enter => app.ui.handle_input(InputEvent::KeyDown {
-			key:      Key::Enter,
-			mods:     Default::default(),
+		Via::Enter | Via::CtrlEnter | Via::CtrlQ => app.ui.handle_input(InputEvent::KeyDown {
+			key:      if matches!(via, Via::CtrlQ) {
+				Key::Char('q')
+			} else {
+				Key::Enter
+			},
+			mods:     if matches!(via, Via::Enter) {
+				Modifiers::default()
+			} else {
+				control()
+			},
 			repeat:   false,
 			physical: Default::default(),
 		}),
@@ -1238,10 +1461,14 @@ mod tests {
 	}
 
 	fn key(app: &mut Tern, key: Key, shift: bool) {
+		modified(app, key, Modifiers { shift, ..Default::default() });
+	}
+
+	fn modified(app: &mut Tern, key: Key, mods: Modifiers) {
 		app.stage.lend_terms(&mut app.session);
 		app.ui.handle_input(InputEvent::KeyDown {
 			key,
-			mods: stencil_ui::Modifiers { shift, ..Default::default() },
+			mods,
 			repeat: false,
 			physical: Default::default(),
 		});
@@ -1352,7 +1579,13 @@ mod tests {
 
 	/// The composer's Send button.
 	fn send_button(app: &Tern) -> NodeId {
-		app.ui.query_all("[data-role='omp.composer.send']").unwrap()[0]
+		let grid = app
+			.stage
+			.grid_handle(app.session.focus_id().unwrap())
+			.unwrap();
+		app.ui
+			.query_all_in(grid.root(), "[data-role='omp.composer.send']")
+			.unwrap()[0]
 	}
 
 	/// What sending the draft writes to the agent.
@@ -1403,7 +1636,6 @@ mod tests {
 	}
 
 	const WORKING: &[u8] = b"\x1b]7501;state=working:app=omp\x07";
-	const DONE: &[u8] = b"\x1b]7501;state=done:app=omp\x07";
 
 	#[test]
 	fn a_draft_that_calls_nobody_is_sent_as_ever() {
@@ -1411,11 +1643,6 @@ mod tests {
 			for text in ["/review #abc", "#标题 第一节", "#fix", "see #42", "https://x/#claude"] {
 				sent_as_ever(text, click, |app, _| type_text(app, text));
 			}
-			sent_as_ever("mid-turn", click, |app, id| {
-				output(&mut app.session, id, WORKING);
-				settle(app);
-				type_text(app, "#fix");
-			});
 			sent_as_ever("with an attachment", click, |app, id| {
 				attach(&mut app.session, id);
 				settle(app);
@@ -1462,6 +1689,86 @@ mod tests {
 					assert!(has_mentions(&app.ui, grid), "it is held back first");
 				});
 			}
+		}
+	}
+
+	#[test]
+	fn the_turn_menu_hands_off_through_that_reply_and_focuses_the_new_host() {
+		let (mut app, source, _) = main_chat(&[], false);
+		let host = app.session.stage_host("tester@devbox").unwrap();
+		app.session.set_host_state(host, HostState::Connected);
+		app.session.test_hear_host_prefs(
+			host,
+			&json!({
+				"available_agents":[["claude","Claude"]]
+			})
+			.to_string(),
+			String::new(),
+		);
+		finish(&mut app.session, source, "only through here");
+		settle(&mut app);
+		let menu = handoff_menu(&app, source, "response").unwrap();
+		super::super::menus::open_at(&mut app, 500.0, 250.0, vec![menu]);
+		for k in [Key::Down, Key::Right, Key::Enter] {
+			key(&mut app, k, false);
+		}
+		settle(&mut app);
+		assert_eq!(app.session.current_host(), host, "{:?}", toasts(&app));
+		let chat = app.session.focused().unwrap();
+		assert_eq!(chat.agent.command.as_deref(), Some("tern acp claude"));
+		assert!(
+			chat
+				.pending_handoff()
+				.unwrap()
+				.context
+				.contains("only through here")
+		);
+	}
+
+	#[test]
+	fn handing_off_opens_an_independent_chat_and_only_its_first_message_carries_history() {
+		for click in [false, true] {
+			let (mut app, source, old) = main_chat(&["claude"], false);
+			finish(&mut app.session, source, "已知结论 #codex");
+			settle(&mut app);
+			type_text(&mut app, "#");
+			if click {
+				let button = app.ui.query_all(".dg-handoff").unwrap()[0];
+				assert!(app.ui.click(button));
+				app.drain_deferred();
+			} else {
+				key(&mut app, Key::Enter, true);
+			}
+			let id = app.session.focus_id().unwrap();
+			assert_ne!(id, source, "{:?}", toasts(&app));
+			assert!(heard(&old, "send").is_empty());
+			let pane = app.session.pane(id).unwrap();
+			assert!(app.session.parent_chat(pane).is_none());
+			assert_eq!(pane.agent.command.as_deref(), Some("tern acp claude"));
+			assert_eq!(pane.dir.path, app.session.pane(source).unwrap().dir.path);
+			let log = Log::default();
+			app.session.pane_mut(id).unwrap().term =
+				Some(super::super::surface::omp_chat(json!({"sendable": true}), Heard(log.clone())));
+			settle(&mut app);
+			assert_eq!(app.ui.query_all(".sf-handoff").unwrap().len(), 1);
+			type_text(&mut app, "/model");
+			assert!(!sending(&mut app, &log, click).contains("handoff_context"));
+			assert!(app.session.pane(id).unwrap().pending_handoff().is_some());
+			assert!(replace(&mut app, id, "继续", "继续".len()));
+			let written = sending(&mut app, &log, click);
+			let events = heard(&log, "send");
+			assert_eq!(events.len(), 1, "click={click} written={written:?} {:?}", toasts(&app));
+			let text = events[0]["text"].as_str().unwrap();
+			let (draft, history) = tern_mentions::split_handoff(text);
+			assert_eq!(draft, "继续");
+			assert!(history.unwrap().contains("已知结论 #codex"));
+			assert_eq!(tern_mentions::visible(text), "继续");
+			assert!(app.session.pane(id).unwrap().pending_handoff().is_none());
+			settle(&mut app);
+			assert!(app.ui.query_all(".sf-handoff").unwrap().is_empty());
+			type_text(&mut app, "第二条");
+			let sent = sending(&mut app, &log, click);
+			assert!(!sent.is_empty() && !sent.contains("handoff_context"));
 		}
 	}
 
@@ -1521,6 +1828,56 @@ mod tests {
 	}
 
 	#[test]
+	fn omp_uses_its_follow_up_key_for_an_ordinary_send_and_enter_to_steer() {
+		for click in [false, true] {
+			let (mut app, id, log) = main_chat(&["claude"], false);
+			output(&mut app.session, id, WORKING);
+			settle(&mut app);
+			type_text(&mut app, "#fix");
+			let sent = sending(&mut app, &log, click);
+			assert!(
+				sent.contains('\x11') && !sent.contains('\r') && !sent.contains("orchestration"),
+				"{sent:?}"
+			);
+			let (mut app, id, log) = main_chat(&["claude"], false);
+			output(&mut app.session, id, b"\x1b[>1u");
+			output(&mut app.session, id, WORKING);
+			settle(&mut app);
+			type_text(&mut app, "continue later");
+			let sent = sending(&mut app, &log, click);
+			assert!(sent.contains("\x1b[13;5u"), "{sent:?}");
+			log.lock().clear();
+			modified(&mut app, Key::Enter, control());
+			assert_eq!(&*log.lock(), b"\r");
+		}
+	}
+
+	#[test]
+	fn an_acp_mention_keeps_the_keyboard_or_button_delivery() {
+		for via in [Via::Enter, Via::CtrlEnter, Via::CtrlQ] {
+			let (mut app, id, log) = main_chat(&["claude"], false);
+			app.session.pane_mut(id).unwrap().term = Some(super::super::surface::chat_of(
+				"codex",
+				json!({"sendable":true}),
+				Heard(log.clone()),
+			));
+			output(&mut app.session, id, WORKING);
+			settle(&mut app);
+			type_text(&mut app, "#claude 检查");
+			match via {
+				Via::Enter => key(&mut app, Key::Enter, false),
+				Via::CtrlEnter => modified(&mut app, Key::Enter, control()),
+				Via::CtrlQ => modified(&mut app, Key::Char('q'), control()),
+				Via::Click(_) => unreachable!(),
+			}
+			let sent = heard(&log, "send");
+			assert_eq!(sent.len(), 1);
+			assert_eq!(sent[0]["queue"] == true, !matches!(via, Via::CtrlEnter));
+			assert!(sent[0]["text"].as_str().unwrap().contains("agent=claude"));
+		}
+	}
+
+	#[test]
 	fn a_call_that_cannot_go_now_keeps_the_draft_and_says_why() {
 		let text = "#claude 检查";
 		let kept = |app: &mut Tern, log: &Log, why: &str| {
@@ -1536,11 +1893,11 @@ mod tests {
 		output(&mut app.session, id, WORKING);
 		settle(&mut app);
 		type_text(&mut app, text);
-		kept(&mut app, &log, &tr!("stage.delegate.busy"));
-		output(&mut app.session, id, DONE);
-		settle(&mut app);
-		sending(&mut app, &log, false);
-		assert_eq!(heard(&log, "send").len(), 1, "it goes once the agent rests");
+		let sent = sending(&mut app, &log, true);
+		let edits = heard_in(&sent, "edit");
+		assert_eq!(edits.len(), 1, "{sent:?}");
+		assert!(edits[0]["text"].as_str().unwrap().contains("agent=claude"));
+		assert!(!app.session.pane(id).unwrap().agent.pending);
 
 		let (mut app, id, log) = main_chat(&["claude"], false);
 		attach(&mut app.session, id);
@@ -1620,10 +1977,10 @@ mod tests {
 		// Taken back from the queue, it says so only once.
 		let (mut app, id, log) = main_chat(&["claude"], false);
 		let grid = app.stage.grid_handle(id).unwrap();
-		let Told::Prompt(prompt) = told(&mut app, id, grid, text) else {
+		let Told::Prompt(prompt) = told(&mut app, id, grid, text, Via::Enter) else {
 			panic!("it calls Claude");
 		};
-		assert!(matches!(told(&mut app, id, grid, &prompt), Told::Plain));
+		assert!(matches!(told(&mut app, id, grid, &prompt, Via::Enter), Told::Plain));
 		set_editor(&mut app, id, &json!({"sendable": false}));
 		type_text(&mut app, "x");
 		assert!(replace(&mut app, id, &prompt, prompt.len()));
@@ -1882,7 +2239,7 @@ mod tests {
 	}
 
 	#[test]
-	fn a_referenced_chat_named_after_an_agent_calls_nobody_and_outlasts_a_busy_turn() {
+	fn a_referenced_chat_named_after_an_agent_calls_nobody_during_a_busy_turn() {
 		let mut s = Session::new(Settings::default(), std::env::temp_dir(), true);
 		let origin = s.focus_id().unwrap();
 		s.new_tab();
@@ -1906,14 +2263,11 @@ mod tests {
 		type_text(&mut app, "summarize");
 		let text = draft(&app);
 		output(&mut app.session, origin, WORKING);
-		assert!(sending(&mut app, &log, false).is_empty());
-		assert_eq!(draft(&app), text);
 		// Either chat may have got its reference meanwhile: both are still
 		// the ones picked.
 		crate::session::orchestration::api::chat_ref(&mut app.session, origin).unwrap();
-		output(&mut app.session, origin, DONE);
 		settle(&mut app);
-		sending(&mut app, &log, false);
+		modified(&mut app, Key::Enter, control());
 		let sent = heard(&log, "send");
 		assert_eq!(sent.len(), 1);
 		let sent = sent[0]["text"].as_str().unwrap();
@@ -2039,7 +2393,7 @@ mod tests {
 		let (text, instructions) = one_sent(&source);
 		assert!(text.ends_with("check the slide"));
 		let target = crate::session::orchestration::api::chat_ref(&mut app.session, other).unwrap();
-		assert!(instructions.contains(&format!("agents send {target} ")));
+		assert!(instructions.contains(&format!("agents send {target} --queue")));
 		assert!(heard(&peer, "send").is_empty());
 	}
 
@@ -2103,7 +2457,7 @@ mod tests {
 		key(&mut app, Key::Down, false);
 		key(&mut app, Key::Enter, true);
 		type_text(&mut app, "review");
-		key(&mut app, Key::Enter, false);
+		modified(&mut app, Key::Enter, control());
 		assert_eq!(app.session.focus_id(), Some(origin));
 		assert!(heard(&first, "send").is_empty());
 		assert!(heard(&second, "send").is_empty());
@@ -2113,6 +2467,7 @@ mod tests {
 		assert_eq!(text.matches("#[").count(), 2);
 		assert!(text.contains("review\n\n[tern orchestration]"));
 		assert_eq!(text.matches("agents send ").count(), 2);
+		assert_eq!(text.matches(" --steer").count(), 2);
 	}
 
 	#[test]

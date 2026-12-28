@@ -594,6 +594,7 @@
 		animation: omp-rise 0.24s var(--out) both;
 	}
 	/* A host-delegated chat returns to the parent in another pane. */
+	.sf-row.sf-handoff,
 	.sf-row.sf-parent-chat {
 		display: flex;
 		align-items: center;
