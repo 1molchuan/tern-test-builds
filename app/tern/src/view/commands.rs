@@ -1930,10 +1930,7 @@ impl Command {
 			},
 			Self::NewFilesBlock => true,
 			// The demo computer has no display to show.
-			Self::NewScreenBlock => !app
-				.session
-				.host_spec(app.session.current_host())
-				.is_some_and(|spec| spec.is_demo()),
+			Self::NewScreenBlock => !app.session.on_demo(),
 			// Windows that ask GitHub (not headless sessions, phones or
 			// browser tabs).
 			Self::ListPullRequests | Self::ListIssues | Self::ListActionsRuns => {

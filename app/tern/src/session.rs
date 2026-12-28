@@ -1298,11 +1298,15 @@ impl Session {
 			.is_some_and(|p| p.shows_omp() && Self::reads_here(p))
 	}
 
-	/// Whether the current session runs on the demo computer.
+	/// Whether the current session runs on the demo computer, which the web
+	/// client doesn't offer.
 	pub fn on_demo(&self) -> bool {
-		self
-			.host_spec(self.current_host())
-			.is_some_and(|spec| spec.is_demo())
+		cfg_select! {
+			native => self
+				.host_spec(self.current_host())
+				.is_some_and(|spec| spec.is_demo()),
+			_ => false,
+		}
 	}
 
 	/// The home directory directories on `host` are named from: the user's
