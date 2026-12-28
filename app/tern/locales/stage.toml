@@ -60084,3 +60084,13 @@ ur = "ٹیپ"
 vi = "Băng ghi"
 zh-Hans = "时间线"
 zh-Hant = "時間軸"
+
+[stage.transfer.invalid_range]
+en = "The file size changed or the server returned an unexpected range. Try downloading again."
+zh-Hans = "文件大小已变化或服务器返回的分段异常，请重新下载。"
+zh-Hant = "檔案大小已變更或伺服器傳回的分段異常，請重新下載。"
+
+[stage.transfer.rate]
+en = "{progress} · {speed}/s"
+zh-Hans = "{progress} · {speed}/秒"
+zh-Hant = "{progress} · {speed}/秒"

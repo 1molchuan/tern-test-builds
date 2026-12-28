@@ -453,3 +453,36 @@ pub fn show_sort_menu(app: &mut Tern, pane_id: u64, button: NodeId) {
 
 	menus::toggle_below(app, button, items);
 }
+
+/// Transfer between this computer and the remote directory shown in the pane.
+#[cfg(desktop)]
+pub fn show_transfers(app: &mut Tern, pane: u64, button: NodeId) {
+	use crate::{daemon::open::Remote, view::transfer};
+
+	let host = hosts::host_of(pane);
+	let Some(block) = app.session.pane(pane).and_then(|p| p.explorer()) else {
+		return;
+	};
+	let dir = block.dir.to_string_lossy().into_owned();
+	let Some(view) = app.stage.registered::<super::ExplorerView>(pane) else {
+		return;
+	};
+	let files: Vec<_> = view
+		.selected_entries()
+		.map(|entry| Remote { path: entry.path.to_string_lossy().into_owned(), dir: entry.is_dir() })
+		.collect();
+	let upload = MenuItem::new(tr!("files_carly.files_menu.upload_files"))
+		.lead(Icon::ArrowUp)
+		.on_click(move |doc: &mut Document| {
+			let dir = dir.clone();
+			crate::view::defer(doc, move |app| transfer::pick_upload(app, host, dir, None));
+		});
+	let download = MenuItem::new(tr!("files_carly.files_menu.download"))
+		.lead(Icon::Download)
+		.disabled(files.is_empty())
+		.on_click(move |doc: &mut Document| {
+			let files = files.clone();
+			crate::view::defer(doc, move |app| transfer::download(app, host, files, None));
+		});
+	menus::toggle_below(app, button, vec![upload, download]);
+}

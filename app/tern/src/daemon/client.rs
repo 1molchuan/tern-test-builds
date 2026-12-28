@@ -2253,9 +2253,17 @@ impl Client {
 		source: &mut impl io::Read,
 		progress: &mut dyn FnMut(u64),
 	) -> io::Result<u64> {
-		let mut sent = 0u64;
 		let mut chunk = vec![0; wire::PUT_CHUNK];
 		let mut filled = fill(source, &mut chunk)?;
+		// Limit one bulk pipeline to half the shared 64 MiB send queue.
+		// Concurrent uploads still make progress one chunk at a time.
+		let bulk = (filled == wire::PUT_CHUNK)
+			.then(|| self.shared.bulk_upload.try_lock())
+			.flatten();
+		let max_pending = if bulk.is_some() { 32 } else { 1 };
+		let mut window = 2.min(max_pending);
+		let mut pending: VecDeque<(PendingReply<'_>, u64)> = VecDeque::new();
+		let mut sent = 0u64;
 		loop {
 			// The source's end is known before the chunk goes, so the last
 			// chunk says `done` and an empty source still makes the file.
@@ -2266,12 +2274,39 @@ impl Client {
 				0
 			};
 			let done = next == 0;
-			self.put(path, sent, bytes, done, mode)?;
-			sent += filled as u64;
-			progress(sent);
+			// The daemon appends in order. Hold the final request that
+			// publishes the file until all previous writes succeeded.
+			while !pending.is_empty() && (done || pending.len() >= window) {
+				let (reply, written) = pending.pop_front().expect("nonempty upload queue");
+				match reply.wait(Some(PUT_WAIT))? {
+					Some(Reply::Put { .. }) => progress(written),
+					Some(_) => return Err(unexpected()),
+					None => return Err(io::ErrorKind::TimedOut.into()),
+				}
+				// Keep up to two congestion windows ready for QUIC, including
+				// bytes awaiting disk acknowledgements. Follow path reductions
+				// immediately and grow by at most one chunk per acknowledgement.
+				let cwnd = self.shared.upload_cwnd.load(Ordering::Relaxed);
+				let chunks = cwnd.saturating_mul(2).div_ceil(wire::PUT_CHUNK as u64);
+				let limit = chunks.clamp(2, 32) as usize;
+				window = (window + 1).min(limit).min(max_pending);
+			}
 			if done {
+				self.put(path, sent, bytes, true, mode)?;
+				sent += filled as u64;
+				progress(sent);
 				return Ok(sent);
 			}
+			let reply = self.begin_request(|id| Request::Put {
+				id,
+				path: path.to_owned(),
+				offset: sent,
+				bytes,
+				done: false,
+				mode,
+			})?;
+			sent += filled as u64;
+			pending.push_back((reply, sent));
 			filled = next;
 		}
 	}
@@ -2921,6 +2956,10 @@ impl Client {
 		timeout: Option<Duration>,
 	) -> io::Result<Option<Reply>> {
 		let _span = tracing::debug_span!("daemon_round_trip").entered();
+		self.begin_request(request)?.wait(timeout)
+	}
+
+	fn begin_request(&self, request: impl FnOnce(u64) -> Request) -> io::Result<PendingReply<'_>> {
 		if !self.shared.transport.answers() {
 			return Err(io::Error::new(
 				io::ErrorKind::Unsupported,
@@ -2929,21 +2968,15 @@ impl Client {
 		}
 		let (tx, rx) = flume::unbounded();
 		let id = self.shared.subsystems().answers.insert(tx);
-		self.shared.send(&request(id));
-		let answer = match timeout {
-			Some(timeout) => rx.recv_timeout(timeout),
-			None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
-		};
-		self.shared.subsystems().answers.remove(id);
-		match answer {
-			Ok(Reply::Error { error, .. }) => Err(io::Error::other(error)),
-			Ok(reply) => Ok(Some(reply)),
-			Err(RecvTimeoutError::Timeout) => Ok(None),
-			Err(_) => Err(io::Error::new(
-				io::ErrorKind::ConnectionAborted,
-				stencil_i18n::tr!("daemon.client.session_went_away",).into_owned(),
-			)),
+		let request = request(id);
+		if matches!(request, Request::Put { .. }) {
+			// A reconnect invalidates the writer and its partial file.
+			let generation = self.shared.meta.pull_gen.load(Ordering::Relaxed);
+			self.shared.send_gen(&request, generation);
+		} else {
+			self.shared.send(&request);
 		}
+		Ok(PendingReply { client: self, id, rx })
 	}
 
 	/// Publishes the structure (JSON) for the daemon to keep and relay.
@@ -3417,6 +3450,37 @@ fn unexpected() -> io::Error {
 		io::ErrorKind::InvalidData,
 		stencil_i18n::tr!("daemon.client.session_answered_another_question",).into_owned(),
 	)
+}
+
+/// Unregister even when an upload ends early on a read or write failure.
+struct PendingReply<'a> {
+	client: &'a Client,
+	id:     u64,
+	rx:     Receiver<Reply>,
+}
+
+impl Drop for PendingReply<'_> {
+	fn drop(&mut self) {
+		self.client.shared.subsystems().answers.remove(self.id);
+	}
+}
+
+impl PendingReply<'_> {
+	fn wait(self, timeout: Option<Duration>) -> io::Result<Option<Reply>> {
+		let answer = match timeout {
+			Some(timeout) => self.rx.recv_timeout(timeout),
+			None => self.rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+		};
+		match answer {
+			Ok(Reply::Error { error, .. }) => Err(io::Error::other(error)),
+			Ok(reply) => Ok(Some(reply)),
+			Err(RecvTimeoutError::Timeout) => Ok(None),
+			Err(_) => Err(io::Error::new(
+				io::ErrorKind::ConnectionAborted,
+				stencil_i18n::tr!("daemon.client.session_went_away",).into_owned(),
+			)),
+		}
+	}
 }
 
 /// The answers to a [`Client::relay_open`], as the window sends them;

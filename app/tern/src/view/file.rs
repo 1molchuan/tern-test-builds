@@ -224,9 +224,9 @@ pub use disk::subtitle as disk_subtitle;
 #[cfg(native)]
 pub(super) use editor_host::mode;
 pub use events::{hold_loads, poll};
-#[cfg(desktop)]
-pub(crate) use fetch::fetch_download;
 use fetch::*;
+#[cfg(desktop)]
+pub(crate) use fetch::{cancel_download, fetch_download};
 pub(crate) use fetch::{
 	cancel_fetches, fetch_asset, inspect, read_through, stream_copy, worker_io,
 };

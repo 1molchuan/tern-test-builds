@@ -98,9 +98,15 @@ pub(super) fn arm(app: &mut Tern, pane: u64, entry: &EntryItem, mods: Modifiers,
 				app.render();
 			})
 		});
-		(view.selected_paths(), restore)
+		(
+			view
+				.selected_entries()
+				.map(|e| (e.path.clone(), e.is_dir()))
+				.collect(),
+			restore,
+		)
 	} else {
-		(vec![entry.path.clone()], None)
+		(vec![(entry.path.clone(), entry.is_dir())], None)
 	};
 	files::arm_paths(app, hosts::host_of(pane), paths, Vec2::new(x, y), restore);
 }

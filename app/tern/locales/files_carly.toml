@@ -47168,3 +47168,8 @@ zh-Hant = "正在聽…"
 en = "Transcribing…"
 zh-Hans = "正在转成文字…"
 zh-Hant = "正在轉成文字…"
+
+[files_carly.explorer.transfer]
+en = "Transfer Files"
+zh-Hans = "传输文件"
+zh-Hant = "傳輸檔案"

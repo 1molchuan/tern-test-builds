@@ -140,15 +140,30 @@ fn copy_more(
 /// each piece where it goes, [`crate::view::transfer::unread`] hears why not);
 /// the hub's ticket.
 #[cfg(desktop)]
-pub fn fetch_download(app: &mut Tern, job: u64, file: &FileRef) -> u64 {
-	let ticket = app.files.client.bytes(file, 0..u64::MAX);
-	app.files.fetches.push(Fetch {
-		ticket,
-		what: Fetching::Download(job),
-		bytes: Vec::new(),
-		size: 0,
-	});
+pub fn fetch_download(
+	files: &mut Files,
+	job: u64,
+	file: &FileRef,
+	range: std::ops::Range<u64>,
+) -> u64 {
+	let ticket = files.client.bytes(file, range);
+	files
+		.fetches
+		.push(Fetch { ticket, what: Fetching::Download(job), bytes: Vec::new(), size: 0 });
 	ticket
+}
+
+/// Drop outstanding reads when another range failed or the disk rejected a
+/// write.
+#[cfg(desktop)]
+pub fn cancel_download(files: &mut Files, job: u64) {
+	files.fetches.retain(|fetch| {
+		if matches!(fetch.what, Fetching::Download(id) if id == job) {
+			files.client.cancel_bytes(fetch.ticket);
+			return false;
+		}
+		true
+	});
 }
 
 /// Reads only the file's signature window, through the owning host's hub.

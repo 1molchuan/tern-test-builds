@@ -1055,6 +1055,11 @@ struct Session {
 
 impl Session {
 	fn apply(&mut self, state: &Arc<Shared>, Received { reply, mut permit }: Received) {
+		if matches!(reply, Reply::Put { .. })
+			&& let Some(path) = self.conn.path_stats()
+		{
+			state.upload_cwnd.store(path.cwnd, Ordering::Relaxed);
+		}
 		self
 			.histories
 			.pass(reply, |r| state.apply_received(r, permit.take()));

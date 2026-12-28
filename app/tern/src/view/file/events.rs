@@ -233,7 +233,7 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 					if last {
 						app.files.fetches.remove(at);
 					}
-					return crate::view::transfer::piece(app, job, ticket, &bytes, size, last);
+					return crate::view::transfer::piece(app, job, ticket, offset, bytes, size, last);
 				}
 				// A page's file goes to the page as it comes.
 				#[cfg(native)]

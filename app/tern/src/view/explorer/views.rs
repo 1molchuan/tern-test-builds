@@ -48,6 +48,7 @@ pub(super) enum PaneAct {
 	ClearFilter,
 	SetMode(ViewMode),
 	ShowSortMenu(NodeId),
+	ShowTransfers(NodeId),
 	ToggleHidden,
 	NewFolder,
 	TogglePreview,
@@ -436,6 +437,11 @@ impl RetainedComponent for ExplorerPane {
 						<button class="icon-btn sm ex-tbtn" type="button"
 							title={tr!("files_carly.explorer.new_folder_shortcut", shortcut = chord_label("shift+cmd+n"))} aria-label={tr!("files_carly.files_menu.new_folder")}
 							on:click={PaneAct::NewFolder}><i:folder-plus/></button>
+						if cfg!(desktop) && p.remote_name.is_some() {
+							<button class="icon-btn sm ex-tbtn ex-transfer" type="button"
+								title={tr!("files_carly.explorer.transfer")} aria-label={tr!("files_carly.explorer.transfer")}
+								on:click={|doc, ev| doc.emit(ev.current, PaneAct::ShowTransfers(ev.current))}><i:swap/></button>
+						}
 						<button class="icon-btn sm ex-tbtn" class:on={p.preview_open} type="button"
 							title={tr!("files_carly.explorer.toggle_preview_inspector_shortcut", shortcut = chord_label("alt+cmd+p"))} aria-label={tr!("files_carly.explorer.toggle_preview")}
 							on:click={PaneAct::TogglePreview}><i:dock-right/></button>
@@ -695,6 +701,12 @@ fn pane_action(app: &mut Tern, pane_id: u64, act: &PaneAct) {
 			app.session
 				.update_explorer(pane_id, |b| b.show_hidden = !b.show_hidden);
 			app.render();
+		},
+		PaneAct::ShowTransfers(button) => {
+			#[cfg(desktop)]
+			super::menu::show_transfers(app, pane_id, *button);
+			#[cfg(not(desktop))]
+			let _ = button;
 		},
 		PaneAct::NewFolder => ops::create_new(app, pane_id, true),
 		PaneAct::TogglePreview => {

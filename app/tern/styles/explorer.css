@@ -564,11 +564,20 @@
 	}
 	@container ex-root (width < 560px) {
 		.ex-bar {
+			display: grid;
+			grid-template-columns: 110px 1fr auto;
+			grid-template-rows: 28px 28px;
+			height: 72px;
+			align-content: center;
 			gap: 4px;
 			padding: 0 6px;
 		}
+		.ex-addr {
+			grid-column: 2 / 4;
+		}
 		.ex-search-box {
-			width: 112px;
+			min-width: 0;
+			width: 100%;
 		}
 	}
 	.ex-root {

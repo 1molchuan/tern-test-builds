@@ -29,16 +29,18 @@
 //! system opens it once complete. Nothing goes back to the host.
 
 use std::{
-	collections::{HashMap, VecDeque},
+	collections::{BTreeMap, HashMap, VecDeque},
 	fs,
 	io::{self, Write as _},
 	path::{Component, Path, PathBuf},
 	time::{Duration, Instant},
 };
 
+use bytes::Bytes;
 use flume::{Receiver, Sender};
 use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
+use tempfile::NamedTempFile;
 
 use super::{Tern, upload};
 use crate::{
@@ -81,45 +83,119 @@ impl Default for Transfers {
 
 /// A transfer under way.
 struct Job {
+	/// Document time when the batch started.
+	started: f64,
 	/// What goes where ("notes.pdf to box", "3 items from box").
-	label: String,
+	label:   String,
 	/// The host's name, as toasts say it.
-	host:  String,
+	host:    String,
 	/// The `tern upload` / `tern download` waiting on it.
-	reply: Option<Replier>,
+	reply:   Option<Replier>,
 	/// A download's files, once listed.
-	fetch: Option<Fetch>,
+	fetch:   Option<Fetch>,
 }
 
 /// A download's files on their way here.
 struct Fetch {
 	/// The host they come from.
-	host:     HostId,
+	host:            HostId,
 	/// The files still to fetch: where they are there, where they go.
-	queue:    VecDeque<(String, PathBuf)>,
+	queue:           VecDeque<(String, PathBuf)>,
 	/// The file streaming now.
-	current:  Option<Current>,
+	current:         Option<Current>,
 	/// Files in all.
-	files:    usize,
+	files:           usize,
+	/// Bytes in already completed files.
+	completed_bytes: u64,
 	/// Files done.
-	done:     usize,
+	done:            usize,
 	/// The picked files and folders, as they are called here.
-	tops:     Vec<PathBuf>,
+	tops:            Vec<PathBuf>,
 	/// When progress last showed (the document clock, ms).
-	shown_at: f64,
+	shown_at:        f64,
 	/// A copy to open ([`open_copy`]): it replaces the one before, and
 	/// opens in the default app once here.
-	open:     bool,
+	open:            bool,
 }
 
 /// The file a download streams now.
 struct Current {
-	/// The hub's ticket for it.
-	ticket: u64,
-	/// Where it goes.
-	path:   PathBuf,
-	/// It, open.
-	file:   fs::File,
+	source:    FileRef,
+	path:      PathBuf,
+	size:      Option<u64>,
+	/// First offset not requested, and first offset not yet on disk.
+	requested: u64,
+	written:   u64,
+	/// Each ticket accepts contiguous pieces within its own range.
+	reads:     HashMap<u64, std::ops::Range<u64>>,
+	ready:     BTreeMap<u64, Bytes>,
+	output:    Option<NamedTempFile>,
+	writing:   bool,
+}
+
+// Two hub windows can be in flight per host. Allow one more on disk,
+// bounding queued bytes even when the destination is a slow volume.
+const WINDOW: u64 = crate::files::client::READ_WINDOW;
+
+impl Current {
+	fn new(host: HostId, from: String, to: PathBuf) -> Self {
+		Self {
+			source:    FileRef { host, path: PathBuf::from(from) },
+			path:      to,
+			size:      None,
+			requested: 0,
+			written:   0,
+			reads:     HashMap::new(),
+			ready:     BTreeMap::new(),
+			output:    None,
+			writing:   false,
+		}
+	}
+
+	fn fill(&mut self, files: &mut super::file::Files, job: u64) {
+		let limit = self
+			.size
+			.unwrap_or(WINDOW)
+			.min(self.written.saturating_add(3 * WINDOW));
+		while self.requested < limit {
+			let end = self
+				.requested
+				.saturating_add(WINDOW)
+				.min(self.size.unwrap_or(WINDOW));
+			if end > limit {
+				break;
+			}
+			let range = self.requested..end;
+			let ticket = super::file::fetch_download(files, job, &self.source, range.clone());
+			self.reads.insert(ticket, range);
+			self.requested = end;
+		}
+	}
+
+	fn accept(&mut self, ticket: u64, offset: u64, bytes: Bytes, size: u64, last: bool) -> bool {
+		let Some(range) = self.reads.get_mut(&ticket) else {
+			return false;
+		};
+		let Some(end) = offset.checked_add(bytes.len() as u64) else {
+			return false;
+		};
+		let stop = range.end.min(size);
+		if offset != range.start
+			|| end > stop
+			|| last != (end == stop)
+			|| (bytes.is_empty() && size != 0)
+			|| self.size.is_some_and(|old| old != size)
+		{
+			return false;
+		}
+		self.size = Some(size);
+		range.start = end;
+		if last {
+			self.reads.remove(&ticket);
+		}
+		self.ready.insert(offset, bytes);
+		true
+	}
 }
 
 /// A worker's report.
@@ -136,6 +212,9 @@ enum News {
 	/// Upload `job` put everything in place: the picked files and folders,
 	/// as they are called on the host.
 	Uploaded {
+		/// Destination host and directory.
+		host:  HostId,
+		into:  String,
 		/// The job.
 		job:   u64,
 		/// Their absolute paths there.
@@ -143,12 +222,16 @@ enum News {
 	},
 	/// Download `job`'s files and folders, listed.
 	Listed {
+		/// Local destination selected by a drop or the Downloads folder.
+		into: PathBuf,
 		/// The job.
 		job:  u64,
 		/// The picked ones, each with what is inside.
 		tops: Vec<Top>,
 	},
-	/// Job `job` failed.
+	/// A contiguous batch reached disk. The final batch publishes the file.
+	Written { job: u64, end: u64, output: Option<NamedTempFile> },
+	/// The job failed.
 	Failed {
 		/// The job.
 		job:     u64,
@@ -212,7 +295,8 @@ fn add(
 ) -> u64 {
 	let t = &mut app.desktop.transfers;
 	t.last += 1;
-	t.jobs.insert(t.last, Job { label, host, reply, fetch });
+	t.jobs
+		.insert(t.last, Job { started: app.ui.now, label, host, reply, fetch });
 	t.last
 }
 
@@ -311,7 +395,7 @@ pub fn upload(
 				}
 			});
 			tell(match sent {
-				Ok(paths) => News::Uploaded { job, paths },
+				Ok(paths) => News::Uploaded { job, host, into, paths },
 				Err(failure) => News::Failed { job, failure },
 			});
 		});
@@ -325,6 +409,17 @@ pub fn upload(
 /// machine's Downloads folder, each under a name free there; `reply` hears
 /// where they went.
 pub fn download(app: &mut Tern, host: HostId, files: Vec<Remote>, reply: Option<Replier>) {
+	download_into(app, host, files, downloads_dir(), reply);
+}
+
+/// Download to the local directory that received a drop.
+pub(super) fn download_into(
+	app: &mut Tern,
+	host: HostId,
+	files: Vec<Remote>,
+	into: PathBuf,
+	reply: Option<Replier>,
+) {
 	if files.is_empty() {
 		refuse(reply, &tr!("stage.transfer.no_files_to_download"));
 		return;
@@ -355,6 +450,7 @@ pub fn download(app: &mut Tern, host: HostId, files: Vec<Remote>, reply: Option<
 		queue: VecDeque::new(),
 		current: None,
 		files: 0,
+		completed_bytes: 0,
 		done: 0,
 		tops: Vec::new(),
 		shown_at: 0.0,
@@ -366,7 +462,7 @@ pub fn download(app: &mut Tern, host: HostId, files: Vec<Remote>, reply: Option<
 	let spawned =
 		stencil_thread::Builder::new("tern-transfer", stencil_thread::Qos::User).spawn(move || {
 			let news = match list(&client, &files) {
-				Ok(tops) => News::Listed { job, tops },
+				Ok(tops) => News::Listed { job, tops, into },
 				Err(failure) => News::Failed { job, failure },
 			};
 			let _ = tx.send(news);
@@ -399,14 +495,15 @@ pub fn open_copy(app: &mut Tern, file: &FileRef) {
 		return;
 	}
 	let fetch = Fetch {
-		host:     file.host,
-		queue:    VecDeque::new(),
-		current:  None,
-		files:    1,
-		done:     0,
-		tops:     to.iter().cloned().collect(),
-		shown_at: 0.0,
-		open:     true,
+		host:            file.host,
+		queue:           VecDeque::new(),
+		current:         None,
+		files:           1,
+		completed_bytes: 0,
+		done:            0,
+		tops:            to.iter().cloned().collect(),
+		shown_at:        0.0,
+		open:            true,
 	};
 	let job = add(
 		app,
@@ -492,6 +589,18 @@ fn mirror(root: &Path, address: &str, path: &str) -> PathBuf {
 		.fold(root.join(sanitized(&host)), |at, part| at.join(sanitized(part)))
 }
 
+/// Average throughput for the whole batch. Short copies finish before a
+/// useful sample is available.
+fn progress_label(sub: String, bytes: u64, elapsed_ms: f64) -> String {
+	if elapsed_ms < 500.0 {
+		return sub;
+	}
+	let elapsed = Duration::from_secs_f64(elapsed_ms / 1000.0);
+	let per_second = (u128::from(bytes) * 1000) / elapsed.as_millis();
+	let speed = stencil_editor::file::human_size(u64::try_from(per_second).unwrap_or(u64::MAX));
+	tr!("stage.transfer.rate", progress = sub.as_str(), speed = speed.as_str())
+}
+
 /// Shows what the workers report and goes on with the downloads they
 /// listed.
 pub fn poll(app: &mut Tern) {
@@ -508,16 +617,14 @@ pub fn poll(app: &mut Tern) {
 					human_sent = stencil_i18n::Arg::display(&(human(sent))),
 					human_total = stencil_i18n::Arg::display(&(human(total))),
 				);
+				let sub = progress_label(sub, sent, app.ui.now - j.started);
 				stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &text, &sub);
 			},
-			News::Uploaded { job, paths } => {
+			News::Uploaded { job, host, into, paths } => {
 				let Some(mut j) = app.desktop.transfers.jobs.remove(&job) else {
 					continue;
 				};
-				let into = paths
-					.first()
-					.and_then(|p| Path::new(p).parent())
-					.map_or_default(|p| p.to_string_lossy().into_owned());
+				super::explorer::transferred_into(app, host, Path::new(&into));
 				stencil_kit::toast(
 					&mut app.ui,
 					&tr!("stage.transfer.uploaded", j_label = j.label.as_str(),),
@@ -527,7 +634,8 @@ pub fn poll(app: &mut Tern) {
 					reply.send(&Reply::Transferred { paths });
 				}
 			},
-			News::Listed { job, tops } => planned(app, job, &tops),
+			News::Written { job, end, output } => written(app, job, end, output),
+			News::Listed { job, tops, into } => planned(app, job, &tops, into),
 			News::Failed { job, failure } => failed(app, job, failure),
 		}
 	}
@@ -535,13 +643,19 @@ pub fn poll(app: &mut Tern) {
 
 /// Download `job`'s files and folders are listed: picks their names in the
 /// Downloads folder, makes its folders and starts on the first file.
-fn planned(app: &mut Tern, job: u64, tops: &[Top]) {
-	let downloads = downloads_dir();
+fn planned(app: &mut Tern, job: u64, tops: &[Top], downloads: PathBuf) {
 	if let Err(error) = fs::create_dir_all(&downloads) {
 		failed(app, job, Failure::new(&tr!("stage.transfer.download_folder"), error));
 		return;
 	}
-	let steps = plan(&downloads, tops, |p| p.symlink_metadata().is_ok());
+	let jobs = &app.desktop.transfers.jobs;
+	let steps = plan(&downloads, tops, |p| {
+		p.symlink_metadata().is_ok()
+			|| jobs
+				.values()
+				.filter_map(|j| j.fetch.as_ref())
+				.any(|f| f.tops.iter().any(|path| path == p))
+	});
 	let Some(fetch) = app
 		.desktop
 		.transfers
@@ -590,63 +704,139 @@ fn next(app: &mut Tern, job: u64) {
 		finished(app, job);
 		return;
 	};
-	let host = fetch.host;
-	// A copy to open replaces the one before; a download never overwrites.
-	let created = if fetch.open {
-		fs::File::create(&to)
-	} else {
-		fs::File::create_new(&to)
-	};
-	let file = match created {
-		Ok(file) => file,
-		Err(error) => {
-			failed(app, job, Failure::new(&remote_name(&from), error));
-			return;
-		},
-	};
-	let source = FileRef { host, path: PathBuf::from(&from) };
-	let ticket = super::file::fetch_download(app, job, &source);
-	if let Some(fetch) = app
+	let mut current = Current::new(fetch.host, from, to);
+	current.fill(&mut app.files, job);
+	fetch.current = Some(current);
+}
+
+/// Accept each piece in its ticket's order. Different ranges can arrive in
+/// either order.
+pub fn piece(
+	app: &mut Tern,
+	job: u64,
+	ticket: u64,
+	offset: u64,
+	bytes: Bytes,
+	size: u64,
+	last: bool,
+) -> bool {
+	let Some(fetch) = app
 		.desktop
 		.transfers
 		.jobs
 		.get_mut(&job)
 		.and_then(|j| j.fetch.as_mut())
-	{
-		fetch.current = Some(Current { ticket, path: to, file });
+	else {
+		return false;
+	};
+	let Some(current) = fetch.current.as_mut() else {
+		return false;
+	};
+	if (fetch.open && size > OPEN_LIMIT) || !current.accept(ticket, offset, bytes, size, last) {
+		let name = upload::name_of(&current.path);
+		failed(app, job, Failure::new(&name, tr!("stage.transfer.invalid_range")));
+		return true;
 	}
+	current.fill(&mut app.files, job);
+	write_ready(app, job);
+	false
 }
 
-/// A piece of download `job`'s file (the hub's ticket `ticket`): `bytes`
-/// of its `size`, `last` or not. Whether the window should render.
-pub fn piece(app: &mut Tern, job: u64, ticket: u64, bytes: &[u8], size: u64, last: bool) -> bool {
-	let now = app.ui.now;
+/// Move contiguous pieces to a single writer, without copying the hub's
+/// buffers.
+fn write_ready(app: &mut Tern, job: u64) {
+	let Some(fetch) = app
+		.desktop
+		.transfers
+		.jobs
+		.get_mut(&job)
+		.and_then(|j| j.fetch.as_mut())
+	else {
+		return;
+	};
+	let Some(current) = fetch.current.as_mut() else {
+		return;
+	};
+	if current.writing || !current.ready.contains_key(&current.written) {
+		return;
+	}
+	let mut end = current.written;
+	let mut pieces = Vec::new();
+	while let Some(bytes) = current.ready.remove(&end) {
+		end += bytes.len() as u64;
+		pieces.push(bytes);
+	}
+	current.writing = true;
+	let output = current.output.take();
+	let path = current.path.clone();
+	let complete = Some(end) == current.size;
+	let replace = fetch.open;
+	let tx = app.desktop.transfers.tx.clone();
+	let wake = app.service_wake(super::services::Capability::Upload);
+	stencil_thread::pool(stencil_thread::Qos::User).spawn(move || {
+		let news = match write_batch(output, &path, pieces, complete, replace) {
+			Ok(output) => News::Written { job, end, output },
+			Err(error) => News::Failed { job, failure: Failure::new(&upload::name_of(&path), error) },
+		};
+		if tx.send(news).is_ok() {
+			wake.wake();
+		}
+	});
+}
+
+fn write_batch(
+	output: Option<NamedTempFile>,
+	path: &Path,
+	pieces: Vec<Bytes>,
+	complete: bool,
+	replace: bool,
+) -> io::Result<Option<NamedTempFile>> {
+	let mut file = match output {
+		Some(file) => file,
+		None => NamedTempFile::new_in(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?,
+	};
+	for bytes in pieces {
+		file.write_all(&bytes)?;
+	}
+	if !complete {
+		return Ok(Some(file));
+	}
+	if replace {
+		file.persist(path)?;
+	} else {
+		file.persist_noclobber(path)?;
+	}
+	Ok(None)
+}
+
+fn written(app: &mut Tern, job: u64, done: u64, output: Option<NamedTempFile>) {
 	let Some(j) = app.desktop.transfers.jobs.get_mut(&job) else {
-		return false;
+		return;
 	};
 	let Some(fetch) = j.fetch.as_mut() else {
-		return false;
+		return;
 	};
-	let Some(current) = fetch.current.as_mut().filter(|c| c.ticket == ticket) else {
-		return false;
+	let Some(current) = fetch.current.as_mut() else {
+		return;
 	};
-	if let Err(error) = current.file.write_all(bytes) {
-		let name = upload::name_of(&current.path);
-		failed(app, job, Failure::new(&name, error));
-		return true;
-	}
-	if last {
-		// Closed before the next one opens.
+	if output.is_none() {
 		fetch.current = None;
+		fetch.completed_bytes = fetch.completed_bytes.saturating_add(done);
 		fetch.done += 1;
 		next(app, job);
-		return true;
+		return;
 	}
+	current.written = done;
+	current.output = output;
+	current.writing = false;
+	current.fill(&mut app.files, job);
+	let now = app.ui.now;
+	let size = current.size.expect("received a file size before writing");
 	if now - fetch.shown_at < PROGRESS_MS {
-		return false;
+		write_ready(app, job);
+		return;
 	}
 	fetch.shown_at = now;
-	let done = current.file.metadata().map_or(0, |m| m.len());
 	let human = stencil_editor::file::human_size;
 	let (at, of) = (human(done), human(size));
 	let sub = if fetch.files > 1 {
@@ -664,9 +854,10 @@ pub fn piece(app: &mut Tern, job: u64, ticket: u64, bytes: &[u8], size: u64, las
 			of = stencil_i18n::Arg::display(&of),
 		)
 	};
+	let sub = progress_label(sub, fetch.completed_bytes.saturating_add(done), now - j.started);
 	let text = tr!("stage.transfer.downloading_2", j_label = j.label.as_str());
 	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &text, &sub);
-	true
+	write_ready(app, job);
 }
 
 /// Download `job`'s file (the hub's ticket `ticket`) could not be read.
@@ -678,7 +869,7 @@ pub fn unread(app: &mut Tern, job: u64, ticket: u64, error: &Error) {
 		.get(&job)
 		.and_then(|j| j.fetch.as_ref())
 		.and_then(|f| f.current.as_ref())
-		.filter(|c| c.ticket == ticket)
+		.filter(|c| c.reads.contains_key(&ticket))
 		.map(|c| upload::name_of(&c.path));
 	if let Some(name) = current {
 		failed(app, job, Failure::new(&name, error));
@@ -707,10 +898,15 @@ fn finished(app: &mut Tern, job: u64) {
 		);
 		return;
 	}
+	let destination = tops
+		.first()
+		.and_then(|path| path.parent())
+		.map_or_else(downloads_dir, Path::to_owned);
+	super::explorer::transferred_into(app, crate::session::hosts::LOCAL, &destination);
 	let text = tr!("stage.transfer.downloaded", j_label = j.label.as_str());
 	let sub = match tops.as_slice() {
 		[one] => crate::session::display_path(one),
-		_ => crate::session::display_path(&downloads_dir()),
+		_ => crate::session::display_path(&destination),
 	};
 	if let Some(reply) = j.reply.as_mut() {
 		let paths = tops
@@ -761,11 +957,8 @@ fn failed(app: &mut Tern, job: u64, failure: Failure) {
 			j_host = j.host.as_str(),
 		),
 	};
-	if let Some(current) = j.fetch.as_mut().and_then(|f| f.current.take()) {
-		drop(current.file);
-		if let Err(error) = fs::remove_file(&current.path) {
-			tracing::debug!(%error, "cannot remove a half-downloaded file");
-		}
+	if j.fetch.is_some() {
+		super::file::cancel_download(&mut app.files, job);
 	}
 	stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &text, &error);
 	if let Some(reply) = j.reply.as_mut() {
@@ -1056,7 +1249,44 @@ fn xdg_download(text: &str, home: &Path) -> Option<PathBuf> {
 mod tests {
 	use super::*;
 
-	/// `(name, folder)` pairs.
+	#[test]
+	fn download_rejects_gaps_truncation_and_changes_between_ranges() {
+		let mut current = Current::new(1, "data".into(), PathBuf::from("copy"));
+		current.reads.insert(10, 0..4);
+		current.reads.insert(11, 4..8);
+		let pair = Bytes::from_static(b"ab");
+		assert!(current.accept(11, 4, pair.clone(), 8, false));
+		assert!(!current.accept(10, 2, pair.clone(), 8, true));
+		assert!(!current.accept(10, 0, pair.clone(), 8, true));
+		assert!(!current.accept(10, 0, pair.clone(), 2, true));
+		assert!(current.accept(10, 0, pair.clone(), 8, false));
+		assert!(!current.accept(10, 0, pair, 8, false));
+	}
+
+	#[test]
+	fn download_publishes_only_on_completion_and_preserves_competing_files() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("report");
+		let first =
+			|| write_batch(None, &path, vec![Bytes::from_static(b"abc")], false, false).unwrap();
+		let partial = first();
+		assert!(!path.exists());
+		drop(partial);
+		assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+
+		let partial = first();
+		fs::write(&path, b"other").unwrap();
+		let tail = || vec![Bytes::from_static(b"def")];
+		let err = write_batch(partial, &path, tail(), true, false).unwrap_err();
+		assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+		assert_eq!(fs::read(&path).unwrap(), b"other");
+		let partial = first();
+		assert_eq!(fs::read(&path).unwrap(), b"other");
+		write_batch(partial, &path, tail(), true, true).unwrap();
+		assert_eq!(fs::read(&path).unwrap(), b"abcdef");
+	}
+
+	/// (name, folder) pairs.
 	fn wanted(names: &[(&str, bool)]) -> Vec<(String, bool)> {
 		names.iter().map(|&(n, d)| (n.to_owned(), d)).collect()
 	}

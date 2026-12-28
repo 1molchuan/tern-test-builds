@@ -432,28 +432,33 @@ pub(super) struct SessionState {
 
 /// State shared by the client, its reader and every link.
 pub(in crate::daemon) struct Shared {
+	/// QUIC congestion window in bytes at the last write acknowledgement.
+	/// Local sockets have no path limit.
+	pub(in crate::daemon) upload_cwnd: AtomicU64,
+	/// Only one upload at a time may pipeline on the shared send queue.
+	pub(super) bulk_upload: Mutex<()>,
 	/// Where requests go.
-	pub(super) transport:        Box<dyn Transport>,
+	pub(super) transport: Box<dyn Transport>,
 	/// Its number in a `tern record` recording ([`crate::record`]), kept
 	/// across reconnects.
-	pub(super) recording:        u64,
+	pub(super) recording: u64,
 	/// The daemon's process, as the local socket's peer said at the
 	/// handshake (unset over a network link), for
 	/// [`Client::moves_to_agent`].
 	#[cfg(target_os = "macos")]
-	pub(super) daemon_pid:       std::sync::OnceLock<u32>,
+	pub(super) daemon_pid: std::sync::OnceLock<u32>,
 	/// Consumer of replies from this connection.
-	pub(super) delivery:         Mutex<Delivery>,
+	pub(super) delivery: Mutex<Delivery>,
 	/// What any thread reads without a lock.
-	pub(super) meta:             ConnMeta,
+	pub(super) meta: ConnMeta,
 	/// What the connection keeps per pane. This lock inherits priority so
 	/// the UI thread, which takes it every frame, can lend priority to the
 	/// lower-QoS reader and parser threads that share it.
-	pub(super) panes:            PriorityMutex<Panes>,
+	pub(super) panes: PriorityMutex<Panes>,
 	/// The session's queues, feeds and settings.
-	pub(super) session:          Mutex<SessionState>,
+	pub(super) session: Mutex<SessionState>,
 	/// Every session registry ([`Shared::subsystems`]).
-	subsystems:                  Mutex<Subsystems>,
+	subsystems: Mutex<Subsystems>,
 	/// Its hellos ask to show every window's sessions at once
 	/// ([`Client::shows_every`]): a phone's link to its host.
 	pub(in crate::daemon) every: bool,
@@ -473,6 +478,8 @@ impl Shared {
 		Self {
 			recording: crate::record::client_number(),
 			transport: Box::new(transport),
+			bulk_upload: Mutex::new(()),
+			upload_cwnd: AtomicU64::new(u64::MAX),
 			#[cfg(target_os = "macos")]
 			daemon_pid: std::sync::OnceLock::new(),
 			delivery: Mutex::new(Delivery::Headless(stencil_thread::Wake::Noop)),

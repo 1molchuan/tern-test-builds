@@ -148,14 +148,17 @@ impl ExplorerView {
 			.find(|e| self.selected.contains(&e.path))
 	}
 
-	/// Returns all selected paths in display order.
-	pub fn selected_paths(&self) -> Vec<PathBuf> {
+	/// Selection in display order, including directory metadata for transfers.
+	fn selected_entries(&self) -> impl Iterator<Item = &EntryItem> {
 		self
 			.visible
 			.iter()
 			.filter(|e| self.selected.contains(&e.path))
-			.map(|e| e.path.clone())
-			.collect()
+	}
+
+	/// Returns all selected paths in display order.
+	pub fn selected_paths(&self) -> Vec<PathBuf> {
+		self.selected_entries().map(|e| e.path.clone()).collect()
 	}
 
 	/// Clears transient selection, rename, and path edit state on navigation.
@@ -282,6 +285,19 @@ pub fn sync(app: &mut Tern, pane_id: u64) {
 		);
 	}
 	views::sync_pane(app, pane_id, &block);
+}
+
+/// Transfers bypass the Explorer worker, so request the new listing explicitly.
+#[cfg(desktop)]
+pub(super) fn transferred_into(app: &mut Tern, host: HostId, dir: &std::path::Path) {
+	for pane in &app.session.panes {
+		if pane.explorer().is_some_and(|block| block.dir == dir)
+			&& hosts::host_of(pane.id) == host
+			&& let Some(view) = app.stage.registered_mut::<ExplorerView>(pane.id)
+		{
+			view.backend.refresh();
+		}
+	}
 }
 
 /// Polls all Explorer blocks' filesystem workers, remote thumbnail fetches,

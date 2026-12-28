@@ -36,6 +36,45 @@ fn the_socket_writes_in_order_without_holding_up_senders() {
 	assert_eq!(end.kind(), io::ErrorKind::UnexpectedEof);
 }
 
+/// A second chunk may travel before the first reply, but a rejected
+/// append must never be followed by a request publishing the file.
+#[cfg(unix)]
+#[test]
+fn upload_pipelines_appends_but_waits_for_success_before_publishing() {
+	let (ours, mut peer) = std::os::unix::net::UnixStream::pair().expect("pair");
+	peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+	let socket = Socket::open(ours, SEND_BUDGET).unwrap();
+	let shared = Arc::new(Shared::new(socket));
+	let client = Client::from_shared(shared.clone());
+	let worker = stencil_thread::Builder::new("upload-test", stencil_thread::Qos::User)
+		.spawn(move || {
+			let source = vec![7; 2 * wire::PUT_CHUNK + 1];
+			let mut progress = Vec::new();
+			let result =
+				client.upload("data", None, &mut source.as_slice(), &mut |n| progress.push(n));
+			(result, progress)
+		})
+		.unwrap();
+	let mut read = |expected| {
+		let frame = wire::read_frame(&mut peer).unwrap();
+		let Request::Put { id, offset, bytes, done, .. } = Request::decode(frame.into()).unwrap()
+		else {
+			panic!("expected an upload chunk");
+		};
+		assert_eq!((offset, bytes.len(), done), (expected, wire::PUT_CHUNK, false));
+		id
+	};
+	let first = read(0);
+	let second = read(wire::PUT_CHUNK as u64);
+	shared.apply(Reply::Put { id: first });
+	shared.apply(Reply::Error { id: second, error: "disk full".into() });
+	let (result, progress) = worker.join().unwrap();
+	assert!(result.is_err());
+	assert_eq!(progress, [wire::PUT_CHUNK as u64]);
+	shared.transport.close();
+	assert_eq!(wire::read_frame(&mut peer).unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+}
+
 /// `BoundedQueue` admits a single oversized frame when empty, tracks
 /// waiting bytes, and rejects overflow immediately without blocking.
 #[test]

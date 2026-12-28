@@ -454,7 +454,7 @@ impl Ticket {
 }
 
 /// The most a read of bytes ([`Files::bytes`]) asks a hub for at once.
-pub(super) const READ_WINDOW: u64 = 4 << 20;
+pub(crate) const READ_WINDOW: u64 = 4 << 20;
 /// The most windows of bytes asked of one host's hub and not all come yet:
 /// with every other reply, well inside the budget past which its service
 /// drops the link.

@@ -12,7 +12,8 @@
 //! **Into the tree.** A folder row (a file row: its folder; the empty area:
 //! the root) takes a Files drag of the same host (move, ⌥ copy) or files
 //! from outside (same volume move, other volume copy, ⌥ copy, ⌘ move) as
-//! one undoable operation ([`filetree::run_op`]). Files from outside onto
+//! one undoable operation ([`filetree::run_op`]). Cross-host drops between
+//! local and remote views copy in either direction. Files from outside onto
 //! a remote host's tree are uploaded into that folder instead
 //! ([`crate::view::transfer::upload`]: a copy, never overwriting; a host
 //! whose Tern takes no files says why in a toast). The target folder's row
@@ -98,9 +99,12 @@ const OPEN_MAX: usize = 20;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DragSession {
 	/// The dragged rows' host.
-	pub host:  HostId,
+	pub host:    HostId,
 	/// Their absolute paths on it.
-	pub paths: Vec<PathBuf>,
+	pub paths:   Vec<PathBuf>,
+	/// Directory flags in path order, captured before the source view can
+	/// change.
+	directories: Vec<bool>,
 }
 
 /// Puts back the multi-selection a press collapsed, so the drag it starts
@@ -111,10 +115,8 @@ pub type Restore = Box<dyn FnOnce(&mut Tern)>;
 struct Press {
 	/// Where it started.
 	arm:     Arm,
-	/// The pressed files' host.
-	host:    HostId,
 	/// What a drag would carry.
-	paths:   Vec<PathBuf>,
+	session: DragSession,
 	/// Runs as the drag starts.
 	restore: Option<Restore>,
 }
@@ -386,13 +388,18 @@ pub fn arm(app: &mut Tern, row: usize, button: PointerButton, mods: Modifiers, x
 	let Some(root) = app.session.files.root() else {
 		return;
 	};
-	let (_, flat, sel) = root.shown();
+	let (tree, flat, sel) = root.shown();
 	let selected = flat.get(row).is_some_and(|r| sel.contains(&r.tail));
-	let paths = if selected {
-		filetree::paths_of(root, filetree::top_most(root))
+	let rows = if selected {
+		filetree::top_most(root)
 	} else {
-		filetree::paths_of(root, [row])
+		vec![row]
 	};
+	let paths = rows
+		.into_iter()
+		.filter_map(|i| flat.get(i))
+		.map(|r| (root.abs(&tree.rel(r.tail)), tree.kind(r.tail).is_dir()))
+		.collect();
 	let restore = (selected && sel.len() > 1).then(|| -> Restore {
 		let (sel, key) = (sel.clone(), root.key.clone());
 		let filtering = root.filter.as_ref().is_some_and(|f| f.answered);
@@ -407,15 +414,16 @@ pub fn arm(app: &mut Tern, row: usize, button: PointerButton, mods: Modifiers, x
 pub fn arm_paths(
 	app: &mut Tern,
 	host: HostId,
-	paths: Vec<PathBuf>,
+	paths: Vec<(PathBuf, bool)>,
 	at: Vec2,
 	restore: Option<Restore>,
 ) {
 	if paths.is_empty() {
 		return;
 	}
-	app.tree.drag.press =
-		Some(Press { arm: Arm::new(at, THRESHOLD, Axis::Both), host, paths, restore });
+	let (paths, directories) = paths.into_iter().unzip();
+	let session = DragSession { host, paths, directories };
+	app.tree.drag.press = Some(Press { arm: Arm::new(at, THRESHOLD, Axis::Both), session, restore });
 }
 
 /// Puts back the tree's multi-selection `sel` that a press on one of its
@@ -442,7 +450,7 @@ fn pointermove(app: &mut Tern, pt: Vec2) {
 	if !press.arm.advance(pt) {
 		return;
 	}
-	let Some(Press { host, paths, restore, .. }) = app.tree.drag.press.take() else {
+	let Some(Press { session, restore, .. }) = app.tree.drag.press.take() else {
 		return;
 	};
 	// The press selected its row alone; the drag carries (and shows) the
@@ -450,17 +458,18 @@ fn pointermove(app: &mut Tern, pt: Vec2) {
 	if let Some(restore) = restore {
 		restore(app);
 	}
+	let paths = &session.paths;
 	let text = paths
 		.iter()
 		.map(|p| browse::shell_quote(&p.to_string_lossy()))
 		.collect::<Vec<_>>()
 		.join(" ");
-	let (data, allowed) = if hosts::on_this_machine(host) {
+	let (data, allowed) = if hosts::on_this_machine(session.host) {
 		(DragData { files: paths.clone(), text: Some(text), ..DragData::default() }, DragOps::ALL)
 	} else {
 		(DragData { text: Some(text), ..DragData::default() }, DragOps::COPY.with(DropOp::Move))
 	};
-	app.tree.drag.session = Some(DragSession { host, paths });
+	app.tree.drag.session = Some(session);
 	sync_meta(app);
 	super::flyout::dismiss(app);
 	app.ui.start_drag(data, None, allowed);
@@ -561,6 +570,30 @@ pub(crate) fn landing(
 		== 1;
 	let (items, op) = if let Some(s) = &app.tree.drag.session {
 		if s.host != host {
+			#[cfg(desktop)]
+			if performed == DropOp::Copy && allowed.contains(DropOp::Copy) {
+				if hosts::on_this_machine(s.host) {
+					let paths = s.paths.clone();
+					crate::view::transfer::upload(
+						app,
+						host,
+						paths,
+						dir.to_string_lossy().into_owned(),
+						None,
+					);
+				} else if hosts::on_this_machine(host) {
+					let files = s
+						.paths
+						.iter()
+						.zip(&s.directories)
+						.map(|(path, &dir)| crate::daemon::open::Remote {
+							path: path.to_string_lossy().into_owned(),
+							dir,
+						})
+						.collect();
+					crate::view::transfer::download_into(app, s.host, files, dir.to_owned(), None);
+				}
+			}
 			return None;
 		}
 		let op = if single {
@@ -649,7 +682,10 @@ pub(crate) fn answer(
 	match src {
 		Source::Files(s) => {
 			if s.host != host {
-				return None;
+				return (cfg!(desktop)
+					&& allowed.contains(DropOp::Copy)
+					&& (hosts::on_this_machine(s.host) || hosts::on_this_machine(host)))
+				.then_some(DropOp::Copy);
 			}
 			let op = pick(forced(mods).unwrap_or(DropOp::Move), allowed)?;
 			valid(&s.paths, dir, op).then_some(op)
@@ -657,18 +693,12 @@ pub(crate) fn answer(
 		Source::Outside => {
 			if !hosts::on_this_machine(host) {
 				// An upload: a copy (the drop says why a host can't).
-				return uploads().then(|| pick(DropOp::Copy, allowed)).flatten();
+				return (cfg!(desktop) && allowed.contains(DropOp::Copy)).then_some(DropOp::Copy);
 			}
 			// Paths show only on drop: the volume check comes then.
 			pick(forced(mods).unwrap_or(DropOp::Move), allowed)
 		},
 	}
-}
-
-/// Whether files from outside dropped on a remote host's tree upload there
-/// (desktop windows).
-const fn uploads() -> bool {
-	cfg!(desktop)
 }
 
 /// The folder a drop on element `node` lands in, resolved from DOM metadata.
@@ -1454,6 +1484,27 @@ mod tests {
 	/// A remote host's slot.
 	const BOX: HostId = 2;
 
+	#[cfg(desktop)]
+	#[test]
+	fn cross_host_file_drops_copy_in_either_direction_even_with_move_requested() {
+		let operation = |from, to, allowed| {
+			let src = Source::Files(DragSession {
+				host:        from,
+				paths:       vec![PathBuf::from("/dir/file"), PathBuf::from("/dir/folder")],
+				directories: vec![false, true],
+			});
+			answer(&src, to, Path::new("/dir"), allowed, Modifiers {
+				primary: true,
+				..Modifiers::default()
+			})
+		};
+		for (from, to) in [(hosts::LOCAL, BOX), (BOX, hosts::LOCAL)] {
+			assert_eq!(operation(from, to, DragOps::ALL), Some(DropOp::Copy));
+			assert_eq!(operation(from, to, DragOps::MOVE), None);
+		}
+		assert_eq!(operation(BOX, 3, DragOps::ALL), None);
+	}
+
 	/// Receivers read a `file://` URL as one more file: a drop outside this
 	/// window's own drag session would land each file twice.
 	#[test]
@@ -1466,7 +1517,13 @@ mod tests {
 		);
 		let mut app = Tern::new(session);
 		let paths = vec![dir.path().join("my notes.md"), dir.path().join("b.png")];
-		arm_paths(&mut app, hosts::LOCAL, paths.clone(), Vec2::new(0.0, 0.0), None);
+		arm_paths(
+			&mut app,
+			hosts::LOCAL,
+			paths.iter().cloned().map(|path| (path, false)).collect(),
+			Vec2::new(0.0, 0.0),
+			None,
+		);
 		pointermove(&mut app, Vec2::new(THRESHOLD * 2.0, 0.0));
 		let data = &app.ui.input().drag_out().expect("a drag").data;
 		assert_eq!(data.files, paths);

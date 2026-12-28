@@ -19,6 +19,7 @@ versions (`src/changelog.rs`).
 - **Pin chats**: keep a chat at the top of the Agents sidebar with its pin button, or P on its row.
 - **Split from the sidebar**: drag a chat out of the Agents sidebar onto a block to open the two side by side.
 - **Archive finished agents**: put finished chats, subagents and tasks away in the Agents sidebar; an agent can archive the tasks it started, which closes their chats.
+- Files blocks support dragging files and folders between local and remote views, with a transfer menu and speed readout for large copies.
 - **OpenCode**: typing `opencode` in a Tern shell opens it in Tern's chat, with its subagents, permissions, sessions and sign-in (OpenCode 2.4 or later).
 - **Delegate with `#`**: start a new chat or choose Delegate or Reference beside an existing one. Local and remote agents appear by icon and name in drafts and sent messages. The chat resumes in the background when they finish.
 - **Delegated agents beside the chat**: message, stop, archive or switch models from cards above the composer. Child chats appear in the top tab bar only while you view them. Use Back to parent chat above the draft to return.
