@@ -403,6 +403,8 @@ pub struct Event {
 	pub mods:           Modifiers,
 	/// Key for key events.
 	pub key:            Option<Key>,
+	/// Whether a `KeyDown` is the host's auto-repeat of a key held down.
+	pub repeat:         bool,
 	/// The physical key of a `KeyDown` or `KeyUp`.
 	pub physical:       Physical,
 	/// What the drag carries (drag events).
@@ -480,6 +482,7 @@ impl Event {
 				alt_right: false,
 			},
 			key: None,
+			repeat: false,
 			physical: Physical { code: Code::Unidentified, unshifted: None },
 			kinds: DragKinds { files: 0, text: false, urls: false },
 			allowed: DragOps::NONE,
@@ -722,6 +725,9 @@ pub struct NodeInput {
 	/// Document time (ms) of the last scroll of this container (overlay
 	/// scrollbar fade).
 	pub last_scroll: f64,
+	/// An element stands in for this container's vertical overlay scrollbar
+	/// ([`Document::replace_vertical_scrollbar`]).
+	pub(crate) own_bar: bool,
 	/// Rubber-band displacement of a scroll container's content past its
 	/// scroll range `[x, y]` in CSS px, in scroll-offset terms (negative past
 	/// the start, positive past the end): a touch pan stretching past an edge,
@@ -773,6 +779,7 @@ crate::lazy::vacant!(NodeInput, NodeInput {
 	scroll_revision:     0,
 	scroll_x:            0.0,
 	last_scroll:         0.0,
+	own_bar:             false,
 	overscroll:          gfx::Vec2::ZERO,
 	ime_off:             false,
 	secret:              false,
@@ -1120,9 +1127,9 @@ pub struct InputState {
 	/// Document time of the last selection drag autoscroll step, while the
 	/// pointer is past a scrollable edge ([`autoscroll`]).
 	autoscroll_at: Option<f64>,
-	/// The scroll container whose overlay scrollbar the pointer is over or
-	/// drags ([`scrollbar`]).
-	bar: Option<NodeId>,
+	/// The scroll container and axis (`0` horizontal, `1` vertical) whose
+	/// overlay scrollbar the pointer is over or drags ([`scrollbar`]).
+	bar: Option<(NodeId, usize)>,
 	/// Last pointer position in the window.
 	pointer: Option<gfx::Vec2>,
 	/// Changes that can affect a still pointer's target since the last hit
@@ -1153,8 +1160,9 @@ pub struct InputState {
 	caret_animation: CaretAnimation,
 	/// The key press an open IME composition kept from handlers
 	/// (`keys::down`), until the next input other than the IME's commit and
-	/// commands: handed to them if the IME passes it back as a command.
-	ime_key: Option<KeyPress>,
+	/// commands: handed to them if the IME passes it back as a command. With
+	/// whether it was an auto-repeat.
+	ime_key: Option<(KeyPress, bool)>,
 	/// The host's menu bar gets the next key press handlers leave
 	/// ([`Document::set_menus_next`]).
 	menus_next: bool,
@@ -1346,6 +1354,15 @@ impl InputState {
 	/// The scroll container whose overlay scrollbar the pointer is over or
 	/// drags; paint shows it fully meanwhile.
 	pub const fn bar(&self) -> Option<NodeId> {
+		match self.bar {
+			Some((node, _)) => Some(node),
+			None => None,
+		}
+	}
+
+	/// The scroll container and axis (`0` horizontal, `1` vertical) whose
+	/// overlay scrollbar the pointer holds.
+	pub const fn bar_axis(&self) -> Option<(NodeId, usize)> {
 		self.bar
 	}
 
@@ -1556,8 +1573,11 @@ struct Press {
 	/// Where it went down (viewport CSS px).
 	origin:   gfx::Vec2,
 	/// A handler prevented the `PointerDown` or a `PointerMove`: the document
-	/// handles the drag (a touch does not pan).
+	/// handles the drag (a touch does not pan, unless `pans`).
 	claimed:  bool,
+	/// A finger's drag pans although the `PointerDown` was prevented, up to
+	/// this scroll container ([`Document::let_press_pan`]).
+	pans:     Option<NodeId>,
 	/// The release clicks nothing (a prevented force click, a touch that
 	/// moved past the slop or long-pressed).
 	no_click: bool,
@@ -2162,8 +2182,8 @@ fn handle(doc: &mut Document, event: InputEvent, hit_test: HitTest<'_>) -> bool 
 			kinetic::track(doc, &wheel);
 			ran
 		},
-		InputEvent::KeyDown { key, mods, physical, .. } => {
-			let handled = keys::down(doc, key, mods, physical);
+		InputEvent::KeyDown { key, mods, repeat, physical } => {
+			let handled = keys::down(doc, KeyPress { key, mods, physical }, repeat);
 			doc.input.menus_next = false;
 			handled
 		},

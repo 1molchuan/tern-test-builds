@@ -15,7 +15,7 @@ use stencil_net::{
 use stencil_os::user::Account;
 
 #[cfg(unix)]
-use super::attach::login_session;
+use super::attach::{check_update_account, login_session};
 use super::{
 	Mode, Server,
 	attach::{Attached, own_daemon},
@@ -132,7 +132,7 @@ async fn handle(server: Arc<Server>, direct: Option<Direct>, arriving: Arriving)
 			return;
 		},
 	};
-	let forward = server.forward();
+	let forward = server.forward(&authed);
 	if authed.screen_input {
 		conn.set_stream_limits(2 + crate::daemon::remote::profile::TUNNELS, 1);
 	}
@@ -160,20 +160,14 @@ async fn handle(server: Arc<Server>, direct: Option<Direct>, arriving: Arriving)
 	conn.close(0, b"bye");
 	#[cfg(unix)]
 	if let Some(mut child) = attached.login {
-		// Closing its input ends the login; reap it off the loop.
-		drop(child.stdin.take());
 		let pid = child.id();
-		let reaped = stencil_os::unblock_long(
-			"tern-login-reaper",
-			stencil_thread::Qos::Background,
-			move || child.wait(),
-		);
-		match reaped.await {
-			Ok(Ok(status)) => {
+		// Closing its input ends the login.
+		drop(child.stdin.take());
+		match child.wait().await {
+			Ok(status) => {
 				tracing::debug!(program = "tern", pid, status = %status, "login helper exited");
 			},
-			Ok(Err(error)) => tracing::warn!(pid, error = %error, "cannot reap login helper"),
-			Err(error) => tracing::error!(pid, error = %error, "login helper reaper failed"),
+			Err(error) => tracing::warn!(pid, error = %error, "cannot reap login helper"),
 		}
 	}
 }
@@ -230,9 +224,9 @@ pub(super) async fn preauth(
 }
 
 /// Authenticates `conn` from `peer` once the gate's handshake is done:
-/// takes the control stream and runs [`authenticate`] on it; on failure counts
-/// it, logs the decision and sends the delayed denial (`Err` with the
-/// decision, or `None` when the connection closed before there was one).
+/// proves the client identity and checks the account for system updates.
+/// Counts, logs and returns refusals after sending the delayed denial.
+/// Returns `Err(None)` if the connection closed before a decision.
 async fn sign_in(
 	server: &Arc<Server>,
 	conn: Conn,
@@ -243,10 +237,16 @@ async fn sign_in(
 		return Err(None);
 	};
 	let mut attempt = Attempt::default();
-	let outcome = tokio::time::timeout(
-		HANDSHAKE,
-		authenticate(server, &conn, &peer, &mut send, &mut recv, &mut attempt),
-	)
+	let outcome = tokio::time::timeout(HANDSHAKE, async {
+		let authed = authenticate(server, &conn, &peer, &mut send, &mut recv, &mut attempt).await?;
+		#[cfg(unix)]
+		if authed.update && matches!(server.mode, Mode::System { .. }) {
+			check_update_account(server, &authed, &peer)
+				.await
+				.map_err(|error| Cause::UpdateAccount(error.to_string()))?;
+		}
+		Ok(authed)
+	})
 	.await
 	.unwrap_or_else(|_| Err(Cause::Handshake(String::from("handshake timed out"))));
 	match outcome {
@@ -272,17 +272,21 @@ async fn sign_in(
 /// An authenticated client.
 pub(super) struct Authed {
 	/// The client understands the screen input stream.
-	pub(super) screen_input: bool,
+	pub(super) screen_input:    bool,
 	/// Its chain, with the hop just verified.
-	pub(super) identity:     Identity,
+	pub(super) identity:        Identity,
 	/// The local user it acts as.
-	pub(super) account:      Account,
+	pub(super) account:         Account,
+	/// Whether the service may connect for it at all: not when its key's
+	/// `authorized_keys` entry says `no-port-forwarding`
+	/// ([`Server::forward`]).
+	pub(super) port_forwarding: bool,
 	/// Its hello asked to update the service, not for a session.
-	pub(super) update:       bool,
+	pub(super) update:          bool,
 	/// The daemon's hello its hello carried
 	/// ([`ClientMsg::Hello`](proto::ClientMsg::Hello)'s `greeting`): the
 	/// first frame the session gets.
-	pub(super) greeting:     Option<Bytes>,
+	pub(super) greeting:        Option<Bytes>,
 	/// Reply stream format negotiated with the client.
-	pub(super) encoding:     Encoding,
+	pub(super) encoding:        Encoding,
 }

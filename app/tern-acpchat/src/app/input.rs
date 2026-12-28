@@ -583,6 +583,7 @@ impl App {
 					text,
 					attachments: Vec::new(),
 					delivery: Delivery::FollowUp,
+					held: false,
 				});
 			},
 			dock::Action::Send(text) => self.send_text(ui, text, Delivery::Interrupt),
@@ -635,6 +636,10 @@ impl App {
 	/// are literal, including pasted-text labels. An external instruction
 	/// leaves the user's draft and attachments in place.
 	fn send_text(&mut self, ui: &mut Ui, text: String, delivery: Delivery) {
+		if !text.is_empty() && text.trim().is_empty() && self.draft.composer.attachments().is_empty()
+		{
+			return;
+		}
 		let visible = tern_mentions::visible(&text);
 		if visible == self.draft.composer.text || text == self.draft.composer.text {
 			let suffix = &text[self.draft.composer.text.len()..];
@@ -642,7 +647,7 @@ impl App {
 			whole.push_str(suffix);
 			self.submit(ui, &whole, delivery);
 		} else if !self.command(ui, &text) {
-			self.dispatch(ui, Queued { text, attachments: Vec::new(), delivery });
+			self.dispatch(ui, Queued { text, attachments: Vec::new(), delivery, held: false });
 		}
 	}
 
@@ -746,6 +751,7 @@ impl App {
 					text:        say,
 					attachments: Vec::new(),
 					delivery:    Delivery::Interrupt,
+					held:        false,
 				};
 				self.say_after(ui, prompt, ends);
 			},

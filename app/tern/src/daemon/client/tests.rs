@@ -346,6 +346,30 @@ fn a_hello_nobody_takes_is_silent() {
 	assert!(matches!(ConnectError::from(error), ConnectError::Silent));
 }
 
+/// A daemon saving its state holds its lock and may still accept: the
+/// wait for it to go asks the lock first, so it makes no connection for
+/// the daemon to take as a window and detach while it stops.
+#[cfg(unix)]
+#[test]
+fn waiting_for_a_stopping_daemon_connects_to_nothing_while_it_holds_its_lock() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let socket = super::super::private_socket(dir.path());
+	let lock = std::fs::File::create(transport::lock_path(&socket)).expect("lock file");
+	lock.try_lock().expect("claims the socket");
+	let wait = Duration::from_millis(20);
+	assert!(!gone_within(&socket, wait), "claimed but not listening yet");
+
+	let listener = std::os::unix::net::UnixListener::bind(&socket).expect("listens");
+	listener.set_nonblocking(true).expect("nonblocking");
+	assert!(!gone_within(&socket, wait), "it holds its lock");
+	let error = listener.accept().expect_err("nothing connected to it");
+	assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+
+	drop(listener);
+	drop(lock);
+	assert!(gone_within(&socket, Duration::from_secs(1)), "the lock and the socket are free");
+}
+
 /// Why [`Refusing`] cannot become another build in place.
 #[cfg(unix)]
 const NO_HANDOFF: &str = "cannot write the handoff file";
@@ -688,6 +712,41 @@ fn sqlite_sent(
 /// A SQLite reply for session 1.
 fn sqlite_reply(reply: &crate::daemon::sqlite::SqliteReply) -> Reply {
 	Reply::Sqlite { id: 1, json: serde_json::to_string(reply).unwrap() }
+}
+
+#[cfg(native)]
+#[test]
+fn a_directory_wait_keeps_partial_batches_until_completion_or_disconnect() {
+	let sent = Arc::new(Mutex::new(Vec::new()));
+	let shared = Arc::new(Shared::new(Recorder(Arc::clone(&sent))));
+	let client = Client::from_shared(Arc::clone(&shared));
+	let list = || client.list_dir("/home", Depth::Children { hidden: true }, false);
+	let listing = list();
+	let [Request::ListDir { id, .. }] = drain(&sent)[..] else {
+		panic!("expected a directory request");
+	};
+	let batch = |name: &str, done| Reply::Dir {
+		id,
+		root: String::from("/home"),
+		entries: vec![Entry { rel: name.to_owned(), dir: false }],
+		done,
+		error: None,
+	};
+	shared.apply(batch("first", false));
+	assert!(listing.wait(Duration::ZERO).is_none());
+	shared.apply(batch("second", true));
+	let entries = listing.wait(Duration::ZERO).expect("already complete");
+	assert_eq!(entries.iter().map(|e| e.rel.as_str()).collect::<Vec<_>>(), ["first", "second"]);
+
+	let interrupted = list();
+	shared.end_pending("offline");
+	assert!(
+		interrupted
+			.wait(Duration::ZERO)
+			.expect("connection ended")
+			.is_empty()
+	);
+	assert_eq!(interrupted.error().as_deref(), Some("offline"));
 }
 
 /// A client at the SQLite level recording what it sends.
@@ -2590,4 +2649,164 @@ fn history_updates_carry_the_latest_screen_instance() {
 			.iter()
 			.any(|update| matches!(update, Update::History { pane: 7, instance: 5, .. }))
 	);
+}
+
+#[cfg(unix)]
+#[test]
+fn handshake_marks_native_only_when_opted_in_and_gates_session_env_on_level() {
+	use super::super::identity::{Hop, Identity, Method};
+
+	let run = |kind: ClientKind, native: bool, server_version: u32, server_identity: Identity| {
+		let (ours, mut peer) = std::os::unix::net::UnixStream::pair().expect("pair");
+		let handle = stencil_thread::Builder::new("test-handshake-peer", stencil_thread::Qos::User)
+			.spawn(move || {
+				let first = wire::read_frame(&mut peer).expect("hello frame");
+				let hello = Request::decode(Bytes::from(first)).expect("hello");
+				let welcome = Reply::Welcome {
+					ids:           1,
+					layout:        None,
+					panes:         0,
+					identity:      server_identity,
+					conn:          7,
+					build:         None,
+					version:       server_version,
+					orchestration: wire::ORCHESTRATION,
+					plugins:       None,
+					window:        Some(String::new()),
+					room:          None,
+				};
+				wire::write_frame(&mut peer, &welcome.frame().expect("welcome frame"))
+					.expect("send welcome");
+				let mut follow_ups = Vec::new();
+				while let Ok(frame) = wire::read_frame(&mut peer) {
+					follow_ups.push(Request::decode(Bytes::from(frame)).expect("follow-up"));
+				}
+				(hello, follow_ups)
+			})
+			.expect("spawn peer");
+		let (client, _welcome) =
+			Client::handshake(ours, kind, "", Attach::Restore, HANDSHAKE, native, false)
+				.expect("handshake");
+		client.detach();
+		handle.join().expect("peer thread")
+	};
+
+	let local = Identity::chain(vec![], Hop::new("me", Method::Local, "", "box", "me"));
+	if Identity::from_env().is_some_and(|id| id.acting().method != Method::Local) {
+		// Running the tests inside a remote Tern pane cannot confer native
+		// provenance.
+		let (hello, follow) = run(ClientKind::Window, true, wire::SESSION_ENV_LEVEL, local);
+		assert!(matches!(hello, Request::Hello { native: false, .. }), "{hello:?}");
+		assert!(follow.is_empty(), "{follow:?}");
+		// Exercise the local cases in a fresh process, not by mutating the test
+		// runner.
+		let status = std::process::Command::new(std::env::current_exe().unwrap())
+			.arg("--exact")
+			.arg(concat!(
+				"daemon::client::tests::handshake_marks_native_only_when_opted_in_and_",
+				"gates_session_env_on_level"
+			))
+			.env_remove(super::super::identity::IDENTITY_ENV)
+			.status()
+			.unwrap();
+		assert!(status.success(), "{status}");
+		return;
+	}
+	let remote = Identity::chain(
+		vec![],
+		Hop::new("alice@github", Method::Tailscale, "100.64.0.2", "box", "alice"),
+	);
+
+	// Level 99 daemon: real handshake marks `native: true` on Hello (which
+	// level-99 daemons ignore) and never sends `Request::SessionEnv`.
+	let (hello_old, follow_old) =
+		run(ClientKind::Window, true, wire::SESSION_ENV_LEVEL - 1, local.clone());
+	assert!(matches!(hello_old, Request::Hello { native: true, .. }), "{hello_old:?}");
+	assert!(
+		!follow_old
+			.iter()
+			.any(|req| matches!(req, Request::SessionEnv(_))),
+		"level 99 peer must not receive SessionEnv: {follow_old:?}"
+	);
+
+	// Shared non-opted-in handshake (`native: false`, e.g. `/api` Script):
+	// Hello carries `native: false` and never sends `Request::SessionEnv`.
+	let (hello_non_native, follow_non_native) =
+		run(ClientKind::Cli, false, wire::SESSION_ENV_LEVEL, local.clone());
+	assert!(
+		matches!(hello_non_native, Request::Hello { native: false, .. }),
+		"{hello_non_native:?}"
+	);
+	assert!(
+		!follow_non_native
+			.iter()
+			.any(|req| matches!(req, Request::SessionEnv(_))),
+		"non-native handshake must not send SessionEnv: {follow_non_native:?}"
+	);
+
+	// Remote Welcome identity: even an opted-in handshake never sends
+	// `Request::SessionEnv`.
+	let (_hello_remote, follow_remote) =
+		run(ClientKind::Window, true, wire::SESSION_ENV_LEVEL, remote);
+	assert!(
+		!follow_remote
+			.iter()
+			.any(|req| matches!(req, Request::SessionEnv(_))),
+		"remote Welcome identity must not receive SessionEnv: {follow_remote:?}"
+	);
+
+	// Level 100 local native window: Hello carries `native: true`, and on Linux
+	// the real handshake sends `Request::SessionEnv` matching the process's
+	// allowlisted desktop session snapshot.
+	let (hello_new, follow_new) = run(ClientKind::Window, true, wire::SESSION_ENV_LEVEL, local);
+	assert!(matches!(hello_new, Request::Hello { native: true, .. }), "{hello_new:?}");
+	#[cfg(target_os = "linux")]
+	assert_eq!(follow_new, [Request::SessionEnv(stencil_login::env::desktop_session())]);
+	#[cfg(not(target_os = "linux"))]
+	assert!(
+		!follow_new
+			.iter()
+			.any(|req| matches!(req, Request::SessionEnv(_))),
+		"{follow_new:?}"
+	);
+}
+
+/// Of the panes a phone lists, only those it needs hold their chat; the rest
+/// still say whose session runs in them, also from a daemon's first screens
+/// for more of them than it decodes at once.
+#[test]
+fn only_the_panes_a_phone_needs_hold_their_chats() {
+	let (client, _sent) = recording(wire::VERSION, None);
+	let config = Config { surfaces: true, ..Config::default() };
+	let mut host = Screen::with_config(80, 24, config.clone());
+	host.feed(b"\x1b_tsp;o;{\"id\":\"s:1\",\"role\":\"omp.session\"}\x1b\\");
+	let frame = serde_json::json!({"sf": "s:1", "s": 1, "ops": [
+		["add", "m", "s:1", null, {"id": "m", "k": "text", "p": {"text": "a chat reply"}}],
+	]});
+	host.feed(format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+	let checkpoint = Bytes::from(host.save_live());
+	let panes: Vec<u64> = (1..=48).collect();
+	client.prioritize_layout(&panes, 1, Some(&[1]));
+	client.hear(Reply::Panes { epoch: 7, panes: panes.clone() });
+	for &pane in &panes {
+		client.hear(Reply::Snapshot {
+			pane,
+			cols: 80,
+			rows: 24,
+			exited: None,
+			keep_open: false,
+			screen: checkpoint.clone(),
+			instance: 1,
+			restart_id: 0,
+		});
+		client.hear(synced(pane, 1, 0));
+	}
+	for pane in panes {
+		let term = client
+			.take_terminal(pane, config.clone())
+			.expect("its screen");
+		let live = term.screen().surfaces().live().expect("its session");
+		assert!(live.chat());
+		assert_eq!(live.doc().get("m").is_some(), pane == 1, "pane {pane}");
+	}
 }

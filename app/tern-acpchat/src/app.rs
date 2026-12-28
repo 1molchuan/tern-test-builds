@@ -168,8 +168,15 @@ fn chat(launch: Launch) -> Exit {
 		// together and drawn once: a long transcript makes a render cost more
 		// than the gap between keys, and drawing after every key left typing
 		// further and further behind.
+		// Poll between picture batches. Waking ourselves instead would make
+		// `next` return before reading any keys waiting at the terminal.
 		let tick = app.tick();
-		if read(&mut app, &mut ui, tick) {
+		let timeout = if app.screen.dirty {
+			Some(Duration::ZERO)
+		} else {
+			tick
+		};
+		if read(&mut app, &mut ui, timeout) {
 			while app.leave.exit.is_none()
 				&& app.sign_in.login.is_none()
 				&& !app.draft.outside
@@ -515,6 +522,22 @@ struct Prompts {
 	/// The `_session/steering` sent into the running turn, not answered yet.
 	/// One at a time: while it is out everything else queues behind it.
 	steering: Option<Steer>,
+	/// Claude Code's cycles, for the turns it starts itself.
+	claude:   ClaudeCycle,
+}
+
+/// What Claude Code said about its cycles
+/// ([`stencil_acp::ext::ClaudeMessage`]).
+#[derive(Default)]
+struct ClaudeCycle {
+	/// A cycle started with no turn running and showed no output yet. Its first
+	/// output opens a turn: many cycles end without any.
+	begun:      bool,
+	/// The cycle opened a background turn. Its final cost still belongs to
+	/// it if Stop lets the next prompt go before the result arrives.
+	background: bool,
+	/// Each result can have a trailing idle, even past the next output.
+	owed_idles: usize,
 }
 
 /// The program status (OSC 7501): what was last reported and what it
@@ -614,8 +637,8 @@ struct Turn {
 	/// A prompt interrupted the turn to go next: it ends without an abort
 	/// error.
 	preempted: bool,
-	/// The agent started it on its own (`_qwencode/start_turn`): no prompt
-	/// answer ends it.
+	/// The agent started it on its own (`_qwencode/start_turn`, or Claude's
+	/// [`ClaudeCycle`]): no prompt answer ends it.
 	agent:     bool,
 	/// The agent started it without saying so ([`wake`]): when it last sent
 	/// something.

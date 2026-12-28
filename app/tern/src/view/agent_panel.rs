@@ -1436,8 +1436,13 @@ pub(super) fn tab_name<'a>(session: &'a Session, p: &Pane) -> Option<&'a str> {
 /// first prompt only while the tab has no title yet.
 fn session_title(session: &Session, p: &Pane) -> String {
 	tab_name(session, p)
-		.or_else(|| p.title().map(str::trim).filter(|s| !s.is_empty()))
-		.map_or_else(|| title(p), str::to_owned)
+		.map(str::to_owned)
+		.or_else(|| {
+			p.title()
+				.map(|s| s.trim().to_owned())
+				.filter(|s| !s.is_empty())
+		})
+		.unwrap_or_else(|| title(p))
 }
 
 /// A nested task has an assignment even when its program just says "omp".
@@ -1453,9 +1458,8 @@ pub(super) fn title(p: &Pane) -> String {
 		.filter(|s| !s.is_empty())
 		.or_else(|| {
 			p.title()
-				.map(str::trim)
+				.map(|s| s.trim().to_owned())
 				.filter(|s| !s.is_empty())
-				.map(str::to_owned)
 		})
 		.or_else(|| p.status()?.title.clone().filter(|s| !s.is_empty()))
 		.or_else(|| first_prompt(p))

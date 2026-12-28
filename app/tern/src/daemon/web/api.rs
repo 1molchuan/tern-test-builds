@@ -768,12 +768,14 @@ async fn wait_daemon(
 ) -> io::Result<Value> {
 	let mut stream = transport::into_async(stream)?;
 	let hello = Request::Hello {
-		version:  wire::VERSION,
-		identity: None,
-		kind:     ClientKind::Cli,
-		window:   String::new(),
-		fresh:    false,
-		every:    false,
+		version:       wire::VERSION,
+		identity:      None,
+		kind:          ClientKind::Cli,
+		window:        String::new(),
+		fresh:         false,
+		every:         false,
+		native:        false,
+		orchestration: wire::ORCHESTRATION,
 	};
 	let handshake = async {
 		wire::write_frame_async(&mut stream, &hello.frame()?).await?;

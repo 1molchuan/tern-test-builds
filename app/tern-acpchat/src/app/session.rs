@@ -587,6 +587,9 @@ impl App {
 			}
 			self.transcript.session.title = title;
 			self.transcript.session.usage = None;
+			if self.session.id.as_ref() != Some(&id) {
+				self.transcript.session.cost = None;
+			}
 			self.transcript.push(Entry::Welcome);
 			let (servers, dirs) = self.extras(&place.add_dirs);
 			let request = acp::LoadSessionRequest::new(id.clone(), place.cwd)
@@ -910,6 +913,9 @@ impl App {
 			self.transcript.session.title = Some(title);
 		}
 		let old = self.session.id.take_if(|old| *old != id);
+		if old.is_some() {
+			self.prompts.claude = super::ClaudeCycle::default();
+		}
 		// Whatever opened, the mark is spent: it must never outlive the session
 		// it was set for.
 		let doomed = self.session.doomed.take();
@@ -1012,6 +1018,7 @@ impl App {
 					text,
 					attachments: Vec::new(),
 					delivery: Delivery::Interrupt,
+					held: false,
 				});
 			}
 		}

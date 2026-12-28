@@ -88,7 +88,10 @@ impl App {
 		let effort = select_of(config, &acp::SessionConfigOptionCategory::ThoughtLevel)
 			.map(|(option, _)| option);
 		let picker = match select_of(config, &acp::SessionConfigOptionCategory::Model) {
-			Some((option, _)) => Picker::models(option, effort),
+			Some((option, _)) => match self.session.legacy.as_ref().filter(|_| self.agy()) {
+				Some(legacy) => Picker::antigravity_models(option, effort, legacy),
+				None => Picker::models(option, effort),
+			},
 			None => self
 				.session
 				.legacy

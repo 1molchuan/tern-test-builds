@@ -31,16 +31,16 @@ pub enum Request {
 	/// The first message: the window's protocol level.
 	Hello {
 		/// [`VERSION`] as the window knows it.
-		version:  u32,
+		version:       u32,
 		/// Who is connecting, as the network service verified it; `None`
 		/// from a local window (the daemon's own user).
-		identity: Option<Identity>,
+		identity:      Option<Identity>,
 		/// What is connecting.
-		kind:     ClientKind,
+		kind:          ClientKind,
 		/// The window whose structure and panes it shows or scripts (empty:
 		/// the first window). Each window key has a structure of its own,
 		/// and its panes' screens and output reach only that key's windows.
-		window:   String,
+		window:        String,
 		/// A window opening afresh (a launch, New Window), not reconnecting:
 		/// when another of the daemon's machine's windows already shows
 		/// `window` (or, for a numbered key, its structure waits to reopen),
@@ -48,14 +48,22 @@ pub enum Request {
 		/// of a window of this machine that left without closing for good),
 		/// which [`Reply::Welcome`]'s `window` names; another machine's
 		/// window showing it is mirrored.
-		fresh:    bool,
+		fresh:         bool,
 		/// A window that shows every window's sessions at once (a phone,
 		/// [`EVERY_LEVEL`]): it is welcomed with every window key's
 		/// structure together, hears every window key's panes, and its
 		/// edits go back into each key's structure; `window` is only where
 		/// what it starts goes first. An older daemon shows it the window
 		/// `window`.
-		every:    bool,
+		every:         bool,
+		/// True only for a direct native local client (a desktop window or
+		/// local CLI, never a browser tab through `tern web serve` or a remote
+		/// host; [`SESSION_ENV_LEVEL`]). Older relays re-encode `Hello`
+		/// without it so it reads as `false`.
+		native:        bool,
+		/// [`ORCHESTRATION`] as the client knows it: what it speaks beyond
+		/// `version` (0 from Stencil's Terns).
+		orchestration: u32,
 	},
 	/// Start a program in a new pane.
 	Spawn(Spawn),
@@ -151,6 +159,11 @@ pub enum Request {
 	/// ([`VIEWERS_LEVEL`]), so another window of its key closing for good
 	/// ends nothing. Said once on each connection.
 	Viewed,
+	/// Allowlisted graphical-session variables of a local Linux client
+	/// ([`SESSION_ENV_LEVEL`]): applied only to panes started or restarted
+	/// for that local client when the daemon predates the compositor.
+	/// Ignored for remote clients and browser tabs.
+	SessionEnv(BTreeMap<String, String>),
 	/// List a directory on the daemon's machine; answered by
 	/// [`Reply::Dir`] batches carrying the same `id`.
 	ListDir {
@@ -760,6 +773,15 @@ pub enum Request {
 		id:    u64,
 		/// The grant.
 		grant: PushGrant,
+	},
+	/// Whom this script acts for, as the web server authenticated them: the
+	/// panes it starts from here on are theirs.
+	///
+	/// Heard only from a [`ClientKind::Cli`] client, which is always a local
+	/// connection: whom the network service named stays who they are.
+	ActFor {
+		/// The person.
+		identity: Identity,
 	},
 	/// The daemon forgets grant `grant` and pushes with it no more
 	/// ([`PUSH_LEVEL`]); only a [`ClientKind::Remote`] client may say it.

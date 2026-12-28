@@ -63,7 +63,7 @@ impl ShownState {
 
 	fn send_screen(&mut self, shared: &Shared, id: u64, mut request: screen::Request) {
 		static NEXT_AUDIO: AtomicU64 = AtomicU64::new(1);
-		if shared.level() < wire::SCREEN_VIDEO_LEVEL {
+		if shared.orchestration() < wire::SCREEN_LEVEL {
 			match &mut request {
 				screen::Request::Open(screen::Open { quality: q, .. })
 				| screen::Request::Quality(q)
@@ -818,15 +818,24 @@ mod tests {
 
 	#[test]
 	fn screen_old_peer_uses_tiles() {
-		let (client, sent) = recording(100, None);
-		let session = client.screen_session();
-		session.send(screen::Request::Quality(screen::Quality {
-			codec: screen::Codec::H264,
-			..screen::Quality::LOSSY
-		}));
-		assert!(
-			matches!(sent.lock().last(), Some(Request::Screen { request: screen::Request::Quality(q), .. }) if q.codec == screen::Codec::Jpeg)
-		);
+		// Stencil's Terns say 0, whatever their level.
+		for (orchestration, codec) in [
+			(0, screen::Codec::Jpeg),
+			(wire::SCREEN_LEVEL - 1, screen::Codec::Jpeg),
+			(wire::SCREEN_LEVEL, screen::Codec::H264),
+		] {
+			let (client, sent) = recording(wire::VERSION, None);
+			client.shared.orchestrated(orchestration);
+			let session = client.screen_session();
+			session.send(screen::Request::Quality(screen::Quality {
+				codec: screen::Codec::H264,
+				..screen::Quality::LOSSY
+			}));
+			assert!(
+				matches!(sent.lock().last(), Some(Request::Screen { request: screen::Request::Quality(q), .. }) if q.codec == codec),
+				"{orchestration}"
+			);
+		}
 	}
 
 	#[test]

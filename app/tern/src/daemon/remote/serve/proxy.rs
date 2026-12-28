@@ -97,12 +97,13 @@ pub(super) struct Lanes {
 }
 
 impl Lanes {
-	/// Notes the protocol level `version` of the client's hello.
-	pub(super) fn greeted(&mut self, version: u32) {
+	/// Notes the protocol levels of the client's hello, `orchestration` on its
+	/// own scale ([`wire::ORCHESTRATION`]).
+	pub(super) fn greeted(&mut self, version: u32, orchestration: u32) {
 		// In-place checkpoints replace a mirror's history. Use the same
 		// ordered stream for their pages so an earlier page cannot overtake
 		// its replacement checkpoint.
-		self.adaptive_screen = version >= wire::SCREEN_ADAPTIVE_LEVEL;
+		self.adaptive_screen = orchestration >= wire::SCREEN_LEVEL;
 		self.history = (wire::LATE_SNAPSHOTS..wire::CREDIT_LEVEL).contains(&version);
 	}
 
@@ -385,7 +386,9 @@ pub(super) async fn merge<R: AsyncRead + Unpin>(
 			let payload = stamp(payload, request.as_ref(), &identity, &mut greeted)?;
 			// Before the hello reaches the daemon, so before any reply to it.
 			match &request {
-				Some(Request::Hello { version, .. }) => lanes.lock().greeted(*version),
+				Some(Request::Hello { version, orchestration, .. }) => {
+					lanes.lock().greeted(*version, *orchestration);
+				},
 				Some(Request::Screen { id, request: stencil_screen::proto::Request::Open(_) }) => {
 					let mut lanes = lanes.lock();
 					lanes.closed.remove(id);
@@ -441,15 +444,17 @@ pub(super) fn stamp(
 	greeted: &mut bool,
 ) -> io::Result<Bytes> {
 	match request {
-		Some(Request::Hello { version, kind, window, fresh, every, .. }) => {
+		Some(Request::Hello { version, kind, window, fresh, every, orchestration, .. }) => {
 			*greeted = true;
 			let hello = Request::Hello {
-				version:  *version,
-				identity: Some(identity.clone()),
-				kind:     *kind,
-				window:   window.clone(),
-				fresh:    *fresh,
-				every:    *every,
+				version:       *version,
+				identity:      Some(identity.clone()),
+				kind:          *kind,
+				window:        window.clone(),
+				fresh:         *fresh,
+				every:         *every,
+				native:        false,
+				orchestration: *orchestration,
 			};
 			Ok(Bytes::from(hello.encode()))
 		},

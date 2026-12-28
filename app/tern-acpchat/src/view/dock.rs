@@ -41,13 +41,17 @@ pub struct Queued {
 	pub attachments: Vec<Attachment>,
 	/// When it reaches the agent.
 	pub delivery:    Delivery,
+	/// An interrupt waiting for a command to run, or the command itself.
+	pub held:        bool,
 }
 
 /// When a prompt submitted while a turn runs reaches the agent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Delivery {
 	/// Ctrl+Enter: now. The agent takes it into the turn as a steer when it can,
-	/// else the turn stops and the prompt goes next.
+	/// else the turn stops and the prompt goes next. A command the agent
+	/// can't run from a steer waits for the turn to end instead, as does what
+	/// follows it.
 	Interrupt,
 	/// Enter, Send or Ctrl+Q: once the turn ends, behind every prompt that
 	/// interrupts it.

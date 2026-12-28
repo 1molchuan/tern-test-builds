@@ -15,7 +15,7 @@ screen-bench = []
 [dependencies]
 lz4_flex.workspace = true
 # A shared screen's sound travels as Opus (hosts encode, viewers decode).
-opus-rs.workspace = true
+etude.workspace = true
 parking_lot.workspace = true
 prost.workspace = true
 stencil-color.workspace = true

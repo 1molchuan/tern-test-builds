@@ -829,12 +829,14 @@ mod tests {
 	fn window(daemon: &mut Daemon, id: u64, identity: Option<Identity>) -> Frames {
 		let rx = join(daemon, id);
 		daemon.note(Note::Request(id, Request::Hello {
-			version:  wire::VERSION,
-			identity: None,
-			kind:     ClientKind::Window,
-			window:   String::from("w"),
-			fresh:    false,
-			every:    false,
+			version:       wire::VERSION,
+			identity:      None,
+			kind:          ClientKind::Window,
+			window:        String::from("w"),
+			fresh:         false,
+			every:         false,
+			native:        false,
+			orchestration: wire::ORCHESTRATION,
 		}));
 		if let Some(identity) = identity {
 			daemon.clients.get_mut(&id).expect("joined").conn.identity = identity;

@@ -71,6 +71,7 @@ Off a Mac, `just check-macos` (part of `just ci`) needs a macOS SDK in `SDKROOT`
 - **Threads and blocking work** — Use `stencil-thread` / `stencil-os` with the appropriate QoS class (`Interactive`, `User`, `Utility`, `Background`). Never use `std::thread::spawn`, `rayon::ThreadPoolBuilder`, `tokio::task::spawn_blocking`, or `tokio::net::lookup_host`.
 - **Hashing**: `stencil_hash::{HashMap, HashSet}` uses a fixed seed (deterministic order); keep `std::collections::{HashMap, HashSet}` for maps keyed by untrusted network input. Use `hash`/`hasher` in memory, `stable_hash`/`StableHasher` (XXH3) when stored or sent, and `fnv1a_*` only for existing names.
 - **Unsafe**: every `unsafe` block must have a preceding `// SAFETY:` comment stating its invariants.
+- **Source paths**: no `env!("CARGO_MANIFEST_DIR")` outside build scripts — it makes every checkout compile its own copy of the crate. Use `stencil_checkout::crate_dir!()` (tests, examples) or a relative `include_*!`.
 - **Logging**: `tracing` only — no `eprintln!` or ad-hoc loggers (`STENCIL_TRACE=1` or `ctl` `trace start`/`trace stop` writes Perfetto traces).
 - **UI code**: use typed colors from `stencil-color` (no raw triples or hand-parsed hex) and semantic `light-dark()` tokens. Animations and timers must read `ui.now`, never `Instant::now`.
 - **WGSL loops**: use hand-stepped `while` loops, never `for` (Naga's gated MSL loop hangs legacy AMD Metal); add new shader modules to `lib/gfx/tests/msl.rs`.

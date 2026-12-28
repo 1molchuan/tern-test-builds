@@ -203,6 +203,8 @@ mod tests {
 			window: String::new(),
 			fresh: false,
 			every: false,
+			native: false,
+			orchestration: wire::ORCHESTRATION,
 		}));
 		heard(&frames);
 		frames

@@ -219,15 +219,25 @@ impl Slot {
 /// Makes `host`, the element holding `list`'s tabs, carry their drags: the
 /// pointer's moves and release reach it while a press on a tab lasts.
 pub fn attach(ui: &mut Document, host: NodeId, list: List) {
+	// A wheel tick need not scroll the list or move the pointer off its row.
+	ui.on_event(host, EventKind::Wheel, |doc, _| {
+		super::defer_tracked(doc, super::tabcard::dismiss);
+	});
 	ui.on_event(host, EventKind::PointerMove, move |doc, ev| {
 		let (x, y) = (ev.x, ev.y);
 		let held = doc.input().pressed() == Some(PointerButton::Primary);
-		super::defer(doc, move |app| {
+		super::defer_tracked(doc, move |app| {
+			// The pointer merely passing over the tabs drags nothing.
+			if app.tab_drag.press.as_ref().is_none_or(|p| p.list != list) {
+				super::tabcard::dismiss(app);
+				return;
+			}
 			if held {
 				follow(app, list, x, y);
-			} else if app.tab_drag.press.as_ref().is_some_and(|p| p.list == list) {
+			} else {
 				cancel(app);
 			}
+			app.render_heard();
 		});
 	});
 	ui.on_event(host, EventKind::PointerUp, move |doc, ev| {
@@ -1562,7 +1572,7 @@ mod tests {
 		send(&mut app, InputEvent::PointerMove { x, y: y - 8.0, pointer, mods });
 		assert!(lifted(&app));
 
-		vtabs::tests::print_to(&mut app, pane, b"\x1b]7501;state=done:app=omp\x07");
+		vtabs::tests::print_to(&mut app, pane, b"\x1b]7501;state=idle:app=omp\x07");
 		app.ui.update(3000.0);
 		app.ui.run_callbacks();
 		app.drain_deferred();

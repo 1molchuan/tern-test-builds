@@ -180,12 +180,14 @@ impl Conn {
 	/// The socket opened: say hello as a window.
 	fn opened(&self) {
 		let hello = Request::Hello {
-			version:  wire::VERSION,
-			identity: None,
-			kind:     ClientKind::Window,
-			window:   String::new(),
-			fresh:    false,
-			every:    self.every,
+			version:       wire::VERSION,
+			identity:      None,
+			kind:          ClientKind::Window,
+			window:        String::new(),
+			fresh:         false,
+			every:         self.every,
+			native:        false,
+			orchestration: wire::ORCHESTRATION,
 		};
 		Socket(self.socket.clone()).send(&hello);
 	}

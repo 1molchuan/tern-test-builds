@@ -550,12 +550,14 @@ impl Raw {
 			.set_read_timeout(Some(Duration::from_secs(10)))
 			.expect("a timeout");
 		let hello = Request::Hello {
-			version:  wire::VERSION,
-			identity: None,
-			kind:     ClientKind::Cli,
-			window:   String::new(),
-			fresh:    false,
-			every:    false,
+			version:       wire::VERSION,
+			identity:      None,
+			kind:          ClientKind::Cli,
+			window:        String::new(),
+			fresh:         false,
+			every:         false,
+			native:        false,
+			orchestration: wire::ORCHESTRATION,
 		};
 		wire::write_frame(&mut stream, &hello.frame().expect("frame")).expect("hello");
 		let mut raw = Self(stream);

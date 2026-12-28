@@ -512,6 +512,8 @@ export type Node = {
 	--- Node kind (`"text"`, `"col"`, `"table"`, …).
 	k: string,
 	--- Props; any node also takes `key`, `tone`, `role` and `collapsed`. A `list` keeps its selected row in view only with `max = {lines = N}`.
+	--- `basis` is a fraction of the parent, `"content"` or a size such as `"60ch"`: in a `row` with `wrap = true`,
+	--- each window showing the block fits as many children on a line as its own width has room for.
 	--- A container with `transition = "layout"` (`transitionMs`, default 200) glides its descendants that carry a
 	--- `motionKey` (unique within it, kept across parents) to their new places on each update.
 	--- A container with `drag = act` lets the user drag its children to another index (a mouse drag; on a touch
@@ -645,8 +647,8 @@ export type MdOpts = {
 	cwd: string?,
 	--- `false`: shell code blocks offer no Run (for text the plugin does not trust).
 	run: boolean?,
-	--- Code block heads are icons (Run a play, Copy a copy turning into a check), their words in the tooltip
-	--- and accessible name.
+	--- Code block heads are icons (the language's own, Run a play, Copy a copy turning into a check), their
+	--- words in the tooltip and accessible name.
 	icons: boolean?,
 	--- `always`: code block heads always show, above the code; `hover` (default) shows them on hover or
 	--- focus, and always on a phone.
@@ -947,12 +949,24 @@ export type SpawnSpec = {
 	program: string,
 	--- Its arguments.
 	args: { string },
-	--- Working directory (always set; only the daemon expands a leading `~` in a returned one).
-	cwd: string,
-	--- Only the variables the daemon sets for the pane (`TERN_IDENTITY`, `TERN_PANE`, `TERN_PANE_SOCKET`,
-	--- `TERN_WINDOW_KEY`, `TERN_WINDOW_SOCKET`, `TERN_EXE`, `TERN_LENSES`, `TERN_LENSES_OFF`, `TERN_COMPLETE`, `TERN_BLOB_DIR`); the pane's base environment is the
+	--- Working directory, or nil if an earlier filter omitted it.
+	cwd: string?,
+	--- The pane's extra variables, including changes from earlier filters. Tern initially sets `TERN_IDENTITY`, `TERN_PANE`, `TERN_PANE_SOCKET`,
+	--- `TERN_WINDOW_KEY`, `TERN_WINDOW_SOCKET`, `TERN_EXE`, `TERN_LENSES`, `TERN_LENSES_OFF`, `TERN_COMPLETE`, `TERN_BLOB_DIR`; the pane's base environment is the
 	--- login environment, not the daemon's (`tern.getenv` here reads the daemon's).
 	env: { [string]: string },
+}
+
+--- Host only: a partial table returned by a `spawn` filter. Returning nil keeps the entire spec.
+export type SpawnResult = {
+	--- Omit to keep the previous program.
+	program: string?,
+	--- Omit to keep the previous arguments.
+	args: { string }?,
+	--- Omit to clear the directory override. Only the daemon expands a leading `~`.
+	cwd: string?,
+	--- Replaces all extra variables. Omit to clear them.
+	env: { [string]: string }?,
 }
 
 --- Host only: a chat session a pane is about to open again (after a restart, or in a fork), for the `reopen` hook. Tern
@@ -1161,7 +1175,7 @@ export type BlockRead = { info: PaneInfo } & (
 		error: string?, back: boolean, forward: boolean, driven: boolean,
 	}
 	| {
-		kind: "file", path: string?, host: string?, file_kind: string?, mode: string?,
+		kind: "file", path: string?, host: number?, file_kind: string?, mode: string?,
 		dirty: boolean?, load: any?, first: number?, total: number?, lines: { string }?,
 		caret: { line: number, col: number }?, selection: any?, size: number?,
 		image: { [string]: any }?, hex: { [string]: any }?, more: number?,
@@ -1919,6 +1933,8 @@ export type HostMessage = {
 	data: any,
 	--- The sending window's key, when it is a window of another process.
 	window: string?,
+	--- The sending client's connection, when known (see `PaneEvent.client`).
+	client: number?,
 	--- Answers the window's call with `value` (JSON-able).
 	reply: (self: HostMessage, value: any) -> (),
 }
@@ -3046,6 +3062,9 @@ export type ExportSpec = {
 	doc: string,
 }
 
+-- A handler can decline to answer by returning nothing, distinct in Luau from returning nil.
+type ReplyHandler<R, Args...> = ((Args...) -> R) | ((Args...) -> ())
+
 declare tern: {
 	--- Pure pane UI only. These helpers render keyed native markup and do not reach the service.
 	kit: {
@@ -3347,7 +3366,7 @@ declare tern: {
 	--- Subscribes `fn` to lifecycle event `name`; annotate its parameters with the payload types.
 	--- Both: `unload(cx)` before a reload replaces the plugin or it is turned off (stop the processes it supervises),
 	--- and `process_exit(ev: ProcessExitEvent, cx)`.
-	--- Host: `spawn(spec: SpawnSpec) -> SpawnSpec?` and `reopen(ev: ReopenEvent) -> string?` (sync filters; a string
+	--- Host: `spawn(spec: SpawnSpec) -> SpawnSpec | SpawnResult?` and `reopen(ev: ReopenEvent) -> string?` (sync filters; a string
 	--- replaces `ev.command`) and `(ev, cx: EffectCx)` for `command_started`,
 	--- `command_finished`, `cwd`, `title`, `pane_exited`, `widget_action` (WidgetActionEvent), and
 	--- `message(ev: HostMessage, cx: EffectCx) -> any` (a window half's `cx.hosts:send`; a non-nil return answers it).
@@ -3368,9 +3387,41 @@ declare tern: {
 	--- request is queued.
 	on: ((name: "locale", fn: (ev: LocaleEvent, cx: WindowCx) -> ()) -> ())
 		& ((name: "locale", fn: (ev: LocaleEvent) -> ()) -> ())
+		& ((name: "window_start" | "unload", fn: (cx: WindowCx) -> ()) -> ())
+		& ((name: "unload", fn: (cx: EffectCx) -> ()) -> ())
+		& ((name: "process_exit", fn: (ev: ProcessExitEvent, cx: WindowCx) -> ()) -> ())
+		& ((name: "process_exit", fn: (ev: ProcessExitEvent, cx: EffectCx) -> ()) -> ())
+		& ((name: "focus", fn: (ev: FocusEvent, cx: WindowCx) -> ()) -> ())
+		& ((name: "pane_created" | "pane_closed", fn: (ev: PaneLifecycleEvent, cx: WindowCx) -> ()) -> ())
+		& ((name: "tab_created" | "tab_closed", fn: (ev: TabEvent, cx: WindowCx) -> ()) -> ())
+		& ((name: "command_started", fn: (ev: CommandStartedEvent, cx: WindowCx) -> ()) -> ())
+		& ((name: "command_started", fn: (ev: CommandStartedEvent, cx: EffectCx) -> ()) -> ())
+		& ((name: "command_finished", fn: (ev: CommandFinishedEvent, cx: WindowCx) -> ()) -> ())
+		& ((name: "command_finished", fn: (ev: CommandFinishedEvent, cx: EffectCx) -> ()) -> ())
+		& ((name: "cwd", fn: (ev: CwdEvent, cx: WindowCx) -> ()) -> ())
+		& ((name: "cwd", fn: (ev: CwdEvent, cx: EffectCx) -> ()) -> ())
+		& ((name: "title", fn: (ev: TitleEvent, cx: WindowCx) -> ()) -> ())
+		& ((name: "title", fn: (ev: TitleEvent, cx: EffectCx) -> ()) -> ())
+		& ((name: "agent_finished", fn: (ev: AgentFinishedEvent, cx: WindowCx) -> ()) -> ())
+		& ((name: "agent_state", fn: (ev: AgentStateEvent, cx: WindowCx) -> ()) -> ())
+		& ((name: "review_changed", fn: (ev: ReviewChangedEvent, cx: WindowCx) -> ()) -> ())
+		& ((name: "git_changed", fn: (ev: GitChangedEvent, cx: WindowCx) -> ()) -> ())
+		& ((name: "float_moved", fn: (ev: FloatMovedEvent, cx: WindowCx) -> ()) -> ())
+		& ((name: "split_resized", fn: (ev: SplitResizedEvent, cx: WindowCx) -> ()) -> ())
+		& ((name: "zoom_changed", fn: (ev: ZoomChangedEvent, cx: WindowCx) -> ()) -> ())
+		& ((name: "session_ended", fn: (ev: SessionEndedEvent, cx: WindowCx) -> ()) -> ())
+		& ((name: "budget", fn: (ev: BudgetEvent, cx: WindowCx) -> ()) -> ())
+		& ((name: "canvas_action", fn: ReplyHandler<boolean?, CanvasAction, WindowCx>) -> ())
+		& ((name: "canvas_resized", fn: (ev: CanvasResized, cx: WindowCx) -> ()) -> ())
+		& ((name: "widget_action", fn: ReplyHandler<boolean?, WidgetActionEvent, WindowCx>) -> ())
+		& ((name: "widget_action", fn: (ev: WidgetActionEvent, cx: EffectCx) -> ()) -> ())
+		& ((name: "annotation", fn: ReplyHandler<boolean?, AnnotationEvent, WindowCx>) -> ())
+		& ((name: "notification_action", fn: (ev: NotificationActionEvent, cx: WindowCx) -> ()) -> ())
 		& ((name: "editor_hover", fn: (ev: EditorHover, cx: WindowCx) -> ()) -> ())
-		& ((name: "annotation", fn: (ev: AnnotationEvent, cx: WindowCx) -> boolean?) -> ())
-		& ((name: "message", fn: (ev: HostMessage, cx: EffectCx) -> any) -> ())
+		& ((name: "spawn", fn: ReplyHandler<SpawnSpec | SpawnResult?, SpawnSpec>) -> ())
+		& ((name: "reopen", fn: ReplyHandler<string?, ReopenEvent>) -> ())
+		& ((name: "pane_exited", fn: (ev: PaneExitedEvent, cx: EffectCx) -> ()) -> ())
+		& ((name: "message", fn: ReplyHandler<any, HostMessage, EffectCx>) -> ())
 		& ((name: string, fn: (...any) -> ...any) -> ()),
 
 	--- Window only: adds a palette command, also bindable as action `plugin.<plugin>.<id>`.

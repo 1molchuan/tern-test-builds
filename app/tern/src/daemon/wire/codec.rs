@@ -6,16 +6,25 @@ impl From<&Request> for pb::Request {
 	fn from(request: &Request) -> Self {
 		use request::Kind;
 		let kind = match request {
-			Request::Hello { version, identity, kind, window, fresh, every } => {
-				Kind::Hello(request::Hello {
-					version:  *version,
-					identity: identity.as_ref().map(pb::Identity::from),
-					kind:     client_kind_code(*kind),
-					window:   window.clone(),
-					fresh:    *fresh,
-					every:    *every,
-				})
-			},
+			Request::Hello {
+				version,
+				identity,
+				kind,
+				window,
+				fresh,
+				every,
+				native,
+				orchestration,
+			} => Kind::Hello(request::Hello {
+				version:       *version,
+				identity:      identity.as_ref().map(pb::Identity::from),
+				kind:          client_kind_code(*kind),
+				window:        window.clone(),
+				fresh:         *fresh,
+				every:         *every,
+				native:        *native,
+				orchestration: *orchestration,
+			}),
 			Request::Spawn(spawn) => Kind::Spawn(pb::Spawn::from(spawn)),
 			Request::RestartPane { id, spawn } => Kind::RestartPane(request::RestartPane {
 				spawn: Some(pb::Spawn::from(spawn)),
@@ -46,6 +55,7 @@ impl From<&Request> for pb::Request {
 			Request::CloseWindow => Kind::CloseWindow(request::CloseWindow {}),
 			Request::FollowViewers => Kind::FollowViewers(request::FollowViewers {}),
 			Request::Viewed => Kind::Viewed(request::Viewed {}),
+			Request::SessionEnv(vars) => Kind::SessionEnv(request::SessionEnv { vars: vars.clone() }),
 			Request::ListDir { id, path, depth, dirs_only } => {
 				let (depth, hidden) = match *depth {
 					Depth::Tree => (request::Depth::Tree, false),
@@ -295,6 +305,9 @@ impl From<&Request> for pb::Request {
 				Kind::PushRevoke(request::PushRevoke { grant: grant.clone() })
 			},
 			&Request::Presence { active } => Kind::Presence(request::Presence { active }),
+			Request::ActFor { identity } => {
+				Kind::ActFor(request::ActFor { identity: Some(pb::Identity::from(identity)) })
+			},
 			Request::SharedHosts => Kind::SharedHosts(request::SharedHosts {}),
 			Request::WidgetAction { plugin, widget, row, act, value } => {
 				Kind::WidgetAction(request::WidgetAction {
@@ -360,12 +373,14 @@ impl TryFrom<pb::Request> for Request {
 		use request::Kind;
 		Ok(match pb.kind.ok_or(DecodeError::Unknown)? {
 			Kind::Hello(m) => Self::Hello {
-				version:  m.version,
-				identity: m.identity.map(Identity::try_from).transpose()?,
-				kind:     client_kind_of(m.kind)?,
-				window:   m.window,
-				fresh:    m.fresh,
-				every:    m.every,
+				version:       m.version,
+				identity:      m.identity.map(Identity::try_from).transpose()?,
+				kind:          client_kind_of(m.kind)?,
+				window:        m.window,
+				fresh:         m.fresh,
+				every:         m.every,
+				native:        m.native,
+				orchestration: m.orchestration,
 			},
 			Kind::Spawn(m) => Self::Spawn(m.try_into()?),
 			Kind::RestartPane(m) => Self::RestartPane {
@@ -391,6 +406,7 @@ impl TryFrom<pb::Request> for Request {
 			Kind::CloseWindow(_) => Self::CloseWindow,
 			Kind::FollowViewers(_) => Self::FollowViewers,
 			Kind::Viewed(_) => Self::Viewed,
+			Kind::SessionEnv(m) => Self::SessionEnv(m.vars),
 			Kind::ListDir(m) => Self::ListDir {
 				id:        m.id,
 				path:      m.path,
@@ -588,6 +604,7 @@ impl TryFrom<pb::Request> for Request {
 				grant: m.grant.ok_or(DecodeError::Malformed)?.try_into()?,
 			},
 			Kind::PushRevoke(m) => Self::PushRevoke { grant: m.grant },
+			Kind::ActFor(m) => Self::ActFor { identity: identity_of(m.identity)? },
 			Kind::Presence(m) => Self::Presence { active: m.active },
 			Kind::SharedHosts(_) => Self::SharedHosts,
 			Kind::WidgetAction(m) => Self::WidgetAction {

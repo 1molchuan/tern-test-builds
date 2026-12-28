@@ -666,17 +666,16 @@ fn common(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 		style = style.with(Property::FlexShrink, s);
 	}
 	match p.get("basis") {
-		Some(Value::Number(n)) => {
-			#[expect(clippy::cast_possible_truncation, reason = "a CSS percentage")]
-			let pct = (n.as_f64().unwrap_or(0.0) * 100.0) as f32;
-			style = style.with(Property::FlexBasis, Length::Percent(pct));
-		},
 		Some(Value::String(s)) if s == "content" => {
 			style = style
 				.with(Property::FlexBasis, Keyword::Auto)
 				.with(Property::FlexShrink, 0.0);
 		},
-		_ => {},
+		basis => {
+			if let Some(e) = basis.and_then(Extent::parse) {
+				style = e.bound(style, Property::FlexBasis);
+			}
+		},
 	}
 	for (prop, props) in [
 		("min", [Property::MinWidth, Property::MinHeight]),

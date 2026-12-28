@@ -213,6 +213,7 @@ impl App {
 			text:        stencil_i18n::tr!("app_rewind.run_again", command = command.trim()),
 			attachments: Vec::new(),
 			delivery:    Delivery::FollowUp,
+			held:        false,
 		});
 		self.drain_queue(ui);
 	}
@@ -227,6 +228,7 @@ impl App {
 			text:        user.text.clone(),
 			attachments: user.sent.clone(),
 			delivery:    Delivery::Interrupt,
+			held:        false,
 		};
 		self.go_back(entry, Some(again));
 	}

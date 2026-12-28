@@ -1035,6 +1035,15 @@ vi = "Chuyển cửa sổ máy chủ…"
 zh-Hans = "切换主机窗口…"
 zh-Hant = "切換主機視窗…"
 
+[core.commands.try_demo]
+en = "Try a demo"
+
+[core.commands.could_not_open_the_demo]
+en = "Could not open the demo"
+
+[core.palette.a_pretend_computer_inside_the_app]
+en = "a pretend computer inside the app"
+
 [core.commands.add_remote_host]
 en = "Add remote host…"
 ar = "إضافة مضيف بعيد…"
@@ -7874,6 +7883,9 @@ ur = "چیٹ کا لنک کاپی کریں"
 vi = "Sao chép liên kết đến cuộc trò chuyện"
 zh-Hans = "复制聊天链接"
 zh-Hant = "複製聊天連結"
+
+[core.commands.copy_working_directory]
+en = "Copy working directory"
 
 [core.commands.copy_pane_id]
 en = "Copy pane ID"
@@ -38968,6 +38980,9 @@ vi = "Cách hiển thị thời gian."
 zh-Hans = "设置时间的显示格式。"
 zh-Hant = "設定時間的顯示格式。"
 
+[core.command_feedback.copied_working_directory]
+en = "Copied working directory"
+
 [core.command_feedback.copied_pane_id]
 en = "Copied pane ID"
 ar = "تم نسخ معرّف الجزء"
@@ -45160,7 +45175,7 @@ tr = "{count, plural, =1 {# eşleşme değiştirildi} other {# eşleşme değiş
 uk = "Замінено {count, plural, one {# збіг} few {# збіги} many {# збігів} other {# збігу}}, невдало: {failed}"
 ur = "{count, plural, =1 {# مماثلت} other {# مماثلتیں}} بدلی گئیں، {failed} ناکام"
 vi = "Đã thay thế {count, plural, other {# kết quả}}, {failed} thất bại"
-zh-Hans = "已替换 {count, plural, other {# 处匹配项}}，{failed} 处失败"
+zh-Hans = "已替换 {count, plural, other {# 处匹配项}}，出现 {failed} 个错误"
 zh-Hant = "已取代 {count, plural, other {# 個相符項目}}，{failed} 個失敗"
 
 [core.search.search_in]

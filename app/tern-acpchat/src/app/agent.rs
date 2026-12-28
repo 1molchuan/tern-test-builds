@@ -380,8 +380,8 @@ impl App {
 
 	/// The `_meta` every session request carries: for Claude
 	/// [`claude_meta`], with its thinking shown (summarized) unless turned off
-	/// in Settings, and what the launch forwards ([`crate::Forward::meta`]),
-	/// which wins.
+	/// in Settings, the messages around its turns, and what the launch
+	/// forwards ([`crate::Forward::meta`]), which wins.
 	pub(super) fn session_meta(&self) -> Option<acp::Meta> {
 		let forward = &self.launch.forward.meta;
 		let agent = &self.launch.agent;

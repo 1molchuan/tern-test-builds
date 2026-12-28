@@ -91,6 +91,19 @@ fn first_text(doc: &Document, node: NodeId) -> Option<String> {
 }
 
 #[test]
+fn compound_ids_must_all_match_and_each_adds_specificity() {
+	let mut doc = doc_with(
+		"#b#b { width: 12px } #b { width: 8px; height: 6px }
+		 #a#b, #b#a { height: 24px }",
+	);
+	let body = doc.body();
+	doc.set_attr(body, "id", "b");
+	let computed = style(&mut doc, body);
+	assert_eq!(px(&computed, Property::Height), 6.0);
+	assert_eq!(px(&computed, Property::Width), 12.0);
+}
+
+#[test]
 fn specificity_order_inline_and_important() {
 	let mut doc = doc_with(
 		"div.a{color:rgb(1,0,0)} .a{color:rgb(2,0,0)}
@@ -206,6 +219,50 @@ fn layers_rank_in_declaration_order_below_unlayered_rules() {
 	let cascade = doc.cascade(w);
 	let layers: Vec<Option<&str>> = cascade.rules.iter().map(|r| r.layer.as_deref()).collect();
 	assert!(layers.contains(&Some("late")) && layers.contains(&Some("base")), "{layers:?}");
+}
+
+#[test]
+fn sibling_sublayers_rank_in_declaration_order_within_their_parent() {
+	let mut doc = doc_with(
+		"@layer a.first, a.second, b;
+		 @layer b { .p { color: rgb(3,0,0) } }
+		 @layer a.second { .p, .q { color: rgb(2,0,0) } }
+		 @layer a.first { .p, .q { color: rgb(1,0,0) } }",
+	);
+	let body = doc.body();
+	let p = el(&mut doc, body, Tag::Div, "p");
+	let q = el(&mut doc, body, Tag::Div, "q");
+	assert_eq!(rgba(style(&mut doc, p).color(Property::Color))[0], 3, "`b` beats all of `a`");
+	assert_eq!(rgba(style(&mut doc, q).color(Property::Color))[0], 2, "`second` beats `first`");
+}
+
+#[test]
+fn deep_layers_rank_in_constant_stack() {
+	stencil_thread::Builder::new("deep-layers", stencil_thread::Qos::User)
+		.stack_size(256 * 1024)
+		.spawn(|| {
+			let deep = vec!["a"; 20_000].join(".");
+			let mut doc = doc_with(&format!(
+				"@layer {deep} {{ .x {{ color: rgb(1,0,0) }} .y {{ color: rgb(1,0,0) !important }} }}
+				 @layer a.a {{ .x, .y {{ color: rgb(2,0,0) }} }}"
+			));
+			let body = doc.body();
+			let x = el(&mut doc, body, Tag::Div, "x");
+			let y = el(&mut doc, body, Tag::Div, "y");
+			assert_eq!(
+				rgba(style(&mut doc, x).color(Property::Color))[0],
+				2,
+				"an outer layer beats the layers nested in it"
+			);
+			assert_eq!(
+				rgba(style(&mut doc, y).color(Property::Color))[0],
+				1,
+				"!important in the innermost layer beats the outer one"
+			);
+		})
+		.expect("spawning the layer thread")
+		.join()
+		.expect("ranking 20000 nested layers");
 }
 
 #[test]
@@ -441,6 +498,47 @@ fn cached_scope_roots_follow_nested_boundaries_and_moves() {
 	assert_eq!(colors(&mut doc), [1, 1]);
 	doc.append(inner, branch);
 	assert_eq!(colors(&mut doc), [3, 3]);
+}
+
+#[test]
+fn ancestor_change_before_scope_pseudo_invalidates_scoped_subjects() {
+	let mut doc = doc_with(
+		"@scope (#bar) {
+			html.outline :scope#bar { padding-left: 4px }
+			html.outline :scope#bar .item { margin-left: 6px }
+			html.divided :scope#bar { padding-left: 8px }
+			html.divided :scope#bar .item { margin-left: 12px }
+			html.accent :scope#bar .item:not(:scope) { margin-top: 9px }
+		}",
+	);
+	let html = doc.root();
+	let body = doc.body();
+	let bar = el(&mut doc, body, Tag::Div, "");
+	doc.set_attr(bar, "id", "bar");
+	let item = el(&mut doc, bar, Tag::Div, "item");
+	doc.add_class(html, "outline");
+
+	assert_eq!(px(&style(&mut doc, bar), Property::PaddingLeft), 4.0);
+	assert_eq!(px(&style(&mut doc, item), Property::MarginLeft), 6.0);
+	assert_eq!(px(&style(&mut doc, item), Property::MarginTop), 0.0);
+
+	// Switching directly between two ancestor classes whose rules all
+	// contain `:scope` must re-match both the scope root and descendants.
+	doc.remove_class(html, "outline");
+	doc.add_class(html, "divided");
+	assert_eq!(px(&style(&mut doc, bar), Property::PaddingLeft), 8.0);
+	assert_eq!(px(&style(&mut doc, item), Property::MarginLeft), 12.0);
+
+	doc.remove_class(html, "divided");
+	doc.add_class(html, "outline");
+	assert_eq!(px(&style(&mut doc, bar), Property::PaddingLeft), 4.0);
+	assert_eq!(px(&style(&mut doc, item), Property::MarginLeft), 6.0);
+
+	// `:not(:scope)` in an invalidation subject must not invert into `:not(*)`.
+	doc.add_class(html, "accent");
+	assert_eq!(px(&style(&mut doc, item), Property::MarginTop), 9.0);
+	doc.remove_class(html, "accent");
+	assert_eq!(px(&style(&mut doc, item), Property::MarginTop), 0.0);
 }
 
 #[test]
@@ -964,6 +1062,90 @@ fn var_substitution_and_dark_theme() {
 	assert_eq!(rgba(s.color(Property::BackgroundColor)), [79, 134, 255, 22]);
 	assert_eq!(rgba(s.color(Property::Color)), [0xed, 0xed, 0xed, 100]);
 	assert_eq!(rgba(style(&mut doc, y).color(Property::Color)), [0xed, 0xed, 0xed, 100]);
+}
+
+#[test]
+fn an_invalid_custom_property_leaves_its_readers_their_fallbacks() {
+	let mut doc = doc_with(
+		".x{--late:var(--b,no);--a:var(--missing);--b:var(--a,rgb(0,128,0));color:var(--b);
+		    --off:initial;--c:var(--off,1px);--d:var(--d\\62,2px)}
+		 .y{--self:var(--self,1px);--p:var(--q,2px);--q:var(--p,3px);--r:var(--p,4px);
+		    --s:var(--ok,var(--s));--ok:5px;
+		    --t:var(--missing) var(--u);--u:var(--t,6px);
+		    --k:var(--l) var(--m);--l:var(--k,7px);--m:var(--l,8px)}",
+	);
+	let body = doc.body();
+	let x = el(&mut doc, body, Tag::Div, "x");
+	let s = style(&mut doc, x);
+	assert_eq!(rgba(s.color(Property::Color)), [0, 128, 0, 100]);
+	assert_eq!(s.var("--a"), None);
+	assert_eq!(s.var("--late"), Some("rgb(0,128,0)"));
+	assert_eq!(s.var("--c"), Some("1px"));
+	assert_eq!(s.var("--d"), Some("2px"), "another name, escaped");
+
+	let y = el(&mut doc, body, Tag::Div, "y");
+	let s = style(&mut doc, y);
+	// Every property of a cycle is invalid, whatever its own fallback.
+	for name in ["--self", "--p", "--q", "--s", "--t", "--u", "--k", "--l", "--m"] {
+		assert_eq!(s.var(name), None, "{name}");
+	}
+	assert_eq!(s.var("--r"), Some("4px"));
+}
+
+#[test]
+fn comments_in_var_arguments_do_not_create_cycles_or_start_fallbacks() {
+	let mut doc = doc_with(
+		".x{--a:var(--missing /* (var(--a)) */,7px);
+		    --b:var(--missing /* old, var(--b) */,9px);
+		    margin-left:var(--a,1px);margin-top:var(--b,1px)}",
+	);
+	let body = doc.body();
+	let x = el(&mut doc, body, Tag::Div, "x");
+	let s = style(&mut doc, x);
+	assert_eq!(px(&s, Property::MarginLeft), 7.0);
+	assert_eq!(px(&s, Property::MarginTop), 9.0);
+}
+
+#[test]
+fn a_long_chain_of_custom_properties_resolves_in_any_order() {
+	const N: usize = 1000;
+	let mut steps: Vec<_> = (0..N)
+		.map(|k| format!("--v{k}:var(--v{});", k + 1))
+		.collect();
+	steps.push(format!("--v{N}:rgb(0,128,0);"));
+	let down = steps.concat();
+	steps.reverse();
+	let up = steps.concat();
+	// The last one reads the first: all of them are in the cycle.
+	let ring = down.replace("rgb(0,128,0)", "var(--v0,1px)");
+	let mut doc = doc_with(&format!(
+		".x{{{down}color:var(--v63,red)}}.y{{{up}color:var(--v0,red)}}.z{{{ring}}}"
+	));
+	let body = doc.body();
+	for class in ["x", "y"] {
+		let el = el(&mut doc, body, Tag::Div, class);
+		let s = style(&mut doc, el);
+		assert_eq!(rgba(s.color(Property::Color)), [0, 128, 0, 100], "{class}");
+		assert_eq!(s.var("--v0"), Some("rgb(0,128,0)"), "{class}");
+	}
+	let z = el(&mut doc, body, Tag::Div, "z");
+	let s = style(&mut doc, z);
+	assert_eq!([s.var("--v0"), s.var("--v500"), s.var("--v1000")], [None; 3]);
+}
+
+#[test]
+fn custom_properties_doubling_at_every_step_stop_at_a_limit() {
+	let steps: Vec<_> = (1..=22)
+		.rev()
+		.map(|k| format!("--v{k}:var(--v{0})var(--v{0});", k - 1))
+		.collect();
+	let mut doc = doc_with(&format!(".x{{{}--v0:x;--w:var(--v22,none)}}", steps.concat()));
+	let body = doc.body();
+	let x = el(&mut doc, body, Tag::Div, "x");
+	let s = style(&mut doc, x);
+	assert_eq!(s.var("--v4"), Some(&*"x".repeat(16)));
+	assert!(s.var("--v22").is_none());
+	assert_eq!(s.var("--w"), Some("none"));
 }
 
 #[test]
@@ -2187,7 +2369,7 @@ fn has_leaf_invalidation_keeps_unkeyed_alternatives_and_stateful_descendants() {
 
 #[test]
 fn has_anchors_in_tern_sheets_are_keyed() {
-	let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+	let root = stencil_checkout::crate_dir!().join("../..");
 	let mut doc = doc_with("");
 	for package in ["app/tern", "app/tern-surface", "lib/kit", "lib/theme-geist"] {
 		let mut dirs = vec![root.join(package).join("styles")];
@@ -5635,4 +5817,270 @@ fn an_ancestor_change_restyles_only_what_its_rules_name() {
 		doc.add_class(panes[0][0], "on");
 	});
 	assert_eq!(restyled, [named, panes[0]].concat());
+}
+
+/// Replacing or removing a program-scoped sheet (`Binding::Program`) only
+/// restyles descendants of `[data-scope="<scope>"]`, never sibling panes, and
+/// re-installing an identical clean sheet is a complete no-op.
+#[test]
+fn replace_scoped_sheet_restyles_only_its_scope_subtree() {
+	let mut doc = Document::new();
+	let body = doc.body();
+	let build_pane = |doc: &mut Document, scope: &'static str| {
+		let host = el(doc, body, Tag::Div, "pane");
+		doc.set_attr(host, "data-scope", scope);
+		let mut rows = Vec::new();
+		for _ in 0..40 {
+			let row = el(doc, host, Tag::Div, "row");
+			el(doc, row, Tag::Span, "lbl");
+			rows.push(row);
+		}
+		(host, rows)
+	};
+	let (s1, s1_rows) = build_pane(&mut doc, "s1");
+	let (s2, s2_rows) = build_pane(&mut doc, "s2");
+	let outside = el(&mut doc, body, Tag::Div, "row");
+	restyle(&mut doc);
+
+	let in_s2_or_outside = |nodes: &[NodeId]| {
+		nodes
+			.iter()
+			.any(|&n| n == s2 || n == outside || s2_rows.contains(&n))
+	};
+
+	// First install: restyles only s1's subtree.
+	let r1 = restyled_by(&mut doc, |d| {
+		assert!(
+			d.replace_scoped_sheet("prog.css", ".row { margin-left: 4px; }", "s1")
+				.is_empty()
+		);
+	});
+	assert!(!r1.is_empty());
+	assert!(!in_s2_or_outside(&r1), "sibling scope and outside must stay untouched");
+	assert_eq!(px(&doc.nodes[s1_rows[0]].style.computed, Property::MarginLeft), 4.0);
+	assert_eq!(px(&doc.nodes[s2_rows[0]].style.computed, Property::MarginLeft), 0.0);
+	assert_eq!(px(&doc.nodes[outside].style.computed, Property::MarginLeft), 0.0);
+
+	// Identical clean re-install: complete no-op.
+	let r_noop = restyled_by(&mut doc, |d| {
+		assert!(
+			d.replace_scoped_sheet("prog.css", ".row { margin-left: 4px; }", "s1")
+				.is_empty()
+		);
+	});
+	assert!(r_noop.is_empty(), "identical clean scoped sheet must not restyle");
+
+	// Changed source: restyles only s1's subtree and resolves pending path
+	// reads.
+	assert!(
+		doc.replace_scoped_sheet("prog.css", ".row { margin-left: 9px; }", "s1")
+			.is_empty()
+	);
+	doc.resolve_pending_styles(s1_rows[0]);
+	assert_eq!(px(&doc.nodes[s1_rows[0]].style.computed, Property::MarginLeft), 9.0);
+	let r2 = restyled_by(&mut doc, |_| {});
+	assert!(!in_s2_or_outside(&r2));
+	assert_eq!(px(&doc.nodes[s1_rows[39]].style.computed, Property::MarginLeft), 9.0);
+	assert_eq!(px(&doc.nodes[s2_rows[0]].style.computed, Property::MarginLeft), 0.0);
+
+	// Removal: restyles only s1's subtree and clears its scoped declarations.
+	let r3 = restyled_by(&mut doc, |d| {
+		assert_eq!(d.remove_sheet("prog.css"), 1);
+	});
+	assert!(!r3.is_empty());
+	assert!(!in_s2_or_outside(&r3));
+	assert_eq!(px(&doc.nodes[s1_rows[0]].style.computed, Property::MarginLeft), 0.0);
+	let _ = s1;
+}
+
+/// Toggling unrelated classes (`scrolled`, `far`, `live`, `caret-idle`) on
+/// `.tv` during `grid_update` must not rematch the `.tv` pane's entire
+/// descendant subtree, even when another rule has a `:has(:is(.tv:not(.covered)
+/// > ...))` context compound; toggling `.covered` itself must still flip the
+/// `:has()`.
+#[test]
+fn has_context_ignores_unrelated_class_toggles_on_tv() {
+	let mut doc = doc_with(
+		".nbo.scrolled { opacity: 0.5 }
+		 .tv .tv-back.scrolled { display: inline-flex }
+		 .tv .tv-back.far { opacity: 1 }
+		 .tv.live .tv-back { margin-left: 2px }
+		 .tv.caret-idle .sf-caret { opacity: 0.8 }
+		 .tn-pane:has(:is(.tv:not(.covered) > .tv-dock, .tv.covered > .tv-cover) > .sf-dock .sf-place) > \
+		 .tn-head .tn-cwd { display: none }",
+	);
+	let body = doc.body();
+	let pane = el(&mut doc, body, Tag::Div, "tn-pane");
+	let head = el(&mut doc, pane, Tag::Div, "tn-head");
+	let cwd = el(&mut doc, head, Tag::Span, "tn-cwd");
+	let tn_body = el(&mut doc, pane, Tag::Div, "tn-body");
+	let tv = el(&mut doc, tn_body, Tag::Div, "tv");
+	let grid = el(&mut doc, tv, Tag::Div, "tv-grid");
+	let blocks = el(&mut doc, grid, Tag::Div, "tv-blocks");
+	for _ in 0..100 {
+		let row = el(&mut doc, blocks, Tag::Div, "sf-row");
+		el(&mut doc, row, Tag::Span, "sf-text");
+	}
+	let pill = el(&mut doc, tv, Tag::Button, "tv-back");
+	let dock = el(&mut doc, tv, Tag::Div, "tv-dock");
+	let sf_dock = el(&mut doc, dock, Tag::Div, "sf-dock");
+	el(&mut doc, sf_dock, Tag::Div, "sf-place");
+	let _cover = el(&mut doc, tv, Tag::Div, "tv-cover");
+	restyle(&mut doc);
+
+	assert_eq!(doc.nodes[cwd].style.computed.keyword(Property::Display), Some(Keyword::None));
+
+	for class in ["scrolled", "far", "live", "caret-idle"] {
+		let on = restyled_by(&mut doc, |d| {
+			d.toggle_class(tv, class, true);
+			if matches!(class, "scrolled" | "far") {
+				d.toggle_class(pill, class, true);
+			}
+		});
+		assert!(
+			on.len() <= 5,
+			"toggling +{class} on .tv restyled {} nodes instead of O(affected controls)",
+			on.len()
+		);
+		let off = restyled_by(&mut doc, |d| {
+			d.toggle_class(tv, class, false);
+			if matches!(class, "scrolled" | "far") {
+				d.toggle_class(pill, class, false);
+			}
+		});
+		assert!(
+			off.len() <= 5,
+			"toggling -{class} on .tv restyled {} nodes instead of O(affected controls)",
+			off.len()
+		);
+	}
+
+	// Toggling `.covered` (which the context compound tests) MUST still flip
+	// `.tn-cwd`!
+	doc.toggle_class(tv, "covered", true);
+	restyle(&mut doc);
+	assert_ne!(doc.nodes[cwd].style.computed.keyword(Property::Display), Some(Keyword::None));
+	doc.toggle_class(tv, "covered", false);
+	restyle(&mut doc);
+	assert_eq!(doc.nodes[cwd].style.computed.keyword(Property::Display), Some(Keyword::None));
+}
+
+/// Comma-separated `:has()` (as in `stage.css`) matches identically to the
+/// nested `:is()` form when `.covered` flips, and only restyles the affected
+/// pane/header controls rather than the pane's whole chat subtree.
+#[test]
+fn comma_separated_pane_has_does_not_rematch_chat_subtree() {
+	let mut doc = doc_with(
+		".tn-pane:has(
+			.tv:not(.covered) > .tv-dock > .sf-dock:not(.sf-folded, .sf-hidden) .sf-place:not(.sf-cut),
+			.tv.covered > .tv-cover > .sf-dock:not(.sf-folded, .sf-hidden) .sf-place:not(.sf-cut)
+		) > .tn-head .tn-cwd { display: none }",
+	);
+	let body = doc.body();
+	let pane = el(&mut doc, body, Tag::Div, "tn-pane");
+	let head = el(&mut doc, pane, Tag::Div, "tn-head");
+	let cwd = el(&mut doc, head, Tag::Span, "tn-cwd");
+	let tn_body = el(&mut doc, pane, Tag::Div, "tn-body");
+	let tv = el(&mut doc, tn_body, Tag::Div, "tv");
+	let blocks = el(&mut doc, tv, Tag::Div, "tv-blocks");
+	for _ in 0..80 {
+		let row = el(&mut doc, blocks, Tag::Div, "sf-row");
+		el(&mut doc, row, Tag::Span, "sf-text");
+	}
+	let dock = el(&mut doc, tv, Tag::Div, "tv-dock");
+	let sf_dock = el(&mut doc, dock, Tag::Div, "sf-dock");
+	el(&mut doc, sf_dock, Tag::Div, "sf-place");
+	let cover = el(&mut doc, tv, Tag::Div, "tv-cover");
+	restyle(&mut doc);
+	assert_eq!(doc.nodes[cwd].style.computed.keyword(Property::Display), Some(Keyword::None));
+
+	let covered_on = restyled_by(&mut doc, |d| d.toggle_class(tv, "covered", true));
+	assert!(covered_on.len() <= 5, "flipping covered restyled {} nodes", covered_on.len());
+	assert_ne!(doc.nodes[cwd].style.computed.keyword(Property::Display), Some(Keyword::None));
+
+	let cover_dock = el(&mut doc, cover, Tag::Div, "sf-dock");
+	el(&mut doc, cover_dock, Tag::Div, "sf-place");
+	restyle(&mut doc);
+	assert_eq!(doc.nodes[cwd].style.computed.keyword(Property::Display), Some(Keyword::None));
+}
+
+/// Pruned `:has()` matching (subtree class bits + leading `>` narrowing +
+/// deep fallback past 16 levels + sibling `~`/`+` chains) stays exact.
+#[test]
+fn pruned_has_matches_deep_and_sibling_selectors() {
+	let mut doc = doc_with(
+		".root:has(> .a > .b .deep-hit) { margin-left: 3px }
+		 .sib-anchor:has(+ .mid > .sib-hit) { margin-top: 5px }
+		 .sib-anchor:has(~ .later .far-hit) { margin-right: 7px }",
+	);
+	let body = doc.body();
+	let root = el(&mut doc, body, Tag::Div, "root");
+	let a = el(&mut doc, root, Tag::Div, "a");
+	let b = el(&mut doc, a, Tag::Div, "b");
+	// Nest 20 levels deep to exercise search_has_deep.
+	let mut cur = b;
+	for _ in 0..20 {
+		cur = el(&mut doc, cur, Tag::Div, "wrap");
+	}
+	let leaf = el(&mut doc, cur, Tag::Span, "leaf");
+
+	let anchor = el(&mut doc, body, Tag::Div, "sib-anchor");
+	let mid = el(&mut doc, body, Tag::Div, "mid");
+	let mid_child = el(&mut doc, mid, Tag::Span, "x");
+	let later = el(&mut doc, body, Tag::Div, "later");
+	let later_child = el(&mut doc, later, Tag::Span, "y");
+	restyle(&mut doc);
+
+	assert_eq!(px(&doc.nodes[root].style.computed, Property::MarginLeft), 0.0);
+	assert_eq!(px(&doc.nodes[anchor].style.computed, Property::MarginTop), 0.0);
+	assert_eq!(px(&doc.nodes[anchor].style.computed, Property::MarginRight), 0.0);
+
+	doc.add_class(leaf, "deep-hit");
+	doc.add_class(mid_child, "sib-hit");
+	doc.add_class(later_child, "far-hit");
+	restyle(&mut doc);
+	assert_eq!(px(&doc.nodes[root].style.computed, Property::MarginLeft), 3.0);
+	assert_eq!(px(&doc.nodes[anchor].style.computed, Property::MarginTop), 5.0);
+	assert_eq!(px(&doc.nodes[anchor].style.computed, Property::MarginRight), 7.0);
+
+	doc.remove_class(leaf, "deep-hit");
+	doc.remove_class(mid_child, "sib-hit");
+	doc.remove_class(later_child, "far-hit");
+	restyle(&mut doc);
+	assert_eq!(px(&doc.nodes[root].style.computed, Property::MarginLeft), 0.0);
+	assert_eq!(px(&doc.nodes[anchor].style.computed, Property::MarginTop), 0.0);
+	assert_eq!(px(&doc.nodes[anchor].style.computed, Property::MarginRight), 0.0);
+}
+
+/// Scoped buckets partition unscoped and per-ScopeMask rules cleanly across
+/// matching and sheet removal.
+#[test]
+fn scoped_bucket_partition_matches_and_removes_cleanly() {
+	let mut doc = Document::new();
+	doc.add_sheet("base.css", ".item { margin-left: 1px }");
+	doc.add_sheet(
+		"scopes.css",
+		"@scope (.sa) { :scope * { margin-top: 2px } :scope .item { margin-left: 4px } }
+		 @scope (.sb) { :scope * { margin-top: 6px } }",
+	);
+	let body = doc.body();
+	let plain = el(&mut doc, body, Tag::Div, "item");
+	let sa = el(&mut doc, body, Tag::Div, "sa");
+	let sa_item = el(&mut doc, sa, Tag::Div, "item");
+	let sb = el(&mut doc, body, Tag::Div, "sb");
+	let sb_item = el(&mut doc, sb, Tag::Div, "item");
+	restyle(&mut doc);
+
+	assert_eq!(px(&doc.nodes[plain].style.computed, Property::MarginLeft), 1.0);
+	assert_eq!(px(&doc.nodes[plain].style.computed, Property::MarginTop), 0.0);
+	assert_eq!(px(&doc.nodes[sa_item].style.computed, Property::MarginLeft), 4.0);
+	assert_eq!(px(&doc.nodes[sa_item].style.computed, Property::MarginTop), 2.0);
+	assert_eq!(px(&doc.nodes[sb_item].style.computed, Property::MarginLeft), 1.0);
+	assert_eq!(px(&doc.nodes[sb_item].style.computed, Property::MarginTop), 6.0);
+
+	assert_eq!(doc.remove_sheet("scopes.css"), 1);
+	restyle(&mut doc);
+	assert_eq!(px(&doc.nodes[sa_item].style.computed, Property::MarginLeft), 1.0);
+	assert_eq!(px(&doc.nodes[sa_item].style.computed, Property::MarginTop), 0.0);
+	assert_eq!(px(&doc.nodes[sb_item].style.computed, Property::MarginTop), 0.0);
 }

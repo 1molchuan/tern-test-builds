@@ -260,6 +260,14 @@ pub mod android;
 #[allow(dead_code, reason = "only its tests run off Android")]
 #[path = "android/field.rs"]
 mod android_field;
+// How long the Android host's frames wait for a finger, tested everywhere.
+#[cfg(all(test, not(target_os = "android")))]
+#[path = "android/moves.rs"]
+mod android_moves;
+// The refresh rate the Android host asks for, tested everywhere.
+#[cfg(all(test, not(target_os = "android")))]
+#[path = "android/refresh.rs"]
+mod android_refresh;
 mod associations;
 #[cfg(feature = "audio")]
 pub mod audio;
@@ -477,7 +485,7 @@ pub use stencil_math::{Rect, Size, Vec2};
 pub use system::OpenTarget;
 pub use system::{
 	AppPhase, Display, HapticCapability, HapticFeedback, HapticOutcome, HostError, KeepAwake,
-	PowerEvent, Progress, REVEAL, in_file_manager_label, reveal_label, user_idle,
+	PowerEvent, Progress, REVEAL, double_click_time, in_file_manager_label, reveal_label, user_idle,
 };
 #[cfg(feature = "notifications")]
 pub use system::{
@@ -494,9 +502,9 @@ pub use webcall::{
 };
 #[cfg(feature = "webview")]
 pub use webview::{
-	UserAgent, WebContextMenu, WebFrame, WebInspector, WebNav, WebNeeds, WebPixels, WebProxy,
-	WebRelease, WebStore, WebViewEvent, WebViewHole, WebViewId, WebViewLook, WebViewPolicy,
-	WebViewSnapshot, set_webview_policy, webview_policy, webview_proxies,
+	UserAgent, WebContextMenu, WebFrame, WebInspector, WebNav, WebNeeds, WebPatch, WebPixels,
+	WebProxy, WebRect, WebRelease, WebStore, WebViewEvent, WebViewHole, WebViewId, WebViewLook,
+	WebViewPolicy, WebViewSnapshot, set_webview_policy, webview_policy, webview_proxies,
 };
 #[cfg(windows)]
 pub use win::{Host, Proxy, Window};

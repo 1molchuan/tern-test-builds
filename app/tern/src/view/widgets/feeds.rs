@@ -388,7 +388,7 @@ fn bar_needs(app: &Tern) -> Needs {
 		return Needs { vitals: true, usage: true, clock: true };
 	}
 	// Put away, the bar shows nothing to feed.
-	if app.session.settings.widgets_hidden {
+	if app.session.window_chrome().widgets_hidden {
 		return Needs::default();
 	}
 	let mut needs = Needs::default();

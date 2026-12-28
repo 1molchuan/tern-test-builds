@@ -2451,10 +2451,28 @@ impl Scene {
 		self.paths.iter().map(|&at| self.command(at as usize))
 	}
 
-	/// The ordered glyph-key fold already computed when recording this command.
-	pub(crate) fn local_glyph_keys(&self, cmd: usize) -> u64 {
+	/// The ordered glyph-key fold already computed when recording this command,
+	/// advancing a monotonic cursor into `glyph_runs`.
+	#[inline]
+	pub(crate) fn local_glyph_keys_at(&self, cmd: usize, cursor: &mut usize) -> u64 {
+		if let Some(&(at, keys)) = self.glyph_runs.get(*cursor)
+			&& at == cmd
+		{
+			*cursor += 1;
+			return keys;
+		}
 		let i = self.glyph_runs.partition_point(|&(at, _)| at < cmd);
+		*cursor = i + 1;
 		self.glyph_runs[i].1
+	}
+
+	#[inline]
+	pub(crate) fn glyph_run_cursor(&self, start: usize) -> usize {
+		if start == 0 || self.glyph_runs.is_empty() {
+			0
+		} else {
+			self.glyph_runs.partition_point(|&(at, _)| at < start)
+		}
 	}
 
 	/// Each physically indexed glyph run in logical order.

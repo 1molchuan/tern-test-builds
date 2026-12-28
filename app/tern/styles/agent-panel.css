@@ -4,7 +4,7 @@
 	/* Agents' status lights, here and on tabs (deck.css). The user's own
 	   colors stand in for these (agent_panel/lights.rs). */
 	:scope {
-		--ag-working: var(--accent);
+		--ag-working: var(--live);
 		--ag-waiting: var(--warn);
 		--ag-done: var(--ok);
 		--ag-failed: var(--bad);
@@ -58,6 +58,16 @@
 		}
 		&:active {
 			background: var(--fill-2);
+		}
+	}
+	/* On a child page Back needs the room for its name, and on the narrowest
+	   phone the bar has none to spare for the agents button. */
+	html.tn-phone:has(#tn-ph-back:not([hidden])) #tn-ph-agents {
+		display: none;
+	}
+	@media (max-width: 360px) {
+		html.tn-phone #tn-ph-agents {
+			display: none;
 		}
 	}
 	#tabbar #tn-agents-toggle[aria-pressed='true'],

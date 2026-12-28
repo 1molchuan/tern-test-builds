@@ -89,49 +89,74 @@ fn acts(bytes: &[u8]) -> bool {
 			})
 }
 
+/// A batch of just TSP frame acknowledgments. Any other input in the
+/// same write, including a partial event, keeps the normal input path.
+pub(super) fn frame_acks(mut bytes: &[u8]) -> bool {
+	#[derive(serde::Deserialize)]
+	struct Kind<'a> {
+		ev: &'a str,
+	}
+	while let Some(body) = bytes.strip_prefix(b"\x1b_tsp;e;") {
+		let Some(end) = body.iter().position(|&b| b == 0x1b) else {
+			return false;
+		};
+		let Some(rest) = body[end..].strip_prefix(b"\x1b\\") else {
+			return false;
+		};
+		if !serde_json::from_slice::<Kind<'_>>(&body[..end]).is_ok_and(|event| event.ev == "ack") {
+			return false;
+		}
+		if rest.is_empty() {
+			return true;
+		}
+		bytes = rest;
+	}
+	false
+}
+
 /// What a pane's program asks of its user.
 #[derive(Debug)]
 pub(super) struct Attention {
 	/// What it is doing.
-	state:    AttentionState,
+	state:            AttentionState,
 	/// What its status reports alone say it is doing.
-	status:   AttentionState,
+	status:           AttentionState,
 	/// What it said of that: its status report's `msg`, or the
 	/// notification it waits with.
-	message:  String,
+	message:          String,
 	/// When it entered `state`.
-	since:    Instant,
+	pub(super) since: Instant,
 	/// The structured prompt it waits on (approval, question, or plan review),
 	/// and what a Lock Screen shows of it.
-	prompt:   Option<(Prompt, Glance)>,
+	prompt:           Option<(Prompt, Glance)>,
 	/// Which request that is ([`attention::Request::id`]): two whose first
 	/// words are the same make the same prompt.
 	#[cfg(hosts)]
-	asked:    Option<String>,
+	asked:            Option<String>,
 	/// It waits with a notification, not a status report: no report will
 	/// say it stopped, so the user typing into it does.
-	noticed:  bool,
+	noticed:          bool,
 	/// When its user last acted in it ([`acted_in`]); `None` since it asked
 	/// something else.
-	acted:    Option<Instant>,
+	acted:            Option<Instant>,
 	/// The question and permission overlays its chat showed.
-	overlays: Vec<Arc<str>>,
+	overlays:         Vec<Arc<str>>,
 	/// The states it entered since the push policy last looked, oldest
 	/// first, each with what it said of it ([`Attention::take_entered`]):
 	/// every change exactly once, however many one stretch of output made.
 	#[cfg(hosts)]
-	entered:  Vec<(AttentionState, String)>,
+	entered:          Vec<(AttentionState, String)>,
 	/// Which of its questions `approval` is: it counts every change of
 	/// its state and of the approval it waits on, so an answer meant for
 	/// an earlier question is told from one for this
 	/// ([`Attention::question`]).
 	#[cfg(hosts)]
-	question: u64,
+	question:         u64,
 	/// When it entered `state` by the wall clock, which a phone's live
 	/// surface counts from: the same at every look, and right after the
 	/// machine slept.
 	#[cfg(hosts)]
-	began:    SystemTime,
+	began:            SystemTime,
 }
 
 /// The most state changes of a pane kept for the push policy's next look
@@ -215,7 +240,7 @@ impl Attention {
 	#[cfg(unix)]
 	pub(super) fn of(screen: &Screen) -> Self {
 		let mut taken = Self::new();
-		taken.reported(Update { record: screen.status().current().cloned(), entered: true });
+		taken.reported(screen.status().update(true));
 		taken.settle(screen);
 		// How it stood before the takeover is no news to a phone.
 		#[cfg(hosts)]

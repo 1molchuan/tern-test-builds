@@ -148,6 +148,7 @@ pub(super) async fn authenticate(
 							screen_input: proto::screen_input(version),
 							identity: Identity::chain(prior, hop),
 							account,
+							port_forwarding: true,
 							update,
 							greeting,
 							encoding,
@@ -218,7 +219,7 @@ pub(super) async fn authenticate(
 		},
 	};
 	let verified = proof::ssh::verify(domain, &key, &authorized, &signature, &message);
-	verified.map_err(|why| Cause::Proof {
+	let grant = verified.map_err(|why| Cause::Proof {
 		fingerprint: proof::ssh::fingerprint(&key),
 		why:         why.to_string(),
 	})?;
@@ -228,6 +229,7 @@ pub(super) async fn authenticate(
 		screen_input: proto::screen_input(version),
 		identity: Identity::chain(prior, hop),
 		account,
+		port_forwarding: grant.port_forwarding,
 		update,
 		greeting,
 		encoding,
@@ -332,6 +334,9 @@ pub(super) enum Cause {
 	Handshake(String),
 	/// The access policy could not be read.
 	Policy(String),
+	/// PAM refused the account or the system service could not check it.
+	#[cfg(unix)]
+	UpdateAccount(String),
 	/// A "Connect from mobile" code that admitted no key (expired, used,
 	/// or not an Ed25519 key offered first).
 	Pair(String),
@@ -366,6 +371,8 @@ impl fmt::Display for Denial {
 		match &self.cause {
 			Cause::Handshake(why) => f.write_str(why)?,
 			Cause::Policy(why) => write!(f, "the access policy cannot be read: {why}")?,
+			#[cfg(unix)]
+			Cause::UpdateAccount(why) => write!(f, "cannot authorize the service update: {why}")?,
 			Cause::Pair(why) => write!(f, "pairing refused: {why}")?,
 			Cause::NoKey if keys.is_empty() && *ignored == 0 => f.write_str("no SSH key offered")?,
 			Cause::NoKey => f.write_str("no offered key may log in")?,

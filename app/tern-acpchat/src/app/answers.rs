@@ -460,7 +460,8 @@ impl App {
 				self.prompts.turn = None;
 				self.status.settled = Some((osc::State::Idle, None));
 				ui.raw(osc::IDLE);
-				self.sign_in.resend = Some(Queued { text, attachments, delivery: Delivery::Interrupt });
+				self.sign_in.resend =
+					Some(Queued { text, attachments, delivery: Delivery::Interrupt, held: false });
 				// Signed in meanwhile, which only a restarted agent knows.
 				if std::mem::take(&mut self.sign_in.restart) {
 					return self.restart_signed_in();

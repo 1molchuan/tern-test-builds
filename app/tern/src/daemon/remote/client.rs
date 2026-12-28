@@ -40,6 +40,7 @@ use stencil_net::{
 	tls::{self, Presented, TlsOpts},
 };
 use stencil_sshkey::PrivateKey;
+use tern_plugins::catalog::Catalog;
 use tokio::{sync::mpsc, time::Instant};
 
 #[cfg(desktop)]
@@ -542,6 +543,11 @@ pub fn connect(spec: &HostSpec) -> Result<(Client, Welcome), ConnectError> {
 /// # Errors
 /// See [`ConnectError`].
 pub fn connect_with(spec: &HostSpec, options: &Options) -> Result<(Client, Welcome), ConnectError> {
+	#[cfg(unix)]
+	if spec.is_demo() {
+		return crate::daemon::demo::connect(&options.window, options.every)
+			.map_err(ConnectError::unreachable);
+	}
 	let known = KnownHosts::at(&options.known_hosts);
 	let link = Link::new(spec, options, &known);
 	let (pinned, seen, trusted) = (link.pinned.clone(), Arc::clone(&link.seen), link.trusted());
@@ -1967,6 +1973,9 @@ impl Link {
 	/// client is gone. The user asking (`retry`) ends the wait between
 	/// attempts and starts the count over; an attempt in flight goes on (a
 	/// quiet host ends it soon enough), and the next one follows at once.
+	/// The app coming back to the front replaces it: phones cut the network
+	/// of an app that left, so its packets went nowhere, and by now it sends
+	/// them again only seconds apart.
 	/// Direct ways' attempts start from the round trip the lost connection
 	/// measured ([`tls::client_transport`]), so a lost handshake packet is
 	/// sent again within a few round trips rather than after a second.
@@ -1996,7 +2005,8 @@ impl Link {
 				state.push(Update::Link(LinkState::Reconnecting { attempt, error: error.clone() }));
 				state.wake();
 			}
-			if wait_out(live::backoff(attempt), retry).await {
+			let backoff = live::backoff(attempt);
+			if wait_out(backoff, retry).await {
 				retries.restart();
 				continue;
 			}
@@ -2013,13 +2023,24 @@ impl Link {
 				.options
 				.timeout
 				.min(live::reconnect_deadline(attempt, measured));
-			match self.establish(dialer, shared, deadline, measured).await {
+			let started = Instant::now();
+			let outcome = tokio::select! {
+				outcome = self.establish(dialer, shared, deadline, measured) => outcome,
+				() = came_back(retry, &mut retries) => continue,
+			};
+			match outcome {
 				Ok((session, welcome, timing)) => {
 					if !self.drain_overflow(requests) {
 						session.conn.close(0, b"bye");
 						return None;
 					}
 					let state = shared.upgrade()?;
+					// Before the layout, whose panes open the lenses the plugins
+					// claim. None is told too: this daemon may be an older build.
+					let catalog = welcome
+						.plugins
+						.unwrap_or_else(|| Catalog::default().to_json());
+					state.push(Update::Plugins { catalog, plugin: String::new() });
 					// None kept is told too: the window's next edit goes over
 					// none, not over a revision this daemon no longer has.
 					let layout = welcome.layout.unwrap_or_else(|| String::from("{}"));
@@ -2042,7 +2063,16 @@ impl Link {
 					state.wake();
 					return None;
 				},
-				Err(failure) => error = failure.to_string(),
+				Err(failure) => {
+					error = failure.to_string();
+					tracing::info!(
+						attempt,
+						backoff_ms = backoff.as_millis(),
+						took_ms = started.elapsed().as_millis(),
+						%error,
+						"remote reconnect attempt failed"
+					);
+				},
 			}
 		}
 	}
@@ -2069,12 +2099,14 @@ impl Link {
 		let progress = Progress::default();
 		let login = async {
 			let hello = Request::Hello {
-				version:  wire::VERSION,
-				identity: None,
-				kind:     ClientKind::Window,
-				window:   self.window.lock().clone(),
-				fresh:    false,
-				every:    self.options.every,
+				version:       wire::VERSION,
+				identity:      None,
+				kind:          ClientKind::Window,
+				window:        self.window.lock().clone(),
+				fresh:         false,
+				every:         self.options.every,
+				native:        false,
+				orchestration: wire::ORCHESTRATION,
 			}
 			.encode();
 			let Login {
@@ -2674,6 +2706,18 @@ async fn beside(
 		failures.insert(failures.len().min(1), error);
 	}
 	Err(failed(failures))
+}
+
+/// Returns once the app came back to the front ([`Ask::Check`]). Any ask
+/// starts `retries` over.
+async fn came_back(retry: &mut mpsc::UnboundedReceiver<Ask>, retries: &mut Retries) {
+	while let Some(ask) = retry.recv().await {
+		retries.restart();
+		if ask == Ask::Check {
+			return;
+		}
+	}
+	std::future::pending::<()>().await;
 }
 
 /// Waits out `backoff` before a reconnect attempt; true when the window

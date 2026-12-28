@@ -168,7 +168,8 @@ impl App {
 		// Behind one another, ahead of the prompts that waited before.
 		let waiting = std::mem::take(&mut self.prompts.queue);
 		for text in says {
-			let prompt = Queued { text, attachments: Vec::new(), delivery: Delivery::Interrupt };
+			let prompt =
+				Queued { text, attachments: Vec::new(), delivery: Delivery::Interrupt, held: false };
 			enqueue(&mut self.prompts.queue, prompt);
 		}
 		self.prompts.queue.extend(waiting);

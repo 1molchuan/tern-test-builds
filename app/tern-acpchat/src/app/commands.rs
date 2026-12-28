@@ -149,9 +149,8 @@ impl App {
 						agent = self.name()
 					));
 				} else {
-					self
-						.overlays
-						.open(Picker::config(&self.transcript.session.config));
+					let config = &self.transcript.session.config;
+					self.overlays.open(Picker::config(config));
 				}
 			},
 			"sessions" if self.agent.can_list() || self.session.index.is_some() => {

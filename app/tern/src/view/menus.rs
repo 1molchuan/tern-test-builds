@@ -809,6 +809,9 @@ fn open_pane_menu(
 		if running {
 			items.push(item(Command::CopyPaneId));
 		}
+		if Command::CopyWorkingDirectory.available(app) {
+			items.push(item(Command::CopyWorkingDirectory));
+		}
 		items.push(MenuItem::separator());
 	}
 	items.extend(layout_items(app));
@@ -1339,7 +1342,7 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, tab: Option<u64>, x: f3
 	// Close block lives here, beside Close tab, which would end them all.
 	let split = super::phone::on(app) && leaves > 1;
 	let swatches = swatches(id, color);
-	let mut items = vec![item(Command::Rename)];
+	let mut items = vec![short(Command::Rename, rename_tab_label(s, space, id))];
 	// A tab running an omp chat: a link back to it, as its block's menu
 	// offers (in another tab's menu the row opens the tab first).
 	#[cfg(desktop)]
@@ -1758,12 +1761,13 @@ fn draft(app: &mut Tern, menu: MenuHandle, id: u64) {
 
 /// Opens an overview card's menu without activating its tab or session.
 pub fn overview_tab(app: &mut Tern, id: u64, anchor: NodeId, x: f32, y: f32) {
-	if app.session.tab_by_id(id).is_none() {
+	let Some(tab) = app.session.tab_by_id(id) else {
 		return;
-	}
+	};
+	let space = tab.space;
 	let sessions = session_destinations(app, id);
 	let mut items = vec![
-		MenuItem::new(stencil_i18n::tr!("core.menus.rename_tab"))
+		MenuItem::new(rename_tab_label(&app.session, space, id))
 			.lead(Icon::Pen)
 			.on_click(move |doc: &mut Document| {
 				super::defer(doc, move |app| rename_tab(app, id, anchor));
@@ -1836,11 +1840,18 @@ fn swatches(id: u64, current: Option<TabColor>) -> MenuChild {
 	})
 }
 
-/// Opens the rename field under the tab switcher (or the active tab),
-/// holding the tab's name.
+/// Opens the active tab's rename field, shared with the session when linked.
 pub fn rename(app: &mut Tern) {
 	if let Some(id) = app.session.tab().map(|t| t.id) {
 		rename_tab(app, id, tabbar::anchor(app));
+	}
+}
+
+fn rename_tab_label(s: &crate::session::Session, space: u64, tab: u64) -> Cow<'static, str> {
+	if s.shared_name_tab(space) == Some(tab) {
+		Command::RenameSession.label()
+	} else {
+		Command::Rename.label()
 	}
 }
 
@@ -1855,21 +1866,21 @@ fn rename_tab(app: &mut Tern, id: u64, anchor: NodeId) {
 	let current = app.session.tab_title(tab);
 	let blank = app.session.auto_title(tab);
 	let tidy = app.session.tidy_name(id);
-	open_rename(
-		app,
-		&stencil_i18n::tr!("core.menus.rename_tab_2"),
-		&current,
-		&blank,
-		anchor,
-		Renaming::Tab(id),
-		tidy,
-	);
+	let title = if app.session.shared_name_tab(tab.space) == Some(id) {
+		stencil_i18n::tr!("core.menus.rename_session")
+	} else {
+		stencil_i18n::tr!("core.menus.rename_tab_2")
+	};
+	open_rename(app, &title, &current, &blank, anchor, Renaming::Tab(id), tidy);
 }
 
 /// Opens the rename field under `anchor` for session `id`, holding its name:
 /// under the session button for Rename session…, under its row in the
 /// session switcher ([`super::palette`]).
 pub fn rename_session(app: &mut Tern, id: u64, anchor: NodeId) {
+	if let Some(tab) = app.session.shared_name_tab(id) {
+		return rename_tab(app, tab, anchor);
+	}
 	close(app);
 	let Some(current) = app.session.space_of(id).map(|s| s.name.clone()) else {
 		return;
@@ -2010,7 +2021,7 @@ fn open_rename(
 	let offered = tidy.clone().unwrap_or_default();
 	let pop = ui!(retain ui, body =>
 		<div class="pop tn-rename" role="dialog" aria-label={title.to_owned()}>
-			<div class="tn-rename-row sel" ref={&mut row}>
+			<div class="tn-rename-row sel" data-field="" ref={&mut row}>
 				<i:pen/>
 				<div class="tn-rename-slot" ref={&mut field}></div>
 				<span class="tn-rename-act">{title.to_owned()}</span>
@@ -2041,6 +2052,11 @@ fn open_rename(
 			.label(title)
 			.class("tn-rename-in"),
 	);
+	// The slot is nested, so bind the whole row to its input explicitly.
+	// A previous popover can still be fading when this one opens.
+	let field_id = format!("tn-rename-{row:?}");
+	ui.set_attr(row, "for", field_id.clone());
+	ui.set_attr(edit_root, "id", field_id);
 	ui.set_attr(edit_root, "placeholder", blank.to_owned());
 	// The highlight: on the field (↵ saves what it holds) or on the offer.
 	let pick = move |doc: &mut Document, offered: bool| {
@@ -2507,6 +2523,119 @@ mod tests {
 		super::open_at(&mut app, 100.0, 300.0, vec![MenuItem::new("Rename")]);
 		assert!(!super::pressed_input(&mut app));
 		assert!(super::is_open(&app), "a menu no right-click opened stays");
+	}
+
+	#[test]
+	#[cfg(native)]
+	fn phone_session_rename_row_padding_accepts_a_touch_and_saves() {
+		use stencil_math::Vec2;
+		use stencil_ui::{HostRequest, Key};
+
+		let dir = tempfile::tempdir().expect("session directory");
+		let mut app = Tern::new(Session::new(Settings::default(), dir.path().to_path_buf(), true));
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		let space = app.session.space;
+		app.session.rename_space(space, "Before".into());
+		app.ui.set_viewport(390.0, 844.0, 3.0);
+		phone::Script::Phone(None)
+			.run(&mut app)
+			.expect("the phone client");
+		phone::open(&mut app);
+
+		let mut now = 0.0;
+		let mut settle = |app: &mut Tern| {
+			for elapsed in [0.0, 1000.0] {
+				now += elapsed;
+				stencil_window::update(app, now);
+				app.drain_deferred();
+			}
+		};
+		settle(&mut app);
+
+		let tap = |app: &mut Tern, at: Vec2| {
+			let pointer = Pointer {
+				kind: PointerType::Touch,
+				id: 1,
+				pressure: 0.5,
+				primary: true,
+				..Pointer::MOUSE
+			};
+			let (button, mods) = (PointerButton::Primary, Modifiers::default());
+			app.ui.handle_input(InputEvent::PointerDown {
+				x: at.x,
+				y: at.y,
+				button,
+				clicks: 1,
+				pointer,
+				mods,
+			});
+			app.drain_deferred();
+			app.ui
+				.handle_input(InputEvent::PointerUp { x: at.x, y: at.y, button, pointer, mods });
+			app.drain_deferred();
+		};
+
+		let actions = app
+			.ui
+			.query_all(".dw-space.on .dw-smore")
+			.expect("session actions selector")
+			.into_iter()
+			.next()
+			.expect("active session's actions");
+		let at = app.ui.rect_now(actions).raw().center();
+		tap(&mut app, at);
+		settle(&mut app);
+		let label = stencil_i18n::tr!("phone.switch.rename");
+		let rename = app
+			.ui
+			.query_all(".pw-space .ps-row")
+			.expect("session action rows")
+			.into_iter()
+			.find(|&node| app.ui.text_content(node).trim() == &*label)
+			.expect("Rename action");
+		let at = app.ui.rect_now(rename).raw().center();
+		tap(&mut app, at);
+		settle(&mut app);
+
+		let field = app
+			.ui
+			.query_all(".tn-rename-in")
+			.expect("rename field selector")
+			.into_iter()
+			.next()
+			.expect("session rename field");
+		let row = app.ui.closest(field, ".tn-rename-row").expect("rename row");
+		let outer = app.ui.rect_now(row).raw();
+		let inner = app.ui.rect_now(field).raw();
+		assert!(outer.y < inner.y, "the input has padding above it within the row");
+		let padding = Vec2::new(inner.center().x, f32::midpoint(outer.y, inner.y));
+		let mut requests = Vec::new();
+		app.ui.drain_host_requests(&mut requests);
+		requests.clear();
+		tap(&mut app, padding);
+		settle(&mut app);
+
+		assert!(super::editing(&app), "tapping the row padding must not dismiss the editor");
+		assert_eq!(app.ui.focused(), Some(field), "the tapped field takes text input");
+		app.ui.drain_host_requests(&mut requests);
+		assert!(
+			requests
+				.iter()
+				.any(|request| matches!(request, HostRequest::Tapped(PointerType::Touch))),
+			"the touch reaches the keyboard host"
+		);
+
+		app.ui.select_input_range(field, 0, "Before".len());
+		app.ui.handle_input(InputEvent::Text("After".into()));
+		app.ui.handle_input(InputEvent::KeyDown {
+			key:      Key::Enter,
+			mods:     Modifiers::default(),
+			repeat:   false,
+			physical: Default::default(),
+		});
+		app.drain_deferred();
+		assert_eq!(app.session.space_of(space).expect("renamed session").name, "After");
+		assert!(!super::editing(&app), "the editor closes after saving");
 	}
 
 	#[test]
