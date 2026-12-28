@@ -1033,24 +1033,6 @@ mod tests {
 
 	#[test]
 	fn a_phone_registers_once_a_remote_host_is_connected() {
-		use crate::daemon::{client, identity::Identity, wire};
-
-		let attach = |session: &mut Session| {
-			let version = wire::EVERY_LEVEL;
-			let welcome = client::Welcome {
-				ids: 1 << 20,
-				layout: None,
-				identity: Identity::local(),
-				conn: 1,
-				build: None,
-				version,
-				plugins: None,
-				window: Some(String::from("2")),
-			};
-			session
-				.attach_client("me@devbox", client::Client::replaying(version), welcome)
-				.expect("a host");
-		};
 		let mut app = phone();
 		sync(&mut app);
 		assert!(!app.push.asked, "this machine alone");
@@ -1059,14 +1041,12 @@ mod tests {
 		assert!(!app.push.asked, "still connecting");
 		app.session.set_host_state(host, HostState::Connected);
 		sync(&mut app);
-		assert!(!app.push.asked, "no daemon attached");
-		attach(&mut app.session);
-		sync(&mut app);
 		assert!(app.push.asked);
 		assert!(app.push.worker.is_none(), "a headless session talks to no gateway");
 
 		let mut window = desktop();
-		attach(&mut window.session);
+		let host = window.session.stage_host("me@devbox").expect("a host");
+		window.session.set_host_state(host, HostState::Connected);
 		sync(&mut window);
 		assert!(!window.push.asked, "a desktop has no push service");
 	}

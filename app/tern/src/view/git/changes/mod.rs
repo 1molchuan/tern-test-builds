@@ -410,7 +410,7 @@ mod tests {
 			let dir = std::env::temp_dir().join(format!("gb-changes-{name}-{}", std::process::id()));
 			let _ = std::fs::remove_dir_all(&dir);
 			std::fs::create_dir_all(&dir).expect("temp dir");
-			let repo = Self(std::fs::canonicalize(&dir).unwrap_or(dir));
+			let repo = Self(dir);
 			repo.git(&["init", "-q", "-b", "main"]);
 			repo.git(&["config", "user.name", "Test"]);
 			repo.git(&["config", "user.email", "test@example.com"]);
