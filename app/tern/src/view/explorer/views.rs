@@ -49,6 +49,7 @@ pub(super) enum PaneAct {
 	SetMode(ViewMode),
 	ShowSortMenu(NodeId),
 	ShowTransfers(NodeId),
+	Download,
 	ToggleHidden,
 	NewFolder,
 	TogglePreview,
@@ -167,6 +168,7 @@ pub(super) struct ExplorerProps {
 	filter_count:     Option<usize>,
 	editing_path:     bool,
 	remote_name:      Option<String>,
+	has_selection:    bool,
 	crumbs:           Vec<CrumbData>,
 	branch:           Option<String>,
 
@@ -438,6 +440,10 @@ impl RetainedComponent for ExplorerPane {
 							title={tr!("files_carly.explorer.new_folder_shortcut", shortcut = chord_label("shift+cmd+n"))} aria-label={tr!("files_carly.files_menu.new_folder")}
 							on:click={PaneAct::NewFolder}><i:folder-plus/></button>
 						if cfg!(desktop) && p.remote_name.is_some() {
+							<button class="icon-btn sm ex-tbtn ex-download" type="button"
+								class:dis={!p.has_selection} disabled={(!p.has_selection).then_some("")}
+								title={tr!("files_carly.files_menu.download")} aria-label={tr!("files_carly.files_menu.download")}
+								on:click={PaneAct::Download}><i:download/></button>
 							<button class="icon-btn sm ex-tbtn ex-transfer" type="button"
 								title={tr!("files_carly.explorer.transfer")} aria-label={tr!("files_carly.explorer.transfer")}
 								on:click={|doc, ev| doc.emit(ev.current, PaneAct::ShowTransfers(ev.current))}><i:swap/></button>
@@ -707,6 +713,16 @@ fn pane_action(app: &mut Tern, pane_id: u64, act: &PaneAct) {
 			super::menu::show_transfers(app, pane_id, *button);
 			#[cfg(not(desktop))]
 			let _ = button;
+		},
+		PaneAct::Download => {
+			#[cfg(desktop)]
+			{
+				let host = hosts::host_of(pane_id);
+				let files = ops::download_files(app, pane_id, None);
+				if !hosts::on_this_machine(host) && !files.is_empty() {
+					crate::view::transfer::download(app, host, files, None);
+				}
+			}
 		},
 		PaneAct::NewFolder => ops::create_new(app, pane_id, true),
 		PaneAct::TogglePreview => {
@@ -1061,16 +1077,13 @@ pub fn sync_pane(app: &mut Tern, pane_id: u64, block: &ExplorerBlock) {
 		});
 
 		let primary = view.primary_selected().cloned();
-		let (n_sel, sel_bytes) = view
-			.visible
+		let selected: Vec<_> = view.selected_entries().collect();
+		let n_sel = selected.len();
+		let sel_bytes: u64 = selected
 			.iter()
-			.filter(|e| view.selected.contains(&e.path))
-			.fold((0usize, 0u64), |(n, b), e| (n + 1, b + if e.is_dir() { 0 } else { e.size }));
-		let selected: Vec<&EntryItem> = view
-			.visible
-			.iter()
-			.filter(|e| view.selected.contains(&e.path))
-			.collect();
+			.filter(|e| !e.is_dir())
+			.map(|e| e.size)
+			.sum();
 		let file = primary
 			.as_ref()
 			.filter(|e| !e.is_dir() && n_sel <= 1)
@@ -1168,6 +1181,7 @@ pub fn sync_pane(app: &mut Tern, pane_id: u64, block: &ExplorerBlock) {
 			filter_count,
 			editing_path: view.editing_path,
 			remote_name,
+			has_selection: n_sel > 0,
 			crumbs,
 			branch,
 			insp_open: insp,

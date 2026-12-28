@@ -136,6 +136,29 @@ pub fn open_git_block(app: &mut Tern, pane_id: u64, repo: PathBuf) {
 	app.render();
 }
 
+/// A context click in an ancestor column can target a folder outside
+/// the current selection. In that case download just the clicked entry.
+#[cfg(desktop)]
+pub(super) fn download_files(
+	app: &Tern,
+	pane: u64,
+	clicked: Option<&EntryItem>,
+) -> Vec<crate::daemon::open::Remote> {
+	let Some(view) = app.stage.registered::<super::ExplorerView>(pane) else {
+		return Vec::new();
+	};
+	let remote = |entry: &EntryItem| crate::daemon::open::Remote {
+		path: entry.path.to_string_lossy().into_owned(),
+		dir:  entry.is_dir(),
+	};
+	if let Some(entry) = clicked
+		&& !view.selected.contains(&entry.path)
+	{
+		return vec![remote(entry)];
+	}
+	view.selected_entries().map(remote).collect()
+}
+
 /// Copies the selected paths to the Explorer clipboard (`cut = false`).
 pub fn copy_selected(app: &mut Tern, pane_id: u64) {
 	let paths = selected_paths(app, pane_id);

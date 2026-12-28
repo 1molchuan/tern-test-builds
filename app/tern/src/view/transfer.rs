@@ -311,7 +311,7 @@ fn refuse(reply: Option<Replier>, error: &str) {
 fn what(names: &[String]) -> String {
 	match names {
 		[one] => one.clone(),
-		many => format!("{} items", many.len()),
+		many => tr!("files_carly.explorer.items_count", total = many.len()),
 	}
 }
 

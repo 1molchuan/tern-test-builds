@@ -579,6 +579,10 @@
 			min-width: 0;
 			width: 100%;
 		}
+		.ex-seg-btn,
+		.ex-tools-grp .ex-tbtn {
+			width: 24px;
+		}
 	}
 	.ex-root {
 		&.w-md {
