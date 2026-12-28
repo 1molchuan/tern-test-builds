@@ -47,19 +47,21 @@ impl Rig {
 			size,
 		};
 		let (shown, answers) = (Arc::clone(&screen), events.clone());
-		std::thread::spawn(move || {
-			let tty = Tty::new(size, received, move |bytes| {
-				let mut screen = shown.lock();
-				screen.feed(bytes);
-				let mut answer = screen.take_replies();
-				if let Some(surface) = screen.surfaces().live() {
-					let ack = json!({ "ev": "ack", "sf": surface.id(), "s": surface.seq() });
-					answer.extend(format!("\x1b_tsp;e;{ack}\x1b\\").bytes());
-				}
-				let _ = answers.send(Event::Input(answer));
-			});
-			let _ = end.send(Agent { name: "omp".into(), pace }.run(&tty, &launch));
-		});
+		stencil_thread::Builder::new("test-demo-agent", stencil_thread::Qos::User)
+			.spawn(move || {
+				let tty = Tty::new(size, received, move |bytes| {
+					let mut screen = shown.lock();
+					screen.feed(bytes);
+					let mut answer = screen.take_replies();
+					if let Some(surface) = screen.surfaces().live() {
+						let ack = json!({ "ev": "ack", "sf": surface.id(), "s": surface.seq() });
+						answer.extend(format!("\x1b_tsp;e;{ack}\x1b\\").bytes());
+					}
+					let _ = answers.send(Event::Input(answer));
+				});
+				let _ = end.send(Agent { name: "omp".into(), pace }.run(&tty, &launch));
+			})
+			.expect("the agent's thread");
 		let rig = Self { screen, events, dir, ended };
 		rig.until("a composer", |doc| find(doc, |n| n.role() == Some("omp.composer.send")).is_some());
 		rig

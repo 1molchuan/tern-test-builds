@@ -545,7 +545,7 @@ mod tests {
 			git::review::showing(app, review)
 				.is_some_and(|shown| shown.path.as_deref() == Some("task.txt"))
 		});
-		assert_eq!(git::root(&app, review), Some(root.at(checkout.0.clone())));
+		assert_eq!(git::root(&app, review), Some(root.at(checkout.0.canonicalize().unwrap())));
 		assert_eq!(app.session.pane(pane).unwrap().dir.path, dir);
 		assert!(source.git(&["status", "--porcelain"]).is_empty());
 	}

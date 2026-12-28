@@ -453,7 +453,7 @@ pub fn sync(app: &mut Tern) {
 			.session
 			.hosts()
 			.iter()
-			.any(|host| pushes(&app.session, host) && link(&app.session, host).is_some())
+			.any(|host| pushes(&app.session, host) && host.link.state == HostState::Connected)
 	{
 		app.push.asked = true;
 		app.system.register_push();
