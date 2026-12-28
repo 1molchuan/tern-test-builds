@@ -1153,6 +1153,14 @@ fn decode_request(id: u64, payload: Vec<u8>, is_json: bool) -> Result<Note, Deco
 }
 
 impl Daemon {
+	/// Whether this is the demo computer's daemon, which only unix serves.
+	const fn is_demo(&self) -> bool {
+		cfg_select! {
+			unix => self.demo.is_some(),
+			_ => false,
+		}
+	}
+
 	/// A daemon without panes or clients, listening on `socket`, saving to
 	/// `store`; Files tree engines (and on Windows panes) report through
 	/// `notes`.
@@ -3143,7 +3151,7 @@ impl Daemon {
 			},
 			// The demo computer has parts of its own for these.
 			#[cfg(unix)]
-			request @ (Request::Procs { .. } | Request::Notebook { .. }) if self.demo.is_some() => {
+			request @ (Request::Procs { .. } | Request::Notebook { .. }) if self.is_demo() => {
 				self.demo_request(from, request);
 			},
 			Request::Fs { id, request } => self.fs_request(from, id, request),
