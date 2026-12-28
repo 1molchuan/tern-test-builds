@@ -16,7 +16,10 @@
 use std::rc::Rc;
 
 use stencil_i18n::tr;
-use stencil_term::Kind;
+use stencil_term::{
+	Kind,
+	surface::{EpochId, InstanceUid},
+};
 use stencil_ui::{Document as UiDocument, Event, NodeId, Tag};
 use tern_icons::Icon;
 
@@ -617,7 +620,9 @@ pub(super) fn stand(cx: &mut Cx<'_>) -> Option<&'static str> {
 			cx.ui.add_class(el, class);
 		}
 		cx.ui.set_attr(el, "data-role", ROLE);
-		(STAND_IN.to_owned().into(), Mounted::made(Kind::Col, el), true)
+		// No node of the program's is born with it.
+		let born = EpochId::new(InstanceUid::fresh(), 0);
+		(STAND_IN.to_owned().into(), Mounted::made(Kind::Col, el, born), true)
 	};
 	seat(cx, m.el, dock, floor);
 	if first {

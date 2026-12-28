@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 #[cfg(windows)]
-use stencil_color::Rgb8;
+use stencil_color::LcdInk;
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx::{
 	AtlasGeometry, BlendMode, FillRule, Filter, Fragment, FragmentId, Glass, GlyphFormat,
@@ -310,7 +310,7 @@ impl GlyphSource for Stripes {
 	}
 
 	#[cfg(windows)]
-	fn subpixel(&mut self, key: GlyphKey, _ink: Rgb8) -> Option<GlyphKey> {
+	fn subpixel(&mut self, key: GlyphKey, _ink: LcdInk) -> Option<GlyphKey> {
 		Some(GlyphKey(key.0 | SUBPIXEL))
 	}
 }

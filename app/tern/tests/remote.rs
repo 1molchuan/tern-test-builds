@@ -885,6 +885,99 @@ fn two_people_on_two_connections_share_one_session_live() {
 	theirs.detach();
 }
 
+#[test]
+fn closing_the_last_remote_tab_removes_it_from_the_other_window() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let server = serve(&dir, 0);
+
+	let mut closing = window(&dir);
+	let host = attach(&mut closing, &dir, &server);
+	let writer = closing
+		.session
+		.screen_client(host)
+		.expect("remote connection")
+		.clone();
+	let space = closing.session.current_space().id;
+	let first = hosts::native(closing.session.tab().expect("first remote tab").id);
+	closing.session.new_tab();
+	let second = closing.session.tab().expect("second remote tab").id;
+	closing.session.publish();
+	let layout = writer.inspect().expect("host layout").layout;
+	assert_eq!(session_names(layout.as_deref()).len(), 1);
+
+	let mut watching = window(&dir);
+	let observer = attach(&mut watching, &dir, &server);
+	let reader = watching
+		.session
+		.screen_client(observer)
+		.expect("remote connection")
+		.clone();
+	let old = watching.session.current_space().id;
+	watching.session.switch_host(hosts::LOCAL);
+	let local = watching.session.current_space().id;
+	watching.session.publish();
+	reader.inspect().expect("viewer layout");
+	writer.inspect().expect("writer sees it");
+	closing.session.poll();
+
+	let index = closing
+		.session
+		.tabs
+		.iter()
+		.position(|tab| tab.id == second)
+		.expect("second tab");
+	closing.session.close_tab(index);
+	closing.session.publish();
+	writer.inspect().expect("host has the first close");
+	reader.inspect().expect("viewer has the first close");
+	watching.session.poll();
+	let remote_tabs = |app: &Tern| {
+		app.session
+			.tabs
+			.iter()
+			.filter(|tab| host_of(tab.id) == observer)
+			.map(|tab| hosts::native(tab.id))
+			.collect::<Vec<_>>()
+	};
+	assert_eq!(remote_tabs(&watching), [first]);
+
+	closing.session.close_space(space);
+	closing.session.publish();
+	let closed = writer.inspect().expect("host has the last close");
+	assert!(
+		session_names(closed.layout.as_deref()).is_empty(),
+		"the last session closed on the host"
+	);
+	reader.inspect().expect("viewer has the last close");
+	watching.session.poll();
+	let remaining = remote_tabs(&watching);
+	let shown = watching.session.current_space().id;
+
+	// Selecting the old session id must not republish a dead tab.
+	watching.session.switch_space(old);
+	watching.session.publish();
+	let after = reader.inspect().expect("host layout after selection");
+	assert!(
+		remaining.is_empty() && session_names(after.layout.as_deref()).is_empty(),
+		"viewer still lists {remaining:?}; host sessions after selection: {:?}",
+		session_names(after.layout.as_deref())
+	);
+	assert_eq!(shown, local);
+	assert_eq!(watching.session.current_space().id, local);
+
+	watching.session.switch_host(observer);
+	assert_ne!(watching.session.current_space().id, old, "a new session, not the closed one");
+	view_until(&mut watching, "a live shell in the new session", |app| {
+		app.session
+			.pane(app.session.focus_id()?)?
+			.term
+			.as_ref()
+			.map(|_| ())
+	});
+}
+
 /// A phone asking for every window, through the network service, is
 /// welcomed with every window's sessions together, and its edit of one
 /// window's session reaches that window's structure alone.

@@ -60,7 +60,7 @@ pub use self::{
 	selection::SelectionMode,
 	snapshot::{HistoryParts, join_history, split_history},
 	sync::Shown,
-	url::CellUrl,
+	url::{CellUrl, web_url},
 };
 use self::{
 	history::LastVisitedPrompt,

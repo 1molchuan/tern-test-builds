@@ -892,7 +892,7 @@ fn place_glyphs(
 		// Subpixel variants are for the run's ink, so its record is too.
 		#[cfg(windows)]
 		let hash = run.ink.map_or(hash, |ink| {
-			let [r, g, b] = ink.0;
+			let [r, g, b] = ink.tables();
 			mix(hash, u64::from(u32::from_le_bytes([r, g, b, 1])))
 		});
 		let epoch = sh.atlas.epoch();

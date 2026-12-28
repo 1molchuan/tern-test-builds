@@ -12,7 +12,10 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use stencil_acp::ext::{AuthKind, AuthStatus, LimitStatus, RateLimit};
+use stencil_acp::{
+	acp,
+	ext::{AuthKind, AuthStatus, LimitStatus, RateLimit},
+};
 use tern_sdk::{
 	Node,
 	ui::{self, Actions},
@@ -184,8 +187,9 @@ pub struct Dock<'a> {
 	pub now:         u64,
 	/// The model chip's text.
 	pub model:       &'a str,
-	/// The thought level, when the agent has one.
-	pub effort:      Option<&'a str>,
+	/// The thought level, when the agent has one: the ring draws its value,
+	/// the tooltip says its name.
+	pub effort:      Option<&'a acp::SessionConfigSelectOption>,
 	/// The mode's name, when there are two or more.
 	pub mode:        Option<&'a str>,
 	/// Context tokens used and the window, when known.
@@ -1043,7 +1047,7 @@ fn model(cx: &Dock<'_>) -> Node<Msg> {
 		Some(effort) => {
 			let select = config::select_of(
 				&cx.transcript.session.config,
-				&stencil_acp::acp::SessionConfigOptionCategory::ThoughtLevel,
+				&acp::SessionConfigOptionCategory::ThoughtLevel,
 			)
 			.map(|(_, select)| select);
 			let level = select.and_then(|select| {
@@ -1053,10 +1057,10 @@ fn model(cx: &Dock<'_>) -> Node<Msg> {
 					.and_then(config::level)
 			});
 			let mut glyph =
-				ui::effort(level.map_or_else(|| effort.to_ascii_lowercase(), str::to_owned))
+				ui::effort(level.map_or_else(|| effort.value.0.to_ascii_lowercase(), str::to_owned))
 					.key("effort")
 					.role("omp.composer.model.effort")
-					.title(stencil_i18n::tr!("view_dock.thinking_title", effort = effort))
+					.title(stencil_i18n::tr!("view_dock.thinking_title", effort = effort.name.as_str()))
 					.on_click(msg(Action::Effort));
 			// A phone opens its menu of these rather than stepping through them.
 			if let Some(levels) = select.and_then(config::levels) {

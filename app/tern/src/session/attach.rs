@@ -3126,7 +3126,10 @@ impl Session {
 						serde_json::from_str::<Structure>(&json).inspect_err(|error| {
 							tracing::warn!(host, error = %error, "cannot decode daemon layout");
 						})
-						&& !structure.spaces.is_empty()
+						// Take a host's empty layout if another host still
+						// has a session the window can show.
+						&& (!structure.spaces.is_empty()
+							|| self.spaces.iter().any(|space| host_of(space.id) != host))
 					{
 						let reveal = structure.reveal;
 						self.note_changed_tabs(host, &structure);
@@ -3163,8 +3166,7 @@ impl Session {
 							}
 						}
 					} else if let Some(h) = self.host_mut(host) {
-						// Not taken (it has no session): this window's next
-						// edit goes over it.
+						// Keep the revision for the window's next edit.
 						h.ids.sync.took(revision, json);
 					}
 				},
@@ -3969,6 +3971,9 @@ impl Session {
 	/// Counts the tabs of host `host` that another client's structure `s`
 	/// adds or changes, for the tab bar to flash.
 	fn note_changed_tabs(&mut self, host: HostId, s: &Structure) {
+		if s.tabs.is_empty() {
+			return;
+		}
 		let mine = self.structure(host);
 		for tab in &s.tabs {
 			let same = mine.tabs.iter().find(|t| t.id == tab.id).is_some_and(|t| {

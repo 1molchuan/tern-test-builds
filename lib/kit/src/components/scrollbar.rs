@@ -103,20 +103,20 @@ impl Scrollbar {
 		Self::attach_in(doc, frame, frame, scroller)
 	}
 
-	/// Attaches a scrollbar to every scroller under `root` with one of
-	/// `classes`, as the pointer first enters it.
+	/// Attaches a scrollbar to every scroller under `root` matching the
+	/// selector list `lists`, as the pointer first enters it.
 	///
 	/// For lists whose markup has no place for the bar: it goes beside the
 	/// scroller, so outside its mask and clip, placed in the nearest
 	/// positioned ancestor. Scrollers with `scrollbar-width: none` are left
 	/// alone. Until the pointer comes the engine's own bar shows.
-	pub fn adopt(doc: &mut Document, root: NodeId, classes: &'static [&'static str]) {
+	pub fn adopt(doc: &mut Document, root: NodeId, lists: &'static str) {
 		doc.on_capture_event(root, EventKind::PointerEnter, move |doc, ev| {
 			let node = ev.target;
 			let style = &doc.node(node).style().computed;
 			if !matches!(style.keyword(P::OverflowY), Some(Keyword::Auto | Keyword::Scroll))
 				|| style.is(P::ScrollbarWidth, Keyword::None)
-				|| !classes.iter().any(|class| doc.has_class(node, class))
+				|| !doc.matches(node, lists)
 				|| doc
 					.state::<Attached>(node)
 					.is_some_and(|a| doc.contains(a.0.bar))
@@ -712,7 +712,7 @@ mod tests {
 		let wrap = el(&mut doc, frame, "wrap");
 		let list = el(&mut doc, wrap, "list");
 		el(&mut doc, list, "body");
-		Scrollbar::adopt(&mut doc, body, &["list"]);
+		Scrollbar::adopt(&mut doc, body, ".list");
 		doc.set_viewport(400.0, 400.0, 1.0);
 		let frame_at = |doc: &mut Document, t: f64| {
 			doc.begin_layout_batch();

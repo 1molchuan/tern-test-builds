@@ -1533,6 +1533,8 @@ pub struct Mounted {
 	pub el:                 NodeId,
 	/// Where container kinds put their children (default: `el`).
 	pub slot:               Option<NodeId>,
+	/// The birth of this node, even if it is only a folded stub.
+	born:                   EpochId,
 	/// The `version` drawn.
 	pub version:            Option<EpochId>,
 	/// The `subtree` stamp drawn.

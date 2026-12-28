@@ -1572,6 +1572,8 @@ struct Press {
 	pos:      gfx::Vec2,
 	/// Where it went down (viewport CSS px).
 	origin:   gfx::Vec2,
+	/// A direct text drag moved far enough to autoscroll.
+	armed:    bool,
 	/// A handler prevented the `PointerDown` or a `PointerMove`: the document
 	/// handles the drag (a touch does not pan, unless `pans`).
 	claimed:  bool,

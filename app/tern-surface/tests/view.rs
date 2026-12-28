@@ -1276,6 +1276,38 @@ fn clicking_inline_code_copies_it_but_a_drag_over_it_only_selects() {
 }
 
 #[test]
+fn clicking_a_url_as_inline_code_opens_it_instead_of_copying() {
+	let click = |code: &str, mods: Modifiers| {
+		let mut pane = Pane::new();
+		pane.plain = true;
+		pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+			{"id": "m", "k": "md", "p": {"text": format!("Test `{code}` now.")}},
+		]}]]));
+		pane.sync();
+		pane.view.take();
+		let el = all(&pane, ".md code")[0];
+		pane.click_with(el, mods);
+		pane.sync();
+		pane.view.take()
+	};
+	let plain = Modifiers::default();
+	let alt = Modifiers { alt: true, ..plain };
+	let primary = Modifiers { primary: true, ..plain };
+	let page = "http://localhost:4301/tern#sandbox";
+	for mods in [plain, alt, primary] {
+		assert_eq!(click(page, mods), [Output::Open { target: page.into(), mods }]);
+	}
+	assert_eq!(click("localhost:4301/tern", plain), [Output::Open {
+		target: "http://localhost:4301/tern".into(),
+		mods:   plain,
+	}]);
+	// A command or a pattern around a URL is code to copy.
+	for code in ["curl http://localhost:4301", "http://<host>/tern", "https://"] {
+		assert_eq!(click(code, plain), [Output::Copy { text: code.into(), node: None }]);
+	}
+}
+
+#[test]
 fn a_double_click_runs_the_dblclick_action_without_selecting_a_word() {
 	let mut pane = Pane::new();
 	pane.main(&[json!({"id": "row", "k": "text", "p": {
@@ -4249,6 +4281,59 @@ fn a_paced_fill_ends_while_the_timeline_stands_still() {
 		}
 	}
 	panic!("the fill never ends while `now` stands at {}", pane.now);
+}
+
+#[test]
+fn replacing_user_cards_with_folded_calls_does_not_show_the_old_messages() {
+	for (ids, separate) in [(["u1", "u2"], false), (["t1", "t2"], false), (["u1", "u2"], true)] {
+		let mut pane = Pane::new();
+		pane.work = true;
+		pane.app.ui.set_reduced_motion(true);
+		pane.main(&[
+			json!({"id": "u1", "k": "card", "p": {"role": "omp.user"}, "c": [
+				{"id": "u1.body", "k": "md", "p": {"text": "Earlier message one"}}
+			]}),
+			json!({"id": "u2", "k": "card", "p": {"role": "omp.user"}, "c": [
+				{"id": "u2.body", "k": "md", "p": {"text": "Earlier message two"}}
+			]}),
+			answer("answer"),
+		]);
+		pane.pass(500.0);
+		let old = [pane.el("u1").unwrap(), pane.el("u2").unwrap()];
+		assert!(old.iter().all(|&el| pane.app.ui.node(el).layout().has_box));
+
+		let mut ops = vec![json!(["del", "u1"]), json!(["del", "u2"])];
+		if separate {
+			pane.frame(json!(std::mem::take(&mut ops)));
+			pane.sync();
+		}
+		ops.extend([
+			json!(["add", ids[0], "main", "answer", ran(ids[0], "First step", "done")]),
+			json!(["add", ids[1], "main", "answer", ran(ids[1], "Second step", "done")]),
+		]);
+		pane.frame(json!(ops));
+		pane.sync();
+
+		let ui = &pane.app.ui;
+		assert!(
+			!old
+				.iter()
+				.any(|&el| ui.contains(el) && ui.node(el).layout().has_box),
+			"deleted user cards must not be visible (ids: {ids:?}, separate frame: {separate})"
+		);
+		assert_eq!(work_lines(&pane), ["First step", "Second step"]);
+		for (id, step) in ids.into_iter().zip(["First step", "Second step"]) {
+			let output = format!("{id}.output");
+			assert!(
+				pane
+					.el(&output)
+					.is_none_or(|el| !pane.app.ui.node(el).layout().has_box)
+			);
+			pane.click(work_line(&pane, step));
+			pane.sync();
+			assert!(pane.app.ui.node(pane.el(&output).unwrap()).layout().has_box);
+		}
+	}
 }
 
 #[test]
@@ -8478,6 +8563,25 @@ fn the_composer_bar_shows_only_the_host_chips_it_takes() {
 	pane.frame(json!([["set", "bar", {"hostChips": null}]]));
 	pane.sync();
 	assert_eq!(shown(&pane), [true, true, true], "a bar naming none takes them all");
+}
+
+#[test]
+fn a_hibernated_composer_shows_its_last_generation_rate_on_first_paint() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		{"id": "n", "k": "col", "p": {"role": "omp.editor"}, "c": [
+			{"id": "bar", "k": "row", "p": {"role": "omp.composer.bar"}, "c": [
+				{"id": "rate", "k": "rate", "p": {"role": "omp.composer.rate", "value": 29.4, "unit": "tok/s"}},
+			]},
+		]},
+	]}]]));
+	assert!(pane.screen.hibernate_live_surfaces());
+	pane.sync();
+
+	let ui = &pane.app.ui;
+	let rate = pane.el("rate").expect("the last generation rate");
+	assert!(pane.shown(rate));
+	assert_eq!(ui.node(rate).style().computed.number(Property::Opacity), Some(1.0));
 }
 
 #[test]

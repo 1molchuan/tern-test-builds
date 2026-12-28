@@ -74,7 +74,9 @@
 //! ([`Output::Open`]; the host resolves a relative path against the pane's
 //! directory). Without the disk to ask, only what reads as a file is linked
 //! ([`stencil_termview::pathlink::names_file`]); text inside a markdown link
-//! keeps to that link.
+//! keeps to that link. A code span that is a web address as a whole
+//! (`http://localhost:3000/a`, [`stencil_term::web_url`]) links to it the same
+//! way ([`code_link`]).
 //!
 //! DOM: `div.sf-md > div.md[.streaming]…` (kit's markdown DOM per chunk).
 //! Kit's top-level blocks, long lists' rows and long fences' line groups
@@ -89,11 +91,11 @@
 //! a link with its target).
 //!
 //! A code block's or figure's Copy button, or a plain click on inline code
-//! (one that selected nothing; it reads "Copied" in place), puts its code
-//! on the clipboard through the host ([`Output::Copy`]); a mermaid figure's
-//! Open or a click on its drawing shows it large ([`Output::Diagram`]), as a
-//! click on an SVG
-//! figure's drawing does ([`Output::Figure`]); a click on a 3D model figure's
+//! that is no link (one that selected nothing; it reads "Copied" in place),
+//! puts its code on the clipboard through the host ([`Output::Copy`]); a
+//! mermaid figure's Open or a click on its drawing shows it large
+//! ([`Output::Diagram`]), as a click on an SVG figure's drawing does
+//! ([`Output::Figure`]); a click on a 3D model figure's
 //! drawing (`figure.m3d`) asks the host to show it ([`Output::Model`]; a
 //! phone does, its inline models taking no input so a drag scrolls the
 //! transcript). Code blocks' heads and Run follow the node's `cwd`, `run`,
@@ -317,7 +319,7 @@ pub(crate) fn mount_view(
 		.on_code_span(move |ui, el, code| {
 			if let Some(spans) = marked(code, &code_marks.borrow()) {
 				marked_spans(ui, el, spans, true, &code_hosts);
-			} else if let Some(spans) = code_file(code)
+			} else if let Some(spans) = code_link(code)
 				&& ui.closest(el, "a,.ilink").is_none()
 			{
 				text::append(ui, el, &spans);
@@ -1661,6 +1663,17 @@ fn with_files(spans: Vec<Span>) -> Vec<Span> {
 		}
 	}
 	out
+}
+
+/// The spans a code span is when it is a link as a whole: a web address, or
+/// a file path ([`code_file`]).
+fn code_link(code: &str) -> Option<Vec<Span>> {
+	match stencil_term::web_url(code) {
+		Some(url) => {
+			Some(vec![Span { t: code.to_owned(), href: Some(url.into_owned()), ..Span::default() }])
+		},
+		None => code_file(code),
+	}
 }
 
 /// The spans a code span is when it is a file path as a whole: the `path`

@@ -31,13 +31,6 @@ versions (`src/changelog.rs`).
 - **Your own distribution**: a Tern built with your own source and signing key updates from there and installs itself on remote hosts, asking before it replaces another Tern.
 - Window plugins can launch an agent on a connected host and link it to a parent task with `cx.agents:start`.
 - Agents' status lights have a color per state, which you can change in Settings › Agents › Status lights
-- **Copy working directory**: copy the focused pane's full path from the palette, its menu or a shortcut you set, or click the directory in the Native prompt
-- Relayout on close setting (Settings › General › Tabs and splits): re-arrange remaining blocks into an even layout when closing one leaves fewer than the set count (off by default)
-- **Markdown Contents**: jump between nested headings in Rendered or Source view and see which section you're editing
-- **Find uses from a definition**: ⌘/Ctrl-click or F12 on a symbol's definition lists its uses without the declaration
-- **Turn off bold and italics**: switches beside the Bold, Italic and Bold italic fonts draw that terminal text in the regular font (Settings › Appearance › Text)
-- Settings › Appearance › Text › Synthetic italics: turn off to keep italic terminal text upright when its font has no italic
-- Files › Changes lists ovnfs checkouts with uncommitted work and opens their changes for review.
 
 #### omp & agent chats
 
@@ -71,36 +64,11 @@ versions (`src/changelog.rs`).
 - Reopened agent sessions show when each turn ran and what it used
 - Copy link to chat works for every agent's chat; opening the link resumes it in its folder once its block is closed
 
-#### iOS & Android
-
-- **Try a demo**: open a demo computer inside the app, without a computer or network, and take a guided tour of its terminals, scripted agent, Git, files and more
-- Pull a hidden picture-in-picture block inward from either screen edge and release to bring it back, or tap its edge tab as before
-
 #### Plugins
 
-- Columns can sit side by side on a computer and stack on a phone showing the same block, with a `basis` such as `"60ch"` in a wrapping row
 - `cx.agents:list()` and `tern agents --json` give the session of every agent's chat (`acp_session`), also while its block sleeps
 
 ### Changed
-
-- **Hibernation on by default**: idle omp and ACP chats sleep to free memory and wake when you return (macOS and Linux; Settings › Agents › Hibernate idle panes)
-- **One project name**: rename a new window's first tab once to update the tab, session and window together
-- Close block shortcuts close the focused pane, then its tab if empty, and the window if it was the last tab
-- Browser automation allowlists now restrict navigation to HTTP and HTTPS and enforce host restrictions on network loads more strictly.
-- Remote hosts honor `no-port-forwarding` in `authorized_keys`: logging in with such a key loads browser blocks' pages from your machine, not through the host
-- A third block in a tab now stacks below the right one and leaves the left one at full height, instead of taking a row across the bottom
-- In many themes, running dots, timers and progress are blue or cyan instead of orange, so they no longer look like warnings
-- Terminals use less memory for their scrollback, most of all when it holds many links
-- **Unified scrollbars**: lists and panes across Tern share the chat scrollbar, easier to see, grab and drag, and Git diffs no longer bury it under red and green bars
-- Tern takes about 22 MB less disk space
-
-#### iOS & Android
-
-- On Android, scrolling and dragging follow your finger more closely
-
-#### macOS
-
-- Browser blocks parked by scripts keep running without sending every frame to the window
 
 #### omp & agent chats
 
@@ -108,61 +76,11 @@ versions (`src/changelog.rs`).
 - Needs-you cards, notifications and the Lock Screen offer Allow only when they show the whole request; open a longer one on its card to read it first.
 - Notifications and the Notification Center say what an agent is doing and how it finished, and count a sign-in as a sign-in, not a question
 - Ctrl+T shows or hides thinking in agent chats, as in omp; the to-do list moved to Alt+Shift+T
-- Code blocks in the Reader and Spine chat styles show their language as an icon in its GitHub color, and Copy and Run as icons that slide out on hover in Spine
-
-#### Tabs
-
-- Working tabs have a color of their own, easy to tell from failed or waiting ones, and an agent that finished out of sight keeps a green check until you view it
-- **Show agent activity in tabs** also shows failed agents, says the state when an agent gives no text or step, and covers every block of a split tab
-- The Agents widget and omp's agent tray show working in the same color as tabs
 
 ### Fixed
 
-- The Laravel version prompt reads the installed framework version without running project code, and prompt segments skip special files
-- Toggling, resizing or moving the Files sidebar, side tab bar, widget bar, Agent Inspector or parked pile in one window changed every other window; each window now keeps its own, also after a relaunch
-- On a shared computer, another user could run code in your account when you opened a binary with IDA, Ghidra or Binary Ninja
-- Deleting or discarding files in a git block could remove files outside the repository through a folder that had become a symlink
-- Git branch names and revisions that start with a dash could be read as command options, and Git Undo accepted malformed branch records
-- Opening `.gitattributes` or `.gitignore` files with complex macros or wildcard patterns could freeze the editor or exhaust memory
-- Encrypted PDFs that declare a longer key than their encryption uses failed to open
-- Opening a malformed PDF whose bookmarks or links point back at themselves crashed Tern
-- Binary property lists that are too large or deeply nested now show basic file information instead of stalling the preview
-- Edit Cell crashed Tern on deeply nested XML instead of reporting an error
-- Opening Word documents with oversized tables or too much content could run Tern out of memory instead of showing an error
-- Opening an email with thousands of forwarded messages nested inside each other crashed Tern
-- In SQLite, declining a commit could mark a comment instead of the SQL keyword or crash on non-ASCII text
-- Some damaged RAR files could not be listed, or failed to open without saying what was wrong
-- Hovering over a file path followed by a long run of punctuation in the terminal could make Tern pause
-- Terminal programs that queried unsupported colors received their own queries back as replies
-- Task boards could slow down when card text contained many unmatched brackets or backticks
-- Pasting a long query into Manual search could freeze Tern; searches over 16 distinct words or 4096 bytes now return no results
-- Scrolling a long pane off and back to the bottom, or loading a surface stylesheet, could stutter for a frame
-- A malformed TIFF image could crash Tern by running it out of memory
-- Opening a malformed ELF binary could crash Tern by running it out of memory
-- Opening an oversized Speedscope profile could use gigabytes of memory before Tern turned it down
-- Opening a small, maliciously crafted tar archive could run Tern out of memory
-- Emails with a stray slash inside a link or image tag never finished opening
-- A program in the terminal offering a drag with a malformed preview picture could crash Tern by running it out of memory
-- In the web client, screen readers could still find a sheet page's buttons after you went back from it
-- On a host shared by several people, one account's unresponsive session daemon could keep everyone else from connecting
-- Damaged saved scrollback could crash Tern when it was saved again after a program had printed very many links
-
-#### Browser blocks
-
-- Video and animations could trigger accessibility updates on every frame even when only the pixels changed
-
-#### iOS & Android
-
-- Tern could run out of memory and close on a phone when the computer had many tabs open
-
-#### macOS
-
-- After an update, Tern could hold on to a second copy of terminal history until the programs it started ended
-- Update checks and tool downloads ignored the web proxies and bypass list in System Settings when Tern was opened from Finder or the Dock
-
 #### Windows
 
-- omp chats in WSL panes came back empty or as a bare shell after an update or restart
 - Setting up a Windows host over SSH never finished once it had started Tern's service there
 
 #### omp & agent chats
@@ -187,28 +105,126 @@ versions (`src/changelog.rs`).
 - Codex chats could leave Persistent out of the thinking menu on models that offer it
 - Codex, Claude Code and Antigravity chats showed inaccurate logos
 - Pasting a screenshot into an agent chat no longer froze the chat until the image finished uploading; the chip shows at once and its thumbnail follows
-- Screenshots taller or wider than 4096 px showed as empty previews in chats
-- Antigravity's model picker offered thinking levels the highlighted model doesn't have, and picking it could warn about a missing effort level
-- Long agent chats could freeze or drop frames while receiving large updates or running with Clawdi open
-- Text just typed in omp's composer disappeared for a moment after an arrow key, a paste or a word delete while omp was busy
-- Code blocks in your own messages showed dark or light squares behind their top corners in the Reader chat style
-- The light around an agent working on Carly's prompt ran through green, the color for done, in some themes
-
-#### Plugins
-
-- Overlapping `tern.secrets.set` calls for one name could fail or store a mix of both values when the system keychain was unavailable
 
 #### Remote
 
 - Images in remote chats and notebooks could stay as placeholders until another file loaded
 - Pasting an image or uploading a file to a remote host no longer held up other actions until the transfer finished
-- Accounts denied by the host’s login policy can no longer update the system service over the link
+
+## 1.0.6
+
+### Added
+
+- **Copy working directory**: from the palette, pane menu, your own shortcut, or a click on the directory in the Native prompt
+- **Markdown Contents**: jump between headings in Rendered or Source view
+- **Find uses**: ⌘/Ctrl-click or F12 on a definition lists where it's used
+- **ovnfs checkouts**: review their uncommitted work from Files › Changes
+- **Relayout on close**: optionally even out the remaining blocks (Settings › General › Tabs and splits)
+- Turn off bold, italic or synthetic italic terminal text in Settings › Appearance › Text
+
+#### iOS & Android
+
+- **Try a demo**: take a guided tour of Tern without a computer or network
+- Pull a hidden picture-in-picture block in from the screen edge to bring it back
+
+#### Plugins
+
+- Columns can sit side by side on a computer and stack on a phone, using a `basis` like `"60ch"` in a wrapping row
+
+### Changed
+
+- **Hibernation on by default**: idle omp and ACP chats sleep to save memory (macOS and Linux; Settings › Agents › Hibernate idle panes)
+- Renaming a new window's first tab also renames its session and window
+- Close block shortcuts also close the tab once it's empty, and the window with its last tab
+- A third block now stacks under the right one instead of spanning the bottom
+- Scrollbars are easier to see and grab, including in Git diffs
+- Many themes show running work in blue or cyan, so it no longer looks like a warning
+- Terminal scrollback uses less memory, and Tern takes about 22 MB less disk space
+- Browser automation allowlists are stricter and allow only HTTP and HTTPS
+- SSH keys marked `no-port-forwarding` now load browser pages from your computer, not through the host
+
+#### iOS & Android
+
+- Scrolling and dragging on Android follow your finger more closely
+
+#### macOS
+
+- Browser blocks parked by scripts use fewer resources
+
+#### omp & agent chats
+
+- Code blocks in Reader and Spine chats show a language icon, with Copy and Run sliding out on hover in Spine
 
 #### Tabs
 
-- An agent's failure you had already seen could come back on its tab when the next command in that terminal reported its status
-- A tab didn't show that its agent rang the bell when you had already seen that agent finish
-- A bell replaced a tab's waiting or failed mark, so you could miss that a program needed you
+- Working agents have their own color, and finished ones keep a green check until you view them
+- **Show agent activity in tabs** now includes failed agents, every split, and agents with no status text
+
+### Fixed
+
+- On a shared computer, another user could run code as you when you opened a binary in IDA, Ghidra or Binary Ninja
+- Git could delete files outside your repository, or misread branch names that start with a dash
+- Changing sidebars, bars or panels in one window changed every other window
+- Damaged or oversized files could crash or freeze Tern instead of showing an error
+- Some encrypted PDFs failed to open
+- Declining a commit in SQLite could mark the wrong text or crash
+- Unusual terminal output or damaged scrollback could crash Tern
+- Stutters and freezes when hovering odd file paths, scrolling long panes or using large task boards
+- Pasting a long query into Manual search could freeze Tern; very long searches now return no results
+- Some terminal programs received their own color queries back as replies
+- The Laravel version prompt ran project code
+- Web client screen readers could still find buttons on a sheet page you had left
+
+#### Browser blocks
+
+- Video and animations did unnecessary work on every frame
+
+#### iOS & Android
+
+- Tern could run out of memory on a phone when the computer had many tabs open
+
+#### macOS
+
+- Terminal history could take up double the memory after an update
+- Updates and downloads ignored System Settings proxies when Tern was opened from Finder or the Dock
+- The Window menu repeated system items each time you switched windows
+
+#### Windows
+
+- omp chats in WSL panes came back empty after an update or restart
+- ClearType text used more and more memory over time
+
+#### omp & agent chats
+
+- **Approve and execute** in plan reviews was unreadable in light themes
+- Folded thinking steps could briefly expand and jump while new work streamed in
+- Clicking a web address in inline code copied it instead of opening it
+- On touchscreens, dragging a text selection to a chat's edge didn't scroll it
+- Long chats could freeze or stutter
+- Text you just typed could briefly disappear while omp was busy
+- Very tall or wide screenshots showed as empty previews
+- Antigravity's model picker offered thinking levels the model doesn't have
+- Antigravity's highest thinking level looked like thinking was off
+- Old messages could reappear between folded tool calls after omp compacted a chat
+- Small visual glitches in code block corners, hibernated chats and Carly's working glow
+
+#### Plugins
+
+- Overlapping `tern.secrets.set` calls could fail or corrupt a secret when no system keychain was available
+
+#### Remote
+
+- Accounts blocked by the host's login policy could still update its system service
+- On a shared host, one stuck session could keep everyone else from connecting
+- Closing a remote host's last tab could leave it open in other windows
+
+#### Tabs
+
+- Agent failure, waiting and bell marks could reappear, go missing or hide each other
+
+#### Plugins & SDK
+
+- Plugin blocks from a remote host could stay blank after reconnecting if the plugin was updated meanwhile
 
 ## 1.0.5
 
@@ -271,7 +287,6 @@ versions (`src/changelog.rs`).
 
 - Plugins and SDK apps could get the wrong characters from Shift, the numeric keypad or accents
 - Plugins could miss finished agents, focus changes and closed panes, or hear of them late
-- Plugin blocks from a remote host could stay blank after reconnecting if the plugin was updated meanwhile
 - Go SDK apps could hang or use a full CPU core once their input closed
 
 #### macOS

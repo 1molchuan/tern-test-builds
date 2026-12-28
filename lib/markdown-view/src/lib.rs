@@ -2720,8 +2720,8 @@ impl<'b> Builder<'b> {
 	/// ([`Hooks::copy_code`]): one press with no modifier that left nothing
 	/// selected (a drag selects instead; a double click's second press
 	/// selects the span), on a span outside a link that did not land on one
-	/// a host drew in it (`[href]`, `[data-href]`: a file path that opens).
-	/// It reads `.copied` for [`COPIED_MS`].
+	/// a host drew in it (`[href]`, `[data-href]`: a file path or URL that
+	/// opens). It reads `.copied` for [`COPIED_MS`].
 	fn copyable(&mut self, code: NodeId, text: String) {
 		self.doc.add_class(code, "copyable");
 		let on_copy = self.hooks.on_copy.clone();

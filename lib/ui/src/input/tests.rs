@@ -7139,6 +7139,45 @@ fn a_selection_drag_past_a_scroller_edge_autoscrolls_it() {
 	send_real(&mut app, release_at(50.0, 5.0));
 }
 
+#[test]
+fn a_long_press_selection_drag_autoscrolls_inside_the_scroller_edge() {
+	let mut app = app();
+	let errors = app.ui.add_sheet(
+		"touch-auto.css",
+		"html,body{margin:0}.p{width:200px;height:200px;overflow-y:auto;white-space:pre}",
+	);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let p = el(&mut app, body, Tag::Div);
+	app.ui.add_class(p, "p");
+	let text: String = (0..80).map(|i| format!("line {i}\n")).collect();
+	app.ui.append_text(p, &text);
+	app.ui.update(0.0);
+
+	send_real(&mut app, touch_down(1, 4.0, 174.0));
+	let mut t = tuning().long_press_ms;
+	app.ui.update(t);
+	app.ui.run_callbacks();
+	assert_eq!(selection_text(&app.ui), "line");
+	send_real(&mut app, touch_move(1, 4.0, 181.0));
+	t += 200.0;
+	app.ui.update(t);
+	assert_eq!(app.ui.node(p).scroll[1], 0.0, "a nudge at the edge does not scroll");
+	send_real(&mut app, touch_move(1, 4.0, 197.0));
+	let first = selection_text(&app.ui).len();
+	for _ in 0..20 {
+		t += 16.0;
+		app.ui.update(t);
+	}
+	let y = app.ui.node(p).scroll[1];
+	assert!(y > 0.0, "a drag held inside the bottom edge scrolls");
+	assert!(selection_text(&app.ui).len() > first, "the selection follows into new text");
+
+	send_real(&mut app, touch_up(1, 4.0, 197.0));
+	app.ui.update(t + 300.0);
+	assert_eq!(app.ui.node(p).scroll[1], y, "lifting the finger stops scrolling");
+}
+
 /// Wheeling a scroller while a selection drag holds the button still extends
 /// the selection to the text scrolled under the pointer, without a move.
 #[test]

@@ -1257,70 +1257,18 @@ pub fn retime_still(ui: &mut stencil_ui::Document, root: NodeId) {
 /// pointer enters them ([`stencil_kit::Scrollbar::adopt`]). Those whose view
 /// attaches one itself are not here, nor are menus, tooltips and capped text
 /// boxes: the capsule would cover too much of them.
-const LISTS: &[&str] = &[
-	// Explorer, search, crumbs, processes, widgets, inspector, Carly, boards.
-	"ex-list-body",
-	"ex-grid-scroll",
-	"ex-col",
-	"ps-list",
-	"tn-crumbs-list",
-	"pr-list",
-	"wg-secs",
-	"ai-list",
-	"cb-log",
-	"bd-cards",
-	"bd-lanes",
-	"bd-sh-body",
-	// Git and GitHub.
-	"kd-hscr",
-	"gl-rows",
-	"gl-sidebar",
-	"ghr-side",
-	"ghr-main",
-	"ghf-tree",
-	// Notebooks and databases.
-	"nb-sheet-body",
-	"nb-vars-scroll",
-	"sq-hex-scroll",
-	"sq-st-list",
-	"sq-pl-list",
-	"sq-pr-scroll",
-	"sq-lt",
-	// Disassembly.
-	"da-side-list",
-	"da-pseudo-body",
-	"da-hex-body",
-	"da-sheet-body",
-	"da-drawer-body",
-	// Surfaces: pickers, overlays, documents, the tape, work review.
-	"pk-scroll",
-	"pk-pv",
-	"sf-ov-body",
-	"sf-doc-scroll",
-	"sf-tape-body",
-	"sf-tape-insp-body",
-	"sf-split-body",
-	"sf-wr-list",
-	"sf-wr-viewport",
-	// Files.
-	"ed-arch-tree",
-	"ed-dl-scroll",
-	"ed-dl-detail",
-	"ed-dj-list",
-	"ed-dr-list",
-	"ed-dr-side",
-	"ed-dt-scroll",
-	"ed-contents-list",
-	"ed-cmp-list",
-	"ed-docx",
-	"ed-diagram",
-	"ed-pdf-outline-list",
-	"ed-slides-nav-list",
-	"ed-slides-stage-wrap",
-	"ed-slides-notes-body",
-	"tb-scroll",
-	"gr-scroll",
-];
+const LISTS: &str =
+	"\
+	.ex-list-body, .ex-grid-scroll, .ex-col, .ps-list, .tn-crumbs-list, .pr-list, .wg-secs, .ai-list, \
+	 .cb-log, .bd-cards, .bd-lanes, .bd-sh-body, .kd-hscr, .gl-rows, .gl-sidebar, .ghr-side, \
+	 .ghr-main, .ghf-tree, .nb-sheet-body, .nb-vars-scroll, .sq-hex-scroll, .sq-st-list, \
+	 .sq-pl-list, .sq-pr-scroll, .sq-lt, .da-side-list, .da-pseudo-body, .da-hex-body, \
+	 .da-sheet-body, .da-drawer-body, .pk-scroll, .pk-pv, .sf-ov-body, .sf-doc-scroll, \
+	 .sf-tape-body, .sf-tape-insp-body, .sf-split-body, .sf-wr-list, .sf-wr-viewport, \
+	 .ed-arch-tree, .ed-dl-scroll, .ed-dl-detail, .ed-dj-list, .ed-dr-list, .ed-dr-side, \
+	 .ed-dt-scroll, .ed-contents-list, .ed-cmp-list, .ed-docx, .ed-diagram, .ed-pdf-outline-list, \
+	 .ed-slides-nav-list, .ed-slides-stage-wrap, .ed-slides-notes-body, .tb-scroll, .gr-scroll, \
+	 [data-role='omp.plan.body']";
 
 /// Mounts the stage and its empty state into the panel.
 pub fn mount(app: &mut Tern) {
