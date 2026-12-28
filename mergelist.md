@@ -12,6 +12,34 @@
 
 ## 记录
 
+### 2026-12-28 08:00 合并 `3538b41d1`
+
+上游到 `935c3a68a`（835 个提交，含 Tern 1.0.5 的改动）。43 个冲突文件，集中在 `tern-acpchat`、hosts 设置页、softkeys 和 `CHANGELOG.md`。
+
+| 冲突/分歧 | 处理 | 吸收的上游内容 |
+| --- | --- | --- |
+| ACP chat 的模型选择与思考等级（`overlays/picker.rs`、`picker/models.rs`、`lists.rs`、`commands.rs`） | 保留我们的 `picker/models.rs`（目录、最近使用、模型厂商标志、每个模型的等级）；删除上游新拆出的 `picker/level.rs`，把 Antigravity 的 per-model thinking levels 通过 `antigravity_models` 并进 `models.rs`；保留我们的 `moved()` 规则（同一模型不重复发送配置），改掉与之相反的测试期望 | Antigravity 各模型的等级与 `-low`/`-high`/`-xhigh` 旧后缀解析；没有等级时不显示滑杆 |
+| 提交、排队与 `Action::Send`（`app/input.rs`、`app/prompts.rs`、`app/shell.rs`、`app/answers.rs`、`plans.rs`、`rewind.rs`） | 保留我们的 `send_draft`、`held`、`submit` 跳过空文本与 shell 命令路由；保留 `Action::Send` 区分外部发送与草稿转发 | 上游 `submit_draft` 对空白草稿的拒绝、`earlier_messages`、Gate 的 drains 语义 |
+| Claude 自身回合与 SDK 消息（`app/events.rs`、`transcript.rs`、`lib/acp`） | 保留我们已有的 `_claude/sdkMessage` 解析与展示；同一通知里同时解析上游新增的 `ext::ClaudeMessage` | 上游 `ClaudeMessage`/`ClaudeCycle` 的回合起止、`SdkMessage` 对 task/compact/retry 的读取、`cost` 与 `Usage` 拆分 |
+| usage / cost（`transcript.rs`、`app/render.rs`、`app/panels.rs`、`app/session.rs`） | 保留我们的 `outdated` 标记和 Usage 展示；修复 `charge()` 在重开会话时把历史总 cost 记到新回合的问题 | 上游的 `cost` 字段与 `Usage` 拆分；reopen 时清空 cost |
+| rewind 页面与子会话（`view/mod.rs`、`view/transcript.rs`） | 保留我们的 `page` / `entries` / `build` 保留节点结构；保留 `rewind_context` 的 `context_start` 与早前消息重放 | 上游 `nodes_with_child` / `child` / `tail_rev` / `assignments`，子会话 tab 与返回父会话 |
+| subagents（`transcript/subagents.rs`） | 保留我们的 `Observed.agent` 与 `NEEDS_INPUT` | 上游 `tail_rev()` / `follow_ups()` |
+| hosts 列表行（`view/prefs/hosts.rs`、`styles/prefs.css`） | 保留我们的 delegate summary 与 chevron、`labeled` 标记和换行规则；采用上游的 `mark_below`、`icon_group`、`attention`；当按钮换到下一行时让 summary/chevron 留在名字那一行而不是多出第三行；调整 `settings_width` 测试，让 Tab 位置按行内相对坐标比较（页面滚动不影响）并允许行末 summary/chevron | 上游 `.below` 状态、图标按钮不在 hover 时也显示、窄屏按钮换行与标签按钮贴边 |
+| 手机 Back 页（`styles/agent-panel.css`） | 保留我们的 phone top bar 上的 agents 按钮，但在有 Back 的子页和最窄手机上隐藏，给 Back 名字留位置 | 上游 Back 按钮保留完整标签的测试要求 |
+| 滚动条与 softkeys（`softkeys.rs`、`lib/kit/styles/scrollbar.css`、`lib/code`、`termview`） | 采用上游统一的 `.kit-bar` 滚动条样式和 `SCROLLBAR` 选择器；修正上游新测试的 fixture 类名，补上真实 DOM 里的 `kit-bar` | 终端/编辑器/所有面板共用一套 overlay 滚动条；触摸滚动条不再唤起键盘 |
+| 协议与休眠（`proto/daemon.proto`、`wire/levels.rs`、`daemon/client/*`） | 采用上游 `HibernatedMeta.chat`（替换我们的 `omp_session_file`，测试改为构造 `SessionHandle::Omp`）；保留并传递 `Request::Hello.native`、`Reply::Welcome.orchestration`；`surface.unacked()` 替换 `unacknowledged()` | 新协议层级与休眠会话的 chat 身份 |
+| 其它自动合并与测试适配 | `tern-surface` tray 保留我们的 `doc`，补上上游 kill 重置与 hosted `kill_only`；opencode 测试 helper 改名避开我们的 `Chat::turns`；`Pending::Fork` 改 unit；`TempRepo` 路径 canonicalize（macOS `/var` → `/private/var`）；push 测试按上游要求先 attach client | 上游 1.0.5 的其余修复与新测试（含 `CHANGELOG.md` 的合并） |
+
+验证：
+
+- `cargo fmt --all -- --check` 通过；合并前的完整 `cargo check --workspace --tests --locked` 通过。
+- `tern-acpchat` 550/550 通过；`tern-surface`、`stencil-acp`、`stencil-term` 共 2488/2488 通过。
+- `cargo nextest run -p tern --locked --no-fail-fast`：4086 个测试，4071 通过、15 失败、2 跳过。失败均非合并引入：
+  - 基线 11 个（relay 5、bundle、plugin_commands、commands_edit…、plugins::a_plugin_block…、remote::phone_renames…、plugin_load::plugin_test_exits_1…）。
+  - 上游新增的 relay 测试 `remote::a_host_says_when_its_relay_link_comes_back_and_when_it_stays_down` 以同样的本机 relay 环境原因失败。
+  - `session::orchestration::defaults` 的 2 个测试读取真实 state dir 的 `acp/delegate-options`，本机已有 codex 的 `gpt-5` 选项导致 `codex no longer offers...`；用空的 `TERN_CONFIG_DIR` 隔离后 2 个都通过。
+  - `cli::agents_wait_reads_a_reply_ready_during_the_last_poll_interval` 是紧时间的 0.25s 测试，在干净的 `upstream/main` worktree 里同样失败（本机往返延迟），非合并引入。
+
 ### 2026-12-27 08:00 合并 `7818d39d9`
 
 上游到 `95bbcf8fa`（74 个提交，以 bug 修复为主）。冲突 4 个文件：
