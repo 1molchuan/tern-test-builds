@@ -236,23 +236,6 @@
 		.tn-ph.below .tn-ph-icons > .icon-btn {
 			opacity: 1;
 		}
-		/* when the buttons take a line of their own, the delegate summary and
-		   chevron stay at the end of the name's line instead of a third one */
-		.tn-ph.below {
-			> .tn-ph-who {
-				flex: 1 1 0;
-			}
-			> .tn-ph-sum {
-				order: 1;
-			}
-			> .tn-ph-chev {
-				order: 2;
-			}
-			> .tn-ph-acts {
-				order: 3;
-				flex-basis: 100%;
-			}
-		}
 	}
 	/* ---------- the stage's own sheet (the phone shell reparents its stack to <body>; a program's settings sit in
    .sf-prefs under their skin): quiet field rings, a segmented thumb that travels, controls that answer on the

@@ -547,9 +547,15 @@ fn buttons_to_the_labeled(ui: &Document, row: NodeId, at: &str) -> Vec<NodeId> {
 		.computed
 		.px(Property::PaddingRight, 0.0);
 	let room = ui.rect_now(row).raw().right() - padding;
-	// Our host rows keep a delegate summary and the chevron after the acts, so
-	// the labeled button ends before the row's own end.
-	assert!(end <= room + 0.5, "{at}: the labeled button ends at {end}, past its row at {room}");
+	// A connected host's row goes on with its delegate summary and chevron.
+	if ui.has_class(row, "tn-ph-nav") {
+		assert!(end <= room + 0.5, "{at}: the labeled button ends at {end}, past its row at {room}");
+	} else {
+		assert!(
+			(end - room).abs() < 0.5,
+			"{at}: the labeled button ends at {end}, its row at {room}"
+		);
+	}
 	buttons
 }
 
@@ -688,4 +694,27 @@ fn back_keeps_its_label_where_the_name_leaves_it_room() {
 		);
 		assert!(!kept || label.right() <= name.x, "{page}: {label:?} touches {name:?}");
 	}
+}
+
+/// A window made wide again lays its host rows out as it did on the way down.
+#[test]
+fn a_hosts_buttons_come_back_beside_its_name_as_the_window_widens() {
+	let setup = [
+		"ready",
+		"remote loopback can@devbox",
+		"remote loopback ops@build-01",
+		"remote state build-01 verify SHA256:Vn8Rt2Lw5Kq1Xz7Mp3Hs9Bd4Fj6Gc0Ya2Ue8Ti1Ro5",
+		"prefs hosts",
+	];
+	let (mut session, _dir) = booted("settings-hosts-back", 680.0, 1600.0, &setup);
+	let mut at = |width| {
+		run(&mut session, &format!("size {width} 1600"));
+		run(&mut session, "wait 600");
+		boxes(&mut session, ".tn-ph-who, .tn-ph-acts")
+	};
+	let down = [680, 600, 520].map(&mut at);
+	at(440);
+	let mut up = [520, 600, 680].map(&mut at);
+	up.reverse();
+	assert_eq!(down, up);
 }
