@@ -38,6 +38,8 @@
 - 早上的合并让 Windows 版编译不过（`agents.rs` 的 `path_now`），上游自带的网页版和 Windows 编译错误当时也没发现，因为只在 Mac 上检查了部分 crate。以后每次合并后都要检查 Windows、Linux 和网页版。
 - 手机推送注册的测试当时改成了迁就代码，实际是上游代码的 bug；已换成上游的修复并还原测试。
 
+打包：第一次（运行 `52231950663`）两个 Mac 版链接失败，`ld64.lld: undefined symbol: __isPlatformVersionAtLeast`。原因是我们 12-27 加的 H.264 编码（`lib/screen/src/mac/video.c`）用了 `__builtin_available`，它需要 compiler-rt，而云端在 Linux 上交叉编译 Mac 版时没有这个库。`142863622` 改为判断弱符号是否为空后，第二次（运行 `52242096622`）10 个平台和网页版全部成功并发布。本机编译发现不了这个问题，以后打包前用 `nm target/debug/tern | grep -E 'isPlatformVersionAtLeast|isOSVersionAtLeast'` 检查，应当没有输出。
+
 验证：Mac 全工作区 clippy，Windows、Linux、网页版编译检查（C 代码用替代编译器跳过），格式、lint、文档测试通过。16616 个测试，17 个失败：15 个是已知的本机环境失败，另 2 个是 `stencil-net` 的毫秒级计时测试，单独重跑 3 次和整个 crate 重跑都通过。没有截图检查界面。
 
 ### 2026-12-28 08:00 合并 `3538b41d1`
