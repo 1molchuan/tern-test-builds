@@ -414,11 +414,13 @@ pub(crate) fn login_path() -> OsString {
 /// [`login_path`] without its own wait, for the daemon, which asked as it
 /// started.
 fn path_now() -> OsString {
-	#[cfg(unix)]
-	if let Some(path) = stencil_login::env::shell_path() {
-		return path.into();
+	let process = std::env::var_os("PATH").unwrap_or_default();
+	cfg_select! {
+		unix => {
+			stencil_login::env::shell_path().map_or_else(|| with_fallback(process), OsString::from)
+		},
+		_ => process,
 	}
-	with_fallback(std::env::var_os("PATH").unwrap_or_default())
 }
 
 /// `process` followed by the directories of the `PATH` a program gets until
