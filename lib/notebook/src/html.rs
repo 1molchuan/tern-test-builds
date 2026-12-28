@@ -67,7 +67,10 @@ pub fn has_script(nodes: &[Node]) -> bool {
 	nodes.iter().any(|node| match node {
 		Node::Text(_) => false,
 		Node::Element { tag, attrs, children } => {
-			matches!(tag.as_str(), "script" | "iframe" | "object" | "embed")
+			tag.eq_ignore_ascii_case("script")
+				|| tag.eq_ignore_ascii_case("iframe")
+				|| tag.eq_ignore_ascii_case("object")
+				|| tag.eq_ignore_ascii_case("embed")
 				|| attrs.iter().any(|(name, value)| {
 					(name.len() > 2 && name.as_bytes()[..2].eq_ignore_ascii_case(b"on"))
 						|| (matches!(
@@ -1251,6 +1254,11 @@ mod tests {
 	fn script_detection() {
 		assert!(has_script(&parse("<b onclick>no value is still a handler</b>")));
 		assert!(has_script(&parse("<div><script>x()</script></div>")));
+		assert!(has_script(&parse("<svg><ScRiPt/></svg>")));
+		assert!(has_script(&parse("<math><IFRAME/></math>")));
+		assert!(has_script(&parse("<svg><g><Object/></g></svg>")));
+		assert!(has_script(&parse("<math><Embed/></math>")));
+		assert!(!has_script(&parse("<svg><linearGradient/></svg>")));
 		assert!(has_script(&parse("<img src=x onerror=\"alert(1)\">")));
 		assert!(has_script(&parse("<a href=\" Java\tScript:alert(1)\">x</a>")));
 		assert!(has_script(&parse("<iframe src=\"https://x\"></iframe>")));

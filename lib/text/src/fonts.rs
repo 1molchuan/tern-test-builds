@@ -251,6 +251,7 @@ pub struct TextStyle {
 	/// its upright face as it is, never slanted. The families after them
 	/// (and the system's fallback faces) slant their upright face as CSS
 	/// does. Each glyph decides by the family its face came from.
+	/// [`Self::NEVER_SLANTED`] covers the fallback faces too.
 	pub unsynthesized:          usize,
 	/// `letter-spacing` in CSS px, added after every grapheme cluster.
 	pub letter_spacing:         f32,
@@ -298,12 +299,21 @@ pub enum EmojiVariant {
 }
 
 impl TextStyle {
+	/// The [`Self::unsynthesized`] of text that never synthesizes italic,
+	/// whichever face a glyph comes from (CSS `font-synthesis-style: none`).
+	pub const NEVER_SLANTED: usize = usize::MAX;
+
 	fn oblique_angle(&self) -> Option<f32> {
 		self.oblique.filter(|&angle| angle != 0.0)
 	}
 
 	fn slanted(&self) -> bool {
 		self.italic || self.oblique_angle().is_some()
+	}
+
+	/// Whether a fallback face without an italic slants for this text.
+	fn slants_fallback(&self) -> bool {
+		self.slanted() && self.unsynthesized != Self::NEVER_SLANTED
 	}
 
 	fn variations(&self) -> &[([u8; 4], f32)] {
@@ -488,7 +498,7 @@ impl Face {
 			let range = |tag| {
 				axes
 					.get_by_tag(tag)
-					.map(|axis| (axis.min_value(), axis.max_value()))
+					.and_then(|axis| normalize_axis_bounds(axis.min_value(), axis.max_value()))
 			};
 			let has_color = has_color_tables(&font);
 			let width_class = font.os2().map_or(5, |os2| os2.us_width_class());
@@ -497,9 +507,15 @@ impl Face {
 				upem.max(1.0),
 				range(WGHT),
 				font.fvar().ok().and_then(width_axis_range),
-				axes
-					.get_by_tag(OPSZ)
-					.map(|axis| (axis.min_value(), axis.default_value(), axis.max_value())),
+				axes.get_by_tag(OPSZ).and_then(|axis| {
+					let (lo, hi) = normalize_axis_bounds(axis.min_value(), axis.max_value())?;
+					let default = if axis.default_value().is_finite() {
+						axis.default_value().clamp(lo, hi)
+					} else {
+						lo
+					};
+					Some((lo, default, hi))
+				}),
 				range(SLNT),
 				range(ITAL),
 				font.attributes().weight.value(),
@@ -1932,12 +1948,12 @@ impl FontSystem {
 		if let Some(found) =
 			self.resolve(&Family::SystemUi, style.weight, style.slanted(), style.width)
 		{
-			return found;
+			return Resolved { synthetic: found.synthetic && style.slants_fallback(), ..found };
 		}
 		let face = self.first_face();
 		Resolved {
 			face,
-			synthetic: style.slanted() && !self.faces[face as usize].italic,
+			synthetic: style.slants_fallback() && !self.faces[face as usize].italic,
 			weight: style.weight,
 		}
 	}
@@ -2089,8 +2105,8 @@ impl FontSystem {
 		{
 			return found;
 		}
-		let found =
-			self.match_cluster(chain, ch, cluster, presentation, style.slanted(), registered_fallback);
+		let slants = style.slants_fallback();
+		let found = self.match_cluster(chain, ch, cluster, presentation, slants, registered_fallback);
 		// A text-default pictograph may still land on a color font (e.g. a
 		// named Apple Color Emoji, or no installed monochrome alternative).
 		if self.faces[found.face as usize].color
@@ -2109,7 +2125,7 @@ impl FontSystem {
 		ch: char,
 		cluster: &str,
 		(presentation, strict): (Presentation, bool),
-		italic: bool,
+		slants: bool,
 		registered_fallback: bool,
 	) -> Resolved {
 		let primary = chain[0];
@@ -2138,13 +2154,13 @@ impl FontSystem {
 			&& let Some(face) = self.registered_fallback(primary.face, ch, presentation)
 			&& self.suitability(face, cluster, presentation, strict) > best.map(|(_, score)| score)
 		{
-			let synthetic = italic && !self.faces[face as usize].italic;
+			let synthetic = slants && !self.faces[face as usize].italic;
 			return Resolved { face, synthetic, weight: primary.weight };
 		}
 		if let Some(face) = self.fallback(primary.face, ch, presentation)
 			&& self.suitability(face, cluster, presentation, strict) > best.map(|(_, score)| score)
 		{
-			let synthetic = italic && !self.faces[face as usize].italic;
+			let synthetic = slants && !self.faces[face as usize].italic;
 			return Resolved { face, synthetic, weight: primary.weight };
 		}
 		best.map_or(primary, |(found, _)| found)
@@ -2494,8 +2510,10 @@ impl FontSystem {
 		let wght = f.wght.map(|(lo, hi)| {
 			let w = if f.apple_ui {
 				apple_wght(weight)
+			} else if let Some((w_lo, w_hi)) = normalize_axis_bounds(f.weight.0, f.weight.1) {
+				weight.clamp(w_lo, w_hi)
 			} else {
-				weight.clamp(f.weight.0, f.weight.1)
+				weight
 			};
 			w.clamp(lo, hi)
 		});
@@ -2547,7 +2565,10 @@ impl FontSystem {
 				let Some(axis) = axes.get_by_tag(tag) else {
 					continue;
 				};
-				let value = value.clamp(axis.min_value(), axis.max_value());
+				let Some((lo, hi)) = normalize_axis_bounds(axis.min_value(), axis.max_value()) else {
+					continue;
+				};
+				let value = value.clamp(lo, hi);
 				if let Some((_, current)) = variations.iter_mut().find(|(axis, _)| *axis == tag) {
 					*current = value;
 				} else {
@@ -2801,6 +2822,15 @@ pub struct FaceStyle {
 	pub italic: bool,
 }
 
+/// Normalizes an axis bound pair to `(lo, hi)` with `lo <= hi`, rejecting
+/// non-finite bounds so downstream `f32::clamp` calls never panic.
+fn normalize_axis_bounds(min: f32, max: f32) -> Option<(f32, f32)> {
+	if !min.is_finite() || !max.is_finite() {
+		return None;
+	}
+	Some((min.min(max), min.max(max)))
+}
+
 /// The design-space width interval an installed variable face can serve.
 pub fn width_axis_range(fvar: Fvar<'_>) -> Option<(f32, f32)> {
 	let axis = fvar
@@ -2808,7 +2838,7 @@ pub fn width_axis_range(fvar: Fvar<'_>) -> Option<(f32, f32)> {
 		.ok()?
 		.iter()
 		.find(|axis| axis.axis_tag() == WDTH)?;
-	Some((axis.min_value().to_f64() as f32, axis.max_value().to_f64() as f32))
+	normalize_axis_bounds(axis.min_value().to_f64() as f32, axis.max_value().to_f64() as f32)
 }
 
 /// Converts `OS/2` width classes to CSS width percentages.
@@ -2852,6 +2882,7 @@ pub fn match_face<T>(
 
 /// CSS Fonts 4 §5.2 width preference: direction followed by distance.
 fn width_distance((lo, hi): (f32, f32), width: f32) -> (bool, f32) {
+	let (lo, hi) = normalize_axis_bounds(lo, hi).unwrap_or((100.0, 100.0));
 	let candidate = width.clamp(lo, hi);
 	(
 		(width <= 100.0 && candidate > width) || (width > 100.0 && candidate < width),
@@ -3404,6 +3435,43 @@ mod tests {
 		assert_eq!(drawn(2), [(0, false), (1, false), (2, true)]);
 		// Every family synthesizing: the upright-only one slants too.
 		assert_eq!(drawn(0), [(0, true), (1, false), (2, true)]);
+		// None synthesizing: the real italic still draws.
+		assert_eq!(drawn(TextStyle::NEVER_SLANTED), [(0, false), (1, false), (2, false)]);
+	}
+
+	/// A glyph from a face no family names (the cascade's) slants for italic
+	/// text, as its families do, until the text never synthesizes italic.
+	#[cfg(portable)]
+	#[test]
+	fn never_slanted_text_keeps_fallback_glyphs_upright() {
+		let dir = std::path::Path::new("tests/fixtures");
+		let mut fonts = FontSystem::new();
+		fonts
+			.add_face("Excalifont", &dir.join("Excalifont-Regular.ttf"), (400.0, 400.0), false)
+			.unwrap();
+		let geist = std::fs::read(dir.join("GeistVariable.ttf")).unwrap();
+		fonts.add_fallback_data("Geist", geist, 0).unwrap();
+		// `§` only in the fallback face.
+		let mut drawn = |unsynthesized: usize| {
+			let style = TextStyle {
+				families: vec![Family::Named("Excalifont".to_owned())],
+				italic: true,
+				unsynthesized,
+				..TextStyle::default()
+			};
+			let item = InlineItem::Text { text: "a§".to_owned(), style, span: 0 };
+			let para = crate::layout(&mut fonts, &[item], None, &ParagraphStyle::default());
+			para.lines[0]
+				.runs
+				.iter()
+				.map(|run| {
+					let font = &fonts.fonts[run.font as usize];
+					(font.face, font.skew != 0.0)
+				})
+				.collect::<Vec<_>>()
+		};
+		assert_eq!(drawn(1), [(0, false), (1, true)]);
+		assert_eq!(drawn(TextStyle::NEVER_SLANTED), [(0, false), (1, false)]);
 	}
 
 	/// The blank font text draws with when no font resolves or is installed

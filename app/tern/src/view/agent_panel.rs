@@ -1380,9 +1380,8 @@ fn tab_title_of(session: &Session, p: &Pane) -> Option<String> {
 		.map(str::to_owned);
 	tab_name.or_else(|| {
 		p.title()
-			.map(str::trim)
+			.map(|s| s.trim().to_owned())
 			.filter(|s| !s.is_empty())
-			.map(str::to_owned)
 	})
 }
 
@@ -1400,9 +1399,8 @@ pub(super) fn title(p: &Pane) -> String {
 		.filter(|s| !s.is_empty())
 		.or_else(|| {
 			p.title()
-				.map(str::trim)
+				.map(|s| s.trim().to_owned())
 				.filter(|s| !s.is_empty())
-				.map(str::to_owned)
 		})
 		.or_else(|| p.status()?.title.clone().filter(|s| !s.is_empty()))
 		.or_else(|| first_prompt(p))

@@ -555,13 +555,19 @@ impl Overlay for Picker {
 			match &self.kind {
 				Kind::Models(models) => {
 					let row = self.row(selected.as_deref());
-					if let Some(level) = models.level(row) {
-						picker = picker
-							.prop("level", level)
-							.on_action_with("level", move |a| {
-								let step = a.value.as_ref().and_then(Value::as_str).unwrap_or_default();
-								on(Action::Level(step.to_owned()))
-							});
+					match models.level(row) {
+						Some(level) => {
+							picker = picker
+								.prop("level", level)
+								.on_action_with("level", move |a| {
+									let step = a.value.as_ref().and_then(Value::as_str).unwrap_or_default();
+									on(Action::Level(step.to_owned()))
+								});
+						},
+						// No slider for a model without levels, but the prop stays: a
+						// phone draws omp's own thinking stops, which do nothing
+						// here, in a models sheet without one.
+						None => picker = picker.prop("level", json!({"steps": []})),
 					}
 					let makers = self.makers();
 					if !makers.is_empty() {

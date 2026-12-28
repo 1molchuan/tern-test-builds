@@ -431,6 +431,9 @@ impl Needs {
 				.then(|| pane.status().filter(|r| r.state == State::Blocked))
 				.flatten();
 			let (prompt, request) = asked(&mut self.asked, pane.id, term.screen()).unzip();
+			// What an outline's program asks is on its way: a Return or text
+			// could answer a choice nobody saw.
+			let loading = term.with_screen_summary(|s| s.outline);
 			let group = Group::of(prompt.as_ref().map(|p| p.kind), record.and_then(|r| r.blocker));
 			let title = prompt.as_ref().zip(request.as_ref());
 			let title = said(title.map(|(prompt, request)| title_of(prompt, request)))
@@ -454,10 +457,10 @@ impl Needs {
 				group,
 				alert: Alert::Waiting,
 				title,
-				reply: prompt.is_none(),
+				reply: prompt.is_none() && !loading,
 				prompt,
 				request,
-				notice: notice.is_some(),
+				notice: notice.is_some() && !loading,
 				at: None,
 				seq: None,
 				in_sight: sight == Some(pane.id),

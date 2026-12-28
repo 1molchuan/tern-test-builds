@@ -1670,6 +1670,34 @@ mod tests {
 	}
 
 	#[test]
+	fn process_sample_answers_carly_without_a_timer_tick() {
+		if !stencil_procs::SUPPORTED {
+			return;
+		}
+		let mut app = command_app();
+		app.deliver_services();
+		super::super::run_call(&mut app, &Call {
+			id:     String::from("list"),
+			name:   String::from("processes"),
+			args:   json!({}),
+			origin: tern_carly::Origin::User,
+		});
+		app.deliver_services();
+		assert_eq!(app.carly.waits.len(), 1, "waiting for a sample with rates");
+
+		app.procs.land(hosts::LOCAL, stencil_procs::Snapshot {
+			seq:    9,
+			procs:  Vec::new(),
+			totals: stencil_procs::Totals::default(),
+			took:   Duration::ZERO,
+		});
+		app.service_wake(crate::view::services::Capability::Procs)
+			.wake();
+		app.deliver_services();
+		assert!(app.carly.waits.is_empty(), "the sample should settle the tool call");
+	}
+
+	#[test]
 	fn picker_commands_use_the_ordinary_command_handler() {
 		for command in [Command::Rename, Command::RenameSession] {
 			let mut ordinary = command_app();
@@ -1877,7 +1905,7 @@ mod tests {
 		assert!(app.session.park_pane(parked));
 		let text = context(&mut app, Some(running));
 		assert!(text.contains(&format!("  Parked\n    [{parked}] terminal")), "{text}");
-		assert!(text.contains("Session \"Default\" (current)"), "{text}");
+		assert!(text.contains("Session \"Build\" (current)"), "{text}");
 		assert!(text.contains("\"Build\""), "{text}");
 		assert!(text.contains("\"Workers\" (active)"), "{text}");
 		assert!(text.contains("Tree:"), "{text}");

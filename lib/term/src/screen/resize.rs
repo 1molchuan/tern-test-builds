@@ -45,6 +45,8 @@ impl Screen {
 		}
 		let Rewrapped { history: rewrapped, .. } = rewrap.finish();
 		let new_len = rewrapped.len();
+		// Only surviving anchors in the hot tail move with the cold prefix.
+		let held_in_tail = self.held_row().is_some();
 		self.scroll.history.prepend_fast(rewrapped);
 		let delta = new_len as i64 - old_len as i64;
 		if delta != 0 {
@@ -61,6 +63,9 @@ impl Screen {
 				*row = row.wrapping_add_signed(delta);
 			}
 			self.selection = SelectionState::None;
+			if held_in_tail {
+				self.shift_held(delta);
+			}
 		}
 		self.renumber(0);
 		self.trim_history();
@@ -88,6 +93,10 @@ impl Screen {
 			}
 			if let Some((abs, _)) = self.shell.bar_index.front() {
 				max_prefix = max_prefix.min(usize::try_from(abs.saturating_sub(oldest)).unwrap_or(0));
+			}
+			// A deferred reflow only shifts what lies past its pages.
+			if let Some(row) = self.held_row() {
+				max_prefix = max_prefix.min(row);
 			}
 			if let Some(prefix) = self.scroll.history.split_cold_prefix(keep, max_prefix) {
 				self.scroll.deferred_history =
@@ -120,6 +129,10 @@ impl Screen {
 		// would leak the half-drawn frame the program has in flight; it ends
 		// with the update instead (ESU or the embedder's timeout).
 		self.fit_held(cols, rows);
+		// Hidden main-screen output can scroll past a frozen alternate
+		// screen's anchor. Then track that boundary, not the live grid's.
+		let alt_at_end = self.held().is_some_and(|frame| frame.alt_screen)
+			&& self.held_first() == Some(self.scroll.pushed);
 		let old_cols = self.cols;
 		let main_active = !self.alt_screen();
 		// kitty measures the lines below the cursor before the resize for
@@ -224,6 +237,10 @@ impl Screen {
 				Some(row) => main_grid.get(row),
 				None => self.scroll.history.get(row),
 			});
+			// Tracked past `end`, so that a held frame never changes what the
+			// live screen keeps.
+			let held_row = self.held_row().filter(|_| !alt_at_end);
+			track.extend(held_row.map(|row| (row, 0)));
 			let mut rewrap = reflow::Reflow::new(Rewrapped::new(rows), cols, &mut track, end);
 			{
 				let _span = tracing::trace_span!("reflow", lines = history_len + main_grid.len(), cols)
@@ -236,6 +253,11 @@ impl Screen {
 				}
 			}
 			let mut out = rewrap.finish();
+			if let Some(old) = held_row
+				&& let Some((new, _)) = track.pop()
+			{
+				self.shift_held(new as i64 - old as i64);
+			}
 			let main_len = out.len();
 			// With no scrollback the reflowed rows all belong to the grid; with
 			// one, the row its first cell landed in belongs to the scrollback too
@@ -316,6 +338,14 @@ impl Screen {
 		}
 		let main_saved_dest = (to_grid_row(track[0].0), track[0].1.min(cols - 1));
 
+		// Once the first grid row (track[2]) spills into history, the extra
+		// row below an inline anchor can have scrolled the grid instead of
+		// advancing the cursor. Moving up alone would then overshoot.
+		if let Some((_, anchored)) = &mut self.tsp.inline_undo
+			&& main_len.saturating_sub(rows) > track[2].0
+		{
+			anchored.can_reclaim = false;
+		}
 		self.cols = cols;
 		self.rows = rows;
 		if main_active {
@@ -386,6 +416,10 @@ impl Screen {
 				line.fit(cols);
 				*row = line;
 			}
+		}
+		// The alternate screen's rows are numbered from the scrollback's end.
+		if alt_at_end && let Some(first) = self.held_first() {
+			self.shift_held(self.scroll.pushed as i64 - first as i64);
 		}
 		self.ahead_resized();
 	}

@@ -319,13 +319,6 @@ impl Surface {
 		self.sheets_version
 	}
 
-	/// Whether its program waits to hear that its last frame was drawn
-	/// ([`Screen::surface_rendered`](crate::Screen::surface_rendered)).
-	#[must_use]
-	pub const fn unacknowledged(&self) -> bool {
-		self.listens() && self.seq > self.acked
-	}
-
 	/// Whether its program reads events: open and not opened with
 	/// `listen:false`. The view makes controls inert otherwise.
 	#[must_use]
@@ -504,10 +497,18 @@ impl Surface {
 		&self.doc
 	}
 
-	/// The last applied frame's sequence number.
+	/// The last applied frame's sequence number: 0 before the first one
+	/// since the program opened or adopted the surface.
 	#[must_use]
 	pub const fn seq(&self) -> u64 {
 		self.seq
+	}
+
+	/// Whether its program waits for the `ack` of the last applied frame: the
+	/// host owes it once it drew that ([`crate::Screen::surface_rendered`]).
+	#[must_use]
+	pub const fn unacked(&self) -> bool {
+		self.listens() && self.seq > self.acked
 	}
 
 	/// The latest `reveal` request (compare its `serial`).
@@ -1239,6 +1240,20 @@ impl Surfaces {
 		self.awaiting.retain(|k| *k != key);
 		self.hibernating.retain(|k| *k != key);
 		Some(self.list.remove(at))
+	}
+
+	/// Empties every surface's document and drops its stylesheets and the
+	/// blobs, keeping what its open said ([`crate::Screen::outline`]).
+	pub(crate) fn empty_documents(&mut self) {
+		for surface in &mut self.list {
+			surface.doc = Document::new(&surface.id);
+			surface.sheets = Vec::new();
+			surface.paged = None;
+			surface.wire = WireCache::default();
+		}
+		self.blobs = HashMap::default();
+		self.blob_len = 0;
+		self.sought = HashSet::default();
 	}
 
 	/// Total retention weight of every document.

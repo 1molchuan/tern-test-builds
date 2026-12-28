@@ -789,12 +789,34 @@ pub struct Offered {
 	pub name:    String,
 }
 
+/// Why a window asks to reconnect saved remote hosts once its local daemon
+/// settles.
+#[cfg(native)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum RestoreIntent {
+	/// A launch's primary window (`attach_daemon` without predecessor keys).
+	#[default]
+	Launch,
+	/// An explicitly restored window (restart replacement or `Open::Restore`).
+	Restore,
+	/// An explicitly fresh desktop window (`Open::New`, Linux `Open::Launch`).
+	Fresh,
+	/// Quick Terminal (`Open::Quick`): local-only unless it had a saved remote
+	/// foreground session.
+	Quick,
+}
+
 /// Remote hosts to reconnect to at the next wake (a relaunch).
 #[cfg(native)]
 #[derive(Clone, Debug, Default)]
 pub(super) struct Restore {
+	/// Why this window asks to restore remote hosts.
+	pub intent: RestoreIntent,
 	/// The remote session the window showed last, to show again.
-	pub shown: Option<Shown>,
+	pub shown:  Option<Shown>,
+	/// Narrow restoration to one saved host address (e.g. a Quick Terminal
+	/// resuming its saved remote foreground).
+	pub only:   Option<String>,
 }
 
 /// How long a remote client waits before reconnect attempt `attempt`
@@ -1233,6 +1255,14 @@ impl Session {
 		self.host(host).and_then(|h| h.link.client())
 	}
 
+	/// Whether `host` answers now: it is this process, or connected and live.
+	pub fn reaches(&self, host: HostId) -> bool {
+		on_this_machine(host)
+			|| self
+				.host(host)
+				.is_some_and(|h| h.link.state == HostState::Connected)
+	}
+
 	/// Makes this machine's next fresh ids start at `next`, as a daemon
 	/// past many id blocks hands them out.
 	#[cfg(test)]
@@ -1289,6 +1319,7 @@ impl Session {
 		self.spaces.push(Space {
 			id,
 			name,
+			shared_tab: None,
 			key: super::webdata::space_key(),
 			locked: false,
 			protected: Vec::new(),
@@ -1303,6 +1334,7 @@ impl Session {
 			remote_home()
 		};
 		self.open_tab(id, cwd);
+		self.share_first_tab_name(id);
 		id
 	}
 
@@ -1334,17 +1366,19 @@ impl Session {
 		if self.spaces.is_empty() {
 			let space = self.id_on(LOCAL);
 			self.spaces.push(Space {
-				id:        space,
-				name:      String::from(DEFAULT_SPACE),
-				key:       super::webdata::space_key(),
-				locked:    false,
-				protected: Vec::new(),
-				folded:    false,
-				note:      None,
-				park:      Park::default(),
+				id:         space,
+				name:       String::from(DEFAULT_SPACE),
+				shared_tab: None,
+				key:        super::webdata::space_key(),
+				locked:     false,
+				protected:  Vec::new(),
+				folded:     false,
+				note:       None,
+				park:       Park::default(),
 			});
 			self.space = space;
 			self.open_tab(space, self.local_home());
+			self.share_first_tab_name(space);
 		}
 		if current {
 			let local = self
@@ -1484,6 +1518,17 @@ impl Session {
 	/// When the address does not parse, or every host slot is taken.
 	pub fn add_shared_host(&mut self, offered: &Offered) -> Result<HostId, String> {
 		self.add_named(&offered.address, Some(offered.name.clone()))
+	}
+
+	/// Shows the demo computer ([`HostSpec::demo`]), adding it the first
+	/// time.
+	///
+	/// # Errors
+	/// When every host slot is taken.
+	#[cfg(unix)]
+	pub fn open_demo(&mut self) -> Result<HostId, String> {
+		let name = stencil_i18n::tr!("cli.session_hosts.demo_computer").into_owned();
+		self.add_named(&HostSpec::demo().to_string(), Some(name))
 	}
 
 	/// [`Self::add_host`], called `name` unless the hosts file names it.
@@ -2499,6 +2544,9 @@ impl Session {
 		};
 		for (i, remote::SavedHost { spec, name }) in saved.into_iter().enumerate() {
 			let address = spec.to_string();
+			if restore.only.as_deref().is_some_and(|only| only != address) {
+				continue;
+			}
 			if self.hosts.iter().any(|h| h.address() == address) {
 				continue;
 			}

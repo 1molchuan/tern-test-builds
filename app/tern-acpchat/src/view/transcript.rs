@@ -106,17 +106,18 @@ pub fn entry(
 	key: &str,
 	cx: &Context<'_>,
 	page: bool,
+	assignments: impl Iterator<Item = (usize, Node<Msg>)>,
 ) -> Vec<Node<Msg>> {
 	let node = match &item.entry {
 		Entry::Turn(turn) => {
 			let menu = (!page && turn.status != TurnStatus::Live).then_some(index);
-			return self::turn(transcript, turn, item.id, key, cx, menu);
+			return self::turn(transcript, turn, item.id, key, cx, menu, assignments);
 		},
 		Entry::User(user) if page => user_card(user, key, None, cx).into(),
 		Entry::Divider(divider) => divider_line(*divider, key, page),
 		Entry::Welcome => super::welcome::node(key, cx),
 		Entry::Aside(aside) => super::note::node(aside, item.id, key),
-		Entry::News(None) => return Vec::new(),
+		Entry::News(None) => return assignments.map(|(_, node)| node).collect(),
 		Entry::News(Some(notes)) => super::news::node(transcript, notes, item.id, key),
 		Entry::User(user) => user_node(user, index, key, cx),
 		// In a column of its own: the user's work, which the agent's never
@@ -158,7 +159,10 @@ pub fn entry(
 		Entry::Receipt(r) => receipt(transcript, r, key),
 		Entry::Setup { name, step, output, state } => setup_card(key, name, step, output, *state),
 	};
-	vec![node]
+	assignments
+		.map(|(_, node)| node)
+		.chain(std::iter::once(node))
+		.collect()
 }
 
 /// The line where the conversation was cut, as omp draws one where it
@@ -446,6 +450,7 @@ fn turn(
 	key: &str,
 	cx: &Context<'_>,
 	menu: Option<usize>,
+	assignments: impl Iterator<Item = (usize, Node<Msg>)>,
 ) -> Vec<Node<Msg>> {
 	let live = turn.status == TurnStatus::Live;
 	let tcx = tools::Cx { view: cx, transcript, folds: &transcript.folds };
@@ -468,11 +473,26 @@ fn turn(
 				.into(),
 		);
 	}
+	let mut assignments = assignments.peekable();
 	let mut i = 0;
 	while i < turn.blocks.len() {
 		let at = i;
+		if assignments.peek().is_some_and(|(block, _)| *block == at) {
+			// A tool-first answer needs an assistant row for cx.agents. Reuse
+			// the empty opening reply at zero, before any blocks were laid out.
+			if at != 0 {
+				out.close();
+			}
+			while let Some((_, node)) = assignments.next_if(|(block, _)| *block == at) {
+				out.blocks.push(node);
+			}
+			out.reply(at);
+		}
 		// A run of file reads draws as one group (omp's read group).
-		let run = read_run(&turn.blocks[i..]);
+		let end = assignments
+			.peek()
+			.map_or(turn.blocks.len(), |(block, _)| *block);
+		let run = read_run(&turn.blocks[i..end]);
 		if run.len() > 1 {
 			i += run.len();
 			if !cx.hidden.tools {
@@ -528,6 +548,9 @@ fn turn(
 				out.block(retries(transcript, r, format!("retry-{entry}/{at}"), live));
 			},
 		}
+	}
+	for (_, node) in assignments {
+		out.block(node);
 	}
 	let end = turn.blocks.len();
 	match turn.status {

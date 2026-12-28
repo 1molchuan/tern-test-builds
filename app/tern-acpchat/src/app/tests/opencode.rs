@@ -57,7 +57,7 @@ impl Chat {
 	}
 
 	/// Each turn's status and text.
-	fn turns(&self) -> Vec<(TurnStatus, String)> {
+	fn listed_turns(&self) -> Vec<(TurnStatus, String)> {
 		let items = self.app.transcript.items().iter();
 		items
 			.filter_map(|item| match &item.entry {
@@ -100,7 +100,7 @@ fn updates_without_a_prompt_are_a_turn_that_ends_when_they_stop() {
 	);
 	chat.stream("passed.");
 	chat.rest(Duration::from_secs(5));
-	let turns = chat.turns();
+	let turns = chat.listed_turns();
 	assert_eq!(turns[1], (TurnStatus::Done, "The build passed.".to_owned()));
 	// What waited for it goes.
 	assert_eq!(turns.len(), 3);
@@ -114,7 +114,7 @@ fn a_woken_turn_that_paused_goes_on_as_itself() {
 	chat.rest(Duration::from_secs(5));
 	assert!(chat.app.prompts.turn.is_none());
 	chat.stream("Done.");
-	assert_eq!(chat.turns(), [(TurnStatus::Live, "One moment. Done.".to_owned())]);
+	assert_eq!(chat.listed_turns(), [(TurnStatus::Live, "One moment. Done.".to_owned())]);
 }
 
 #[test]
@@ -126,8 +126,8 @@ fn a_message_ends_a_woken_turn_that_is_over_and_starts_its_own() {
 	let over = json!({"outcome": "promptRequired", "reason": "noRunningTurn"});
 	chat.reply(|p| matches!(p, Pending::Steer), Ok(over));
 	assert_eq!(chat.sent(3)[2], "session/prompt");
-	assert_eq!(chat.turns()[0].0, TurnStatus::Done);
-	assert_eq!(chat.turns()[1].0, TurnStatus::Live);
+	assert_eq!(chat.listed_turns()[0].0, TurnStatus::Done);
+	assert_eq!(chat.listed_turns()[1].0, TurnStatus::Live);
 }
 
 #[test]
@@ -135,7 +135,7 @@ fn stopping_a_woken_turn_stops_the_agent_before_the_next_prompt() {
 	let mut chat = open_code();
 	chat.stream("Now I will");
 	chat.app.cancel_turn(&mut chat.ui);
-	assert_eq!(chat.turns()[0].0, TurnStatus::Interrupted);
+	assert_eq!(chat.listed_turns()[0].0, TurnStatus::Interrupted);
 	// What was on its way starts nothing.
 	chat.stream(" rewrite it all");
 	assert!(chat.app.prompts.turn.is_none());
@@ -158,12 +158,12 @@ fn turning_a_permission_down_is_no_failure_and_lets_the_queue_go() {
 	chat.answer(Some("edit it"), Ok(stopped("cancelled")));
 	let call = chat.app.transcript.tool("t").expect("the call");
 	assert_eq!(call.status, ToolStatus::Cancelled);
-	assert_eq!(chat.turns()[0].0, TurnStatus::Done);
+	assert_eq!(chat.listed_turns()[0].0, TurnStatus::Done);
 	assert_eq!(chat.wire(3)[2]["params"]["prompt"][0]["text"], "use tabs");
 	// Esc is still the user's own interruption.
 	chat.app.cancel_turn(&mut chat.ui);
 	chat.answer(Some("use tabs"), Ok(stopped("cancelled")));
-	assert_eq!(chat.turns()[1].0, TurnStatus::Interrupted);
+	assert_eq!(chat.listed_turns()[1].0, TurnStatus::Interrupted);
 }
 
 #[test]

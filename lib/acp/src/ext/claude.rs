@@ -21,10 +21,14 @@ use serde_json::{Value, json};
 pub const SDK_MESSAGE: &str = "_claude/sdkMessage";
 
 /// The value of `_meta.claudeCode.emitRawSDKMessages`: the messages
-/// [`SdkMessage`] reads. The filter can't tell the task tools' results from
-/// others, so every `user` message comes.
+/// [`SdkMessage`] reads, and those Claude's own turns start and end with
+/// ([`crate::ext::ClaudeMessage`]). The filter can't tell the task tools'
+/// results from others, so every `user` message comes.
 pub fn raw_messages() -> Value {
 	json!([
+		{ "type": "system", "subtype": "init" },
+		{ "type": "system", "subtype": "session_state_changed" },
+		{ "type": "result" },
 		{ "type": "system", "subtype": "task_progress" },
 		{ "type": "system", "subtype": "task_notification" },
 		{ "type": "system", "subtype": "compact_boundary" },

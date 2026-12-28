@@ -57,7 +57,7 @@ use tern::{
 		hosts::{self, HostId, host_of},
 	},
 	settings::Settings,
-	view::{self, Tern},
+	view::{self, Tern, file::Where},
 };
 
 use crate::{
@@ -523,6 +523,28 @@ fn has_network_address() -> bool {
 		&& socket
 			.local_addr()
 			.is_ok_and(|addr| !addr.ip().is_loopback() && !addr.ip().is_unspecified())
+}
+
+/// The service's standard error says when its relay link is back after a
+/// loss, and, once it has been gone for a while, that clients cannot reach
+/// the host.
+#[test]
+fn a_host_says_when_its_relay_link_comes_back_and_when_it_stays_down() {
+	let (_tmp, dir) = scratch();
+	authorize(&dir, &[&key(&dir.join("id_me"))]);
+	let runtime = tokio::runtime::Runtime::new().expect("runtime");
+	let relay = runtime
+		.block_on(LoopbackRelay::start())
+		.expect("the relay starts");
+	let server = serve_env(&dir, 0, &["--relay", relay.url().as_str()], &[]);
+	server.logged("its relay link up", |l| l.contains("relay link up"));
+	server.log.lock().clear();
+	let node = server.endpoint_id.parse().expect("an endpoint id");
+	assert!(relay.disconnect(&node), "the host had a link");
+	server.logged("its relay link up again", |l| l.contains("relay link up"));
+	drop(relay);
+	drop(runtime);
+	server.logged("its relay link down", |l| l.contains("until the link is up"));
 }
 
 /// A server on every address, linked to `relay`, that offers only its own
@@ -1171,6 +1193,96 @@ fn a_pasted_image_reaches_a_program_there_that_reads_no_pastes_as_a_file_on_the_
 	);
 }
 
+/// Writes the `hello` plugin into `dir`'s served config, its block's UI
+/// showing `text`.
+fn write_hello(dir: &Path, text: &str) {
+	let plugin = dir.join("server/plugins/hello");
+	std::fs::create_dir_all(&plugin).expect("the plugin directory");
+	let manifest = r#"
+schema = 1
+id = "hello"
+name = "Hello"
+version = "1.0.0"
+service = "host.luau"
+
+[ui.main]
+entry = "ui.luau"
+
+[[blocks]]
+id = "hello"
+title = "Hello"
+ui = "main"
+"#;
+	let service = r#"
+tern.block.define("hello", {
+	init = function(_cx) return {} end,
+	model = function(_state) return {} end,
+})
+"#;
+	let ui = format!(
+		r#"
+return {{
+	mount = function(ui, _model)
+		ui.el("text", "", "p")
+		ui.text("text", "{text}")
+	end,
+}}
+"#
+	);
+	for (name, content) in [("plugin.toml", manifest), ("host.luau", service), ("ui.luau", &ui)] {
+		std::fs::write(plugin.join(name), content).expect("a plugin file");
+	}
+}
+
+/// A plugin updated while the link was down: the host's catalog comes with
+/// the reconnect, so its blocks, open and new, draw its current UI.
+#[test]
+fn a_plugin_updated_while_the_link_was_down_shows_its_new_ui_after_the_reconnect() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	write_hello(&dir, "version 1");
+	let (mut server, home) = serve_home(&dir);
+	let mut app = window(&dir);
+	let host = attach(&mut app, &dir, &server);
+	let open = |app: &mut Tern| {
+		app.session
+			.new_plugin_block(host, "hello.hello", Vec::new(), None, Where::Beside)
+			.expect("the host's plugin defines the block")
+	};
+	let draws = |app: &mut Tern, pane: u64, text: &str| {
+		view_until(app, &format!("block {pane} drawing {text:?}"), |app| {
+			let (bundle, _) = app.session.plugin_ui(pane)?;
+			bundle.source.contains(text).then_some(())
+		});
+	};
+	let kept = open(&mut app);
+	draws(&mut app, kept, "version 1");
+
+	// The service goes; the daemon behind it runs on and reloads the plugin.
+	let port = server.port;
+	stencil_os::process::signal(server.child.id(), stencil_os::process::Signal::Terminate)
+		.expect("the service is asked to stop");
+	server.child.wait().expect("the service stops");
+	drop(server);
+	write_hello(&dir, "version 2");
+	let reloaded = Command::new(checkout::tern())
+		.args(["plugin", "reload"])
+		.env("TERN_CONFIG_DIR", dir.join("server"))
+		.env("TERN_DAEMON_SOCKET", dir.join(DAEMON_SOCKET))
+		.output()
+		.expect("tern plugin reload");
+	assert!(reloaded.status.success(), "{reloaded:?}");
+	let _server = serve_env(&dir, port, &["--relay", "none"], &[(
+		"HOME",
+		home.to_str().expect("a UTF-8 path"),
+	)]);
+
+	draws(&mut app, kept, "version 2");
+	let new = open(&mut app);
+	draws(&mut app, new, "version 2");
+}
+
 #[test]
 fn a_files_pane_open_before_a_host_attaches_lists_its_folder_once_the_shell_there_reports_one() {
 	let (_tmp, dir) = scratch();
@@ -1342,6 +1454,44 @@ fn a_host_whose_udp_never_answers_is_unreachable_naming_the_way_tried_and_the_wa
 		},
 		other => panic!("a silent host got {other:?}"),
 	}
+	drop(silent);
+}
+
+/// What a reconnect attempt sent while the app was away went nowhere: the
+/// app coming back to the front starts a fresh one instead of waiting for it.
+#[test]
+fn the_app_back_in_front_replaces_an_attempt_in_flight() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let server = serve(&dir, 0);
+	let spec = pinned(&dir, &server, None);
+	let (client, _) = connect_with(&spec, &options(&dir, &dir.join("id_me"))).expect("logs in");
+	let first_attempt =
+		|u: &Update| matches!(u, Update::Link(LinkState::Reconnecting { attempt: 1, .. }));
+	let port = server.port;
+	drop(server);
+	// A socket in the host's place that swallows every packet, like the
+	// network of an app that left the front.
+	let silent = std::net::UdpSocket::bind(("127.0.0.1", port)).expect("bind");
+	client.check_link();
+	wait_update(&client, "the link noticing", first_attempt);
+	// Reconnecting is announced before the backoff. Wait for the handshake's
+	// long header, ignoring short headers from the old connection.
+	silent.set_read_timeout(Some(WAIT)).expect("read timeout");
+	let mut header = [0];
+	loop {
+		let (len, _) = silent.recv_from(&mut header).expect("a handshake packet");
+		if len != 0 && header[0] & 0x80 != 0 {
+			break;
+		}
+	}
+	let back = Instant::now();
+	client.check_link();
+	wait_update(&client, "a fresh attempt", first_attempt);
+	// Left alone, the first attempt waits four seconds for an answer.
+	assert!(back.elapsed() < Duration::from_secs(2), "it came after {:?}", back.elapsed());
+	client.detach();
 	drop(silent);
 }
 

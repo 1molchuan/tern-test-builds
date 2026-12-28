@@ -770,7 +770,7 @@ pub fn indent(cx: &Ctx<'_>, outdent: bool) -> Outcome {
 				"\t".to_owned()
 			} else {
 				// Spaces to the next multiple of the unit.
-				let width = cx.unit.len() as u32;
+				let width = (cx.unit.len() as u32).max(1);
 				let start = cx.text.line_to_byte(cx.text.byte_to_line(sel.head));
 				let col = display_col(&cx.text.text(start..sel.head), cx.tab);
 				" ".repeat((width - col % width) as usize)
@@ -856,51 +856,46 @@ pub fn move_lines(cx: &Ctx<'_>, down: bool) -> Outcome {
 		return Outcome::None;
 	}
 	let mut b = ChangeSet::builder(text.len());
-	let mut deltas: SmallVec<[(Range<usize>, isize); 4]> = SmallVec::new();
+	let mut moves: SmallVec<[(Range<usize>, Range<usize>); 4]> = SmallVec::new();
+	let mut shift = 0isize;
 	for lines in &blocks {
-		// The block and its neighbor as whole lines (the last line has no
-		// terminator: join with the file's line ending).
 		let (a, z) = if down {
 			(lines.start, lines.end)
 		} else {
 			(lines.start - 1, lines.end - 1)
 		};
-		let block_text = whole_lines(text, lines.start, lines.end - 1);
-		let other = if down {
-			whole_lines(text, z, z)
+		let block = whole_lines(text, lines.start, lines.end - 1);
+		let other = text.line(if down { z } else { a });
+		let span = text.line_to_byte(a)..text.line_range(z).end;
+		// Earlier swaps can change the byte length in a mixed-EOL file.
+		let base = span.start.saturating_add_signed(shift);
+		let (moved, to, eol) = if down {
+			(join(cx, &other, &block), base + other.len() + cx.eol.len(), text.line_end_len(z))
 		} else {
-			whole_lines(text, a, a)
+			(join(cx, &block, &other), base, cx.eol.len())
 		};
-		let span = text.line_to_byte(a)..text.line_range(if down { z } else { lines.end - 1 }).end;
-		let moved = if down {
-			join(cx, &other, &block_text)
-		} else {
-			join(cx, &block_text, &other)
-		};
+		let from = text.line_to_byte(lines.start);
+		moves.push((from..from + block.len(), to..to + block.len() + eol));
+		shift += moved.len() as isize - span.len() as isize;
 		b.replace(span, moved);
-		let block_start = text.line_to_byte(lines.start);
-		let block_end = text.line_range(lines.end - 1).end;
-		let d = if down {
-			other.len() as isize + cx.eol.len() as isize
-		} else {
-			-(other.len() as isize + cx.eol.len() as isize)
-		};
-		deltas.push((block_start..block_end + text.line_end_len(lines.end - 1), d));
 	}
 	let changes = b.finish();
 	let mut after = cx.sels.clone();
+	let mut i = 0;
 	after.transform(|sel| {
-		// A block moved down to the last line loses its line ending there: an
-		// end after that ending would shift past the text (which keeps its
-		// length).
-		let shift = |pos: usize| {
-			deltas
-				.iter()
-				.find(|(r, _)| r.contains(&pos) || r.end == pos && pos == text.len())
-				.map_or(pos, |(_, d)| (pos as isize + d) as usize)
-				.min(text.len())
+		while i + 1 < moves.len() && moves[i + 1].0.start <= sel.start() {
+			i += 1;
+		}
+		let (from, to) = &moves[i];
+		// A whole-line selection follows the new terminator, if any.
+		let map = |pos| {
+			if pos > from.end {
+				to.end
+			} else {
+				to.start + (pos - from.start)
+			}
 		};
-		Selection { anchor: shift(sel.anchor), head: shift(sel.head), goal: sel.goal }
+		sel.with_range(map(sel.start()), map(sel.end()))
 	});
 	cx.tx(changes, after, EditKind::Replace)
 }
@@ -1506,10 +1501,20 @@ mod tests {
 	#[test]
 	fn tab_indents_carets_to_the_unit_and_lines_of_selections() {
 		assert_eq!(run("ab|", |cx| indent(cx, false)), "ab  |");
+		assert_eq!(run("ab|", |cx| indent(&Ctx { unit: "", ..*cx }, false)), "ab |");
 		assert_eq!(run("[a\nb]\nc", |cx| indent(cx, false)), "    [a\n    b]\nc");
 		assert_eq!(run("      |x", |cx| indent(cx, true)), "  |x");
 		// A selection ending at a line's start leaves that line alone.
 		assert_eq!(run("[a\n]b", |cx| indent(cx, false)), "    [a\n]b");
+	}
+
+	#[test]
+	fn moving_lines_keeps_carets_and_selections_with_mixed_line_endings() {
+		let up = |cx: &Ctx<'_>| move_lines(&Ctx { eol: "\r\n", ..*cx }, false);
+		assert_eq!(run("a\n|b\r\né", up), "|b\r\na\r\né");
+		assert_eq!(run("a\n|b\r\n中\r\n|d", up), "|b\r\na\r\n|d\r\n中");
+		assert_eq!(run("|a\r\nb\n中|\nd", |cx| move_lines(cx, true)), "b\n|a\nd\n中|");
+		assert_eq!(run("[a\r\n]b\nc", |cx| move_lines(cx, true)), "b\n[a\n]c");
 	}
 
 	#[test]

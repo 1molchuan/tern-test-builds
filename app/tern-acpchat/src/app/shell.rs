@@ -96,8 +96,7 @@ impl App {
 	/// `delivery`.
 	pub(super) fn send_draft(&mut self, ui: &mut Ui, delivery: Delivery) {
 		if self.shell_draft().is_none() {
-			let text = self.draft.composer.take();
-			return self.submit(ui, &text, delivery);
+			return self.submit_draft(ui, delivery);
 		}
 		let draft = self.draft.composer.expand(&self.draft.composer.text);
 		let Some((line, private)) = command(&draft).filter(|(line, _)| !line.is_empty()) else {

@@ -139,9 +139,9 @@ impl Daemon {
 	/// ([`Daemon::hand_over`], [`Daemon::hand_on`]): the plugins stop with
 	/// their blocks' state saved; the panes' readers stop, and what they
 	/// read goes on the screens first (what the programs write from now on
-	/// waits in their pseudoterminals for the build after); the state file
-	/// and the canvases are saved, the state file in full, its writer
-	/// closed; the plugins' children are this image's no longer. What the
+	/// waits in their pseudoterminals for the build after); the state file,
+	/// the canvases and the open files are saved, the state file in full, its
+	/// writer closed; the plugins' children are this image's no longer. What the
 	/// build after gets, its descriptors by this process's numbers (`lock`
 	/// and `listener`: the socket's), else why not, everything as it was.
 	pub(super) fn pack(&mut self, lock: RawFd, listener: RawFd) -> Result<Packed, String> {
@@ -198,6 +198,15 @@ impl Daemon {
 				"daemon.server_handoff.save_canvases",
 				error = stencil_i18n::Arg::display(&error),
 			));
+		}
+		// The build after opens notes and unsaved files from disk too, and no
+		// window may have the text any more.
+		if let Some(hub) = &self.hubs.files
+			&& let Err(error) = hub.flush()
+		{
+			self.resume_reading();
+			self.restart_plugins();
+			return Err(format!("cannot save open files: {error}"));
 		}
 		// The state file is written in full before anything else tells of
 		// the handover; the store starts its writer again with its next
@@ -427,6 +436,7 @@ impl Daemon {
 				keep_awake: saved.keep_awake,
 				instance: 1,
 				last_cpu: None,
+				session_env: None,
 			});
 			// The engine starts over; the shell's state comes with its
 			// next prompt.

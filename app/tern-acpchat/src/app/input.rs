@@ -569,11 +569,12 @@ impl App {
 			dock::Action::Send(text) => {
 				// What another program sends is a prompt, never a command to
 				// run; pastes folded in it go whole.
-				let whole = self.draft.composer.expand(&text);
 				if text == self.draft.composer.text {
-					self.draft.composer.take();
+					self.submit_draft(ui, Delivery::Interrupt);
+				} else {
+					let whole = self.draft.composer.expand(&text);
+					self.submit(ui, &whole, Delivery::Interrupt);
 				}
-				self.submit(ui, &whole, Delivery::Interrupt);
 			},
 			dock::Action::Submit => self.send_draft(ui, Delivery::Interrupt),
 			dock::Action::Model => self.open_model(),
@@ -711,6 +712,7 @@ impl App {
 					text:        say,
 					attachments: Vec::new(),
 					delivery:    Delivery::Interrupt,
+					held:        false,
 				};
 				self.say_after(ui, prompt, ends);
 			},

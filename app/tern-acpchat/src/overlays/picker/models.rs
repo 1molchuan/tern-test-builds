@@ -63,6 +63,9 @@ pub(super) struct Models {
 	moved:            Option<String>,
 	/// What is known of each model, by row id.
 	about:            Vec<(String, About)>,
+	/// Levels by model value from the agent's legacy `models` list
+	/// (Antigravity), low to high; an empty list for a model without levels.
+	per_model:        Vec<(String, Vec<Level>)>,
 	/// The provider whose models show alone, when the list has several's.
 	pub(super) scope: Option<String>,
 }
@@ -108,20 +111,90 @@ impl Models {
 			.map(|(_, about)| about)
 	}
 
+	/// Adds the levels Antigravity's legacy `models` list tells each model
+	/// has, by the model option `select`'s values: it lists a model once per
+	/// level (`gemini-4-neon-xhigh`), and one without levels once.
+	fn per_model(&mut self, select: &acp::SessionConfigSelect, legacy: &legacy::Models) {
+		let values = choices(select);
+		let rank = |id: &str| LADDER.iter().position(|step| *step == id);
+		for listed in &legacy.available {
+			if let Some(model) = values
+				.iter()
+				.find(|v| *v.value.0 == *listed.id || v.name.eq_ignore_ascii_case(&listed.name))
+			{
+				if !self.per_model.iter().any(|(id, _)| id == &*model.value.0) {
+					self.per_model.push((model.value.0.to_string(), Vec::new()));
+				}
+				continue;
+			}
+			let Some((model, id)) = listed
+				.id
+				.rsplit_once('-')
+				.filter(|(model, _)| values.iter().any(|v| *v.value.0 == **model))
+			else {
+				continue;
+			};
+			let known = self.levels.iter().find(|(value, _)| value == id);
+			let name = match known {
+				Some((_, name)) => name.clone(),
+				None if rank(id).is_some() => listed
+					.name
+					.strip_suffix(')')
+					.and_then(|name| name.rsplit_once(" ("))
+					.map_or(id, |(_, name)| name)
+					.to_owned(),
+				None => continue,
+			};
+			let steps = match self.per_model.iter_mut().find(|(id, _)| id == model) {
+				Some((_, steps)) => steps,
+				None => {
+					self.per_model.push((model.to_owned(), Vec::new()));
+					&mut self.per_model.last_mut().expect("just pushed").1
+				},
+			};
+			if !steps.iter().any(|(value, _)| value == id) {
+				steps.push((id.to_owned(), name));
+			}
+		}
+		// The session's own option is the word on its model.
+		let current = select.current_value.0.to_string();
+		self.per_model.retain(|(model, _)| *model != current);
+		for (_, steps) in &mut self.per_model {
+			steps.sort_by_key(|(id, _)| rank(id).unwrap_or(LADDER.len()));
+		}
+	}
+
+	/// Whether `row` is one the legacy `models` list told of.
+	fn listed(&self, row: Option<&Row>) -> bool {
+		let Some(id) = row.map(|row| row.id.as_str()) else {
+			return false;
+		};
+		self.per_model.iter().any(|(model, _)| model == id)
+	}
+
 	/// The levels of the model in `row`.
 	fn steps(&self, row: Option<&Row>) -> &[Level] {
-		self
-			.known(row)
-			.and_then(|about| about.levels.as_deref())
-			.unwrap_or(&self.levels)
+		if let Some(levels) = self.known(row).and_then(|about| about.levels.as_deref()) {
+			return levels;
+		}
+		if let Some((_, levels)) = self
+			.per_model
+			.iter()
+			.find(|(id, _)| Some(id.as_str()) == row.map(|row| row.id.as_str()))
+		{
+			return levels;
+		}
+		&self.levels
 	}
 
 	/// The slider's step among `steps`: the level it was moved to, else the
 	/// session's, else the closest one below.
 	fn at(&self, steps: &[Level]) -> usize {
-		let Some(wanted) = self.moved.as_ref().or(self.current.as_ref()) else {
-			return 0;
-		};
+		let wanted = self
+			.moved
+			.as_deref()
+			.or(self.current.as_deref())
+			.unwrap_or("high");
 		let rank = |id: &str| LADDER.iter().position(|step| *step == id);
 		steps
 			.iter()
@@ -153,8 +226,9 @@ impl Models {
 				.iter()
 				.filter_map(|(_, about)| about.levels.as_deref())
 				.any(known)
+			|| self.per_model.iter().any(|(_, levels)| known(levels))
 		{
-			self.moved = Some(id);
+			self.moved = Some(id).filter(|id| self.current.as_deref() != Some(id.as_str()));
 		}
 	}
 
@@ -162,7 +236,13 @@ impl Models {
 	/// without levels. `None` when no model has any.
 	pub(super) fn level(&self, row: Option<&Row>) -> Option<Value> {
 		let own = self.steps(row);
-		let steps = if own.len() > 1 { own } else { &self.levels };
+		let steps = if own.len() > 1 {
+			own
+		} else if self.listed(row) {
+			return None;
+		} else {
+			&self.levels
+		};
 		if steps.len() < 2 {
 			return None;
 		}
@@ -322,6 +402,23 @@ impl Picker {
 		picker.size = "md";
 		picker.kind = Kind::Models(Box::new(Models::new(effort)));
 		picker
+	}
+
+	/// The model switcher for Antigravity: [`Self::models`], every model's
+	/// slider offering the levels its legacy `models` list tells.
+	pub fn antigravity_models(
+		option: &acp::SessionConfigOption,
+		effort: Option<&acp::SessionConfigOption>,
+		legacy: &legacy::Models,
+	) -> Option<Self> {
+		let acp::SessionConfigKind::Select(select) = &option.kind else {
+			return None;
+		};
+		let mut picker = Self::models(option, effort)?;
+		if let Kind::Models(models) = &mut picker.kind {
+			models.per_model(select, legacy);
+		}
+		Some(picker)
 	}
 
 	/// The model switcher over model option `option`'s values, thought level
@@ -508,7 +605,8 @@ impl Picker {
 			return;
 		};
 		let to = models.at(steps).saturating_add_signed(delta).min(last);
-		models.moved = Some(steps[to].0.clone());
+		let id = steps[to].0.clone();
+		models.moved = Some(id).filter(|id| models.current.as_deref() != Some(id.as_str()));
 	}
 
 	/// Closes, setting the thought level the slider moved to: the current

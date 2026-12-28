@@ -304,8 +304,12 @@ impl App {
 
 	/// The session's cost, once there is one.
 	fn cost(&self) -> Option<crate::transcript::Cost> {
-		let usage = self.transcript.session.usage.as_ref()?;
-		usage.cost.clone().filter(|cost| cost.amount > 0.0)
+		self
+			.transcript
+			.session
+			.cost
+			.clone()
+			.filter(|cost| cost.amount > 0.0)
 	}
 
 	fn context_data(&self) -> context::Data {

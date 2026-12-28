@@ -66,7 +66,7 @@ use crate::{
 	session::{
 		Launch,
 		hosts::{self, StartTab},
-		shell_events::SessionHandle,
+		shell_events::{self, SessionHandle},
 	},
 	update,
 };
@@ -1064,11 +1064,15 @@ fn failed_build(provider: &Provider, project: &ProjectKey) -> Result<(Definition
 }
 
 /// The chat in pane `info` (`pane` to the window), when its program reported
-/// a session, and whether it is mid-turn (its program says so, or wrote
-/// output within [`QUIET_MS`]).
+/// a session this machine can pack (an omp session file not in WSL), and
+/// whether it is mid-turn (its program says so, or wrote output within
+/// [`QUIET_MS`]).
 pub(super) fn chat_in(pane: u64, info: &PaneInfo) -> Option<(Ended, bool)> {
 	let chat = match info.chat_session()? {
-		SessionHandle::Omp(file) => SessionHandle::Omp(file.to_owned()),
+		SessionHandle::Omp(file) => {
+			shell_events::host_omp_session(file)?;
+			SessionHandle::Omp(file.to_owned())
+		},
 		SessionHandle::Acp(session) => SessionHandle::Acp(session.to_owned()),
 	};
 	Some((Ended { pane, chat }, info.working || info.quiet_ms < QUIET_MS))
@@ -2388,13 +2392,21 @@ mod tests {
 		}
 	}
 
+	/// A session file of this machine's own omp.
+	const HOST_SESSION: &str = if cfg!(windows) {
+		"C:/s/a.jsonl"
+	} else {
+		"/s/a.jsonl"
+	};
+
 	#[test]
 	fn conversations_travel_only_from_the_tabs_omp_panes() {
 		let tab = [hosts::tagged(0, 1), hosts::tagged(0, 2), hosts::tagged(0, 3)];
+		let file = HOST_SESSION;
 		let mut exited = listed(3, Some("/s/c.jsonl"), 60_000, false);
 		exited.exited = Some(0);
 		let daemon = [
-			listed(1, Some("/s/a.jsonl"), 60_000, false),
+			listed(1, Some(file), 60_000, false),
 			// A shell: no session file.
 			listed(2, None, 0, true),
 			// Its omp ended.
@@ -2403,7 +2415,7 @@ mod tests {
 			listed(4, Some("/s/d.jsonl"), 60_000, false),
 		];
 		assert_eq!(chats(&tab, &daemon), [(
-			Ended { pane: tab[0], chat: SessionHandle::Omp(String::from("/s/a.jsonl")) },
+			Ended { pane: tab[0], chat: SessionHandle::Omp(file.to_owned()) },
 			false
 		)]);
 	}
@@ -2412,7 +2424,7 @@ mod tests {
 	fn an_omp_pane_is_mid_turn_while_it_works_or_just_wrote() {
 		let tab = [hosts::tagged(0, 1)];
 		let busy =
-			|quiet_ms, working| chats(&tab, &[listed(1, Some("/s/a.jsonl"), quiet_ms, working)])[0].1;
+			|quiet_ms, working| chats(&tab, &[listed(1, Some(HOST_SESSION), quiet_ms, working)])[0].1;
 		assert!(busy(100, false));
 		assert!(busy(60_000, true));
 		assert!(!busy(QUIET_MS, false));

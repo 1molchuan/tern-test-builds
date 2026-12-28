@@ -246,7 +246,7 @@ pub(crate) struct Content<'a> {
 	/// The host's images ([`crate::Env::images`]): what the chunk's
 	/// `![alt](src)` images resolve through, `None` for their chips.
 	pub images:      Option<OnImage>,
-	/// Code blocks' Copy is an icon ([`MarkdownView::code_icons`]).
+	/// Code blocks' language and Copy are icons ([`MarkdownView::code_icons`]).
 	pub code_icons:  bool,
 	/// The node's `cwd`: where file location chips resolve
 	/// ([`MarkdownView::cwd`]).
@@ -768,7 +768,7 @@ fn draw_node(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 	}
 	s.source_epoch = Some(epoch);
 	let run_code = cx.env.run_code;
-	let code = run::CodeOpts::of(p);
+	let code = run::CodeOpts::of(p, cx.st.look.skin);
 	if remark
 		|| redefined
 		|| s.stream != stream

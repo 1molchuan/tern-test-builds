@@ -31,7 +31,7 @@ fn comp_vertex(c: Comp, v: u32, i: u32) -> COut {
 
 @vertex
 fn vs_comp(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> COut {
-	return comp_vertex(comps[i], v, i);
+	return comp_vertex(comps.at[i], v, i);
 }
 
 // The pathless pipeline shades like the general one (its fragment stage
@@ -40,7 +40,7 @@ fn vs_comp(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> CO
 // than passing its seven vectors as flat varyings.
 @vertex
 fn vs_comp_flat(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> COut {
-	return comp_vertex(comps[i], v, i);
+	return comp_vertex(comps.at[i], v, i);
 }
 
 // Where `lp` lies along a linear mask's axis: 0 at its start, 1 at its end.
@@ -236,12 +236,12 @@ fn shade_comp(in: COut, c: Comp) -> vec4f {
 
 @fragment
 fn fs_comp(in: COut) -> @location(0) vec4f {
-	return shade_comp(in, comps[in.idx]);
+	return shade_comp(in, comps.at[in.idx]);
 }
 
 @fragment
 fn fs_comp_flat(in: COut) -> @location(0) vec4f {
-	return shade_comp(in, comps[in.idx]);
+	return shade_comp(in, comps.at[in.idx]);
 }
 
 @group(2) @binding(0) var blend_dst: texture_2d<f32>;
@@ -253,13 +253,13 @@ fn load_blend_dst(in: COut) -> vec4f {
 
 @fragment
 fn fs_comp_blend(in: COut) -> @location(0) vec4f {
-	let c = comps[in.idx];
+	let c = comps.at[in.idx];
 	return css_blend_source(u32(c.params.y) - 4u, shade_comp(in, c), load_blend_dst(in));
 }
 
 @fragment
 fn fs_comp_source_out(in: COut) -> @location(0) vec4f {
-	let c = comps[in.idx];
+	let c = comps.at[in.idx];
 	let src = shade_comp(in, c);
 	let px = max(max(length(dpdx(in.local)), length(dpdy(in.local))), 1e-6);
 	let cov = comp_clip(in, c, px);
@@ -278,7 +278,7 @@ struct BlitOut {
 
 @vertex
 fn vs_comp_blit(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> BlitOut {
-	let c = comps[i];
+	let c = comps.at[i];
 	let corner = vec2f(f32(v & 1u), f32(v >> 1u));
 	let lp = c.quad.xy + corner * c.quad.zw;
 	let h = c.m * vec4f(lp, 0.0, 1.0);
@@ -307,7 +307,7 @@ struct CompBackdropOut {
 
 @vertex
 fn vs_comp_backdrop(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> CompBackdropOut {
-	let c = comps[i];
+	let c = comps.at[i];
 	let corner = vec2f(f32(v & 1u), f32(v >> 1u));
 	let lp = c.quad.xy + corner * c.quad.zw;
 	let h = c.m * vec4f(lp, 0.0, 1.0);
@@ -369,11 +369,12 @@ struct CompEdgeBlitOut {
 	@location(1) @interpolate(perspective, SAMPLING) local: vec2f,
 	@location(2) @interpolate(flat) src_ch: vec4f,
 	@location(3) @interpolate(flat) inv_px_op: vec3f,
+	@location(4) @interpolate(flat) clip_ch: vec4f,
 };
 
 @vertex
 fn vs_comp_edge_blit(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> CompEdgeBlitOut {
-	let c = comps[i];
+	let c = comps.at[i];
 	let corner = vec2f(f32(v & 1u), f32(v >> 1u));
 	let lp = c.quad.xy + corner * c.quad.zw;
 	let h = c.m * vec4f(lp, 0.0, 1.0);
@@ -386,32 +387,39 @@ fn vs_comp_edge_blit(@builtin(vertex_index) v: u32, @builtin(instance_index) i: 
 	let half = c.src.zw * 0.5;
 	o.src_ch = vec4f(c.src.xy + half, half);
 	o.inv_px_op = vec3f(upright_scale(c, inv_w), c.params.x);
+	o.clip_ch = c.mask;
 	return o;
 }
 
 @fragment
 fn fs_comp_edge_blit(in: CompEdgeBlitOut) -> @location(0) vec4f {
 	let d = (abs(in.local - in.src_ch.xy) - in.src_ch.zw) * in.inv_px_op.xy;
-	let cov = edge_cov(length(max(d, vec2f(0.0))) + min(max(d.x, d.y), 0.0));
+	var cov = edge_cov(length(max(d, vec2f(0.0))) + min(max(d.x, d.y), 0.0));
+	if in.clip_ch.z >= 0.0 {
+		let cd = (abs(in.local - in.clip_ch.xy) - in.clip_ch.zw) * in.inv_px_op.xy;
+		cov *= edge_cov(length(max(cd, vec2f(0.0))) + min(max(cd.x, cd.y), 0.0));
+	}
 	return textureSampleLevel(tex, lin, in.uv, 0.0) * (in.inv_px_op.z * cov);
 }
 
 struct CompRRectOut {
 	@builtin(position) pos: vec4f,
 	@location(0) uv: vec2f,
-	@location(1) @interpolate(perspective, SAMPLING) local: vec2f,
-	@location(2) @interpolate(perspective, SAMPLING) clip_p: vec2f,
-	@location(3) @interpolate(flat) shape: vec4f,
-	@location(4) @interpolate(flat) sr0: vec4f,
-	@location(5) @interpolate(flat) sr1: vec4f,
-	@location(6) @interpolate(flat) src_ch: vec4f,
-	@location(7) @interpolate(flat) params: vec4f, // (opacity, exponent, shape_inv_px, is_shape_set)
-	@location(8) @interpolate(flat) src_scale: vec2f,
+	@location(1) @interpolate(perspective, SAMPLING) local_clip: vec4f,
+	@location(2) @interpolate(flat) shape: vec4f,
+	@location(3) @interpolate(flat) sr0: vec4f,
+	@location(4) @interpolate(flat) sr1: vec4f,
+	@location(5) @interpolate(flat) src_ch: vec4f,
+	@location(6) @interpolate(flat) params: vec4f, // (opacity, exp1, inv_px, exp2 or -1.0 for ShapeSet)
+	@location(7) @interpolate(flat) src_scale: vec2f,
+	@location(8) @interpolate(flat) shape2: vec4f,
+	@location(9) @interpolate(flat) sr0_2: vec4f,
+	@location(10) @interpolate(flat) sr1_2: vec4f,
 };
 
 @vertex
 fn vs_comp_rrect(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> CompRRectOut {
-	let c = comps[i];
+	let c = comps.at[i];
 	let corner = vec2f(f32(v & 1u), f32(v >> 1u));
 	let lp = c.quad.xy + corner * c.quad.zw;
 	let h = c.m * vec4f(lp, 0.0, 1.0);
@@ -420,31 +428,44 @@ fn vs_comp_rrect(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32)
 	var o: CompRRectOut;
 	o.pos = vec4f(d.x / g.size.x * 2.0 - h.w, h.w - d.y / g.size.y * 2.0, 0.0, h.w);
 	o.uv = (lp - c.src.xy) / c.src.zw * c.extra.xy;
-	o.local = lp;
 	let half = c.src.zw * 0.5;
 	o.src_ch = vec4f(c.src.xy + half, half);
 	o.src_scale = upright_scale(c, inv_w);
 	let clip = bitcast<u32>(c.params.z);
 	if clip != NONE {
-		o.clip_p = h.xy * inv_w;
+		o.local_clip = vec4f(lp, h.xy * inv_w);
 		o.shape = data[clip];
 		o.sr0 = data[clip + 1u];
 		o.sr1 = data[clip + 2u];
-		o.params = vec4f(c.params.x, data[clip + 3u].w, g.scale, 0.0);
+		let clip2 = bitcast<u32>(c.mask.x);
+		if clip2 != NONE {
+			o.shape2 = data[clip2];
+			o.sr0_2 = data[clip2 + 1u];
+			o.sr1_2 = data[clip2 + 2u];
+			o.params = vec4f(c.params.x, data[clip + 3u].w, g.scale, data[clip2 + 3u].w);
+		} else {
+			o.shape2 = vec4f(0.0, 0.0, -1.0, -1.0);
+			o.sr0_2 = vec4f(0.0);
+			o.sr1_2 = vec4f(0.0);
+			o.params = vec4f(c.params.x, data[clip + 3u].w, g.scale, 2.0);
+		}
 	} else {
-		o.clip_p = lp;
+		o.local_clip = vec4f(lp, lp);
+		o.shape2 = vec4f(0.0, 0.0, -1.0, -1.0);
+		o.sr0_2 = vec4f(0.0);
+		o.sr1_2 = vec4f(0.0);
 		let inv_px = min(o.src_scale.x, o.src_scale.y);
 		if c.shape.z < 0.0 {
 			let sidx = bitcast<u32>(c.sr0.x);
 			o.shape = data[sidx + 1u];
 			o.sr0 = data[sidx + 2u];
 			o.sr1 = data[sidx + 3u];
-			o.params = vec4f(c.params.x, data[sidx + 4u].x, inv_px, 1.0);
+			o.params = vec4f(c.params.x, data[sidx + 4u].x, inv_px, -1.0);
 		} else {
 			o.shape = c.shape;
 			o.sr0 = c.sr0;
 			o.sr1 = c.sr1;
-			o.params = vec4f(c.params.x, 2.0, inv_px, 0.0);
+			o.params = vec4f(c.params.x, 2.0, inv_px, 2.0);
 		}
 	}
 	return o;
@@ -452,14 +473,17 @@ fn vs_comp_rrect(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32)
 
 @fragment
 fn fs_comp_rrect(in: CompRRectOut) -> @location(0) vec4f {
-	let sd = (abs(in.local - in.src_ch.xy) - in.src_ch.zw) * in.src_scale;
+	let sd = (abs(in.local_clip.xy - in.src_ch.xy) - in.src_ch.zw) * in.src_scale;
 	let src_cov = edge_cov(length(max(sd, vec2f(0.0))) + min(max(sd.x, sd.y), 0.0));
 	let r_sd = select(
-		rrect_sd(in.clip_p, in.shape, in.sr0, in.sr1, in.params.y),
-		shape_rrect_sample(in.clip_p, in.shape, in.sr0, in.sr1, in.params.y).z,
-		in.params.w > 0.5,
+		rrect_sd(in.local_clip.zw, in.shape, in.sr0, in.sr1, in.params.y),
+		shape_rrect_sample(in.local_clip.zw, in.shape, in.sr0, in.sr1, in.params.y).z,
+		in.params.w < 0.0,
 	);
-	let r_cov = edge_cov(r_sd * in.params.z);
+	var r_cov = edge_cov(r_sd * in.params.z);
+	if in.shape2.z >= 0.0 {
+		r_cov = min(r_cov, edge_cov(rrect_sd(in.local_clip.zw, in.shape2, in.sr0_2, in.sr1_2, in.params.w) * in.params.z));
+	}
 	return textureSampleLevel(tex, lin, in.uv, 0.0) * (in.params.x * src_cov * r_cov);
 }
 
@@ -476,7 +500,7 @@ struct LinearMaskOut {
 
 @vertex
 fn vs_comp_linear_mask(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> LinearMaskOut {
-	let c = comps[i];
+	let c = comps.at[i];
 	let corner = vec2f(f32(v & 1u), f32(v >> 1u));
 	let lp = c.quad.xy + corner * c.quad.zw;
 	let h = c.m * vec4f(lp, 0.0, 1.0);

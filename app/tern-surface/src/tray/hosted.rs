@@ -541,6 +541,7 @@ pub(super) fn draw(cx: &mut Cx<'_>, t: &mut Tray) -> Vec<Card> {
 			item: "agent".to_owned(),
 			menu: Vec::new(),
 			switch_model: false,
+			kill_only: false,
 			look: false,
 			count: 1,
 		});

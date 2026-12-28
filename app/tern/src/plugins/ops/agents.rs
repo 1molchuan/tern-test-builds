@@ -24,11 +24,7 @@ use crate::{
 
 /// A surface node's `role` prop (`omp.tool.edit`, …), empty without one.
 pub fn role(node: &Node) -> &str {
-	node
-		.props()
-		.get("role")
-		.and_then(Json::as_str)
-		.unwrap_or("")
+	node.role().unwrap_or_default()
 }
 
 /// The role of what a chat writes under a reply its user stopped.
@@ -85,7 +81,7 @@ pub fn find<'a>(
 	node: &'a Node,
 	test: &impl Fn(&Node) -> bool,
 ) -> Option<&'a Node> {
-	if node.props().get("hidden").and_then(Json::as_bool) == Some(true) {
+	if node.is_hidden() {
 		return None;
 	}
 	if test(node) {
