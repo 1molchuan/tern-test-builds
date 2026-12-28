@@ -120,6 +120,10 @@ impl Assembler {
     /// This makes sure we're not unnecessarily holding on to many larger allocations.
     /// We merge contiguous chunks in the process of doing so.
     fn defragment(&mut self) {
+        // stencil patch: a missing packet can hold thousands of adjacent,
+        // fully utilized datagrams behind it. Under chunk pressure coalesce
+        // those too, leaving large runs intact to avoid repeated copying.
+        let pack_packets = self.data.len() > MAX_CHUNKS;
         let mut buffers = mem::take(&mut self.data);
         self.buffered = 0;
         let mut fragmented_buffered = 0;
@@ -127,6 +131,9 @@ impl Assembler {
         for chunk in &mut buffers {
             chunk.try_mark_defragment(offset);
             let size = chunk.bytes.len();
+            if pack_packets && (1..64 * 1024).contains(&size) {
+                chunk.defragmented = false;
+            }
             offset = chunk.offset + size as u64;
             self.buffered += size;
             if !chunk.defragmented {
@@ -734,6 +741,27 @@ mod test {
         );
         x.ensure_ordering(false).unwrap();
         assert_eq!(x.read(1, false), None); // should be None, byte 0 already returned
+    }
+
+    #[test]
+    fn delayed_first_packet_does_not_turn_contiguous_frames_into_gaps() {
+        let mut stream = Assembler::new();
+        let mut expected = vec![0];
+        for i in 0..(COMPACT_THRESHOLD * 3) {
+            let packet = Bytes::from(vec![(i % 251) as u8; 1200]);
+            stream
+                .insert(expected.len() as u64, packet.clone(), packet.len())
+                .unwrap();
+            expected.extend_from_slice(&packet);
+        }
+        assert!(next(&mut stream, 1200).is_none());
+        stream.insert(0, Bytes::from_static(&[0]), 1).unwrap();
+        let mut actual = Vec::new();
+        while let Some(bytes) = next(&mut stream, 65536) {
+            actual.extend_from_slice(&bytes);
+        }
+        assert_eq!(actual.len(), expected.len());
+        assert!(actual == expected);
     }
 
     #[test]
