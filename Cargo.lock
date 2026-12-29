@@ -10142,6 +10142,7 @@ name = "tern-player"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "js-sys",
  "serde_json",
  "stencil-cfg",
  "stencil-checkout",
