@@ -49,7 +49,21 @@ pub(super) fn group_of(pane: &Pane) -> Group {
 	}
 }
 
+/// Whether nobody has seen yet how `pane`'s last turn ended.
+pub(super) const fn unseen(pane: &Pane) -> bool {
+	pane.signals.alert.is_some()
+}
+
 impl SubtaskState {
+	/// The state of a chat's own row, whose light calls for a look: a finish
+	/// `seen` calls for none, though its program still tells of it.
+	pub(super) const fn lit(self, seen: bool) -> Self {
+		match self {
+			Self::Task(State::Done) if seen => Self::Idle,
+			state => state,
+		}
+	}
+
 	/// How a task in `state`, for `reason` if it failed, shows. One its user
 	/// stopped did not fail: it is over as one they cancelled is.
 	pub(super) const fn of(state: State, reason: Option<Reason>) -> Self {

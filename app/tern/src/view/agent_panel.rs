@@ -1656,6 +1656,18 @@ fn build_row(
 		let s = SubtaskState::from_pane(pane, connected);
 		(None, s, None, TaskOps::compute(s, None, false, true))
 	};
+	// A chat of its own stands as it does itself, whatever once came of a task
+	// another one gave it.
+	let state = if is_link {
+		state
+	} else {
+		let own = if state.is_over() {
+			SubtaskState::from_pane(pane, connected)
+		} else {
+			state
+		};
+		own.lit(!state::unseen(pane))
+	};
 	let mut spent = usage::Spent::default();
 	let detail = if panel.usage {
 		let (own, told) = panel.spent(pane);

@@ -1980,6 +1980,33 @@ fn resting_on_a_folder_tells_each_machine_that_has_it_and_its_chats_there() {
 }
 
 #[test]
+fn a_chats_light_is_out_once_its_finish_was_seen() {
+	let mut r = task_rig();
+	let main = r.main;
+	r.app.session.new_tab();
+	open_unfolded(&mut r.app);
+	let light = |r: &mut TaskRig| {
+		redraw(&mut r.app);
+		let mark = r.app.ui.query_all("#tn-agents .ap-chat .ap-st").unwrap()[0];
+		attr_str(&r.app, mark, "data-task-state").unwrap()
+	};
+	feed_status(&mut r.app.session, main, "working");
+	r.app.session.poll();
+	assert_eq!(light(&mut r), "running");
+	feed_status(&mut r.app.session, main, "done");
+	r.app.session.poll();
+	assert_eq!(light(&mut r), "done", "nobody was there");
+	// Its program tells of the finish still, until its next turn.
+	r.app.session.mark_read(main);
+	assert_eq!(state::group_of(r.app.session.pane(main).unwrap()), Group::Done);
+	assert_eq!(light(&mut r), "idle");
+	feed_status(&mut r.app.session, main, "blocked");
+	r.app.session.poll();
+	r.app.session.mark_read(main);
+	assert_eq!(light(&mut r), "awaiting_approval", "seeing it is no answer");
+}
+
+#[test]
 fn a_chat_opened_again_is_not_shown_at_work_until_it_says_so() {
 	let mut s = Session::new(Settings::default(), PathBuf::from("/tmp/project"), true);
 	s.new_tab();
