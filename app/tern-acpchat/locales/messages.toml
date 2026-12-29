@@ -1713,6 +1713,11 @@ en = "{count, plural, one {Rewound here · {count} turn dropped} other {Rewound 
 zh-Hans = "{count, plural, other {回退到这里 · 丢掉了 {count} 轮}}"
 zh-Hant = "{count, plural, other {回退到這裡 · 丟掉了 {count} 輪}}"
 
+[view_transcript.agents_reported]
+en = "Agents it started reported back:"
+zh-Hans = "它派出的智能体有了进展："
+zh-Hant = "它派出的智慧代理有了進展："
+
 [view_transcript.branched]
 en = "Forked here"
 zh-Hans = "从这里分叉"
@@ -20488,3 +20493,8 @@ zh-Hant = "正在為工作階段命名…"
 en = "Nothing to name it after yet"
 zh-Hans = "还没有可用来起名的内容"
 zh-Hant = "還沒有可用來命名的內容"
+
+[app_session.has_no_option_named]
+en = "{agent} has no option {option}"
+zh-Hans = "{agent} 没有选项 {option}"
+zh-Hant = "{agent} 沒有選項 {option}"

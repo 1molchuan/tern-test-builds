@@ -8,7 +8,7 @@ use super::{
 	api::{self, ChatRef, Error, Reason, State},
 	ledger::{self, Op, Record},
 	tasks::Shells,
-	tests_tasks::{Log, add_chat, frame, gather, permission, prompt, reply, status, texts},
+	tests_tasks::{Log, add_chat, by, frame, gather, permission, prompt, reply, status, texts},
 };
 use crate::{
 	daemon::{
@@ -315,14 +315,15 @@ fn a_host_kept_from_other_devices_is_not_there_for_another_machines_agents() {
 	assert!(hosts.contains(&own));
 	r.start(Some(&own), "claude").unwrap();
 	let mine = r.chat(r.mine);
-	assert!(api::nodes(&r.s).iter().any(|n| n.address == OTHER));
-	let task = api::start(&mut r.s, &mine, api::Start {
-		node:   Some(OTHER.into()),
-		cwd:    None,
-		agent:  "codex".into(),
-		title:  None,
+	assert!(api::nodes(&r.s, LOCAL).iter().any(|n| n.address == OTHER));
+	let task = api::start(&mut r.s, by(&mine), api::Start {
+		node: Some(OTHER.into()),
+		cwd: None,
+		agent: "codex".into(),
+		title: None,
 		prompt: "go".into(),
-		watch:  false,
+		watch: false,
+		..api::Start::default()
 	})
 	.unwrap();
 	assert_eq!(task.node, OTHER);
@@ -489,6 +490,57 @@ fn a_pane_is_the_asking_machines_own_whatever_number_it_names() {
 }
 
 #[test]
+fn a_remote_agent_answers_for_the_ones_it_started_unless_the_user_does_that() {
+	let mut r = rig();
+	r.allow(true);
+	let answer = |r: &mut Rig, id: &Value, reply: Value| {
+		let read = r.ask(json!({"read": id})).unwrap();
+		let request = &read["question"]["request"];
+		r.ask(json!({"answer": {"spec": id, "request": request, "reply": reply}}))
+	};
+	let once = json!({"text": "Allow once"});
+	// On its own machine, on another and on this one.
+	for host in [None, Some(OTHER), Some(api::nodes(&r.s, LOCAL)[0].name.clone().as_str())] {
+		let agent = if host.is_some_and(|host| host != OTHER) {
+			"claude"
+		} else {
+			"codex"
+		};
+		let task = r.start(host, agent).unwrap();
+		let (pane, worker) = r.running(&task);
+		let sheet = [("0", "Allow once"), ("1", "Always"), ("deny", "Reject")];
+		permission(&mut r.s, pane, "perm", &sheet);
+		r.s.poll();
+		let id = &task["id"];
+
+		r.s.settings.agents.answer_approvals = false;
+		let read = r.ask(json!({"read": id})).unwrap();
+		assert_eq!(read["question"]["options"], json!([]));
+		assert_eq!(read["note"], Error::UsersToAnswer.to_string());
+		for reply in [once.clone(), json!({"text": "Reject"})] {
+			let answered = answer(&mut r, id, reply);
+			assert_eq!(answered, Err(Error::UsersToAnswer.to_string()), "{host:?}");
+		}
+
+		r.s.settings.agents.answer_approvals = true;
+		if host.is_some() {
+			// One the user no longer lets out has no say elsewhere.
+			r.allow(false);
+			assert!(answer(&mut r, id, once.clone()).is_err(), "{host:?}");
+			r.allow(true);
+		}
+		assert!(heard(&worker, "action").is_empty());
+		for (reply, button) in [(once.clone(), "0"), (json!({"text": "Always"}), "1")] {
+			answer(&mut r, id, reply).unwrap();
+			assert_eq!(heard(&worker, "action")[0]["id"], format!("perm.actions.{button}"));
+		}
+	}
+	// Another's task it does not even learn of.
+	let stranger = json!({"answer": {"spec": "zzzz", "request": "r", "reply": once}});
+	assert_eq!(r.ask(stranger), Err(Error::Unknown("zzzz".into()).to_string()));
+}
+
+#[test]
 fn only_an_operation_on_its_own_tasks_is_carried_out() {
 	let mut r = rig();
 	r.allow(true);
@@ -498,14 +550,8 @@ fn only_an_operation_on_its_own_tasks_is_carried_out() {
 	r.s.poll();
 	texts(&r.heard);
 	let id = task["id"].clone();
-	// It sees the question, and the user answers it.
 	let read = r.ask(json!({"read": id})).unwrap();
 	assert_eq!(read["task"]["state"], "awaiting_approval");
-	for reply in [json!({"option": "opt:0"}), json!({"option": "deny"}), json!({"text": "Reject"})] {
-		let request = &read["question"]["request"];
-		let answered = r.ask(json!({"answer": {"spec": id, "request": request, "reply": reply}}));
-		assert_eq!(answered, Err(Error::UsersToAnswer.to_string()));
-	}
 	assert!(heard(&worker, "action").is_empty());
 	// Everything else the window can be told, as the operation and as a line.
 	let (panes, settings) = (r.s.panes.len(), r.s.settings.clone());
@@ -539,57 +585,85 @@ fn only_an_operation_on_its_own_tasks_is_carried_out() {
 }
 
 #[test]
-fn what_is_not_its_own_it_cannot_reach_nor_learn_of() {
+fn a_remote_agent_controls_its_own_machines_chats_and_learns_of_no_others() {
 	let mut r = rig();
-	r.allow(true);
-	// A task of this machine's agent, on the very machine that asks.
-	let caller = r.chat(r.mine);
-	let theirs = api::start(&mut r.s, &caller, api::Start {
-		node:   Some(HOME.into()),
-		cwd:    None,
-		agent:  "codex".into(),
-		title:  None,
-		prompt: "secret plan".into(),
-		watch:  false,
-	})
-	.unwrap();
-	// And one of another agent there.
+	// Another agent there calls one of its own.
 	r.s.focus(r.main);
 	r.s.new_tab();
 	let second = r.s.focus_id().unwrap();
 	add_chat(&mut r.s, second, true);
-	let neighbours = r
-		.from(
-			second,
-			json!({"start": {
-				"agent": "codex", "host": null, "cwd": null, "title": null, "prompt": "x", "watch": false
-			}}),
-		)
+	let start = json!({"start": {
+		"agent": "codex", "host": null, "cwd": null, "title": null, "prompt": "go", "watch": false
+	}});
+	let theirs = r.from(second, start).unwrap();
+	let (pane, worker) = r.running(&theirs);
+	permission(&mut r.s, pane, "perm", &[("0", "Allow once"), ("deny", "Reject")]);
+	r.s.poll();
+	let id = theirs["id"].clone();
+	let read = r.ask(json!({"read": id})).unwrap();
+	assert_eq!(read["task"]["state"], "awaiting_approval");
+	let request = &read["question"]["request"];
+	r.ask(json!({"answer": {"spec": id, "request": request, "reply": "primary"}}))
 		.unwrap();
-	let neighbour = neighbours["id"].as_str().unwrap().to_owned();
-	let mine = r.chat(r.mine).0;
-	for spec in [
-		theirs.id.as_str(),
-		theirs.chat.as_str(),
-		&theirs.id[..1],
-		&mine,
-		&neighbour,
-		"@focused",
-		"nonsense",
-	] {
+	assert_eq!(heard(&worker, "action")[0]["id"], "perm.actions.0");
+	frame(&mut r.s, pane, json!([["del", "perm"]]));
+	status(&mut r.s, pane, "working");
+	r.s.poll();
+	let watched = r
+		.ask(json!({"watch": {"spec": theirs["chat"], "on": true}}))
+		.unwrap();
+	assert_eq!(watched["parent"], json!(r.chat(r.main)));
+	r.ask(json!({"cancel": theirs["chat"]})).unwrap();
+	assert_eq!(heard(&worker, "action")[0]["act"], "interrupt");
+
+	// This machine's chat, that of the other, and a task of this one's ledger
+	// it does not even learn of.
+	let mine = r.chat(r.mine);
+	let far = r.s.panes.iter().find(|p| hosts::host_of(p.id) == r.other);
+	let far = far.unwrap().id;
+	add_chat(&mut r.s, far, true);
+	let far = api::chat_ref(&mut r.s, far).unwrap();
+	let task = api::start(&mut r.s, by(&mine), api::Start {
+		node: Some(HOME.into()),
+		agent: "codex".into(),
+		prompt: "secret plan".into(),
+		..api::Start::default()
+	})
+	.unwrap();
+	for spec in [mine.as_str(), far.as_str(), &task.id, "@focused", "nonsense"] {
 		let unknown = Err(Error::Unknown(spec.into()).to_string());
 		for op in [
 			json!({"read": spec}),
+			json!({"history": {"spec": spec, "turns": 1}}),
+			json!({"turns": {"spec": spec}}),
+			json!({"answer": {"spec": spec, "request": "r", "reply": "primary"}}),
 			json!({"cancel": spec}),
+			json!({"archive": spec}),
+			json!({"model": {"spec": spec, "model": "x"}}),
 			json!({"watch": {"spec": spec, "on": true}}),
 			json!({"send": {"spec": spec, "prompt": "x", "interrupt": true, "watch": false}}),
 		] {
 			assert_eq!(r.ask(op.clone()), unknown, "{op}");
 		}
 	}
-	assert_eq!(r.ask(json!({"tasks": {"parent": null}})), Ok(json!([])));
-	assert_eq!(r.ask(json!({"tasks": {"parent": mine}})), Err(Error::NotYours(mine).to_string()));
+	let told = |r: &mut Rig| r.ask(json!({"chats": {}})).unwrap().to_string();
+	let chats = told(&mut r);
+	assert!(chats.contains(theirs["chat"].as_str().unwrap()), "{chats}");
+	assert!(!chats.contains(mine.as_str()) && !chats.contains(far.as_str()), "{chats}");
+	assert_eq!(r.ask(json!({"chats": {"host": OTHER}})), Err(withheld()));
+	assert_eq!(r.ask(json!({"tasks": {"parent": mine}})), Ok(json!([])));
 	assert!(texts(&r.log).is_empty());
+
+	// Let out, it hears of the others too, but for a machine kept from it.
+	r.allow(true);
+	r.s.set_host_private(OTHER, true);
+	let chats = told(&mut r);
+	assert!(chats.contains(mine.as_str()) && !chats.contains(far.as_str()), "{chats}");
+	let send = |spec: &str| json!({"send": {"spec": spec, "prompt": "hello", "interrupt": false, "watch": false}});
+	r.ask(send(mine.as_str())).unwrap();
+	assert_eq!(texts(&r.log), ["hello"]);
+	let refused = Err(Error::Unknown(far.to_string()).to_string());
+	assert_eq!(r.ask(send(far.as_str())), refused);
 }
 
 #[test]
@@ -609,6 +683,66 @@ fn the_limits_on_depth_and_number_hold_for_remote_agents() {
 		}
 	};
 	assert_eq!(refused, Error::TooMany(ledger::MAX_RUNNING).to_string());
+}
+
+#[test]
+fn a_machine_that_keeps_no_notes_says_so() {
+	let mut r = rig();
+	let task = r.start(None, "codex").unwrap();
+	let (child, _) = r.running(&task);
+	reply(&mut r.s, child, "r1", "done");
+	status(&mut r.s, child, "done");
+	gather(&mut r.s);
+	let note = json!({"send": {"spec": task["id"], "prompt": "x", "interrupt": false,
+		"watch": false, "note": "y"}});
+	assert_eq!(r.ask(note), Err(Error::TooOld("devbox".into()).to_string()));
+	let read = r.ask(json!({"read": task["id"]})).unwrap();
+	assert_eq!(read["task"]["state"], "done");
+}
+
+#[test]
+fn a_chat_two_of_its_agents_worked_with_opens_again_on_a_remote_machine() {
+	let mut r = rig();
+	let done = json!({"id": "q", "chat": "x", "node": "", "state": "done", "prompts": []});
+	r.written(done);
+	let again = r.written(json!({"id": "p", "chat": "x", "node": "", "resume": "codex:s1"}));
+	assert_eq!(r.record(&again).state, State::Starting);
+	// Not another's session, nor a new chat under that name.
+	for task in [
+		json!({"id": "a", "chat": "y", "node": "", "resume": "claude:s1"}),
+		json!({"id": "b", "chat": "q-chat", "node": ""}),
+	] {
+		let taken = json!({"id": format!("{}-0", task["id"]), "chat": task["chat"], "node": "",
+			"state": "done", "prompts": []});
+		r.written(taken);
+		let id = r.written(task);
+		assert_eq!(r.record(&id).reason, Some(Reason::NotAllowed), "{id}");
+	}
+}
+
+#[test]
+fn what_was_put_away_is_read_only_where_its_reader_may_go() {
+	let mut r = rig();
+	r.allow(true);
+	let task = r.start(Some(OTHER), "codex").unwrap();
+	let (child, _) = r.running(&task);
+	reply(&mut r.s, child, "r1", "a secret");
+	status(&mut r.s, child, "done");
+	gather(&mut r.s);
+	r.ask(json!({"archive": task["id"]})).unwrap();
+	let read = json!({"read": task["id"]});
+	r.s.new_space_on(r.home, None);
+	let main = r.main;
+	let mut panes = r.s.panes.iter().map(|p| p.id);
+	let second = panes
+		.find(|&id| hosts::host_of(id) == r.home && id != main)
+		.unwrap();
+	add_chat(&mut r.s, second, true);
+	api::chat_ref(&mut r.s, second).unwrap();
+	assert_eq!(r.from(second, read.clone()).unwrap()["reply"], "a secret");
+	r.allow(false);
+	assert!(r.from(second, read.clone()).is_err());
+	assert_eq!(r.ask(read).unwrap()["reply"], "a secret", "it started that one itself");
 }
 
 // ------------------------------------------ a machine that writes lies
@@ -661,9 +795,8 @@ fn a_forged_task_starts_nothing_on_another_machine_unless_allowed() {
 }
 
 #[test]
-fn a_forged_task_reaches_no_chat_it_did_not_open() {
+fn a_forged_task_reaches_no_other_machines_chat_unless_allowed() {
 	let mut r = rig();
-	r.allow(true);
 	let own = r.s.address_from(r.home, LOCAL);
 	let mine = r.chat(r.mine);
 	// The machine knows this reference: it is the parent of a task it runs.
@@ -700,13 +833,14 @@ fn a_machine_wakes_no_chat_but_its_own_and_cannot_pass_for_another() {
 	let mut r = rig();
 	r.allow(true);
 	let mine = r.chat(r.mine);
-	let real = api::start(&mut r.s, &mine, api::Start {
-		node:   Some(HOME.into()),
-		cwd:    None,
-		agent:  "codex".into(),
-		title:  None,
+	let real = api::start(&mut r.s, by(&mine), api::Start {
+		node: Some(HOME.into()),
+		cwd: None,
+		agent: "codex".into(),
+		title: None,
 		prompt: "go".into(),
-		watch:  true,
+		watch: true,
+		..api::Start::default()
 	})
 	.unwrap();
 	// Its ledger claims the user's chat asked for something that ended.
@@ -732,13 +866,14 @@ fn a_machine_wakes_no_chat_but_its_own_and_cannot_pass_for_another() {
 	assert_eq!(tasks[0]["id"], "w");
 	assert!(r.ask(json!({"cancel": real.id})).is_err());
 	// The user's chat still starts from here, and is told of its own.
-	let next = api::start(&mut r.s, &mine, api::Start {
-		node:   None,
-		cwd:    None,
-		agent:  "claude".into(),
-		title:  None,
+	let next = api::start(&mut r.s, by(&mine), api::Start {
+		node: None,
+		cwd: None,
+		agent: "claude".into(),
+		title: None,
 		prompt: "mine".into(),
-		watch:  true,
+		watch: true,
+		..api::Start::default()
 	})
 	.unwrap();
 	assert_eq!(next.node, "local");
@@ -856,14 +991,14 @@ fn a_machine_goes_by_its_name_wherever_an_agent_reads_or_writes_one() {
 	let short = "ubuntu@arm-box-4c24g";
 	assert_eq!(r.s.called_from(LOCAL, host), short);
 	let mine = r.chat(r.mine);
-	let node = api::nodes(&r.s)
+	let node = api::nodes(&r.s, LOCAL)
 		.into_iter()
 		.find(|n| n.address == address)
 		.unwrap();
 	assert_eq!((node.host.as_str(), node.name.as_str()), (short, short));
 	let shown = crate::daemon::agents::operation_text(
 		&crate::daemon::agents::Operation::Hosts,
-		&json!(api::nodes(&r.s)),
+		&json!(api::nodes(&r.s, LOCAL)),
 	);
 	assert!(
 		shown
@@ -880,13 +1015,14 @@ fn a_machine_goes_by_its_name_wherever_an_agent_reads_or_writes_one() {
 	assert!(!sent.contains(&address), "{sent}");
 	// Either starts it there, from here and from another machine.
 	for spec in [short, address.as_str()] {
-		let task = api::start(&mut r.s, &mine, api::Start {
-			node:   Some(spec.into()),
-			cwd:    None,
-			agent:  "codex".into(),
-			title:  None,
+		let task = api::start(&mut r.s, by(&mine), api::Start {
+			node: Some(spec.into()),
+			cwd: None,
+			agent: "codex".into(),
+			title: None,
 			prompt: "go".into(),
-			watch:  false,
+			watch: false,
+			..api::Start::default()
 		})
 		.unwrap();
 		assert_eq!((task.host.as_str(), task.node.as_str()), (short, address.as_str()));

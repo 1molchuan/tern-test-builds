@@ -150,7 +150,8 @@ pub fn run_command(app: &mut Tern, id: &str, args: Option<&Value>) -> Result<Str
 				}
 			},
 			Command::CloseTab => {
-				if app.session.tab().is_some() {
+				let tab = app.session.tab().map(|tab| tab.id);
+				if tab.is_some_and(|tab| !app.session.put_away(tab)) {
 					app.session.close_tab(app.session.nav.active);
 				}
 			},

@@ -7743,6 +7743,16 @@ en = "Switch model from its next turn"
 zh-Hans = "切换模型，下一轮起生效"
 zh-Hant = "切換模型，下一輪起生效"
 
+[excerpt.later]
+en = "Later"
+zh-Hans = "先收起"
+zh-Hant = "先收起"
+
+[excerpt.others]
+en = "{count} more waiting"
+zh-Hans = "还有 {count} 个在等"
+zh-Hant = "還有 {count} 個在等"
+
 [tray.delegate_open]
 en = "Open its chat"
 zh-Hans = "打开它的聊天"

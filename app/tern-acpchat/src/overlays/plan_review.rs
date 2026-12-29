@@ -732,7 +732,8 @@ impl Overlay for PlanReview {
 				&tr!("overlays_plan_review.plan"),
 				&self.title,
 				&leave,
-			);
+			)
+			.into();
 		}
 		let act = |name: &str| msg(&self.key, Action::Act(name.to_owned()));
 		let body = ui::col()

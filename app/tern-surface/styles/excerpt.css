@@ -1,0 +1,150 @@
+/* One node of a chat drawn over another chat's composer (view/excerpt.rs): the question a started
+   agent waits on, in the chat that started it. The sheet is the chat's own (omp-panels.css, the chat
+   styles); here are who asks, over it, and the text fields, which are the document's own. */
+@scope (.sf-region) {
+	/* the regions a lone node leaves empty: laid out for their width, seen nowhere */
+	:scope.sf-excerpt:not(.sf-dock) {
+		position: absolute;
+		inset: 0 0 auto;
+		height: 0;
+		overflow: hidden;
+		visibility: hidden;
+		pointer-events: none;
+	}
+	/* over the question's edge, as each chat style sets it (--aq-x) */
+	:scope.sf-chat-spine {
+		--ex-x: 12px;
+	}
+	:scope.sf-chat-console {
+		--ex-x: calc(2 * var(--sf-cw));
+	}
+	.sf-excerpt-head {
+		display: flex;
+		flex: none;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+		padding: 8px 8px 0 var(--ex-x, 20px);
+		font: 13px/20px var(--sans);
+		letter-spacing: -0.003em;
+		color: var(--t3);
+		user-select: none;
+		-webkit-user-select: none;
+	}
+	.sf-excerpt-mark {
+		display: grid;
+		flex: none;
+		place-items: center;
+		color: var(--t2);
+		.ico {
+			width: 14px;
+			height: 14px;
+		}
+	}
+	.sf-excerpt-name {
+		flex: 0 1 auto;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--t2);
+	}
+	.sf-excerpt-from {
+		flex: 0 1 auto;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.sf-excerpt-gap {
+		flex: 1 1 0;
+	}
+	.sf-excerpt-next,
+	.sf-excerpt-act {
+		flex: none;
+		height: 24px;
+		padding: 0;
+		border: 0;
+		border-radius: 6px;
+		font: inherit;
+		color: var(--t3);
+		background: none;
+		transition:
+			background-color 0.15s var(--ease),
+			color 0.15s var(--ease);
+		&:hover {
+			color: var(--t1);
+			transition: none;
+		}
+	}
+	.sf-excerpt-next {
+		white-space: nowrap;
+	}
+	.sf-excerpt-act {
+		display: grid;
+		place-items: center;
+		width: 24px;
+		.ico {
+			width: 14px;
+			height: 14px;
+		}
+		&:hover {
+			background: var(--fill-3);
+		}
+		&:active {
+			background: var(--fill-4);
+		}
+		+ .sf-excerpt-act {
+			margin-left: -4px;
+		}
+	}
+	/* a field typed in here: the text its box draws elsewhere, as an element that takes keys */
+	.sf-excerpt-text {
+		flex: 1 1 0;
+		box-sizing: border-box;
+		width: 100%;
+		min-width: 0;
+		padding: 0;
+		border: 0;
+		outline: none;
+		font: 14px/20px var(--sans);
+		letter-spacing: -0.003em;
+		color: var(--t1);
+		background: none;
+		resize: none;
+		&::placeholder {
+			color: var(--t3);
+		}
+	}
+	textarea.sf-excerpt-text {
+		field-sizing: content;
+		min-height: 40px;
+		max-height: 160px;
+		overflow-y: auto;
+		scrollbar-width: thin;
+	}
+	.mono > .sf-excerpt-text {
+		font: var(--sf-fs) / var(--sf-grid-lh) var(--mono);
+	}
+	[data-variant='field']:has(> .sf-excerpt-text:focus) {
+		box-shadow: inset 0 0 0 1px var(--accent-ring);
+	}
+}
+
+/* on a phone the buttons are a finger's size */
+html.tn-phone .sf-excerpt-head {
+	--ex-x: 16px;
+	gap: 6px;
+	padding-right: 4px;
+	.sf-excerpt-next {
+		height: 40px;
+	}
+	.sf-excerpt-act {
+		width: 40px;
+		height: 40px;
+		.ico {
+			width: 18px;
+			height: 18px;
+		}
+	}
+}

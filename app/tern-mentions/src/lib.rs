@@ -3,6 +3,18 @@
 
 use std::ops::Range;
 
+/// The dock property in which a chat tells the window that keeps the task it
+/// works on how it stands, an object:
+///
+/// - `own`: its transcript is the open session's own; neither a subagent's
+///   conversation nor a session still loading stands in its place.
+/// - `was`: the sessions (`<agent>:<session>`) this one took the place of as
+///   its user went back in the conversation, which an agent does in a session
+///   of its own. It is the same chat.
+/// - `session`: the one that is open, which this tells of. The terminal hears
+///   its name first.
+pub const STANDING: &str = "ternChat";
+
 /// The boundary before the instructions appended by the window.
 pub const INSTRUCTIONS: &str = "\n\n[tern orchestration]";
 
@@ -46,6 +58,39 @@ pub fn wake(text: &str) -> Option<&str> {
 		&& rest.contains("\n- ")
 		&& rest.contains("agents read"))
 	.then_some(id)
+}
+
+/// What an agent's word to the chat it works for starts with
+/// (`stage.tasks.message`).
+const MESSAGE: &str = "[tern message ";
+
+/// Whether `text` is what an agent has to say to the chat it works for.
+#[must_use]
+pub fn is_message(text: &str) -> bool {
+	text.trim_start().starts_with(MESSAGE)
+}
+
+/// The tasks the wake `text` tells of, by name and id.
+#[must_use]
+pub fn news(text: &str) -> Vec<(&str, &str)> {
+	if wake(text).is_none() {
+		return Vec::new();
+	}
+	text.lines().filter_map(news_of).collect()
+}
+
+/// The task a wake's `line` tells of: `- TITLE (ID): …`, whatever parentheses
+/// the title has of its own.
+fn news_of(line: &str) -> Option<(&str, &str)> {
+	let line = line.strip_prefix("- ")?;
+	line.match_indices("): ").find_map(|(end, _)| {
+		let (title, id) = line.split_at_checked(end.checked_sub(12)?)?;
+		let id = id.get(..12)?;
+		let title = title.strip_suffix(" (")?;
+		id.bytes()
+			.all(|b| b.is_ascii_hexdigit())
+			.then_some((title, id))
+	})
 }
 
 /// Split only a generated suffix so an example in the draft stays intact.

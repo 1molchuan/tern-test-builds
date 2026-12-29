@@ -439,6 +439,7 @@ fn only_a_daemon_that_says_so_orchestrates() {
 		client.shared.welcomed(1, level, None);
 		client.shared.orchestrated(orchestration);
 		assert_eq!((client.keeps_tasks(), client.relays_delegates()), (does, does));
+		assert_eq!(client.follows_chats(), does && orchestration >= wire::FOLLOW_LEVEL);
 	}
 	client.shared.orchestrated(wire::ORCHESTRATION);
 	client.shared.welcomed(2, wire::VERSION, None);

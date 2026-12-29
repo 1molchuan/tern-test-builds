@@ -651,12 +651,17 @@ fn common(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 		.flatten();
 	let title = if cx.st.chrome.hover.silences(el) {
 		Some("")
+	} else if cx.st.excerpt.is_some() && p.str("role") == Some("omp.btn") {
+		// It would tell the keys, which are its own chat's.
+		None
 	} else {
 		own.as_deref().or_else(|| p.str("title"))
 	};
 	set_attr_opt(ui, el, "title", title);
 	set_attr_opt(ui, el, "aria-label", p.str("aria"));
-	ui.toggle_class(el, "sf-hidden", p.flag("hidden"));
+	// The keys a node drawn alone names are its own chat's.
+	let keys = node.kind() == Kind::Kbd && cx.st.excerpt.is_some();
+	ui.toggle_class(el, "sf-hidden", p.flag("hidden") || keys);
 	let container = crate::transition::note(cx.st, node);
 	ui.toggle_class(el, "sf-transition", container);
 	let mut style = InlineStyle::new();

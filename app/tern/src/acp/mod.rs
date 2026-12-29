@@ -32,6 +32,7 @@ mod opencode;
 mod pane;
 mod secrets;
 mod typed;
+mod worktree;
 
 use std::{
 	collections::BTreeMap,
@@ -55,6 +56,7 @@ use self::args::Invocation;
 use crate::{
 	daemon::identity::{PANE_ENV, PANE_SOCKET_ENV},
 	exec,
+	session::orchestration::ledger,
 	settings::{
 		Settings,
 		agents::{AgentSettings, ChatFact, McpServer, McpTransport},
@@ -66,6 +68,8 @@ use crate::{
 struct Chat {
 	/// Reads this target machine's defaults for a delegated launch.
 	delegated:    bool,
+	/// What the agent that started it asks for (`--delegated=DATA`).
+	task:         Option<ledger::Start>,
 	/// Which session.
 	start:        Start,
 	/// A model to select.
@@ -99,6 +103,7 @@ impl Default for Chat {
 	fn default() -> Self {
 		Self {
 			delegated:    false,
+			task:         None,
 			start:        Start::New,
 			model:        None,
 			effort:       None,
@@ -116,8 +121,15 @@ impl Default for Chat {
 
 impl Chat {
 	/// Settings are loaded by the target's direct ACP entry point. Explicit
-	/// CLI selections win independently, regardless of argument order.
+	/// CLI selections win independently, regardless of argument order; then
+	/// what the agent that started the chat asks for.
 	fn apply_delegate_defaults(&mut self, agent: &str, settings: &AgentSettings) {
+		if let Some(task) = &self.task {
+			let setup = &task.setup;
+			self.model = self.model.take().or_else(|| setup.model.clone());
+			self.mode = self.mode.take().or_else(|| setup.mode.clone());
+			self.effort = self.effort.take().or_else(|| setup.effort.clone());
+		}
 		if self.delegated
 			&& let Some(defaults) = settings.delegate_defaults.get(agent)
 		{
@@ -167,6 +179,11 @@ fn direct(id: &str, chat: Chat) -> ExitCode {
 		stencil_trace::errln!("{}", stencil_i18n::tr!("cli.acp_mod.no_home_directory"));
 		return ExitCode::FAILURE;
 	};
+	if id == "omp"
+		&& let Some(task) = &chat.task
+	{
+		return omp(task);
+	}
 	let path = std::env::var_os("PATH").unwrap_or_default();
 	let settings = Settings::load();
 	let agents = detect(&settings, &dirs, &path);
@@ -215,6 +232,41 @@ fn direct(id: &str, chat: Chat) -> ExitCode {
 			ExitCode::FAILURE
 		},
 	}
+}
+
+/// omp as another agent started it: in its checkout, on the model and
+/// thinking level it asks for, or in the session it had. omp draws its own
+/// chat.
+fn omp(task: &ledger::Start) -> ExitCode {
+	let place = std::env::current_dir()
+		.map_err(|error| error.to_string())
+		.and_then(|cwd| checkout(task, cwd))
+		.and_then(|cwd| std::env::set_current_dir(cwd).map_err(|error| error.to_string()));
+	if let Err(error) = place {
+		stencil_trace::errln!("{error}");
+		return ExitCode::FAILURE;
+	}
+	let mut args = vec!["--append-system-prompt", crate::omp::SYSTEM_NOTE];
+	for (flag, value) in [("--model", &task.setup.model), ("--thinking", &task.setup.effort)] {
+		if let Some(value) = value {
+			args.extend([flag, value]);
+		}
+	}
+	if let Some(file) = &task.resume {
+		args.extend(["--resume", file]);
+	}
+	passthrough("omp", &args)
+}
+
+/// Where the chat of `task` works instead of `cwd`: the worktree it asks for,
+/// made now.
+fn checkout(task: &ledger::Start, cwd: PathBuf) -> Result<PathBuf, String> {
+	let Some(tree) = &task.setup.worktree else {
+		return Ok(cwd);
+	};
+	let dir = worktree::open(&cwd, tree, &task.chat)?;
+	announce(&dir);
+	Ok(dir)
 }
 
 /// Every agent `tern acp AGENT` takes for this user ([`detect`] under their
@@ -329,6 +381,20 @@ fn run_chat(
 		},
 		None => cwd,
 	};
+	let (options, unattended) = chat.task.as_ref().map_or_default(|task| {
+		let options = &task.setup.options;
+		(options.clone().into_iter().collect(), !task.users)
+	});
+	let cwd = match &chat.task {
+		Some(task) => match checkout(task, cwd) {
+			Ok(cwd) => cwd,
+			Err(error) => {
+				stencil_trace::errln!("{error}");
+				return Exit::Quit(1);
+			},
+		},
+		None => cwd,
+	};
 	let in_pane = [PANE_ENV, PANE_SOCKET_ENV]
 		.iter()
 		.all(|key| std::env::var_os(key).is_some_and(|value| !value.is_empty()));
@@ -411,6 +477,8 @@ fn run_chat(
 		model: chat.model,
 		effort: chat.effort,
 		mode: chat.mode,
+		unattended,
+		options,
 		prompt: chat.prompt,
 		dirs,
 		path,

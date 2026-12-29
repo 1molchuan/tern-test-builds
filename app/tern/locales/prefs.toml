@@ -62986,9 +62986,9 @@ zh-Hans = "可以调用其他机器上的智能体"
 zh-Hant = "可以呼叫其他機器上的智慧代理"
 
 [prefs.hosts.delegate_allow_help]
-en = "Trusts {name} to start agents on your other connected machines. Hosts kept private stay off-limits."
-zh-Hans = "打开后即信任 {name}，{name} 上的智能体能在你的其他机器上启动智能体（不共享给其他设备的机器除外）。"
-zh-Hant = "開啟後即信任 {name}，{name} 上的智慧代理能在你的其他機器上啟動智慧代理（不共享給其他裝置的機器除外）。"
+en = "Trusts agents on {name} with your other connected machines: they can start agents there, and read, answer and stop any chat. Hosts kept private stay off-limits."
+zh-Hans = "打开后即信任 {name}：那里的智能体能在你的其他机器上启动智能体，并读取、回答和停止任何会话（不共享给其他设备的机器除外）。"
+zh-Hant = "開啟後即信任 {name}：那裡的智慧代理能在你的其他機器上啟動智慧代理，並讀取、回答和停止任何對話（不共享給其他裝置的機器除外）。"
 
 [prefs.hosts.delegate_defaults_section]
 en = "Delegation defaults"
@@ -62999,6 +62999,11 @@ zh-Hant = "委派預設設定"
 en = "Default"
 zh-Hans = "默认"
 zh-Hant = "預設"
+
+[prefs.hosts.delegate_default_mode]
+en = "Default ({mode})"
+zh-Hans = "默认（{mode}）"
+zh-Hant = "預設（{mode}）"
 
 [prefs.hosts.delegate_model]
 en = "Model"
@@ -66515,6 +66520,16 @@ zh-Hant = "自動為聊天命名"
 en = "The agent names a chat that has no name, and again as the conversation moves on, asked on its cheapest model in a session of its own. /rename names one yourself"
 zh-Hans = "聊天没有名称时由智能体起名，话题变化后会重新起名；提问在单独的会话里进行，使用它最便宜的模型。用 /rename 可自行命名"
 zh-Hant = "聊天沒有名稱時由智慧代理命名，話題變化後會重新命名；提問在獨立的工作階段中進行，使用它最便宜的模型。用 /rename 可自行命名"
+
+[prefs.agents.answer_approvals]
+en = "Agents answer approvals"
+zh-Hans = "由智能体处理审批"
+zh-Hant = "由智慧代理處理核准"
+
+[prefs.agents.answer_approvals_detail]
+en = "An agent answers what the agents it starts ask for, and can answer in your other chats, lasting permissions included. Off, you answer everything."
+zh-Hans = "智能体派出的任务请求权限或提问时由它回答，它也能回答其他会话里的请求，包括授予长期权限。关闭后全部由你处理。"
+zh-Hant = "智慧代理派出的任務請求權限或提問時由它回答，它也能回答其他對話裡的請求，包括授予長期權限。關閉後全部由你處理。"
 
 [prefs.pages.relayout_on_close]
 en = "Relayout on close"

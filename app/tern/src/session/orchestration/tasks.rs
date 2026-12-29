@@ -23,7 +23,7 @@ use std::fmt::Write as _;
 use serde_json::Value as Json;
 use stencil_hash::HashMap;
 use stencil_i18n::{Arg, tr};
-use stencil_term::status::State as Status;
+use stencil_term::{status::State as Status, surface::SurfaceId};
 use web_time::Instant;
 
 use super::{
@@ -40,6 +40,7 @@ use crate::{
 	session::{
 		Pane, Session, Tab,
 		hosts::{self, HostId, HostState, LOCAL},
+		shell_events::SessionHandle,
 		webdata,
 	},
 };
@@ -64,8 +65,11 @@ const SETTLE_MS: u64 = 5_000;
 const REST_MS: u64 = 2_000;
 /// The same for a turn this window did not start.
 const RESTORED_REST_MS: u64 = 30_000;
+/// How long a chat at rest may take to go on once the last subagent of its
+/// own reported.
+const REPORT_MS: u64 = 10_000;
 /// How long a working chat may stand still before its parent hears.
-const STALL_MS: u64 = 10 * 60_000;
+const STALL_MS: u64 = 15 * 60_000;
 /// How long news waits for more of it: tasks that end together wake their
 /// parent once. An agent waiting for an answer is not kept waiting.
 pub(super) const GATHER_MS: u64 = 400;
@@ -82,25 +86,34 @@ const HELD: std::time::Duration = LEASE.saturating_sub(MARGIN);
 /// The window's copies of the ledgers, and the turns it follows.
 pub(crate) struct Tasks {
 	/// By the machine whose chats started the tasks.
-	books:  HashMap<HostId, Book>,
+	books:           HashMap<HostId, Book>,
 	/// What the window saw of each task, by its ledger's machine and its id.
-	runs:   HashMap<(HostId, String), Run>,
+	runs:            HashMap<(HostId, String), Run>,
 	/// What it saw of each wake, by the parent and its machine.
-	wakes:  HashMap<(HostId, ChatRef), WakeRun>,
+	wakes:           HashMap<(HostId, ChatRef), WakeRun>,
 	/// The news waiting for more, by the parent and its machine.
-	news:   HashMap<(HostId, ChatRef), News>,
+	news:            HashMap<(HostId, ChatRef), News>,
+	/// What the chats of ended tasks did since, by the ledger's machine and
+	/// the task's id.
+	after:           HashMap<(HostId, String), After>,
+	/// The tasks it archived last, with what they said.
+	#[cfg(native)]
+	pub(super) kept: Vec<super::api::Kept>,
 	/// The origin of its timers.
-	origin: Instant,
+	origin:          Instant,
 }
 
 impl Default for Tasks {
 	fn default() -> Self {
 		Self {
-			books:  HashMap::default(),
-			runs:   HashMap::default(),
-			wakes:  HashMap::default(),
-			news:   HashMap::default(),
-			origin: Instant::now(),
+			books:               HashMap::default(),
+			runs:                HashMap::default(),
+			wakes:               HashMap::default(),
+			news:                HashMap::default(),
+			after:               HashMap::default(),
+			#[cfg(native)]
+			kept:                Vec::new(),
+			origin:              Instant::now(),
 		}
 	}
 }
@@ -221,7 +234,7 @@ struct Run {
 	open:    Option<u64>,
 	/// The window wrote the prompt's mark down itself.
 	marked:  bool,
-	/// The window handed the prompt over itself.
+	/// The window handed the prompt over itself, or saw it come.
 	sent:    bool,
 	/// The window stopped the turn.
 	stopped: bool,
@@ -231,13 +244,74 @@ struct Run {
 	/// The window saw its chat, which is the task's own
 	/// ([`Session::task_pane`]).
 	seen:    bool,
+	/// The session that is and its folder, should it be closed meanwhile.
+	session: Option<(String, std::path::PathBuf)>,
 	/// Since when the chat rests.
 	rest:    Option<u64>,
+	/// When its agent, at rest, last had subagents of its own at work.
+	below:   Option<u64>,
 	/// The last frame seen, and when it came.
 	frame:   Option<(u64, u64)>,
 	/// The last look told how the turn stands: it runs, waits or is out of
 	/// reach, rather than its screen being on the way or its end.
 	sure:    bool,
+	/// The request its agent waits on, by the frame it was read from: another
+	/// one is news again.
+	asked:   Option<(u64, String)>,
+}
+
+impl Run {
+	/// Turn `turn`, which the task's chat went on with by itself.
+	fn followed(turn: u32) -> Self {
+		Self { turn, sent: true, live: true, seen: true, ..Self::default() }
+	}
+}
+
+/// What the window saw of a chat after its task's turn ended. Times are its
+/// own, in milliseconds.
+#[derive(Default)]
+struct After {
+	turn:  u32,
+	/// The chat, by its terminal and surface: one opened again reads its
+	/// transcript anew, and shows prompts that joined a turn as turns.
+	chat:  Option<(u64, SurfaceId)>,
+	/// The prompts of its turns, as of a frame.
+	shows: Option<(u64, Vec<String>)>,
+	/// Those it showed as it rested, or since: another one starts a turn that
+	/// came after.
+	seen:  Vec<String>,
+	/// How many it showed when last looked at.
+	turns: usize,
+	/// Since when it has shown the last of them.
+	since: Option<u64>,
+	/// They are known: the window saw the turn end there, or the chat has been
+	/// at rest for a while, whatever it read before.
+	known: bool,
+	/// Since when it works though nobody wrote to it.
+	work:  Option<u64>,
+	/// The chat went on: what the ledger is to be told.
+	next:  Option<Op>,
+}
+
+/// The last turn of a chat, newer than its task's.
+struct Newest {
+	/// Where the transcript ended before its prompt.
+	mark:     Mark,
+	/// That is news of tasks the chat started itself.
+	wake:     bool,
+	/// The agent said something to it, or it was stopped.
+	answered: bool,
+}
+
+/// Who had a chat go on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Author {
+	/// Its user.
+	User,
+	/// Another chat's agent, which asked for something of its own.
+	Agent,
+	/// Itself: agents it started reported back, or work it left running.
+	Itself,
 }
 
 /// What the window saw of a wake.
@@ -276,6 +350,8 @@ enum Act {
 	Unstarted(String),
 	/// Its agent went away in the middle of the turn, and this is why.
 	Crashed(String),
+	/// Its chat went on with another turn: so does the task.
+	Follow(Op),
 	/// Open its chat.
 	Launch(HostId),
 	/// Stop the turn under way.
@@ -289,8 +365,10 @@ enum Act {
 pub(super) struct TurnView {
 	/// Its prompt shows.
 	started:          bool,
-	/// Its last reply.
+	/// All it said.
 	pub(super) reply: Option<String>,
+	/// Its last reply: what came after the last of its work.
+	pub(super) last:  Option<String>,
 	/// Another prompt came before a reply did.
 	taken:            bool,
 	/// The user wrote that one: it is no news of tasks the chat started
@@ -305,18 +383,74 @@ pub(super) struct TurnView {
 }
 
 /// Where `pane`'s transcript ends.
+#[cfg(native)]
 pub(super) fn mark_of(pane: &Pane) -> Mark {
+	mark_at(&agents::transcript(pane))
+}
+
+/// Where `turns` end.
+fn mark_at(turns: &[Turn]) -> Mark {
 	let mut mark = Mark::default();
-	for turn in agents::transcript(pane) {
+	for turn in turns {
 		match turn {
 			Turn::Prompt { id, .. } => {
 				mark.prompts += 1;
-				mark.prompt = Some(id);
+				mark.prompt = Some(id.clone());
 			},
-			Turn::Reply { id, .. } => mark.reply = Some(id),
+			Turn::Reply { id, .. } => mark.reply = Some(id.clone()),
 		}
 	}
 	mark
+}
+
+/// Where `pane`'s transcript ended before the turn it shows last
+/// ([`before_last`]).
+#[cfg(native)]
+pub(super) fn mark_before_turn(pane: &Pane) -> Option<Mark> {
+	before_last(&agents::transcript(pane))
+}
+
+/// Where `turns` ended before the last turn: that of the last prompt that
+/// joined no other's. `None` when nobody asked anything.
+fn before_last(turns: &[Turn]) -> Option<Mark> {
+	let last = turns
+		.iter()
+		.rposition(|t| matches!(t, Turn::Prompt { steer: false, .. }))?;
+	Some(mark_at(&turns[..last]))
+}
+
+/// The prompt of the last turn in `turns`: the last that joined no other's.
+fn last_prompt(turns: &[Turn]) -> Option<&str> {
+	turns.iter().rev().find_map(|turn| match turn {
+		Turn::Prompt { text, steer: false, .. } => Some(text.as_str()),
+		_ => None,
+	})
+}
+
+/// The prompts of the turns in `turns`: those that joined no other's.
+fn prompts_of(turns: &[Turn]) -> Vec<String> {
+	turns
+		.iter()
+		.filter_map(|turn| match turn {
+			Turn::Prompt { id, steer: false, .. } => Some(id.clone()),
+			_ => None,
+		})
+		.collect()
+}
+
+/// The last turn of `turns`; `None` when nobody asked anything.
+fn newest(turns: &[Turn]) -> Option<Newest> {
+	let text = last_prompt(turns)?;
+	let mark = before_last(turns)?;
+	let view = turn_view(turns, &mark);
+	Some(Newest { mark, wake: is_wake(text), answered: view.reply.is_some() || view.aborted })
+}
+
+/// Whether `prompt` is news of tasks a chat started itself, or what one of
+/// their agents has to say.
+fn is_wake(prompt: &str) -> bool {
+	let prompt = prompt.trim_start();
+	prompt.starts_with(WAKE) || tern_mentions::is_message(prompt)
 }
 
 /// The turn whose prompt went in at `mark`. The first prompt after it is the
@@ -357,13 +491,18 @@ pub(super) fn turn_view(turns: &[Turn], mark: &Mark) -> TurnView {
 				}
 				view.aborted = *aborted;
 				if !text.trim().is_empty() {
-					view.reply = Some(text.clone());
+					// Its work stands between them.
+					match &mut view.reply {
+						Some(said) => said.extend(["\n\n", text]),
+						said => *said = Some(text.clone()),
+					}
+					view.last = Some(text.clone());
 				}
 			},
 			Turn::Prompt { steer: true, .. } => {},
 			Turn::Prompt { text, .. } => {
 				view.taken = view.reply.is_none();
-				view.by_user = view.taken && !text.trim_start().starts_with(WAKE);
+				view.by_user = view.taken && !is_wake(text);
 				view.over = true;
 				break;
 			},
@@ -373,7 +512,7 @@ pub(super) fn turn_view(turns: &[Turn], mark: &Mark) -> TurnView {
 }
 
 /// Whether `pane`'s agent waits for its user.
-fn awaits_user(pane: &Pane) -> bool {
+pub(super) fn awaits_user(pane: &Pane) -> bool {
 	if pane.state() == Some(Status::Blocked) {
 		return true;
 	}
@@ -388,31 +527,49 @@ fn awaits_user(pane: &Pane) -> bool {
 		&& attention::prompt_all(screen, "").is_some()
 }
 
+/// Whether the agent of `task`, at rest in `chat`, waits for subagents of its
+/// own: it goes on by itself with what they report, so its turn is not over.
+fn awaits_subagents(task: &Record, chat: &stencil_term::surface::Surface) -> bool {
+	// Others take up what one did only with their next prompt.
+	task.launch
+		&& matches!(task.agent.as_str(), "claude" | "opencode")
+		&& crate::agent_snapshot::tray_at_work(chat.doc()).is_some_and(|(_, names)| !names.is_empty())
+}
+
 /// Whether what `pane`'s agent asks is part of `task`: its prompt is in the
 /// chat and no other followed, or Tern opened the chat for it and the agent
 /// asks before it can start (a sign-in). Anything else belongs to a turn of
 /// the user's or of another agent's, which `task` waits behind.
 pub(super) fn asks_for(task: &Record, pane: &Pane) -> bool {
 	if !task.delivered {
-		return task.launch && task.turn == 1;
+		return task.opens();
 	}
-	task.join.is_none() && same_turn(task, pane)
+	same_turn(task, pane)
 }
 
-/// Steering an existing chat can continue its work without taking over
-/// any permission requests of the original turn.
+/// Whether the turn `task` started, or joined, is the one `pane` shows last,
+/// or would without a subagent's conversation in its place.
 pub(super) fn same_turn(task: &Record, pane: &Pane) -> bool {
-	task
-		.mark
-		.as_ref()
-		.is_some_and(|mark| !turn_view(&agents::transcript(pane), mark).over)
+	task.mark.as_ref().is_some_and(|mark| {
+		agents::own_transcript(pane).is_none_or(|turns| !turn_view(&turns, mark).over)
+	})
+}
+
+/// Whether `session` is one of the agent of `task`.
+pub(super) fn its_session(task: &Record, session: &str) -> bool {
+	SessionHandle::parse(session).is_some_and(|session| match session {
+		SessionHandle::Omp(_) => task.agent == "omp",
+		SessionHandle::Acp(session) => session
+			.split_once(':')
+			.is_some_and(|(agent, _)| agent == task.agent),
+	})
 }
 
 /// Why `task`'s program never got to open its chat in `pane`, if it did
 /// not: it ended with a failure, or its machine could not run it; `linked`:
 /// over the link the window saw the pane on, so its error is not the link's.
 fn unstarted(task: &Record, pane: &Pane, linked: bool) -> Option<String> {
-	if !task.launch || task.turn != 1 {
+	if !task.opens() {
 		return None;
 	}
 	if let Some(status) = pane.exited.filter(|&status| status != 0) {
@@ -479,9 +636,10 @@ impl Session {
 
 	/// The pane `task` of `home`'s ledger works in.
 	///
-	/// A remote ledger names any chat it likes. On its own machine that is
-	/// its business; on another it reaches only the chats the window opened
-	/// for it there, whose threads that other machine keeps.
+	/// A remote ledger names any chat it likes. On its own machine, and on one
+	/// its agents may use ([`Session::may_reach`]), that is its business; on
+	/// another it reaches only the chats the window opened for it there, whose
+	/// threads that other machine keeps.
 	pub(super) fn task_pane(&self, home: HostId, task: &Record) -> Option<&Pane> {
 		let node = self.node_host(home, &task.node);
 		let there = node.and_then(|node| self.chat_on(node, &task.chat));
@@ -491,7 +649,7 @@ impl Session {
 			return there.or_else(|| self.chat_pane(&task.chat));
 		}
 		there.filter(|pane| {
-			node == Some(home)
+			node.is_some_and(|node| self.may_reach(home, node))
 				|| (task.launch
 					&& pane
 						.agent
@@ -510,11 +668,11 @@ impl Session {
 				.is_some_and(|h| self.host_delegates(h.address()))
 	}
 
-	/// Whether agents of `home` may start agents, and tell them what to do,
-	/// on `node`: always on their own machine and from this one, elsewhere
-	/// when they may leave ([`Self::may_leave`]). A host kept from other
-	/// devices ([`Session::host_private`]) is kept from them too: to them there
-	/// is no such machine.
+	/// Whether agents of `home` may start agents on `node`, and read, message,
+	/// answer and stop its chats: always on their own machine and from this one,
+	/// elsewhere when they may leave ([`Self::may_leave`]). A host kept from
+	/// other devices ([`Session::host_private`]) is kept from them too: to them
+	/// there is no such machine.
 	pub(crate) fn may_reach(&self, home: HostId, node: HostId) -> bool {
 		home == node
 			|| home == LOCAL
@@ -544,13 +702,23 @@ impl Session {
 			return Err("too deep");
 		}
 		// A chat opened under another's reference would pass for it.
+		// One opened again may have called agents before, and have worked for
+		// others, as this ledger knows.
 		let known = self.chat_panes(&task.chat).next().is_some()
 			|| self.task_records().any(|(host, t)| {
 				let itself = host == home && t.id == task.id;
-				t.parent == task.chat || (!itself && t.chat == task.chat)
+				let its = host == home && task.resume.is_some();
+				!its && (t.parent == task.chat || (!itself && t.chat == task.chat))
 			});
 		if task.chat.0.is_empty() || known {
 			return Err("its chat's reference is taken");
+		}
+		if task
+			.resume
+			.as_deref()
+			.is_some_and(|session| !its_session(task, session))
+		{
+			return Err("no such session");
 		}
 		if node == home {
 			return Ok(true);
@@ -895,6 +1063,7 @@ impl Session {
 		// A machine taken off the window takes its copy along.
 		self.tasks.books.retain(|host, _| attached.contains(host));
 		let mut changed = self.follow_sessions();
+		self.look_after();
 		for host in attached {
 			for parent in self.active_parents(host) {
 				// What the window keeps itself goes on at once; the daemon's
@@ -939,11 +1108,18 @@ impl Session {
 		let Some(book) = self.tasks.books.get(&host) else {
 			return Vec::new();
 		};
+		let went_on: Vec<&ChatRef> = self
+			.tasks
+			.after
+			.iter()
+			.filter(|((at, _), after)| *at == host && after.next.is_some())
+			.filter_map(|((_, id), _)| Some(&book.ledger.task(id)?.parent))
+			.collect();
 		let mut parents: Vec<ChatRef> = Vec::new();
 		let asked = book.ledger.tasks.iter().map(|t| &t.parent);
 		for parent in asked.chain(book.ledger.wakes.iter().map(|w| &w.parent)) {
-			if !parents.contains(parent) && book.ledger.active(parent) && self.keeps_chat(host, parent)
-			{
+			let active = || went_on.contains(&parent) || book.ledger.active(parent);
+			if !parents.contains(parent) && active() && self.keeps_chat(host, parent) {
 				parents.push(parent.clone());
 			}
 		}
@@ -993,7 +1169,215 @@ impl Session {
 			changed |= self.act(host, &task, &mut run, act);
 			self.tasks.runs.insert((host, task.id), run);
 		}
+		changed |= self.follow_ended(host, parent);
 		changed | self.wake_parent(host, parent)
+	}
+
+	/// Whether the ledger of `host` has a task go on as its chat does
+	/// ([`Op::Follow`]).
+	fn follows(&self, host: HostId) -> bool {
+		let keeper = self.tasks.books.get(&host).map(|book| book.keeper);
+		match keeper {
+			Some(Keeper::Window) => true,
+			Some(Keeper::Daemon { listed: true, .. }) => self
+				.host(host)
+				.and_then(|h| h.link.client())
+				.is_some_and(Client::follows_chats),
+			_ => false,
+		}
+	}
+
+	/// Sees which chats went on after their tasks ended. How such a chat
+	/// stands is what its task shows, not how a turn of it once ended.
+	fn look_after(&mut self) {
+		let mut all = std::mem::take(&mut self.tasks.after);
+		let mut seen: HashMap<(HostId, String), After> = HashMap::default();
+		for (&host, book) in &self.tasks.books {
+			if !self.follows(host) {
+				continue;
+			}
+			// The window has few chats, however many tasks a ledger remembers.
+			for pane in &self.panes {
+				let Some(thread) = &pane.agent.thread else {
+					continue;
+				};
+				let ended = |t: &&Record| t.launch && t.state.ended() && t.chat.0 == thread.id;
+				for task in book.ledger.tasks.iter().filter(ended) {
+					let key = (host, task.id.clone());
+					if seen.contains_key(&key) {
+						continue;
+					}
+					let mut after = all
+						.remove(&key)
+						.filter(|after| after.turn == task.turn)
+						.unwrap_or_else(|| After { turn: task.turn, ..After::default() });
+					after.next = self.look_ended(host, task, &mut after);
+					seen.insert(key, after);
+				}
+			}
+		}
+		self.tasks.after = seen;
+	}
+
+	/// What the ledger of `host` is to be told of `task`, which ended, if its
+	/// chat went on since.
+	fn look_ended(&self, host: HostId, task: &Record, after: &mut After) -> Option<Op> {
+		let now = self.tasks_ms();
+		let pane = self.task_pane(host, task).filter(|pane| {
+			let at = hosts::host_of(pane.id);
+			let awake = !pane.hibernated && !pane.waking && !agents::exited(pane);
+			awake && self.connected(at) && self.may_reach(host, at)
+		});
+		let Some((pane, chat)) = pane.and_then(|pane| Some((pane, agents::chat(pane)?))) else {
+			*after = After { turn: after.turn, ..After::default() };
+			return None;
+		};
+		let shown = Some((pane.terminal_instance(), chat.key()));
+		if after.chat != shown {
+			*after = After { turn: after.turn, chat: shown, ..After::default() };
+		}
+		if after
+			.shows
+			.as_ref()
+			.is_none_or(|(seq, _)| *seq != chat.seq())
+		{
+			let turns = agents::own_transcript(pane)?;
+			after.shows = Some((chat.seq(), prompts_of(&turns)));
+		}
+		let shows = after.shows.as_ref().map_or(&[][..], |(_, shows)| shows);
+		let working = pane.working();
+		if !after.known {
+			if working {
+				// Still the turn's end, or the window opened as the chat went on.
+				let turns = agents::own_transcript(pane)?;
+				let went = task.delivered && turn_view(&turns, task.mark.as_ref()?).over;
+				return went.then(|| self.follow(task, newest(&turns)?)).flatten();
+			}
+			// It may be reading its transcript still.
+			if after.since.is_none() || after.seen.last() != shows.last() {
+				(after.seen, after.turns, after.since) = (shows.to_vec(), shows.len(), Some(now));
+			}
+			after.known = now.saturating_sub(after.since?) >= SETTLE_MS;
+			return None;
+		}
+		let turns = std::mem::replace(&mut after.turns, shows.len());
+		if let Some(last) = shows.last()
+			&& !after.seen.contains(last)
+		{
+			if !working && shows.len() <= turns {
+				// Its user went back in it, which has some agents tell all that is
+				// left again, and wrote nothing yet.
+				after.seen.extend_from_slice(shows);
+				return None;
+			}
+			after.turns = turns;
+			let newest = newest(&agents::own_transcript(pane)?)?;
+			// One nobody has taken up yet may still end nowhere. It may have gone
+			// in where the task's own did, which its user wrote anew.
+			return (working || newest.answered).then(|| self.went_on(task, newest));
+		}
+		// It works though nobody wrote: once it does for a moment, as one just
+		// stopped may take its time.
+		if pane.state() != Some(Status::Working) {
+			after.work = None;
+			return None;
+		}
+		let since = *after.work.get_or_insert(now);
+		let mark = task.mark.clone()?;
+		(now.saturating_sub(since) >= REST_MS).then(|| Op::Follow {
+			task: task.id.clone(),
+			turn: task.turn,
+			mark,
+			user: false,
+			watch: false,
+		})
+	}
+
+	/// Has `task` go on with the turn `newest` of its chat; `None` for one it
+	/// has already.
+	fn follow(&self, task: &Record, newest: Newest) -> Option<Op> {
+		(task.mark.as_ref() != Some(&newest.mark) || !task.delivered)
+			.then(|| self.went_on(task, newest))
+	}
+
+	/// Has `task` go on with the turn `newest` of its chat.
+	fn went_on(&self, task: &Record, newest: Newest) -> Op {
+		let author = self.author(task, &newest);
+		Op::Follow {
+			task:  task.id.clone(),
+			turn:  task.turn,
+			watch: self.hears_again(task, author),
+			mark:  newest.mark,
+			user:  author == Author::User,
+		}
+	}
+
+	/// Who asked for the turn `newest` of the chat of `task`.
+	fn author(&self, task: &Record, newest: &Newest) -> Author {
+		let went_in =
+			|mark: &Mark| (mark.prompts, &mark.prompt) == (newest.mark.prompts, &newest.mark.prompt);
+		if newest.wake {
+			Author::Itself
+		} else if self.task_records().any(|(_, t)| {
+			t.chat == task.chat && t.id != task.id && t.mark.as_ref().is_some_and(went_in)
+		}) {
+			Author::Agent
+		} else {
+			Author::User
+		}
+	}
+
+	/// Whether the parent of `task` hears how the newer turn of its chat ends,
+	/// though it was told how the one before did: it got no result then, and
+	/// the user went on; or that turn waited for agents of its own, and the
+	/// last of them just reported. What others want of the chat, and what its
+	/// user talks about in there besides, is not for the parent.
+	fn hears_again(&self, task: &Record, author: Author) -> bool {
+		let failed = matches!(task.told, Some(Notice::Failed | Notice::Interrupted));
+		let done = task.told == Some(Notice::Completed) && !task.taken;
+		// Their news may be on its way to it still.
+		let waits = |t: &Record| t.watched && (!t.state.ended() || t.due().is_some());
+		match author {
+			Author::User => failed,
+			Author::Agent => false,
+			Author::Itself => {
+				(failed || done)
+					&& !self
+						.task_records()
+						.any(|(_, t)| t.parent == task.chat && waits(t))
+			},
+		}
+	}
+
+	/// Has `parent`'s ended tasks go on whose chats did; true when one does.
+	fn follow_ended(&mut self, host: HostId, parent: &ChatRef) -> bool {
+		let Some(book) = self.tasks.books.get(&host) else {
+			return false;
+		};
+		let mut next = Vec::new();
+		for task in book.ledger.tasks.iter().filter(|t| t.parent == *parent) {
+			let key = (host, task.id.clone());
+			let went = self
+				.tasks
+				.after
+				.get_mut(&key)
+				.filter(|after| after.turn == task.turn)
+				.and_then(|after| after.next.take());
+			if let Some(op) = went {
+				next.push((key, task.turn + 1, op));
+			}
+		}
+		let mut changed = false;
+		for (key, turn, op) in next {
+			match self.change_task(host, op) {
+				Ok(()) => {
+					self.tasks.runs.insert(key, Run::followed(turn));
+					changed = true;
+				},
+				Err(why) => tracing::debug!(host, task = %key.1, ?why, "agent task did not go on"),
+			}
+		}
+		changed
 	}
 
 	/// Does what a look at `task` called for; true when it changed.
@@ -1003,6 +1387,13 @@ impl Session {
 		let op = match act {
 			Act::Nothing => return false,
 			Act::Note(op) => op,
+			Act::Follow(op) => {
+				let went = self.change_task(host, op).is_ok();
+				if went {
+					*run = Run::followed(turn + 1);
+				}
+				return went;
+			},
 			Act::Mark(mark) => {
 				run.marked = true;
 				Op::Mark { task: id, turn, mark }
@@ -1075,12 +1466,62 @@ impl Session {
 			},
 		};
 		match self.change_task(host, op) {
-			Ok(()) => true,
+			Ok(()) => {
+				self.saw_end(host, task, run);
+				true
+			},
 			Err(why) => {
 				tracing::debug!(host, task = %task.id, ?why, "agent task step refused");
 				false
 			},
 		}
+	}
+
+	/// Keeps what the chat of `task` said if its turn just ended there, and
+	/// notes how it rests: what comes after that has the task go on
+	/// ([`Self::look_ended`]).
+	fn saw_end(&mut self, host: HostId, task: &Record, run: &Run) {
+		let ended = self
+			.tasks
+			.books
+			.get(&host)
+			.and_then(|book| book.ledger.task(&task.id))
+			.filter(|now| now.turn == task.turn && now.state.ended())
+			.cloned();
+		let Some(ended) = ended else {
+			return;
+		};
+		#[cfg(native)]
+		if ended.delivered {
+			use super::api::Kept;
+			let kept = Kept::of_turn(self, host, &ended)
+				.or_else(|| Kept::closed(self, host, &ended, run.session.as_ref()?));
+			if let Some(kept) = kept {
+				kept.save(self);
+			}
+		}
+		#[cfg(not(native))]
+		let _ = run;
+		if !ended.launch {
+			return;
+		}
+		let rests = self.task_pane(host, &ended).and_then(|pane| {
+			let turns = agents::own_transcript(pane)?;
+			let chat = (pane.terminal_instance(), agents::chat(pane)?.key());
+			Some((chat, prompts_of(&turns)))
+		});
+		let Some((chat, seen)) = rests else {
+			return;
+		};
+		let after = After {
+			turn: task.turn,
+			chat: Some(chat),
+			turns: seen.len(),
+			seen,
+			known: true,
+			..After::default()
+		};
+		self.tasks.after.insert((host, task.id.clone()), after);
 	}
 
 	/// Give a task its own background tab. Activating it even briefly would
@@ -1095,7 +1536,7 @@ impl Session {
 			}
 			space
 		});
-		let command = self.delegate_command(at, &task.agent);
+		let command = self.task_command(at, task);
 		let id = self.add_block_on(at, task.cwd.clone(), Some(command), None);
 		if let Some(pane) = self.pane_mut(id) {
 			let parent = Some(task.parent.0.clone());
@@ -1130,6 +1571,7 @@ impl Session {
 				sent: run.sent,
 				stopped: run.stopped,
 				seen: run.seen,
+				session: run.session.take(),
 				..Run::default()
 			};
 			if task.state == State::Queued {
@@ -1164,7 +1606,7 @@ impl Session {
 				run.sure = true;
 				return act;
 			};
-			if task.launch && task.turn == 1 && task.state == State::Queued {
+			if task.opens() && task.state == State::Queued {
 				return match self.launchable(host, node, task) {
 					Ok(true) => Act::Launch(node),
 					Ok(false) => Act::Nothing,
@@ -1221,12 +1663,48 @@ impl Session {
 				Act::Nothing
 			};
 		}
+		let session = pane.chat_session().map(SessionHandle::text);
+		if session.is_some() && session != run.session.as_ref().map(|(session, _)| session.as_str()) {
+			run.session = session.map(|session| (session.to_owned(), pane.dir.path.clone()));
+		}
+		let none = Mark::default();
+		let turns = agents::own_transcript(pane).filter(|_| task.delivered);
+		let view = match &turns {
+			Some(turns) => turn_view(turns, task.mark.as_ref().unwrap_or(&none)),
+			// A subagent's conversation stands in its place, or none yet.
+			None => TurnView { started: task.delivered, ..TurnView::default() },
+		};
+		// Its user stopped it and went on, or had more to say: the task is over
+		// when its chat is, and what counts is what came last. One opened again
+		// at rest shows prompts that joined the turn as turns.
+		if view.over
+			&& task.launch
+			&& may
+			&& !task.interrupt
+			&& self.follows(host)
+			&& let Some(newest) = turns.as_deref().and_then(newest)
+			&& (pane.working() || run.live && newest.answered)
+			&& let Some(op) = self.follow(task, newest)
+		{
+			return Act::Follow(op);
+		}
 		if awaits_user(pane) {
 			// The time its user takes counts against nothing.
 			(run.closed, run.open, run.rest, run.frame) = (None, None, None, None);
 			run.sure = true;
-			return if asks_for(task, pane) {
-				step(State::AwaitingApproval)
+			let its = if task.delivered {
+				!view.over
+			} else {
+				asks_for(task, pane)
+			};
+			return if its {
+				if self.asks_anew(host, task, pane, run) {
+					// By way of a turn that runs, which every ledger knows: the
+					// next look has it wait again, and its parent hears.
+					step(State::Running)
+				} else {
+					step(State::AwaitingApproval)
+				}
 			} else if task.delivered {
 				step(State::Running)
 			} else if task.state == State::Offline {
@@ -1254,7 +1732,7 @@ impl Session {
 					Act::Nothing
 				}
 			} else if waited >= if task.launch { OPEN_MS } else { RESUME_MS } {
-				fail(if task.launch && task.turn == 1 {
+				fail(if task.opens() {
 					Reason::LaunchTimeout
 				} else {
 					Reason::Gone
@@ -1275,11 +1753,19 @@ impl Session {
 		if task.interrupt && task.join.is_none() && may && working && !run.stopped {
 			return Act::Stop;
 		}
-		let none = Mark::default();
-		let view = turn_view(&agents::transcript(pane), task.mark.as_ref().unwrap_or(&none));
 		// A prompt nobody took up yet: unless it shows in the transcript,
 		// where a turn may end without ever reporting work.
 		let pending = pane.agent.pending && !view.started && view.reply.is_none();
+		if working {
+			run.below = None;
+		} else if awaits_subagents(task, chat) {
+			run.below = Some(now);
+		}
+		let reports = !(run.stopped || view.taken || view.aborted)
+			&& pane.state() != Some(Status::Error)
+			&& run
+				.below
+				.is_some_and(|at| now.saturating_sub(at) < REPORT_MS);
 		if let Some(error) = agents::start_error(pane).filter(|_| !working) {
 			if !view.started && view.reply.is_none() {
 				// It waits in a chat that sends it nowhere.
@@ -1288,7 +1774,7 @@ impl Session {
 			if view.aborted {
 				return Act::Crashed(error);
 			}
-		} else if working || pending {
+		} else if working || pending || reports {
 			run.live |= working;
 			run.rest = None;
 			run.sure = true;
@@ -1316,7 +1802,11 @@ impl Session {
 			};
 		}
 		if pane.state() == Some(Status::Error) && !pane.agent.pending {
-			return fail(Reason::AgentError);
+			return agents::failure(pane).map_or_else(|| fail(Reason::AgentError), Act::Crashed);
+		}
+		// How it ended is not to be seen: that it did is.
+		if turns.is_none() && pane.state() != Some(Status::Done) {
+			return Act::Nothing;
 		}
 		if run.stopped || view.taken || view.aborted {
 			// Its parent may have asked for that itself, and a chat read again
@@ -1357,7 +1847,17 @@ impl Session {
 		let Some(prompt) = task.prompts.first() else {
 			return Act::Nothing;
 		};
-		let arrived = |mark| turn_view(&agents::transcript(pane), mark).started;
+		let Some(turns) = agents::own_transcript(pane) else {
+			// Where the prompt goes in is not to be seen yet.
+			return if !task.opens() {
+				Act::Nothing
+			} else if open >= READY_MS {
+				Act::End(State::Failed, Some(Reason::LaunchTimeout))
+			} else {
+				step(State::Starting)
+			};
+		};
+		let arrived = |mark| turn_view(&turns, mark).started;
 		if let Some(mark) = &task.mark
 			&& (run.sent || (!run.marked && arrived(mark)))
 		{
@@ -1373,7 +1873,7 @@ impl Session {
 			.join
 			.as_ref()
 			.filter(|_| !task.launch && pane.working())
-			.map(|_| mark_of(pane));
+			.map(|_| mark_at(&turns));
 		let join = task
 			.join
 			.as_ref()
@@ -1381,7 +1881,7 @@ impl Session {
 			.is_some_and(|(asked, now)| asked.prompt == now.prompt && asked.prompts == now.prompts);
 		match agents::chat_input(pane, prompt, join) {
 			SendState::Unsupported => Act::End(State::Failed, Some(Reason::Unsupported)),
-			SendState::Waiting if task.launch && task.turn == 1 => {
+			SendState::Waiting if task.opens() => {
 				if open >= READY_MS {
 					Act::End(State::Failed, Some(Reason::LaunchTimeout))
 				} else {
@@ -1394,12 +1894,46 @@ impl Session {
 				if task.mark.is_some() && !run.marked && open < SETTLE_MS {
 					return Act::Nothing;
 				}
-				let mark = current.unwrap_or_else(|| mark_of(pane));
+				let mark = current.unwrap_or_else(|| mark_at(&turns));
 				if run.marked && task.mark.as_ref() == Some(&mark) {
 					Act::Deliver(event)
 				} else {
 					Act::Mark(mark)
 				}
+			},
+		}
+	}
+
+	/// Whether `task`'s agent, which waits in `pane`, asks something else than
+	/// what its parent was told of: the one request answered, the next may
+	/// stand there at once.
+	fn asks_anew(&self, host: HostId, task: &Record, pane: &Pane, run: &mut Run) -> bool {
+		let Some(screen) = pane.term.as_ref().map(stencil_term::Terminal::screen) else {
+			return false;
+		};
+		let seq = screen.surfaces().live().map_or(0, |live| live.seq());
+		if run.asked.as_ref().is_some_and(|(at, _)| *at == seq) {
+			return false;
+		}
+		let Some((_, request)) = attention::request(screen) else {
+			return false;
+		};
+		let told = task.told == Some(Notice::Approval);
+		let telling = self
+			.tasks
+			.books
+			.get(&host)
+			.is_some_and(|book| book.ledger.wake(&task.parent).is_some());
+		match &mut run.asked {
+			Some((_, id)) if *id != request.id && told && task.state == State::AwaitingApproval => {
+				run.asked = None;
+				true
+			},
+			// What it is being told of is the one before: look again after.
+			Some((_, id)) if *id != request.id && telling => false,
+			asked => {
+				*asked = Some((seq, request.id));
+				false
 			},
 		}
 	}
@@ -1450,6 +1984,20 @@ impl Session {
 		let arrived = agents::transcript(pane)
 			.iter()
 			.any(|t| matches!(t, Turn::Prompt { text, .. } if text.contains(&wake.id)));
+		// What its tasks have gone on from since is no news any more.
+		let stale = |item: &WakeItem| {
+			let task = self
+				.tasks
+				.books
+				.get(&host)
+				.and_then(|b| b.ledger.task(&item.task));
+			task.is_none_or(|task| task.turn != item.turn)
+		};
+		let wake =
+			Wake { items: wake.items.into_iter().filter(|item| !stale(item)).collect(), ..wake };
+		if wake.items.is_empty() {
+			return self.change_task(host, Op::Woken { id: wake.id }).is_ok();
+		}
 		let text = self.wake_text(host, &wake);
 		let state = agents::chat_send_state(pane, &text);
 		let run = self.tasks.wakes.entry((host, parent.clone())).or_default();
@@ -1502,20 +2050,20 @@ impl Session {
 		}
 		if now >= news.rings {
 			news.rings = now + GATHER_MS;
-			self.look_again();
+			self.look_again_in(std::time::Duration::from_millis(GATHER_MS));
 		}
 		true
 	}
 
-	/// Has the window look at its tasks again in [`GATHER_MS`], should
-	/// nothing else have it do so. A browser tab looks every other second
-	/// while tasks go on ([`Session::waiting_for_reply_frame`]).
+	/// Has the window look at its tasks again in `wait`, should nothing else
+	/// have it do so. A browser tab looks every other second while tasks go on
+	/// ([`Session::waiting_for_reply_frame`]).
 	#[cfg(native)]
-	fn look_again(&self) {
+	pub(crate) fn look_again_in(&self, wait: std::time::Duration) {
 		let wake = self.waker_for(Capability::Session);
 		let timer = stencil_thread::Builder::new("tern-task-news", stencil_thread::Qos::Utility)
 			.spawn(move || {
-				std::thread::sleep(std::time::Duration::from_millis(GATHER_MS));
+				std::thread::sleep(wait);
 				wake.wake();
 			});
 		if let Err(error) = timer {
@@ -1525,10 +2073,11 @@ impl Session {
 
 	#[cfg(not(native))]
 	#[expect(clippy::unused_self, reason = "the native one's signature")]
-	const fn look_again(&self) {}
+	pub(crate) const fn look_again_in(&self, _: std::time::Duration) {}
 
 	/// What `wake` says: what each task came to and where to read it, never
-	/// what it replied.
+	/// what it replied; of one that waits, also what for and the answers it
+	/// takes.
 	fn wake_text(&self, host: HostId, wake: &Wake) -> String {
 		let mut text = tr!("stage.tasks.wake", id = Arg::display(&wake.id));
 		let ledger = self.tasks.books.get(&host).map(|b| &b.ledger);
@@ -1551,12 +2100,39 @@ impl Session {
 				Notice::Interrupted => tr!("stage.tasks.wake_interrupted"),
 				Notice::NotAllowed => tr!("stage.tasks.wake_not_allowed"),
 				Notice::Approval => tr!("stage.tasks.wake_approval"),
-				Notice::Stalled => tr!("stage.tasks.wake_stalled"),
+				Notice::Stalled => tr!("stage.tasks.wake_stalled", minutes = STALL_MS / 60_000).into(),
 			};
 			let _ = write!(text, "\n- {title} ({}): {what}", item.task);
+			if let Some(note) = task.and_then(|t| t.note.as_deref()) {
+				let _ = write!(text, " ({})", one_line(note));
+			}
+			// They wait for a word of its parent's.
+			let waiting = task.map_or(0, |task| if task.state.ended() { task.queued() } else { 0 });
+			if waiting > 0 {
+				let _ = write!(text, " ({})", tr!("stage.tasks.wake_waiting", count = waiting));
+			}
+			#[cfg(native)]
+			if item.notice == Notice::Approval
+				&& let Some(task) = task
+				&& let Some(question) = super::api::question_of(self, host, task)
+			{
+				question.brief(&mut text);
+			}
 		}
 		text.push('\n');
 		text.push_str(&tr!("stage.tasks.wake_read"));
+		if wake
+			.items
+			.iter()
+			.any(|item| item.notice == Notice::Approval)
+		{
+			text.push('\n');
+			text.push_str(&if self.settings.agents.answer_approvals {
+				tr!("stage.tasks.wake_answer")
+			} else {
+				tr!("stage.tasks.wake_users_answer")
+			});
+		}
 		text.push_str(self.shells(host).others());
 		text
 	}
@@ -1631,6 +2207,13 @@ impl Session {
 				.map_or_else(|| record.node.clone(), |at| self.called_from(LOCAL, at)),
 			node,
 			cwd: record.cwd.clone(),
+			checkout: record
+				.setup
+				.worktree
+				.as_ref()
+				.and_then(|_| self.task_pane(host, record))
+				.map(|pane| pane.dir.path.clone())
+				.filter(|dir| *dir != record.cwd),
 			agent: record.agent.clone(),
 			title: record.title.clone(),
 			state: record.state,
@@ -1643,6 +2226,8 @@ impl Session {
 				.books
 				.get(&host)
 				.is_some_and(|b| b.keeper != Keeper::Window),
+			setup: record.setup.clone(),
+			note: record.note.clone(),
 			created_ms: record.created_ms,
 			updated_ms: record.updated_ms,
 			ended_ms: record.ended_ms,
@@ -1679,6 +2264,24 @@ impl Session {
 	pub(super) fn task_path(node: HostId, dir: &std::path::Path) -> std::path::PathBuf {
 		crate::plugins::ops::layout::launch_dir(node, Some(dir), std::path::Path::new(""))
 	}
+}
+
+/// `text` on one line, short enough for a wake.
+pub(super) fn one_line(text: &str) -> String {
+	const MAX: usize = 300;
+	let mut line = String::new();
+	for word in text.split_whitespace() {
+		if !line.is_empty() {
+			line.push(' ');
+		}
+		line.extend(word.chars().filter(|c| !c.is_control()));
+		if line.len() > MAX {
+			line.truncate(line.floor_char_boundary(MAX));
+			line.push('…');
+			break;
+		}
+	}
+	line
 }
 
 /// A key short enough to type, for a task or wake.

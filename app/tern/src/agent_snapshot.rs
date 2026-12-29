@@ -856,34 +856,34 @@ fn dock_model(doc: &Document) -> Option<String> {
 	(!text.is_empty()).then_some(text)
 }
 
+/// The tray over the composer of the chat `doc`, and the names of the agent's
+/// own subagents at work in it; `None` without a tray.
+#[must_use]
+pub fn tray_at_work(doc: &Document) -> Option<(&Node, HashSet<&str>)> {
+	let tray = doc
+		.children(doc.get("dock")?)
+		.find(|n| role(n) == "omp.tray")?;
+	let mut names = HashSet::default();
+	for card in doc.children(tray) {
+		let prop = |name: &str| card.props().get(name).and_then(Value::as_str);
+		if role(card) == "omp.tray.card"
+			&& prop("item").unwrap_or("agent") == "agent"
+			&& prop("status").unwrap_or("running") == "running"
+			&& let Some(name) = prop("ref").filter(|s| !s.is_empty())
+		{
+			names.insert(name);
+		}
+	}
+	Some((tray, names))
+}
+
 fn chat_subagent_count(doc: &Document) -> usize {
 	let Some(dock) = doc.get("dock") else {
 		return 0;
 	};
 	// Prefer explicit omp.tray running agent cards.
-	if let Some(tray) = doc.children(dock).find(|n| role(n) == "omp.tray") {
-		let mut seen = HashSet::default();
-		for card in doc.children(tray) {
-			let props = card.props();
-			if role(card) != "omp.tray.card"
-				|| props.get("item").and_then(Value::as_str).unwrap_or("agent") != "agent"
-			{
-				continue;
-			}
-			if props
-				.get("status")
-				.and_then(Value::as_str)
-				.unwrap_or("running")
-				== "running"
-				&& let Some(id) = props
-					.get("ref")
-					.and_then(Value::as_str)
-					.filter(|s| !s.is_empty())
-			{
-				seen.insert(id);
-			}
-		}
-		return seen.len();
+	if let Some((_, names)) = tray_at_work(doc) {
+		return names.len();
 	}
 	// Fallback: acpchat's `omp.hud.seg` (`key == "agents"`).
 	if let Some(seg) = find_node(doc, dock, &|n| {

@@ -545,6 +545,7 @@ fn session_news(app: &mut Tern) {
 		// A password prompt transition alone need not cause either render.
 		super::secure::sync(app);
 	}
+	super::notices::look_held(app);
 	app.wake_for_sync();
 }
 

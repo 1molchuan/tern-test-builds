@@ -68,6 +68,7 @@ use tern_icons::Icon;
 
 use super::{
 	Tern,
+	agent_panel::delegates,
 	deck::{self, Card, Deck},
 	inbox, phone,
 	reactive::{self, Change, Phase, Reaction},
@@ -123,6 +124,9 @@ pub struct Banners {
 	root: NodeId,
 	/// Inbox entries numbered below it were offered already.
 	next: u64,
+	/// But for these, whose question was left to the agent that started the one
+	/// that asks ([`delegates::left_to_agent`]).
+	left: Vec<u64>,
 }
 
 /// Whether the window is in front (read by [`banners::BannerPolicy::stay`]).
@@ -246,26 +250,33 @@ fn present(app: &mut Tern) {
 	let next = app.session.inbox.next();
 	let empty =
 		banners::stack::<Note>(&app.ui, app.banners.root).is_none_or(|s| s.cards().is_empty());
-	if empty && app.banners.next == next {
+	if empty && app.banners.next == next && app.banners.left.is_empty() {
 		return;
 	}
 	let _span = tracing::trace_span!("banners_sync").entered();
 	let from = std::mem::replace(&mut app.banners.next, next);
+	let left = std::mem::take(&mut app.banners.left);
 	// Before the cards whose entries went fade: a repeat replaces its
 	// pane's entry, and the card showing it takes the new one.
-	if from < next && !inbox::is_open(app) && !super::attention::is_open(app) {
+	if (from < next || !left.is_empty()) && !inbox::is_open(app) && !super::attention::is_open(app) {
 		let phone = phone::on(app);
 		// Newest first in the log; push oldest first, without copying
-		// entries or their details. Announcing never mutates the log.
-		let news = app
-			.session
-			.inbox
-			.entries()
-			.partition_point(|e| e.seq >= from);
-		for i in (0..news).rev() {
-			let e = &app.session.inbox.entries()[i];
-			if announces(phone, e.alert) && !super::summon::holds(app, e.pane) {
-				announce(app, e.pane, e.seq, e.alert);
+		// their details. Announcing never mutates the log.
+		let entries = app.session.inbox.entries().iter().rev();
+		let news: Vec<(u64, u64, Alert)> = entries
+			.filter(|e| e.seq >= from || left.contains(&e.seq))
+			.map(|e| (e.seq, e.pane, e.alert))
+			.filter(|(.., alert)| announces(phone, *alert))
+			.collect();
+		for (seq, pane, alert) in news {
+			// What stands in the chat in sight needs no announcing, nor what
+			// an agent is to answer.
+			if alert == Alert::Waiting && app.needs.model.is_raised(pane) {
+				if delegates::left_to_agent(app, pane) {
+					app.banners.left.push(seq);
+				}
+			} else if !super::summon::holds(app, pane) {
+				announce(app, pane, seq, alert);
 			}
 		}
 	}

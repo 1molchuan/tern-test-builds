@@ -20,6 +20,9 @@
 //!   [`Needs::send_return`]): it says so for [`ANSWERED_MS`], then stays out of
 //!   sight until its pane stops waiting or asks again.
 //!
+//! A wait answered in the chat that started its agent ([`Needs::set_raised`])
+//! is off the stage while that shows.
+//!
 //! A wait stays on the stage while its pane is merely in sight (focused, the
 //! window focused, a peeked or summoned pane too). Once you press in that
 //! pane or send its program input ([`Needs::attend`]), you answer it there:
@@ -211,6 +214,9 @@ pub struct Item {
 	/// Its pane is focused in sight: a failure is off the stage while it
 	/// stays so; a wait once you answer it there ([`Needs::attend`]).
 	pub in_sight: bool,
+	/// What it asks shows in the chat that started it, in sight
+	/// ([`Needs::set_raised`]).
+	raised:       bool,
 	/// Answered from its card.
 	pub answered: Option<Answered>,
 	/// It still waits, or its entry is still there, as of the last sync.
@@ -244,7 +250,7 @@ impl Item {
 		match shelf {
 			Shelf::Stage => {
 				let seen = self.in_sight && (self.attended || matches!(self.key, Key::Failed(..)));
-				said && !self.later && self.snoozed.is_none() && !seen
+				said && !self.later && self.snoozed.is_none() && !seen && !self.raised
 			},
 			Shelf::Center => said,
 		}
@@ -343,6 +349,9 @@ pub struct Needs {
 	/// The structured prompt each waiting pane's live surface held when last
 	/// read: a sync reads a surface again only once its document changed.
 	asked:   stencil_hash::HashMap<u64, Asked>,
+	/// The panes whose question stands in the chat that started them
+	/// ([`Needs::set_raised`]).
+	raised:  Vec<u64>,
 }
 
 /// The prompt a pane's live surface `surface` asked at one revision of its
@@ -378,6 +387,19 @@ fn asked(
 }
 
 impl Needs {
+	/// Has the next [`Needs::sync`] keep off the stage the waits of `panes`,
+	/// which the user answers in another chat in sight, or the agent that
+	/// started theirs does.
+	pub fn set_raised(&mut self, panes: Vec<u64>) {
+		self.raised = panes;
+	}
+
+	/// Whether what pane `pane` waits on stands in another chat in sight, or is
+	/// left to an agent.
+	pub fn is_raised(&self, pane: u64) -> bool {
+		self.raised.contains(&pane)
+	}
+
 	/// Brings the items up to session `s` at document time `now`: new waits
 	/// and failures come in, stamped `now`; those resolved go (an answered
 	/// one once its outcome was said); snoozes due end. True when anything
@@ -496,6 +518,10 @@ impl Needs {
 			seen.push(fresh.key);
 			changed |= self.put(fresh, false, now);
 		}
+		for item in &mut self.items {
+			let raised = matches!(item.key, Key::Waits(pane) if self.raised.contains(&pane));
+			changed |= set(&mut item.raised, raised);
+		}
 		let before = self.items.len();
 		self.items.retain_mut(|item| {
 			if item.live && !seen.contains(&item.key) {
@@ -537,6 +563,7 @@ impl Needs {
 				later:    false,
 				snoozed:  None,
 				in_sight: fresh.in_sight,
+				raised:   false,
 				answered: None,
 				live:     true,
 				attended: false,

@@ -2192,7 +2192,7 @@ mod tests {
 	}
 
 	#[test]
-	fn a_remote_main_agent_is_offered_no_chat_it_did_not_call() {
+	fn a_remote_main_agent_is_offered_its_own_machines_chats() {
 		let (mut app, id, ..) = remote_main();
 		app.session.new_tab();
 		let beside = app.session.focus_id().unwrap();
@@ -2207,13 +2207,16 @@ mod tests {
 		for pane in [beside, here] {
 			app.session.pane_mut(pane).unwrap().term =
 				Some(super::super::surface::omp_chat(json!({"sendable": true}), Heard(Log::default())));
-			assert!(!app.session.may_refer(id, pane));
+			assert_eq!(app.session.may_refer(id, pane), pane == beside);
 			assert!(app.session.may_refer(here, pane), "this machine's may read any");
+		}
+		for (pane, name) in [(beside, "Beside"), (here, "Here")] {
+			app.session.register_task(pane, None, Some(name.into()));
 		}
 		app.session.focus(id);
 		settle(&mut app);
 		type_text(&mut app, "#");
-		assert_eq!(row_names(&app), ["claude"]);
+		assert_eq!(row_names(&app), ["claude", "Beside"]);
 	}
 
 	#[test]
@@ -2398,7 +2401,7 @@ mod tests {
 	}
 
 	#[test]
-	fn another_agents_chat_offers_reference_only() {
+	fn another_agents_chat_can_be_referred_to_and_asked() {
 		let (mut app, origin, _) = main_chat(&[], false);
 		app.session.new_tab();
 		let owner = app.session.focus_id().unwrap();
@@ -2414,9 +2417,7 @@ mod tests {
 		settle(&mut app);
 		type_text(&mut app, "#Worker");
 		assert_eq!(app.ui.query_all(".dg-reference").unwrap().len(), 1);
-		assert!(app.ui.query_all(".dg-send").unwrap().is_empty());
-		key(&mut app, Key::Enter, true);
-		assert_eq!(draft(&app), "#Worker");
+		assert_eq!(app.ui.query_all(".dg-send").unwrap().len(), 1);
 		key(&mut app, Key::Tab, false);
 		assert!(draft(&app).starts_with("@["));
 	}

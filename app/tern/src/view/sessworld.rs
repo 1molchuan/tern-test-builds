@@ -8,12 +8,9 @@ use stencil_window::grammar::Grammar;
 
 use super::{Tern, palette, world};
 use crate::{
-	daemon::agents::{Answer, Operation},
+	daemon::agents::Operation,
 	plugins::cx::agents,
-	session::{
-		Session, hosts,
-		orchestration::api::{self, Caller, Delivery, Reply},
-	},
+	session::{Session, hosts, orchestration::api},
 	settings::{BlockKind, ConfirmClose, NewBlocks},
 };
 
@@ -111,84 +108,17 @@ pub enum Sess {
 // reference.
 struct OperationResult(std::cell::Cell<Option<Value>>);
 
-/// Carries out `op`, asked from `pane`.
+/// Carries out `op`, asked from `pane`. A look around makes no chat of it.
 pub(crate) fn operate(
 	session: &mut Session,
 	pane: Option<u64>,
 	op: Operation,
 ) -> Result<Value, api::Error> {
-	let caller = |s: &mut Session| {
-		let local =
-			pane.filter(|&id| crate::session::hosts::host_of(id) == crate::session::hosts::LOCAL);
-		api::chat_ref(s, local.ok_or(api::Error::NoChat)?)
-	};
-	let task = match op {
-		Operation::Hosts => return Ok(json!(api::nodes(session))),
-		Operation::Tasks { parent } => {
-			let tasks = api::tasks(session, None);
-			let Some(parent) = parent else {
-				return Ok(json!(tasks));
-			};
-			let mut matches = tasks
-				.iter()
-				.filter(|t| t.parent.as_str().starts_with(&parent));
-			let Some(first) = matches.next() else {
-				return Ok(json!([]));
-			};
-			if matches.any(|t| t.parent != first.parent) {
-				return Err(api::Error::Ambiguous(parent));
-			}
-			return Ok(json!(api::tasks(session, Some(&first.parent))));
-		},
-		Operation::Read(spec) => {
-			return match api::read(session, &spec) {
-				Ok(reading) => Ok(json!(reading.for_agent())),
-				Err(api::Error::Unknown(_)) => {
-					Ok(json!({"chat": spec, "reply": api::chat(session, &spec)?}))
-				},
-				Err(e) => Err(e),
-			};
-		},
-		Operation::History { spec, turns } => {
-			return Ok(json!(api::history(session, &spec, turns)?));
-		},
-		Operation::Start { agent, host, cwd, title, prompt, watch } => {
-			let parent = caller(session)?;
-			let start =
-				api::Start { agent, node: host, cwd: cwd.map(Into::into), title, prompt, watch };
-			api::start(session, &parent, start)?
-		},
-		Operation::Send { spec, prompt, delivery, interrupt, watch } => {
-			let caller = Caller::Agent(caller(session)?);
-			let delivery = Delivery::requested(delivery, interrupt);
-			api::send(session, &caller, &spec, prompt, delivery, watch)?
-		},
-		Operation::Answer { spec, request, reply } => {
-			let caller = Caller::Agent(caller(session)?);
-			let reply = match reply {
-				Answer::Option(id) => Reply::Option(id),
-				Answer::Text(text) => Reply::Text(text),
-			};
-			api::answer(session, &caller, &spec, &request, &reply)?
-		},
-		Operation::Watch { spec, on } => {
-			let caller = Caller::Agent(caller(session)?);
-			api::watch(session, &caller, &spec, on)?
-		},
-		Operation::Model { spec, model } => {
-			let caller = Caller::Agent(caller(session)?);
-			api::set_model(session, &caller, &spec, &model)?
-		},
-		Operation::Cancel(spec) => {
-			let caller = Caller::Agent(caller(session)?);
-			api::cancel(session, &caller, &spec)?
-		},
-		Operation::Archive(spec) => {
-			let caller = Caller::Agent(caller(session)?);
-			api::archive(session, &caller, &spec)?
-		},
-	};
-	Ok(json!(task))
+	use crate::session::hosts::{LOCAL, host_of};
+	let me = pane
+		.filter(|&id| op.acts() && host_of(id) == LOCAL)
+		.and_then(|id| api::chat_ref(session, id).ok());
+	api::operate(session, LOCAL, me.as_ref(), op)
 }
 
 impl Sess {

@@ -2561,6 +2561,7 @@ impl SavedTab {
 			pips: Vec::new(),
 			sheets: Vec::new(),
 			files: None,
+			kept: false,
 		}
 	}
 

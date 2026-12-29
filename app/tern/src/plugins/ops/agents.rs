@@ -7,6 +7,8 @@
 
 use std::path::PathBuf;
 
+#[cfg(native)]
+use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 use stencil_term::{
 	Screen, SurfaceId,
@@ -46,6 +48,7 @@ pub fn text(doc: &Document, node: &Node, out: &mut String) {
 		|| r == ABORT
 		|| r.starts_with("omp.user.tool")
 		|| r == "omp.user.time"
+		|| r == "omp.error.actions"
 		|| node.kind() == Kind::Tool
 	{
 		return;
@@ -150,9 +153,17 @@ pub(crate) fn transcript(pane: &Pane) -> Vec<Turn> {
 				return;
 			},
 			Some(part::Chat::Reply) => {
+				let mut text = String::new();
+				for part in doc.children(node).filter(|child| role(child) != ERROR) {
+					self::text(doc, part, &mut text);
+				}
+				text.truncate(text.trim_end().len());
+				if text.is_empty() && doc.children(node).next().is_none() {
+					text = content(doc, node);
+				}
 				out.push(Turn::Reply {
-					id:      node.id().to_owned(),
-					text:    content(doc, node),
+					id: node.id().to_owned(),
+					text,
 					aborted: doc.children(node).any(|child| role(child) == ABORT),
 				});
 				return;
@@ -165,6 +176,193 @@ pub(crate) fn transcript(pane: &Pane) -> Vec<Turn> {
 	}
 	let mut out = Vec::new();
 	walk(doc, main, &mut out);
+	out
+}
+
+/// The role of the card a chat says with why a turn failed.
+const ERROR: &str = "omp.error";
+
+/// Why the last turn of `pane`'s chat failed, as the chat says it.
+pub(crate) fn failure(pane: &Pane) -> Option<String> {
+	fn last<'a>(doc: &'a Document, node: &'a Node, found: &mut Option<&'a Node>) {
+		if part::chat(node) == Some(part::Chat::Prompt) {
+			*found = None;
+		} else if role(node) == ERROR {
+			*found = Some(node);
+		} else {
+			for child in doc.children(node) {
+				last(doc, child, found);
+			}
+		}
+	}
+	let doc = chat(pane)?.doc();
+	let mut found = None;
+	last(doc, doc.get("main")?, &mut found);
+	Some(content(doc, found?)).filter(|text| !text.is_empty())
+}
+
+/// How the chat in `pane` says it stands ([`tern_mentions::STANDING`]); `None`
+/// from one that says nothing.
+fn standing(pane: &Pane) -> Option<&Json> {
+	chat(pane)?.doc().get("dock")?.prop(tern_mentions::STANDING)
+}
+
+/// The session the chat in `pane` tells of there, if it says which.
+pub(crate) fn tells_of(pane: &Pane) -> Option<&str> {
+	standing(pane)?.get("session")?.as_str()
+}
+
+/// The sessions the one in `pane` took the place of as its user went back.
+pub(crate) fn took_place_of(pane: &Pane) -> Vec<String> {
+	let was = standing(pane).and_then(|says| says.get("was")?.as_array());
+	was.into_iter()
+		.flatten()
+		.filter_map(|session| Some(session.as_str()?.to_owned()))
+		.collect()
+}
+
+/// [`transcript`], unless a subagent's conversation or a session still loading
+/// stands in its place.
+pub(crate) fn own_transcript(pane: &Pane) -> Option<Vec<Turn>> {
+	let surface = chat(pane)?;
+	let own = standing(pane).is_none_or(|says| says["own"] != false);
+	(own && tern_surface::View::viewing(surface).is_none()).then(|| transcript(pane))
+}
+
+/// One turn of a chat: a prompt and all that came of it. Prompts that joined
+/// it are part of it.
+#[cfg(native)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ChatTurn {
+	/// Which one, from 1.
+	pub index:      usize,
+	/// How it ended, or that it goes on.
+	pub outcome:    Outcome,
+	/// What was asked.
+	pub prompt:     String,
+	/// What the agent said.
+	pub reply:      String,
+	/// What it did, a tool call each.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub activities: Vec<String>,
+}
+
+/// How a [`ChatTurn`] ended.
+#[cfg(native)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Outcome {
+	/// The agent finished.
+	#[default]
+	Completed,
+	/// It was stopped.
+	Interrupted,
+	/// It failed.
+	Failed,
+	/// It is under way.
+	Running,
+}
+
+/// The most tool calls a [`ChatTurn`] names.
+#[cfg(native)]
+const ACTIVITIES: usize = 40;
+
+/// Every turn of `pane`'s chat, oldest first.
+#[cfg(native)]
+pub(crate) fn turns(pane: &Pane) -> Vec<ChatTurn> {
+	fn say(at: &mut String, text: &str) {
+		if !at.is_empty() && !text.is_empty() {
+			at.push_str("\n\n");
+		}
+		at.push_str(text);
+	}
+	fn walk(doc: &Document, node: &Node, out: &mut Vec<ChatTurn>) {
+		let part = part::chat(node);
+		if part == Some(part::Chat::Prompt) {
+			let text = content(doc, node);
+			if node.prop("steer").and_then(Json::as_bool) == Some(true)
+				&& let Some(turn) = out.last_mut()
+			{
+				say(&mut turn.prompt, &text);
+			} else {
+				let index = out.len() + 1;
+				out.push(ChatTurn { index, prompt: text, ..ChatTurn::default() });
+			}
+			return;
+		}
+		if out.is_empty() && (part == Some(part::Chat::Reply) || tool(node).is_some()) {
+			out.push(ChatTurn { index: 1, ..ChatTurn::default() });
+		}
+		let last = out.last_mut();
+		if part == Some(part::Chat::Reply) {
+			let turn = last.expect("a turn");
+			say(&mut turn.reply, &content(doc, node));
+			turn.outcome = if doc.children(node).any(|child| role(child) == ABORT) {
+				Outcome::Interrupted
+			} else {
+				Outcome::Completed
+			};
+			return;
+		}
+		if let Some(did) = tool(node) {
+			let turn = last.expect("a turn");
+			if turn.activities.len() < ACTIVITIES {
+				turn.activities.push(did);
+			}
+			return;
+		}
+		for child in doc.children(node) {
+			walk(doc, child, out);
+		}
+	}
+	/// What a tool call did, on one line.
+	fn tool(node: &Node) -> Option<String> {
+		if node.kind() != Kind::Tool && part::omp_tool(node).is_none() {
+			return None;
+		}
+		let said = |key: &str| {
+			node
+				.prop(key)
+				.and_then(Json::as_str)
+				.unwrap_or_default()
+				.trim()
+		};
+		let name = [said("name"), said("title"), part::omp_tool(node).unwrap_or_default()]
+			.into_iter()
+			.find(|name| !name.is_empty())
+			.unwrap_or("tool");
+		let what = [said("target"), said("title")]
+			.into_iter()
+			.find(|what| !what.is_empty() && *what != name)
+			.unwrap_or_default();
+		let line: String = format!("{name} {what}")
+			.split_whitespace()
+			.collect::<Vec<_>>()
+			.join(" ")
+			.chars()
+			.filter(|c| !c.is_control())
+			.take(200)
+			.collect();
+		let failed = matches!(said("status"), "error" | "failed");
+		Some(if failed {
+			format!("{line} (failed)")
+		} else {
+			line
+		})
+	}
+	let mut out = Vec::new();
+	if let Some(doc) = chat(pane).map(Surface::doc)
+		&& let Some(main) = doc.get("main")
+	{
+		walk(doc, main, &mut out);
+	}
+	if let Some(last) = out.last_mut() {
+		if pane.working() || pane.state() == Some(stencil_term::status::State::Blocked) {
+			last.outcome = Outcome::Running;
+		} else if pane.state() == Some(stencil_term::status::State::Error) {
+			last.outcome = Outcome::Failed;
+		}
+	}
 	out
 }
 
@@ -567,6 +765,16 @@ pub(crate) fn deliver_chat(pane: &mut Pane, event: Json) {
 	type_prompt(pane, "", Delivery::Native(event));
 }
 
+/// Hands `event` to the program `pane` runs; false without one.
+#[cfg(native)]
+pub(crate) fn send_event(pane: &mut Pane, event: &Json) -> bool {
+	let Some(term) = pane.term.as_mut() else {
+		return false;
+	};
+	term.respond(|screen| screen.surface_event(event));
+	true
+}
+
 /// Has `pane`'s chat run slash command `line` of its own, in the middle of a
 /// turn too, which it neither starts nor joins; false when it takes none now.
 #[cfg(native)]
@@ -872,6 +1080,29 @@ pub(crate) fn stop_turn(pane: &mut Pane) {
 	match stop {
 		Some(event) => term.respond(|screen| screen.surface_event(&event)),
 		None => term.write(b"\x03"),
+	}
+}
+
+/// Stops the subagents of its own `pane`'s agent has at work, each as its
+/// tray card's Stop does: one in the background outlives the turn.
+#[cfg(native)]
+pub(crate) fn stop_subagents(pane: &mut Pane) {
+	let Some(surface) = chat(pane).filter(|surface| surface.listens()) else {
+		return;
+	};
+	let Some((tray, names)) = crate::agent_snapshot::tray_at_work(surface.doc()) else {
+		return;
+	};
+	let stop = |name: &&str| {
+		json!({
+			"ev": "action", "sf": surface.id(), "id": tray.id(), "act": "tray.stop", "value": name,
+		})
+	};
+	let stops: Vec<Json> = names.iter().map(stop).collect();
+	if let Some(term) = pane.term.as_mut() {
+		for event in stops {
+			term.respond(|screen| screen.surface_event(&event));
+		}
 	}
 }
 

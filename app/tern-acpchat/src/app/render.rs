@@ -174,7 +174,6 @@ impl App {
 				.age
 				.get_or_insert_with(|| i64::try_from(turn.started.elapsed().as_millis()).unwrap_or(0))
 		});
-		let config = &self.transcript.session.config;
 		let model = self.active_model().unwrap_or(&self.launch.agent.name);
 		let effort = self.active_effort();
 		let mode = self.active_mode();
@@ -280,6 +279,12 @@ impl App {
 			layer.push(node);
 		}
 		let mut dock = tern_sdk::ui::Node::from(dock);
+		let session = |id: &acp::SessionId| format!("{}:{}", self.launch.agent.id, id.0);
+		let was: Vec<String> = self.session.was.0.iter().map(session).collect();
+		let own = child.is_none() && self.session.opening.is_none();
+		let open = self.session.id.as_ref().map(session);
+		let standing = serde_json::json!({ "own": own, "was": was, "session": open });
+		dock = dock.prop(tern_mentions::STANDING, standing);
 		if let Some(snapshot) = &self.agent.quota.snapshot {
 			dock = dock.prop(crate::quota::PROP, snapshot);
 		}

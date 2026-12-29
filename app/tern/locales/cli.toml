@@ -28957,3 +28957,38 @@ zh-Hant = "其他執行緒區段（依自身耗時）"
 en = "Only the user can change delegating_hosts, in Settings › Hosts."
 zh-Hans = "delegating_hosts 只能由用户在“设置 › 主机”中更改。"
 zh-Hant = "delegating_hosts 只能由使用者在「設定 › 主機」中更改。"
+
+[cli.plugins_ops_settings.answer_approvals_is_the_users]
+en = "Only the user can change agents.answer_approvals, in Settings › Agents."
+zh-Hans = "agents.answer_approvals 只能由用户在“设置 › 智能体”中更改。"
+zh-Hant = "agents.answer_approvals 只能由使用者在「設定 › 智慧代理」中更改。"
+
+[cli.acp_worktree.bad_branch]
+en = "{branch} is no name for a git branch."
+zh-Hans = "{branch} 不能用作 Git 分支名。"
+zh-Hant = "{branch} 不能用作 Git 分支名稱。"
+
+[cli.acp_worktree.no_repository]
+en = "{dir} is in no git repository, so it has no worktree to work in."
+zh-Hans = "{dir} 不在 Git 仓库里，无法创建工作树。"
+zh-Hant = "{dir} 不在 Git 儲存庫裡，無法建立工作樹。"
+
+[cli.acp_worktree.folder_taken]
+en = "{dir} is there already. Choose another branch name."
+zh-Hans = "{dir} 已存在，请换一个分支名。"
+zh-Hant = "{dir} 已存在，請換一個分支名稱。"
+
+[cli.acp_worktree.branch_taken]
+en = "The branch {branch} is there already. Choose another name."
+zh-Hans = "分支 {branch} 已存在，请换一个名称。"
+zh-Hant = "分支 {branch} 已存在，請換一個名稱。"
+
+[cli.acp_worktree.in_the_middle]
+en = "The repository is in the middle of a merge, rebase or conflict. Finish it first."
+zh-Hans = "仓库正在合并、变基或有未解决的冲突，请先处理完。"
+zh-Hant = "儲存庫正在合併、重定基底或有未解決的衝突，請先處理完。"
+
+[cli.acp_worktree.no_base]
+en = "git knows no commit called {base}."
+zh-Hans = "Git 中没有名为 {base} 的提交。"
+zh-Hant = "Git 中沒有名為 {base} 的提交。"

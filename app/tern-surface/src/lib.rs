@@ -136,9 +136,9 @@ pub use self::{
 		run::{Ran, RunId, Shell},
 	},
 	view::{
-		Attachment, AttachmentKind, Caption, CaptionState, Chat, ChatWidth, Checkout, CommitCard,
-		CopiedTable, Draft, Env, FileKind, Hosts, Intro, LocalDraft, MarkdownAt, MenuItem, Output,
-		Place, Pull, ReadId, Tags, TurnAt, View, Zoomed,
+		Asker, Attachment, AttachmentKind, Caption, CaptionState, Chat, ChatWidth, Checkout,
+		CommitCard, CopiedTable, Draft, Env, ExcerptAct, FileKind, Hosts, Intro, LocalDraft,
+		MarkdownAt, MenuItem, Output, Place, Pull, ReadId, Tags, TurnAt, View, Zoomed,
 	},
 };
 
@@ -221,6 +221,7 @@ pub const SHEETS: &[Sheet] = &[
 	sheet!("../styles/omp-chat-reader.css", effects, image = "omp-intro"),
 	sheet!("../styles/omp-chat-spine.css", effects),
 	sheet!("../styles/omp-chat-console.css", effects),
+	sheet!("../styles/excerpt.css"),
 	sheet!("../styles/omp-phone.css"),
 	sheet!("../styles/omp-phone-pickers.css"),
 	sheet!("../styles/omp-phone-panels.css"),

@@ -499,6 +499,12 @@ pub fn set_many(app: &mut Tern, changes: &Map<String, Value>) -> Result<(), Stri
 			stencil_i18n::tr!("cli.plugins_ops_settings.delegating_hosts_is_the_users").into_owned(),
 		);
 	}
+	// Nor who answers for the agents that agents start.
+	if old.agents.answer_approvals != next.agents.answer_approvals {
+		return Err(
+			stencil_i18n::tr!("cli.plugins_ops_settings.answer_approvals_is_the_users").into_owned(),
+		);
+	}
 	let keys = old.keybinds != next.keybinds
 		|| old.keymap != next.keymap
 		|| old.keymap_prefix != next.keymap_prefix
@@ -870,6 +876,29 @@ mod tests {
 		set_many(&mut app, &patch(json!({"font_size": 17}))).unwrap();
 		assert!(set_many(&mut app, &patch(json!({"delegating_hosts": []}))).is_err());
 		assert!(app.session.host_delegates("me@devbox"));
+	}
+
+	#[cfg(desktop)]
+	#[test]
+	fn only_the_user_says_who_answers_approvals() {
+		let mut settings = Settings::default();
+		settings.agents.answer_approvals = false;
+		let change = patch(json!({"agents": {"answer_approvals": true}}));
+		// Nor does another machine read or set it.
+		assert!(
+			side::host_part(&settings)["agents"]
+				.get("answer_approvals")
+				.is_none()
+		);
+		assert!(side::apply_host(&mut settings, &change).is_err());
+		let session = crate::session::Session::new(settings, std::env::temp_dir(), true);
+		let mut app = Tern::new(session);
+		let dotted = patch(json!({"agents.answer_approvals": true}));
+		for change in [change, dotted] {
+			assert!(set_many(&mut app, &change).is_err());
+			assert!(configure(&mut app, &change).is_err());
+		}
+		assert!(!app.session.settings.agents.answer_approvals);
 	}
 
 	/// What `Request::HostSettings` tells and takes: a device that connects

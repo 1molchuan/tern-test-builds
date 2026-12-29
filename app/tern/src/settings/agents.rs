@@ -88,6 +88,12 @@ pub struct AgentSettings {
 	/// Tern's.
 	#[side(host)]
 	pub own_tools:              Vec<String>,
+	/// Agents answer the approvals and questions of the chats they can reach,
+	/// the tasks they started above all, whichever machines these run on and
+	/// however long what they allow lasts. Off, the user answers them all. The
+	/// window's own: a host that could set it would answer for itself, and
+	/// plugins and Carly cannot either.
+	pub answer_approvals:       bool = true,
 	/// While Tern is not the active app, a program in a pane starting to
 	/// wait on you (an agent blocked or asking, OSC 7501 `blocked`, or a
 	/// program that doesn't report its status sending a notification)

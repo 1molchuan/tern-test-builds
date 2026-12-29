@@ -67,6 +67,8 @@ pub mod bundled;
 pub mod canvas;
 mod card;
 pub mod carly;
+#[cfg(native)]
+mod chat_link;
 pub mod chooser;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod clawdi;
@@ -439,6 +441,8 @@ pub struct Tern {
 	pub overscan:             f64,
 	/// The panes.
 	pub stage:                stage::Stage,
+	/// What started agents ask, shown in the chats that started them.
+	pub raises:               surface::raised::Raises,
 	/// The ⌘K palette.
 	pub palette:              palette::Palette,
 	/// The find bar.
@@ -895,6 +899,7 @@ impl Tern {
 			#[cfg(target_os = "ios")]
 			overscan: 0.0,
 			stage: stage::Stage::default(),
+			raises: surface::raised::Raises::default(),
 			palette: palette::Palette::default(),
 			find: find::Find::default(),
 			search: search::Search::default(),
@@ -1196,6 +1201,8 @@ impl Tern {
 		if full {
 			reactive::through(self, Phase::Layout);
 			bundled::pump(&mut self.ui, &self.session);
+			let raised = surface::raised::due(self);
+			self.needs.model.set_raised(raised);
 			self.needs.model.sync(&self.session, self.ui.now);
 		}
 		inbox::acknowledge_in_sight(self);
@@ -1948,6 +1955,10 @@ pub(crate) fn follow_link(
 	#[cfg(wasm)]
 	if app.is_embed() {
 		crate::web::embed::open_url(app, url);
+		return;
+	}
+	#[cfg(native)]
+	if chat_link::open_url(app, url) {
 		return;
 	}
 	let host = crate::session::hosts::host_of(id);

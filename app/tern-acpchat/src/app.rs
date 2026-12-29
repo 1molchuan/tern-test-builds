@@ -478,6 +478,9 @@ struct SessionState {
 	origin:        Option<rewind::Origin>,
 	/// What undoes the last rewind, until the next prompt.
 	undo:          Option<rewind::Undo>,
+	/// The sessions this one took the place of as its user went back
+	/// ([`tern_mentions::STANDING`]), and whether the one opening does.
+	was:           (Vec<acp::SessionId>, bool),
 	/// When its turns ran and what they used, for when it is opened again.
 	ledger:        Ledger,
 	/// The title of the session a resume is opening, which replays none.
@@ -714,6 +717,7 @@ impl App {
 				kept:          None,
 				origin:        None,
 				undo:          None,
+				was:           (Vec::new(), false),
 				ledger:        Ledger::new(&launch.state_dir, &launch.agent.id),
 				resumed_title: None,
 				titled:        None,

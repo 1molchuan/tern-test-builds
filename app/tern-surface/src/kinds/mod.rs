@@ -206,6 +206,9 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 			motion::render(cx, node, m, pass);
 		},
 		Kind::List | Kind::Item | Kind::Tabs => list::render(cx, node, m, pass),
+		Kind::Editor | Kind::Input if cx.st.excerpt.is_some() => {
+			crate::view::excerpt_field(cx, node, m, pass);
+		},
 		Kind::Editor | Kind::Input => editor::render(cx, node, m, pass),
 		Kind::Status | Kind::Seg | Kind::Toast => chrome::render(cx, node, m, pass),
 		Kind::Overlay => overlay::render(cx, node, m, pass),

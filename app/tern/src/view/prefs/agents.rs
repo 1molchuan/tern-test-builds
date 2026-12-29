@@ -1,4 +1,5 @@
-//! The Agents page: Default (what agent blocks run, where they open),
+//! The Agents page: Default (what agent blocks run, where they open), on
+//! desktop Agent delegation (who answers for the agents that agents start),
 //! Notifications (which agent events post a system notification while Tern
 //! is in the background, on a desktop whether an agent waiting on you comes
 //! to the middle of the window, and on a phone whether they reach it while
@@ -59,6 +60,8 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 	chat(doc, prefs, model);
 	#[cfg(desktop)]
 	live_voice(doc, prefs, model);
+	#[cfg(desktop)]
+	delegation(doc, prefs, model);
 	notifications(doc, prefs, model);
 	lights(doc, prefs, model);
 	hibernation(doc, prefs, model, cfg!(wasm));
@@ -540,6 +543,24 @@ fn wake_on_type(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 		&stencil_i18n::tr!("prefs.agents.wake_on_type_detail"),
 		|s| s.hibernate.wake_on_type,
 		|s, v| s.hibernate.wake_on_type = v,
+	);
+}
+
+/// Agent delegation: whether an agent answers the approvals of the ones it
+/// starts, or the user does. What each starts with is its machine's
+/// ([`super::host_delegate`]).
+#[cfg(desktop)]
+fn delegation(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.hosts.delegate_section"));
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.agents.answer_approvals"),
+		&stencil_i18n::tr!("prefs.agents.answer_approvals_detail"),
+		|s| s.agents.answer_approvals,
+		|s, v| s.agents.answer_approvals = v,
 	);
 }
 

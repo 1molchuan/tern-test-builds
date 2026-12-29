@@ -138,6 +138,8 @@ const fn valued(name: &'static str, about: &'static str, value: Arg) -> Flag {
 	Flag { name, about, value: Some(value), many: false }
 }
 
+/// What `tern agents` reminds an agent of as it wakes it.
+const NOTE: Flag = valued("--note", "what to be reminded of when woken", Arg::Text);
 /// The scripting commands' `--json`.
 const JSON: Flag = flag("--json", "print what it found or did as JSON");
 /// The scripting commands' `--window KEY`.
@@ -425,7 +427,14 @@ const COMMANDS: &[Cmd] = &[
 					valued("--host", "machine to run on", Arg::Host),
 					valued("--cwd", "working directory", Arg::Dir),
 					valued("--title", "task name", Arg::Text),
+					valued("--model", "model, as hosts lists it", Arg::Text),
+					valued("--mode", "permission mode, as hosts lists it", Arg::Text),
+					valued("--effort", "reasoning effort, as hosts lists it", Arg::Text),
+					valued("--option", "another option, as ID=VALUE", Arg::Text),
+					valued("--worktree", "branch for a checkout of its own", Arg::Text),
+					valued("--base", "what that branch starts at", Arg::Text),
 					flag("--watch", "notify the parent when the turn ends"),
+					NOTE,
 				],
 				args: &[Arg::Text],
 				..cmd("start", "delegate a prompt to a new chat")
@@ -435,7 +444,15 @@ const COMMANDS: &[Cmd] = &[
 				..cmd("tasks", "list delegated tasks")
 			},
 			Cmd {
-				flags: &[valued("--turns", "how many of the last turns", Arg::Text)],
+				flags: &[valued("--host", "only the chats on this machine", Arg::Host)],
+				..cmd("chats", "list every open chat")
+			},
+			Cmd {
+				flags: &[
+					valued("--turns", "how many of the last turns", Arg::Text),
+					valued("--from", "first turn to read", Arg::Text),
+					valued("--to", "last turn to read", Arg::Text),
+				],
 				args: &[Arg::Text],
 				..cmd("read", "read a task or chat reply")
 			},
@@ -445,6 +462,7 @@ const COMMANDS: &[Cmd] = &[
 					flag("--steer", "send into the running turn"),
 					flag("--interrupt", "stop the current turn first"),
 					flag("--watch", "notify the parent when the turn ends"),
+					NOTE,
 				],
 				args: &[Arg::Text, Arg::Text],
 				..cmd("send", "send a follow-up prompt")
@@ -453,14 +471,20 @@ const COMMANDS: &[Cmd] = &[
 				flags: &[
 					valued("--request", "ID of the request answered", Arg::Text),
 					valued("--option", "option ID", Arg::Text),
-					valued("--text", "answer text", Arg::Text),
+					valued("--text", "answer text, or why it is denied", Arg::Text),
+					valued("--answers", "answers to several questions, as JSON", Arg::Text),
 				],
 				args: &[Arg::Text],
 				..cmd("answer", "answer an approval or question")
 			},
-			Cmd { args: &[Arg::Text], ..cmd("watch", "notify the parent when the turn ends") },
+			Cmd {
+				flags: &[NOTE],
+				args: &[Arg::Text],
+				..cmd("watch", "notify the parent when the turn ends")
+			},
 			Cmd { args: &[Arg::Text], ..cmd("unwatch", "stop watching a task") },
-			Cmd { args: &[Arg::Text], ..cmd("cancel", "cancel a task") },
+			Cmd { args: &[Arg::Text], ..cmd("cancel", "stop the turn of a task or chat") },
+			Cmd { args: &[Arg::Text, Arg::Text], ..cmd("model", "change the model of a chat") },
 			Cmd { args: &[Arg::Text], ..cmd("archive", "put away a finished task") },
 			cmd("mcp", "serve these commands as MCP tools over stdio"),
 			Cmd {

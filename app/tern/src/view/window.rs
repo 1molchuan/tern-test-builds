@@ -2044,12 +2044,15 @@ impl HasSystem for Tern {
 				return;
 			},
 			// A registered link: a "Connect from mobile" code pairs, a link to
-			// an omp session comes back to it, one to a host's window
-			// (`tern remote attach`) shows it; any other opens as a link in
-			// the focused pane would.
+			// a chat goes to it, one to an omp session comes back to it, one to a
+			// host's window (`tern remote attach`) shows it; any other opens as a
+			// link in the focused pane would.
 			SystemEvent::OpenUrl(url) => {
 				#[cfg(native)]
-				if super::received::open_url(url) || super::pair::open_url(self, url) {
+				if super::received::open_url(url)
+					|| super::pair::open_url(self, url)
+					|| super::chat_link::open_url(self, url)
+				{
 					return;
 				}
 				#[cfg(desktop)]

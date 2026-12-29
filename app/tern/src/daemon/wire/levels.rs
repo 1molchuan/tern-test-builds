@@ -267,6 +267,16 @@ pub const SCREEN_LEVEL: u32 = 3;
 /// The first [`ORCHESTRATION`] level with task storage and delegation relays.
 pub const TASKS_LEVEL: u32 = 1;
 
+/// The first [`ORCHESTRATION`] level whose ledgers keep what a task's chat is
+/// started with and the note its parent gets back, and whose `tern acp` takes
+/// it (`--delegated=DATA`).
+pub const SETUP_LEVEL: u32 = 4;
+
+/// The first [`ORCHESTRATION`] level whose ledgers have a task go on as its
+/// chat does (`ledger::Op::Follow`). An older one would refuse it over and
+/// over, so there a task stays as its own turn ended.
+pub const FOLLOW_LEVEL: u32 = 4;
+
 /// What Terns with orchestration speak beyond [`VERSION`]: a scale of its own
 /// (`orchestration` in [`Request::Hello`] and [`Reply::Welcome`]), with `oneof`
 /// numbers from 1000, so that neither ever means something else to Stencil's
@@ -281,7 +291,11 @@ pub const TASKS_LEVEL: u32 = 1;
 /// Level 1 ledgers ignore the optional join mark and wait for idle.
 /// 3: remote screens take H.264 video with keyframe requests, and limit the
 /// bytes in flight with a credit that adapts to the path ([`SCREEN_LEVEL`]).
-pub const ORCHESTRATION: u32 = 3;
+/// 4: a task says what its chat is started with (its model, mode, worktree)
+/// and carries a note for its parent ([`SETUP_LEVEL`]). Older ledgers would
+/// drop both, so nothing is asked of them that needs either. A task whose chat
+/// goes on after its turn goes on with it ([`FOLLOW_LEVEL`]).
+pub const ORCHESTRATION: u32 = 4;
 
 /// The first level whose windows say that their user viewed them
 /// ([`Request::Viewed`]) and whose daemons tell who does

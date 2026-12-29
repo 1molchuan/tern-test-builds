@@ -69,6 +69,7 @@ impl View {
 			clocks: Clocks::default(),
 			rail_moves: Vec::new(),
 			chrome: Chrome::default(),
+			excerpt: None,
 			fault: Fault::None,
 		}));
 		crate::hold::listen(ui, &st, main);
@@ -525,7 +526,16 @@ impl View {
 		let force = cx.st.look.force;
 		cx.st.walk.pass += 1;
 		let mut tray_keys = None;
-		for (i, region) in ["main", "dock", "layer"].into_iter().enumerate() {
+		// One node drawn alone leaves out the chat around it.
+		let whole = cx.st.excerpt.is_none();
+		if !whole {
+			changed |= excerpt::draw(&mut cx);
+		}
+		for (i, region) in ["main", "dock", "layer"]
+			.into_iter()
+			.enumerate()
+			.filter(|_| whole)
+		{
 			let el = cx.st.regions[i];
 			let stale = match (doc.get(region), cx.st.nodes.get(region)) {
 				(Some(node), Some(m)) => force || m.subtree != Some(doc.subtree_epoch(node)),
@@ -589,30 +599,32 @@ impl View {
 		// The caption and the checkout chip ask the bar for what their change
 		// calls for themselves: what they say changes far more often than
 		// what the bar holds.
-		changed |= sync_caption(&mut cx);
-		let mut decos = crate::tray::sync(&mut cx, tray_keys);
-		crate::agents::sync(&mut cx);
-		decos |= sync_brand(&mut cx);
-		decos |= sync_attach(&mut cx);
-		changed |= sync_expand(&mut cx);
-		changed |= sync_slot(&mut cx);
-		decos |= sync_place(&mut cx);
-		changed |= sync_tags(&mut cx);
-		decos |= sync_notes(&mut cx);
-		decos |= sync_provider(&mut cx);
-		decos |= sync_ask_bar(&mut cx);
-		decos |= crate::rewind::sync(&mut cx);
-		// The bar holds other decos, or its items measure anew: fit it again.
-		if decos || reflow {
-			cx.st.composer.bar.refit();
+		if whole {
+			changed |= sync_caption(&mut cx);
+			let mut decos = crate::tray::sync(&mut cx, tray_keys);
+			crate::agents::sync(&mut cx);
+			decos |= sync_brand(&mut cx);
+			decos |= sync_attach(&mut cx);
+			changed |= sync_expand(&mut cx);
+			changed |= sync_slot(&mut cx);
+			decos |= sync_place(&mut cx);
+			changed |= sync_tags(&mut cx);
+			decos |= sync_notes(&mut cx);
+			decos |= sync_provider(&mut cx);
+			decos |= sync_ask_bar(&mut cx);
+			decos |= crate::rewind::sync(&mut cx);
+			// The bar holds other decos, or its items measure anew: fit it again.
+			if decos || reflow {
+				cx.st.composer.bar.refit();
+			}
+			changed |= decos;
+			changed |= refocus(&mut cx);
+			// The return row's shortcut follows the newly focused editor.
+			changed |= sync_parent_chat(&mut cx);
+			changed |= sync_handoff(&mut cx);
+			sync_fold(&mut cx);
+			send_unsent(&mut cx);
 		}
-		changed |= decos;
-		changed |= refocus(&mut cx);
-		// The return row's shortcut follows the newly focused editor.
-		changed |= sync_parent_chat(&mut cx);
-		changed |= sync_handoff(&mut cx);
-		sync_fold(&mut cx);
-		send_unsent(&mut cx);
 		changed |= redraw_edited(&mut cx);
 		let blobs = env.surfaces.blob_version();
 		if cx.st.resources.blob_version != blobs {
@@ -837,20 +849,26 @@ impl View {
 			changed |= crate::work_review::fit(&mut cx);
 			let reflow = respace(&mut cx);
 			let main = cx.st.regions[0];
-			if (reflow || cx.ui.items_pending(main))
+			let whole = cx.st.excerpt.is_none();
+			if whole
+				&& (reflow || cx.ui.items_pending(main))
 				&& (surface.doc().get("main").is_some() || cx.st.nodes.contains_key("main"))
 			{
 				changed |= sync_region(&mut cx, "main", main, reflow);
 				crate::transition::collect(&mut cx);
 			}
-			changed |= sync_slot(&mut cx);
-			changed |= crate::rewind::sync(&mut cx);
+			if whole {
+				changed |= sync_slot(&mut cx);
+				changed |= crate::rewind::sync(&mut cx);
+			}
 			if crate::bar::fitting(cx.st) || (cx.ui.needs_flush() && cx.ui.generation() != at) {
 				return changed || cx.ui.generation() != at;
 			}
 			glide_bar(&mut cx);
 			fit_slot(&mut cx);
-			changed |= reveal(&mut cx);
+			if whole {
+				changed |= reveal(&mut cx);
+			}
 			if cx.ui.needs_flush() && cx.ui.generation() != at {
 				return true;
 			}
@@ -870,8 +888,10 @@ impl View {
 		changed |= crate::files::sweep(&mut cx);
 		changed |= crate::hovercard::fit(&mut cx);
 		changed |= kinds::chrome::lift(&mut cx);
-		scroll(&mut cx);
-		reveal_focus(&mut cx);
+		if cx.st.excerpt.is_none() {
+			scroll(&mut cx);
+			reveal_focus(&mut cx);
+		}
 		cx.st.resources.images.prune(cx.ui, env.surfaces);
 		repin(&mut cx);
 		changed |= find::fit(&mut cx);
@@ -1098,9 +1118,10 @@ impl View {
 	/// Remounts without keeping half-written drawing state. Only the host's
 	/// wire id, copy flag and outstanding media releases survive.
 	fn remount(&mut self, ui: &mut stencil_ui::Document) -> bool {
-		let (regions, sf, copy, paced) = {
+		let (regions, sf, copy, paced, excerpt) = {
 			let st = self.st.borrow();
-			(st.regions, st.sf.clone(), st.host.copy, st.transcript.pacing)
+			let excerpt = st.excerpt.as_ref().map(Excerpt::again);
+			(st.regions, st.sf.clone(), st.host.copy, st.transcript.pacing, excerpt)
 		};
 		let [Some(main), Some(dock), Some(layer)] = regions.map(|el| ui.parent(el)) else {
 			return false;
@@ -1114,7 +1135,11 @@ impl View {
 			}
 			Vec::new()
 		});
+		if excerpt.is_some() {
+			self.wire_excerpt(ui);
+		}
 		let mut st = self.st.borrow_mut();
+		st.excerpt = excerpt;
 		st.sf = sf;
 		st.host.copy = copy;
 		st.transcript.pacing = paced;

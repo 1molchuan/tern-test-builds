@@ -100,6 +100,9 @@ pub struct Tab {
 	/// The block shown over the whole tab for a look, in no split
 	/// (`session::glimpse`).
 	pub glimpse: Option<Glimpse>,
+	/// The user opened it, a child chat's own tab ([`Session::child_tab`]):
+	/// the strip keeps it until they close it.
+	pub kept:    bool,
 }
 
 impl Tab {
@@ -118,6 +121,7 @@ impl Tab {
 			pips: Vec::new(),
 			sheets: Vec::new(),
 			glimpse: None,
+			kept: false,
 		}
 	}
 
@@ -216,12 +220,59 @@ impl Session {
 		self.launched_by(child).is_some() && child.is_agent()
 	}
 
+	/// Whether the strip leaves `tab` out: a child chat's nobody opened yet.
+	fn unlisted(&self, tab: &Tab) -> bool {
+		!tab.kept && self.child_tab(tab)
+	}
+
 	/// Indices in strip order, also used for keyboard navigation. A child
-	/// opened from Agents gets its own tab while the user is looking at it.
+	/// opened from Agents gets its own tab, until the user closes that
+	/// ([`Self::put_away`]).
 	pub(crate) fn listed_tabs(&self, space: u64) -> impl DoubleEndedIterator<Item = usize> + '_ {
 		self.tabs.iter().enumerate().filter_map(move |(i, tab)| {
-			(tab.space == space && (i == self.nav.active || !self.child_tab(tab))).then_some(i)
+			(tab.space == space && (i == self.nav.active || !self.unlisted(tab))).then_some(i)
 		})
+	}
+
+	/// The strip keeps the child chat's tab now shown.
+	pub(super) fn keep_shown(&mut self) {
+		let active = self.nav.active;
+		if self.tabs.get(active).is_some_and(|tab| self.unlisted(tab)) {
+			self.tabs[active].kept = true;
+		}
+	}
+
+	/// Whether the strip has a tab the user opened for the child chat in pane
+	/// `id`.
+	pub(super) fn kept_open(&self, id: u64) -> bool {
+		self
+			.tab_of(id)
+			.is_some_and(|at| self.tabs[at].kept && self.child_tab(&self.tabs[at]))
+	}
+
+	/// Closes tab `id` of a child chat: it leaves the strip, and the chat goes
+	/// on under its parent in Agents, which shows in its place. False for any
+	/// other tab, whose chats end with it.
+	pub(crate) fn put_away(&mut self, id: u64) -> bool {
+		let Some(at) = self
+			.tab_index(id)
+			.filter(|&at| self.child_tab(&self.tabs[at]))
+		else {
+			return false;
+		};
+		if self.nav.active == at {
+			let parent = self
+				.pane(self.tabs[at].focus)
+				.and_then(|child| self.launched_by(child))
+				.and_then(|parent| self.tab_of(parent.id));
+			let Some(next) = parent.or_else(|| self.tab_neighbor(at)) else {
+				return false;
+			};
+			self.activate(next);
+		}
+		self.tabs[at].kept = false;
+		self.touch();
+		true
 	}
 
 	/// Prefer the next visible tab, then the previous one. If the space
@@ -233,7 +284,7 @@ impl Session {
 			.filter(|&i| self.tabs[i].space == space);
 		neighbors
 			.clone()
-			.find(|&i| !self.child_tab(&self.tabs[i]))
+			.find(|&i| !self.unlisted(&self.tabs[i]))
 			.or_else(|| neighbors.next())
 	}
 

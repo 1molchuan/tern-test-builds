@@ -811,6 +811,8 @@ pub use server::serve;
 #[cfg(desktop)]
 pub use state::omp_note;
 #[cfg(native)]
+pub(crate) use state::write as write_private;
+#[cfg(native)]
 pub use state::{handoff_token, own_acp, read_state, state_dir, window_journals};
 #[cfg(native)]
 use state::{held_marker, is_held};
@@ -1096,6 +1098,14 @@ pub fn main() -> ExitCode {
 	// is the one the windows keep.
 	#[cfg(desktop)]
 	stencil_secrets::use_window_store();
+	// The one the user's agents run on, not one of a test or a tool.
+	#[cfg(desktop)]
+	if socket_path().is_some_and(|own| own == socket)
+		&& let Err(error) =
+			stencil_thread::blocking::run(stencil_thread::Qos::Background, agents::skill::install)
+	{
+		tracing::warn!(%error, "cannot write the delegation skill");
+	}
 	match server::serve_process(&socket, handoff.as_deref()) {
 		Ok(None) => ExitCode::SUCCESS,
 		Ok(Some(signal)) => ExitCode::from(u8::try_from(128 + signal).unwrap_or(u8::MAX)),

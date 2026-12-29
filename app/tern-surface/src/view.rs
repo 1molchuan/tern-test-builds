@@ -148,6 +148,7 @@ mod blocks;
 mod composer;
 mod cx;
 mod editing;
+mod excerpt;
 mod fit;
 mod isolate;
 mod keyed;
@@ -166,6 +167,7 @@ pub(crate) use self::{
 	composer::*,
 	cx::{on_action_doc, on_doc},
 	editing::*,
+	excerpt::{Excerpt, field as excerpt_field},
 	fit::*,
 	isolate::*,
 	keyed::{Drawn as KeyedDrawn, keyed_children, keyed_rows, slots},
@@ -176,6 +178,7 @@ pub use self::{
 	acts::{click_selected, run_action, run_item_action},
 	composer::FOLD_MS,
 	editing::{Attachment, AttachmentKind, Draft, LocalDraft, commit_composition},
+	excerpt::{Asker, ExcerptAct},
 	isolate::isolating,
 	queries::DoubleLeft,
 	state::Nodes,
@@ -1080,6 +1083,9 @@ pub enum Output {
 	},
 	/// The user chose to return to the chat that delegated this task.
 	ParentChat,
+	/// The user acted on the head of the node the view draws alone
+	/// ([`View::mount_excerpt`]).
+	Excerpt(ExcerptAct),
 	/// The user acted on agent `id`, one of the host's own
 	/// ([`View::set_delegates`]), from element `at` when it was a button.
 	Delegate {
@@ -1776,6 +1782,9 @@ pub struct State {
 	pub(crate) rail_moves: Vec<(NodeId, f32)>,
 	/// The view's own furniture around the document's nodes ([`Chrome`]).
 	pub(crate) chrome:     Chrome,
+	/// The one node the view draws ([`View::mount_excerpt`]); `None` for a view
+	/// of the whole surface.
+	pub(crate) excerpt:    Option<Excerpt>,
 	/// A panic while drawing ([`View::isolated`]).
 	fault:                 Fault,
 }

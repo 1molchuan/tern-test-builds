@@ -218,6 +218,9 @@ fn update(app: &mut Tern, stack: NodeId) {
 	let needs = &app.needs.model;
 	pending
 		.retain(|&id| !s.is_summoned(id) && !s.tab().is_some_and(|t| t.holds(id)) && needs.waits(id));
+	// What stands in the chat in sight, or is an agent's to answer, comes once
+	// it is the user's and shows nowhere else.
+	let raised: Vec<u64> = pending.extract_if(.., |id| needs.is_raised(*id)).collect();
 	let quiet = app.summon.typed.map_or(QUIET_MS, |at| app.ui.now - at);
 	if pending.is_empty() || !s.summoned().is_empty() || quiet >= QUIET_MS {
 		if let Some(timer) = app.summon.wake.take() {
@@ -226,8 +229,10 @@ fn update(app: &mut Tern, stack: NodeId) {
 		for id in pending {
 			app.session.summon(id);
 		}
+		app.summon.pending = raised;
 		return;
 	}
+	pending.extend(raised);
 	if app.summon.wake.is_none() {
 		let wake = app.ui.after_for(stack, QUIET_MS - quiet, move |doc| {
 			doc.emit(stack, SummonAction::Wake);

@@ -1760,6 +1760,8 @@ impl Views {
 					Output::Haptic(h) => asks.push(Ask::Haptic(h)),
 					Output::ParentChat => asks.push(Ask::ParentChat(pane)),
 					Output::Delegate { id, act, at } => asks.push(Ask::Delegate { id, act, at }),
+					// [`raised`] takes those of its views.
+					Output::Excerpt(_) => {},
 				}
 			}
 			// A hibernated transcript pages its cold chunks: those its
@@ -3462,6 +3464,7 @@ pub fn leave_agent(app: &mut Tern, press: &KeyPress) -> bool {
 pub(super) mod hold;
 #[cfg(test)]
 mod left_taps;
+pub(super) mod raised;
 
 /// Escape closes the focused pane's open surface popovers; whether any was
 /// open.

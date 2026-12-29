@@ -35,8 +35,8 @@ fn delegation_preserves_the_mention_and_consumes_wakes_in_the_background() {
 		"{draft}\n\n[tern orchestration]\nDelegate to the requested agent(s) using \"$TERN_EXE\" \
 		 agents\n- agent=codex (pass --watch)"
 	);
-	let wake =
-		"[tern wake 7313bb2fa215] 进展\n- Review (09c02b049df8): 已完成\n\"$TERN_EXE\" agents read";
+	let wake = "[tern wake 7313bb2fa215] 进展\n- Review (v2) (09c02b049df8): 已完成\n- 图标 \
+	            (0123456789ab): 失败\n\"$TERN_EXE\" agents read";
 	transcript.submit(&sent, 0, 100);
 	transcript.end_turn(End::Response(json!({"stopReason":"end_turn"})), 200);
 	transcript.submit(wake, 0, 300);
@@ -51,6 +51,19 @@ fn delegation_preserves_the_mention_and_consumes_wakes_in_the_background() {
 	let cards = with_role_in(&nodes, "omp.user");
 	assert_eq!(cards.len(), 2);
 	assert_eq!(cards[1].props()["hidden"], true);
+	// What it woke for is said, each agent a link to its chat.
+	let line = at(&nodes, "main.e2-news.text").unwrap().props()["spans"].clone();
+	let links: Vec<_> = line
+		.as_array()
+		.unwrap()
+		.iter()
+		.filter(|s| s["href"].is_string())
+		.collect();
+	assert_eq!(
+		(&links[0]["t"], &links[0]["href"]),
+		(&json!("Review (v2)"), &json!("tern://chat/09c02b049df8"))
+	);
+	assert_eq!((links.len(), &links[1]["t"]), (2, &json!("图标")));
 	assert_eq!(transcript.last_assistant_text().as_deref(), Some("received"));
 }
 

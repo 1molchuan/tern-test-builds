@@ -706,6 +706,9 @@ pub struct SavedTab {
 	/// The Files root pinned to it (a folder on its host).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) files:  Option<PathBuf>,
+	/// A child chat's tab the user opened ([`Tab::kept`]).
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub(crate) kept:   bool,
 }
 
 /// A saved [`Pane`].
@@ -2183,6 +2186,7 @@ impl Session {
 							.get(&t.id)
 							.filter(|k| k.host == host_of(t.id))
 							.map(|k| k.path.clone()),
+						kept: t.kept,
 					}
 				})
 				.collect(),
@@ -2448,6 +2452,7 @@ impl Session {
 				pips,
 				sheets,
 				glimpse: None,
+				kept: t.kept,
 			}
 		}));
 		let closed = self.drop_missing_leaves(host);

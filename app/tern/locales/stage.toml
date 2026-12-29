@@ -161,9 +161,9 @@ zh-Hans = "有多个任务或会话以 {reference} 开头，请输入更长的�
 zh-Hant = "有多個任務或對話以 {reference} 開頭，請輸入更長的參照。"
 
 [stage.tasks.not_yours]
-en = "{reference} was started by another agent. You can only control tasks you started."
-zh-Hans = "{reference} 由其他智能体发起，只能操作自己发起的任务。"
-zh-Hant = "{reference} 由其他智慧代理發起，只能操作自己發起的任務。"
+en = "{reference} isn't a task you started. You can only archive your own, and a chat you work for takes messages, but no `--watch` or `--interrupt`."
+zh-Hans = "{reference} 不是你发起的任务。只能归档自己发起的任务；给派活给你的会话只能留言，不能加 `--watch` 或 `--interrupt`。"
+zh-Hant = "{reference} 不是你發起的任務。只能封存自己發起的任務；給派工作給你的對話只能留言，不能加 `--watch` 或 `--interrupt`。"
 
 [stage.tasks.unknown_node]
 en = "No machine is called {node}, or more than one is. Use the first column of `tern agents hosts`."
@@ -276,9 +276,9 @@ zh-Hans = "等待审批或回答"
 zh-Hant = "等待核准或回答"
 
 [stage.tasks.wake_stalled]
-en = "no progress for a long time"
-zh-Hans = "长时间无进展"
-zh-Hant = "長時間無進展"
+en = "no progress for {minutes} minutes. The watch goes on: read it, then wait, write to it with `agents send --steer`, or `agents cancel` it"
+zh-Hans = "已有 {minutes} 分钟没有进展。监听仍然有效：先读取它，再决定继续等、用 `agents send --steer` 催它，或用 `agents cancel` 停止它"
+zh-Hant = "已有 {minutes} 分鐘沒有進展。監聽仍然有效：先讀取它，再決定繼續等、用 `agents send --steer` 催它，或用 `agents cancel` 停止它"
 
 [stage.tasks.wake_read]
 en = "Read each one with `\"$TERN_EXE\" agents read` and the reference in parentheses, then continue your work."
@@ -58254,6 +58254,41 @@ en = "Only the user can answer this. Tell them that the Agent is waiting."
 zh-Hans = "只有用户能回答这个请求，请告诉用户该智能体正在等待。"
 zh-Hant = "只有使用者能回答這個請求，請告訴使用者該智慧代理正在等待。"
 
+[stage.tasks.wake_answer]
+en = "Approvals of these tasks are yours to decide: allow what the work you gave them needs and deny the rest with `\"$TERN_EXE\" agents answer`. Ask the user when you are unsure."
+zh-Hans = "这些任务的审批由你决定：用 `\"$TERN_EXE\" agents answer` 允许任务确实需要的操作，拒绝其余的，拿不准时询问用户。"
+zh-Hant = "這些任務的核准由你決定：用 `\"$TERN_EXE\" agents answer` 允許任務確實需要的操作，拒絕其餘的，拿不準時詢問使用者。"
+
+[stage.tasks.wake_own_chat]
+en = "Only its own chat can answer this."
+zh-Hans = "只能在它自己的会话里回答。"
+zh-Hant = "只能在它自己的對話裡回答。"
+
+[stage.tasks.too_old]
+en = "Tern on {machine} is too old for this and needs an update. Until then agents start there without a model, mode, effort, options, worktree or note, and a closed chat isn't opened again."
+zh-Hans = "{machine} 上的 Tern 版本过旧，需要更新才能执行此操作。更新前，在那里启动智能体不能指定模型、模式、推理强度、选项、工作树或备注，也不能重新打开已关闭的会话。"
+zh-Hant = "{machine} 上的 Tern 版本過舊，需要更新才能執行此操作。更新前，在那裡啟動智慧代理不能指定模型、模式、推理強度、選項、工作樹或備註，也不能重新開啟已關閉的對話。"
+
+[stage.tasks.bad_setup]
+en = "This agent can't be started with {value}."
+zh-Hans = "此智能体不能用 {value} 启动。"
+zh-Hant = "此智慧代理不能用 {value} 啟動。"
+
+[stage.tasks.unknown_choice]
+en = "This agent has no {value}. It has: {choices}"
+zh-Hans = "此智能体没有 {value}。可用的有：{choices}"
+zh-Hant = "此智慧代理沒有 {value}。可用的有：{choices}"
+
+[stage.tasks.untold]
+en = "The request was denied, but the agent couldn't be told why. Send it the reason as a message."
+zh-Hans = "请求已拒绝，但没能把原因告诉该智能体，请把原因作为消息发给它。"
+zh-Hant = "請求已拒絕，但沒能把原因告訴該智慧代理，請把原因作為訊息傳送給它。"
+
+[stage.tasks.wake_users_answer]
+en = "Only the user answers approvals. Tell them which task is waiting."
+zh-Hans = "审批只能由用户处理，请告诉用户哪个任务在等待。"
+zh-Hant = "核准只能由使用者處理，請告訴使用者哪個任務在等待。"
+
 [stage.tasks.sheet_approval]
 en = "Approval"
 zh-Hans = "审批"
@@ -58300,9 +58335,9 @@ zh-Hans = "智能体没能启动，原因见它的聊天。"
 zh-Hant = "智慧代理未能啟動，原因見它的聊天。"
 
 [stage.tasks.wake_user_stopped]
-en = "the user stopped this turn in its chat, do not run it again on your own"
-zh-Hans = "用户在它的聊天里停止了这一轮，不要自行重跑"
-zh-Hant = "使用者在它的聊天裡停止了這一輪，不要自行重跑"
+en = "the user stopped this turn in its chat, do not run it again on your own. You are woken again if they go on there"
+zh-Hans = "用户在它的聊天里停止了这一轮，不要自行重跑。用户在那里继续后会再通知你"
+zh-Hant = "使用者在它的聊天裡停止了這一輪，不要自行重跑。使用者在那裡繼續後會再通知你"
 
 [stage.tasks.wake_cancelled]
 en = "the user cancelled it, do not run it again on your own"
@@ -58323,6 +58358,26 @@ zh-Hant = "使用者在它的聊天裡停止了這一輪。"
 en = "The user cancelled this task."
 zh-Hans = "用户取消了这个任务。"
 zh-Hant = "使用者取消了這個任務。"
+
+[stage.tasks.asleep]
+en = "This chat was asleep and is waking up. Read it again in a moment."
+zh-Hans = "此会话处于休眠状态，正在唤醒，请稍后再读取。"
+zh-Hant = "此對話處於休眠狀態，正在喚醒，請稍後再讀取。"
+
+[stage.tasks.message]
+en = "[tern message {id}] From “{title}”, an agent working for you, not from the user. To answer it, use `\"$TERN_EXE\" agents send {id}`."
+zh-Hans = "[tern message {id}] 来自为你工作的智能体“{title}”，不是用户发的。要回复它，请用 `\"$TERN_EXE\" agents send {id}`。"
+zh-Hant = "[tern message {id}] 來自為你工作的智慧代理「{title}」，不是使用者傳送的。要回覆它，請用 `\"$TERN_EXE\" agents send {id}`。"
+
+[stage.tasks.wake_waiting]
+en = "{count} prompts still wait: they go out with your next message, `agents cancel` drops them"
+zh-Hans = "还有 {count} 条提示在等待：你下次发消息时会先发出它们，用 `agents cancel` 可以丢弃"
+zh-Hant = "還有 {count} 則提示在等待：你下次傳送訊息時會先送出它們，用 `agents cancel` 可以捨棄"
+
+[stage.tasks.note_taken]
+en = "The user went on in its chat, and the reply is to what they wrote last. `--turns 10` shows the ones before."
+zh-Hans = "用户在它的聊天里继续了对话，这里的回复针对用户最后的消息。用 `--turns 10` 查看之前的内容。"
+zh-Hant = "使用者在它的聊天裡繼續了對話，這裡的回覆針對使用者最後的訊息。用 `--turns 10` 檢視之前的內容。"
 
 [stage.tasks.no_rerun]
 en = "Do not run it again on your own; ask the user first."

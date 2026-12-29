@@ -63,6 +63,11 @@ impl Session {
 		out
 	}
 
+	/// The pane of the chat that started `task`.
+	pub(crate) fn caller_of(&self, task: &Record) -> Option<&Pane> {
+		self.chat_pane(&task.parent)
+	}
+
 	/// Whether `task`, its chat in `pane` or a task its agent started is at
 	/// work.
 	pub(super) fn task_busy(&self, task: &Record, pane: Option<&Pane>) -> bool {

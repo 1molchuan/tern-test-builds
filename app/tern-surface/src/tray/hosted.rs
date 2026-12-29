@@ -111,6 +111,8 @@ pub struct Model {
 pub enum DelegateAct {
 	/// Show its chat.
 	Open,
+	/// Answer what it asks, here.
+	Review,
 	/// Write to it.
 	Message,
 	/// Stop its turn.
@@ -463,14 +465,20 @@ fn ask(st: &mut State, id: &str, act: DelegateAct, at: Option<NodeId>) {
 	st.out.push(Output::Delegate { id: id.to_owned(), act, at });
 }
 
-/// Shows the chat of the agent card `r` stands for, if it has one; whether it
-/// is one of the host's.
+/// Shows what the agent card `r` stands for asks, else its chat, if it has
+/// one; whether it is one of the host's.
 pub(super) fn open(st: &mut State, r: &str) -> bool {
 	let Some(id) = r.strip_prefix(REF) else {
 		return false;
 	};
-	if st.chrome.hosted.list.iter().any(|d| d.id == id && d.open) {
-		ask(st, id, DelegateAct::Open, None);
+	let found = st.chrome.hosted.list.iter().find(|d| d.id == id && d.open);
+	if let Some(d) = found {
+		let act = if d.asks {
+			DelegateAct::Review
+		} else {
+			DelegateAct::Open
+		};
+		ask(st, id, act, None);
 	}
 	true
 }

@@ -87,6 +87,29 @@ fn a_claimed_link_stays_a_link_whose_click_is_the_programs() {
 }
 
 #[test]
+fn a_link_to_a_chat_opens_and_terns_other_links_are_text() {
+	let mut p = pane(json!({
+		"text": "[task](tern://chat/abc1), [pair](tern://pair?v=1) and [omp](tern://omp?v=1&pane=1)",
+		"cwd": "/work",
+	}));
+	let (claimed, all) = links(&p);
+	assert_eq!((claimed.len(), all.len()), (0, 1));
+	assert_eq!(p.app.ui.text_content(all[0]), "task");
+	p.click_with(all[0], Modifiers::default());
+	p.sync();
+	let opened: Vec<_> = p
+		.view
+		.take()
+		.into_iter()
+		.filter_map(|out| match out {
+			Output::Open { target, .. } => Some(target),
+			_ => None,
+		})
+		.collect();
+	assert_eq!(opened, ["tern://chat/abc1"]);
+}
+
+#[test]
 fn a_claimed_scheme_with_a_dot_stays_as_written_under_a_cwd() {
 	let mut p = pane(json!({
 		"text": "[grow](com.example:open/1) and [notes](docs/a.md)",

@@ -763,8 +763,10 @@ impl scenario::World for World {
 			Self::Tab(TabOp::Next) => s.cycle_tab(1),
 			Self::Tab(TabOp::Prev) => s.cycle_tab(-1),
 			Self::Tab(TabOp::Close) => {
-				let active = s.nav.active;
-				s.close_tab(active);
+				let tab = s.tab().map(|tab| tab.id);
+				if !tab.is_some_and(|tab| s.put_away(tab)) {
+					s.close_tab(s.nav.active);
+				}
 			},
 			Self::Tab(TabOp::Select(n)) => s.select_tab(n.get() - 1),
 			Self::Rename(name) => s.rename_tab(Some(name)),

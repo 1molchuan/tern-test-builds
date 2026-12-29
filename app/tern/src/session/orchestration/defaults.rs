@@ -2,6 +2,12 @@
 
 use std::collections::BTreeMap;
 
+use super::ledger::{Record, Start};
+#[cfg(native)]
+use super::{
+	api::{Choices, Error, Offer},
+	ledger::Setup,
+};
 pub(crate) use crate::settings::agents::DelegateDefaults;
 use crate::{
 	session::{Session, hosts::HostId},
@@ -17,6 +23,25 @@ pub(crate) struct DelegateOptions {
 	pub model:  Vec<(String, String)>,
 	pub mode:   Vec<(String, String)>,
 	pub effort: Vec<(String, String)>,
+	/// The agent's other options.
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub other:  Vec<DelegateOther>,
+	/// The mode a chat another agent starts gets unless told otherwise
+	/// (`tern_acpchat::delegate_options::unattended`).
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub auto:   Option<String>,
+}
+
+/// An option of an agent that is none of its model, mode and effort.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub(crate) struct DelegateOther {
+	/// Its id.
+	pub id:      String,
+	/// What the agent calls it.
+	pub name:    String,
+	/// The values it takes.
+	pub choices: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -216,6 +241,120 @@ impl Session {
 		self.save_delegate_defaults(host, agent, DelegateDefaults::default())
 	}
 
+	/// What `task`'s chat runs on `at`: its agent with what the task says of
+	/// its model, mode and checkout, over the machine's own defaults. A mode
+	/// nobody chose is one the agent works on its own in
+	/// (`tern_acpchat::Launch::unattended`). A Tern too old for that starts
+	/// the chat as it always did.
+	pub(super) fn task_command(&mut self, at: HostId, task: &Record) -> String {
+		let plain = task.setup.is_empty() && task.resume.is_none();
+		if !self.takes_setups(at) || (task.agent == "omp" && plain) {
+			return self.delegate_command(at, &task.agent);
+		}
+		let start = Start {
+			chat:   task.chat.0.clone(),
+			setup:  task.setup.clone(),
+			resume: task.resume.clone(),
+			users:  task.users,
+		};
+		format!("tern acp {} --delegated={}", task.agent, start.encode())
+	}
+
+	/// What `agent` on `host` can be started with, and what it is started with
+	/// unless told otherwise; `None` before its machine saw a chat of it.
+	#[cfg(native)]
+	pub(super) fn offered(&self, host: HostId, agent: &str) -> Option<Offer> {
+		let options = self.delegate_options(host, agent);
+		if !options.known {
+			return None;
+		}
+		let defaults = self.delegate_defaults(host, agent);
+		let ids = |all: Vec<(String, String)>| all.into_iter().map(|(id, _)| id).collect();
+		Some(Offer {
+			model:   Choices { default: defaults.model, choices: ids(options.model) },
+			mode:    Choices { default: defaults.mode.or(options.auto), choices: ids(options.mode) },
+			effort:  Choices { default: defaults.effort, choices: ids(options.effort) },
+			options: options.other,
+		})
+	}
+
+	/// `setup` for `agent` on `at`, its model and mode by id; the ledger is
+	/// `home`'s.
+	///
+	/// # Errors
+	/// [`Error::BadSetup`], [`Error::TooOld`] or [`Error::UnknownChoice`].
+	#[cfg(native)]
+	pub(super) fn checked_setup(
+		&self,
+		home: HostId,
+		at: HostId,
+		agent: &str,
+		mut setup: Setup,
+	) -> Result<Setup, Error> {
+		if setup.is_empty() {
+			return Ok(setup);
+		}
+		if let Some(value) = setup.wrong() {
+			return Err(Error::BadSetup(value.to_owned()));
+		}
+		if let Some(old) = [home, at]
+			.into_iter()
+			.find(|&host| !self.takes_setups(host))
+		{
+			return Err(Error::TooOld(self.host(old).map_or_default(|h| h.name.clone())));
+		}
+		if agent == "omp" {
+			// Its command line has a model and a thinking level alone.
+			let other = setup
+				.mode
+				.clone()
+				.or_else(|| setup.options.keys().next().cloned());
+			return other.map_or(Ok(setup), |other| Err(Error::BadSetup(other)));
+		}
+		let options = self.delegate_options(at, agent);
+		if !options.known {
+			return Ok(setup);
+		}
+		// What efforts there are depends on the model.
+		let efforts = if setup.model.is_none() {
+			options.effort
+		} else {
+			Vec::new()
+		};
+		for (value, all) in [
+			(&mut setup.model, options.model),
+			(&mut setup.mode, options.mode),
+			(&mut setup.effort, efforts),
+		] {
+			let Some(value) = value.as_mut().filter(|_| !all.is_empty()) else {
+				continue;
+			};
+			let is = |(id, _): &&(String, String)| id == value;
+			let like = |(id, name): &&(String, String)| {
+				[id, name].iter().any(|s| s.eq_ignore_ascii_case(value))
+			};
+			let Some((id, _)) = all.iter().find(is).or_else(|| all.iter().find(like)) else {
+				let ids: Vec<&str> = all.iter().map(|(id, _)| id.as_str()).collect();
+				return Err(Error::UnknownChoice(value.clone(), ids.join(", ")));
+			};
+			value.clone_from(id);
+		}
+		Ok(setup)
+	}
+
+	/// Whether the Tern on `host` keeps what a task is started with and starts
+	/// its chat so ([`crate::daemon::wire::SETUP_LEVEL`]).
+	pub(super) fn takes_setups(&self, host: HostId) -> bool {
+		let Some(host) = self.host(host) else {
+			return false;
+		};
+		match host.link.client() {
+			Some(client) => client.takes_setups(),
+			// The window's own, without a daemon.
+			None => host.is_local(),
+		}
+	}
+
 	/// Delegations and handoffs use the destination host's defaults.
 	pub(crate) fn delegate_command(&mut self, host: HostId, agent: &str) -> String {
 		if agent == "omp" {
@@ -248,11 +387,21 @@ pub(crate) fn local_options() -> BTreeMap<String, DelegateOptions> {
 		return tern_acpchat::delegate_options::read_all(&dir.join("acp"))
 			.into_iter()
 			.map(|(id, options)| {
+				let modes = options.mode.iter();
+				let auto = tern_acpchat::delegate_options::unattended(
+					modes.map(|(id, name)| (id.as_str(), name.as_str())),
+				);
 				(id, DelegateOptions {
 					known:  options.known,
+					auto:   auto.map(str::to_owned),
 					model:  options.model,
 					mode:   options.mode,
 					effort: options.effort,
+					other:  options
+						.other
+						.into_iter()
+						.map(|o| DelegateOther { id: o.id, name: o.name, choices: o.choices })
+						.collect(),
 				})
 			})
 			.collect();

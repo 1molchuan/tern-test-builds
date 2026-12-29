@@ -292,6 +292,7 @@ impl Session {
 				pips: Vec::new(),
 				sheets: Vec::new(),
 				glimpse: None,
+				kept: false,
 			},
 		};
 		let (id, focus) = (tab.id, tab.focus);

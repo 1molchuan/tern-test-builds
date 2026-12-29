@@ -1999,3 +1999,17 @@ html.tn-insp-drag {
 		cursor: col-resize;
 	}
 }
+
+/* what a started agent asks, over the composer of the chat that started it (surface/raised.rs):
+   in a pane too short for both it gives up the height, its question scrolling, and the composer
+   stays whole */
+.tn-raised {
+	display: flex;
+	flex: 0 1 auto;
+	flex-direction: column;
+	min-height: 0;
+	position: relative;
+	~ .sf-dock {
+		flex-shrink: 0;
+	}
+}

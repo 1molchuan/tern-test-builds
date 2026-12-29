@@ -368,6 +368,8 @@ impl App {
 	fn rewound(&mut self, rewinding: Rewinding, kept: Kept) {
 		self.drop_undo();
 		let Rewinding { turns, left, again, edited, .. } = rewinding;
+		self.took_over(left.id.clone());
+		self.session.was.1 = true;
 		// Sent again, the prompt settles the rewind at once.
 		self
 			.transcript
@@ -377,6 +379,16 @@ impl App {
 		if let Some(again) = again {
 			enqueue(&mut self.prompts.queue, again);
 		}
+	}
+
+	/// The chat goes on in another session than `left`.
+	fn took_over(&mut self, left: acp::SessionId) {
+		/// As many as a window that was away may have missed.
+		const KEPT: usize = 16;
+		let was = &mut self.session.was.0;
+		was.push(left);
+		let over = was.len().saturating_sub(KEPT);
+		was.drain(..over);
 	}
 
 	/// Whether `session` stays open for an undo.
@@ -421,6 +433,7 @@ impl App {
 			self.draft.composer.set("", None);
 		}
 		if let Some(copy) = self.session.id.replace(left.id) {
+			self.took_over(copy.clone());
 			self.close_session(copy);
 		}
 		self.report_session(ui);

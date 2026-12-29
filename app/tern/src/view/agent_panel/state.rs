@@ -50,6 +50,15 @@ pub(super) fn group_of(pane: &Pane) -> Group {
 }
 
 impl SubtaskState {
+	/// How a task in `state`, for `reason` if it failed, shows. One its user
+	/// stopped did not fail: it is over as one they cancelled is.
+	pub(super) const fn of(state: State, reason: Option<Reason>) -> Self {
+		match (state, reason) {
+			(State::Failed, Some(Reason::UserStopped)) => Self::Task(State::Cancelled),
+			_ => Self::Task(state),
+		}
+	}
+
 	/// Stable `data-task-state` attribute value for CSS and tests.
 	pub(super) const fn key(self) -> &'static str {
 		match self {
@@ -103,13 +112,13 @@ impl SubtaskState {
 			Self::Task(State::Failed) if reason == Some(Reason::Interrupted) => {
 				tr!("stage.tasks.state_interrupted")
 			},
-			Self::Task(State::Failed) if reason == Some(Reason::UserStopped) => {
-				tr!("stage.tasks.state_user_stopped")
-			},
 			Self::Task(State::Failed) if reason == Some(Reason::NotAllowed) => {
 				tr!("stage.tasks.state_not_allowed")
 			},
 			Self::Task(State::Failed) => tr!("stage.tasks.state_failed"),
+			Self::Task(State::Cancelled) if reason == Some(Reason::UserStopped) => {
+				tr!("stage.tasks.state_user_stopped")
+			},
 			Self::Task(State::Cancelled) => tr!("stage.tasks.state_cancelled"),
 			Self::Idle => Cow::Borrowed(""),
 		}

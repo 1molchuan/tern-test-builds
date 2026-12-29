@@ -257,6 +257,88 @@ fn a_reason_or_a_changed_command_rejects_and_then_says_so() {
 	assert!(chat.prompted(2)[1].contains("```sh\nrm -rf dist2\n```"));
 }
 
+/// The event `act` with `value` on the sheet on top, as Tern sends it for
+/// whoever answers from outside the chat.
+fn told(chat: &mut Chat, act: &str, value: Value) {
+	let sheet = chat.sheet();
+	let action = match act {
+		"answer" => Action::Answer(serde_json::from_value(value).expect("answers")),
+		_ => Action::Refuse(value.as_str().expect("a reason").to_owned()),
+	};
+	if let Some(effect) = chat.app.overlays.action(&sheet, action) {
+		chat.app.effect(&mut chat.ui, effect);
+	}
+}
+
+#[test]
+fn every_question_is_told_and_answered_at_once_from_outside() {
+	let ask = |chat: &mut Chat| {
+		let request = serde_json::from_value(json!({
+			"mode": "form", "sessionId": "s1", "message": "Claude has questions",
+			"requestedSchema": {"type": "object", "properties": {
+				"question_0": {"type": "string", "title": "Db", "description": "Which db?",
+					"oneOf": [{"const": "pg", "title": "Postgres (Recommended)"}, {"const": "lite", "title": "SQLite"}]},
+				"question_0_custom": {"type": "string", "title": "Other"},
+				"question_1": {"type": "array", "title": "Tests", "description": "Which tests?",
+					"items": {"type": "string", "enum": ["unit", "e2e"]}},
+				"question_1_custom": {"type": "string", "title": "Other"},
+			}},
+		}))
+		.expect("questions");
+		chat
+			.app
+			.event(&mut chat.ui, Event::Elicitation { id: json!(91), request });
+		chat.app.show_waiting();
+	};
+	let start = || {
+		let mut chat = Chat::with(json!({"protocolVersion": 1}));
+		chat.submit("go", Delivery::Interrupt);
+		ask(&mut chat);
+		chat
+	};
+	let chat = start();
+	let sheet = chat.app.overlays.dialog(DIALOG_ID).expect("the questions");
+	let form = &sheet.props()["request"]["form"];
+	assert_eq!(form.as_array().expect("both").len(), 2);
+	assert_eq!(form[0]["choices"][0]["label"], "Postgres");
+	assert_eq!((&form[0]["multi"], &form[1]["multi"]), (&json!(false), &json!(true)));
+	assert_eq!(form[1]["own"], true);
+
+	let cases = [
+		(
+			json!([["SQLite"], ["unit", "e2e"]]),
+			json!({"question_0": "lite", "question_1": ["unit", "e2e"]}),
+		),
+		(
+			json!([["DuckDB"], ["unit", "fuzzing"]]),
+			json!({"question_0_custom": "DuckDB", "question_1": ["unit"], "question_1_custom": "fuzzing"}),
+		),
+	];
+	for (answers, content) in cases {
+		let mut chat = start();
+		told(&mut chat, "answer", answers);
+		assert_eq!(chat.answered(91)["content"], content);
+	}
+	// Too few, or two where one is asked for: nothing goes.
+	for answers in [json!([["SQLite"]]), json!([["SQLite", "Postgres"], []])] {
+		let mut chat = start();
+		told(&mut chat, "answer", answers);
+		assert!(chat.app.overlays.dialog(DIALOG_ID).is_some());
+	}
+}
+
+#[test]
+fn a_refusal_from_outside_says_why() {
+	let mut chat = Chat::agy();
+	chat.submit("go", Delivery::Interrupt);
+	let call =
+		json!({"toolCallId": "b1", "title": "rm -rf dist", "rawInput": {"command": "rm -rf dist"}});
+	chat.asks_permission(&call, &[("allow", "Yes", "allow_once"), ("reject", "No", "reject_once")]);
+	told(&mut chat, "refuse", json!("keep the build"));
+	assert_eq!(chat.answered(90), json!({"outcome": {"outcome": "selected", "optionId": "reject"}}));
+	assert_eq!(chat.prompted(2)[1], "keep the build");
+}
+
 #[test]
 fn a_reason_waits_for_the_next_turn_where_a_rejection_ends_this_one() {
 	let init = json!({"protocolVersion": 1, "agentInfo": {"name": "OpenCode", "version": "2.4.0"},

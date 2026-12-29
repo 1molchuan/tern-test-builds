@@ -3439,15 +3439,27 @@ fn tier(ui: &mut UiDocument, regions: [NodeId; 3], root: NodeId, floor: Option<N
 	// the pane's bottom (an absolutely positioned parent, as termview's)
 	// keeps the pane's padding under it, and the same at the top (the layer
 	// covers the pane, padding included); a dock in the flow has none. A
-	// dock seated higher (the composer's slot in an empty chat) is not at
-	// the padding.
+	// dock seated higher (`.seated`, the composer's slot in an empty chat) is
+	// not at the padding.
 	let l = ui.rect_now(regions[2]).raw();
 	let d = ui.rect_now(regions[1]).raw();
-	let pinned = ui.parent(regions[1]).is_some_and(|host| {
-		ui.node(host)
-			.style()
-			.computed
-			.is(Property::Position, Keyword::Absolute)
+	let host = ui.parent(regions[1]);
+	let pinned = host.is_some_and(|host| {
+		!ui.has_class(host, "seated")
+			&& ui
+				.node(host)
+				.style()
+				.computed
+				.is(Property::Position, Keyword::Absolute)
+	});
+	// What the host shows over the dock (a question of an agent the chat
+	// started) takes from the pane too.
+	let over: f32 = host.map_or(0.0, |host| {
+		ui.children(host)
+			.iter()
+			.take_while(|&&k| k != regions[1])
+			.map(|&k| ui.rect_now(k).raw().h)
+			.sum()
 	});
 	let under = l.y + l.h - (d.y + d.h);
 	let inset = if pinned && (0.0..=d.h).contains(&under) {
@@ -3455,7 +3467,7 @@ fn tier(ui: &mut UiDocument, regions: [NodeId; 3], root: NodeId, floor: Option<N
 	} else {
 		0.0
 	};
-	let rest = d.y + d.h - ui.rect_now(after).raw().y + 2.0 * inset + between;
+	let rest = d.y + d.h - ui.rect_now(after).raw().y + 2.0 * inset + between + over;
 	let zoom = ui.zoom_of(root).at_least(0.01);
 	Tier::of(zoom.local(pane - rest) - TRANSCRIPT)
 }

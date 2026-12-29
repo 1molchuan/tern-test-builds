@@ -27,6 +27,50 @@ pub struct Options {
 	pub mode:   Vec<(String, String)>,
 	/// Thought-level ids and display names.
 	pub effort: Vec<(String, String)>,
+	/// The agent's other options.
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub other:  Vec<Other>,
+}
+
+/// An option of an agent that is none of its model, mode and thought level.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Other {
+	/// Its id.
+	pub id:      String,
+	/// What the agent calls it.
+	pub name:    String,
+	/// The values it takes: `true` and `false` for a switch.
+	pub choices: Vec<String>,
+}
+
+/// The one of `modes` (ids and names) for an agent whose user is not there.
+///
+/// One that decides what is safe itself, else one that edits without asking.
+/// Never one that asks for nothing at all; `None` leaves it to the agent.
+pub fn unattended<'a>(modes: impl Iterator<Item = (&'a str, &'a str)> + Clone) -> Option<&'a str> {
+	let words = |(id, name): (&'a str, &'a str)| [id.to_lowercase(), name.to_lowercase()];
+	let full = |word: &String| {
+		["full", "bypass", "yolo", "danger", "never", "skip"]
+			.iter()
+			.any(|bad| word.contains(bad))
+	};
+	let decides = |word: &String| {
+		let first = word.split([' ', '-', '_']).next();
+		first == Some("auto") && !word.contains("edit")
+	};
+	let edits = |word: &String| {
+		let word = word.replace(['-', '_', ' '], "");
+		["acceptedit", "autoedit", "workspacewrite"]
+			.iter()
+			.any(|good| word.contains(good))
+	};
+	let mut asked = modes.filter(|mode| !words(*mode).iter().any(full));
+	asked
+		.clone()
+		.find(|mode| words(*mode).iter().any(decides))
+		.or_else(|| asked.find(|mode| words(*mode).iter().any(edits)))
+		.map(|(id, _)| id)
 }
 
 impl Options {
@@ -62,6 +106,7 @@ impl Options {
 				})
 			}),
 			effort: values(acp::SessionConfigOptionCategory::ThoughtLevel).unwrap_or_default(),
+			other:  config.iter().filter_map(Other::of).collect(),
 		}
 	}
 
@@ -90,6 +135,26 @@ impl Options {
 			CACHE.lock().remove(state);
 		}
 		result
+	}
+}
+
+impl Other {
+	/// `option`, unless it is told apart already.
+	fn of(option: &acp::SessionConfigOption) -> Option<Self> {
+		use acp::SessionConfigOptionCategory as Category;
+		if matches!(option.category, Some(Category::Model | Category::Mode | Category::ThoughtLevel))
+		{
+			return None;
+		}
+		let choices = match &option.kind {
+			acp::SessionConfigKind::Select(select) => choices(select)
+				.into_iter()
+				.map(|o| o.value.0.to_string())
+				.collect(),
+			acp::SessionConfigKind::Boolean(_) => vec!["true".into(), "false".into()],
+			_ => return None,
+		};
+		Some(Self { id: option.id.0.to_string(), name: option.name.clone(), choices })
 	}
 }
 
@@ -200,6 +265,7 @@ pub(crate) fn update_config(state: &Path, agent: &str, config: &[acp::SessionCon
 		snapshot.mode = observed.mode;
 	}
 	snapshot.effort = observed.effort;
+	snapshot.other = observed.other;
 	snapshot.known = true;
 	if let Err(error) = snapshot.save(state, agent) {
 		tracing::warn!(agent, %error, "could not cache agent options");
@@ -211,6 +277,29 @@ mod tests {
 	use serde_json::json;
 
 	use super::*;
+
+	#[test]
+	fn an_agent_on_its_own_gets_the_mode_that_decides_never_the_one_that_allows_all() {
+		let pick = |modes: &[(&'static str, &'static str)]| unattended(modes.iter().copied());
+		let claude = [
+			("default", "Manual"),
+			("acceptEdits", "Accept edits"),
+			("plan", "Plan"),
+			("auto", "Auto"),
+			("bypassPermissions", "Bypass permissions"),
+		];
+		assert_eq!(pick(&claude), Some("auto"));
+		assert_eq!(pick(&claude[..3]), Some("acceptEdits"));
+		let codex = [
+			("read-only", "Read-only"),
+			("workspace-write", "Workspace access"),
+			("agent", "Auto review"),
+			("agent-full-access", "Full access"),
+		];
+		assert_eq!(pick(&codex), Some("agent"));
+		assert_eq!(pick(&codex[..2]), Some("workspace-write"));
+		assert_eq!(pick(&[("plan", "Plan"), ("yolo", "Auto everything (yolo)")]), None);
+	}
 
 	#[test]
 	fn delegate_options_reuse_reads_and_detect_external_process_changes() {

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use tern_acpchat::Start;
 
 use super::Chat;
-use crate::daemon::handoff_token;
+use crate::{daemon::handoff_token, session::orchestration::ledger};
 
 /// What `tern acp …` was asked to do.
 #[derive(Debug, PartialEq, Eq)]
@@ -58,7 +58,15 @@ pub(super) fn parse(args: Vec<String>) -> Result<Invocation, String> {
 				.ok_or_else(|| stencil_i18n::tr!("cli.acp_args.needs_a_value", flag = flag,))
 		};
 		match flag {
-			"--delegated" if inline.is_none() => chat.delegated = true,
+			"--delegated" => {
+				chat.delegated = true;
+				if let Some(data) = inline {
+					let task = ledger::Start::decode(data).ok_or_else(|| {
+						stencil_i18n::tr!("cli.acp_args.unknown_option", arg = arg.as_str(),)
+					})?;
+					chat.task = Some(task);
+				}
+			},
 			"--resume" => set_start(&mut chat, Start::Resume(value()?))?,
 			"--fork" => set_start(&mut chat, Start::Fork(value()?))?,
 			"--continue" if inline.is_none() => set_start(&mut chat, Start::Continue)?,
@@ -116,6 +124,23 @@ pub(super) fn parse(args: Vec<String>) -> Result<Invocation, String> {
 		},
 		(None, _) => return Err(stencil_i18n::tr!("cli.acp_args.usage").into_owned()),
 	};
+	// omp draws its own chat, and takes the file as it is.
+	if let Some(session) = chat.task.as_ref().and_then(|task| task.resume.clone())
+		&& agent != "omp"
+	{
+		let session = session
+			.strip_prefix(agent.as_str())
+			.and_then(|rest| rest.strip_prefix(':'))
+			.filter(|session| !session.is_empty())
+			.ok_or_else(|| {
+				stencil_i18n::tr!(
+					"cli.acp_args.which_agent_s_session_is_agent_session",
+					token = session.as_str(),
+				)
+			})?;
+		set_start(&mut chat, Start::Resume(session.to_owned()))?;
+	}
+	chat.delegated &= chat.task.as_ref().is_none_or(|task| !task.users);
 	// What came here names the session itself.
 	if chat.carried.is_some() && chat.start != Start::New {
 		return Err(
@@ -225,6 +250,38 @@ mod tests {
 			assert_eq!(got.ok(), want, "{args:?}");
 		}
 	}
+
+	#[test]
+	fn a_delegated_chat_opens_its_session_again() {
+		let parsed = |agent: &str, resume: &str| {
+			let task = ledger::Start {
+				chat: "c".into(),
+				resume: Some(resume.into()),
+				..ledger::Start::default()
+			};
+			parse(vec![agent.into(), format!("--delegated={}", task.encode())]).map(|parsed| {
+				match parsed {
+					Invocation::Direct { chat, .. } => chat.start,
+					typed => panic!("{typed:?}"),
+				}
+			})
+		};
+		assert_eq!(parsed("claude", "claude:a:b"), Ok(Start::Resume("a:b".into())));
+		assert_eq!(parsed("omp", "/s/1.jsonl"), Ok(Start::New), "omp gets the file itself");
+		// Its user opened it: nothing another agent's chat starts with is its.
+		for users in [false, true] {
+			let task =
+				ledger::Start { resume: Some("claude:a".into()), users, ..ledger::Start::default() };
+			let args = vec!["claude".into(), format!("--delegated={}", task.encode())];
+			let Ok(Invocation::Direct { chat, .. }) = parse(args) else {
+				panic!("direct invocation")
+			};
+			assert_eq!(chat.delegated, !users);
+		}
+		assert!(parsed("claude", "codex:a").is_err());
+		assert!(parsed("claude", "claude:").is_err());
+	}
+
 	#[test]
 	fn delegated_defaults_are_read_from_current_target_settings_and_cli_wins() {
 		use crate::settings::Settings;

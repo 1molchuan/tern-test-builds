@@ -55,6 +55,11 @@ pub enum Action {
 	Comment(Comment),
 	/// The document's comment with this id was deleted.
 	Uncomment(String),
+	/// Every question answered at once, from outside the chat: for each in
+	/// turn the labels picked, or the answer in other words.
+	Answer(Vec<Vec<String>>),
+	/// The request turned down from outside the chat, and why.
+	Refuse(String),
 }
 
 /// What an overlay asks the app to do.
@@ -657,7 +662,7 @@ pub fn parked_node(
 	kind: &str,
 	summary: &str,
 	leave: &Button<'_>,
-) -> Node<Msg> {
+) -> ui::Col<Msg> {
 	let show = stencil_i18n::tr!("overlay.show");
 	let button = |act: &str, label: &str, title: String| {
 		ui::row()
@@ -687,7 +692,7 @@ pub fn parked_node(
 			button("show", &show, stencil_i18n::tr!("overlay.show_the_question").into_owned())
 				.tone("accent"),
 		);
-	ui::col().key(key).role(role).child(actions).into()
+	ui::col().key(key).role(role).child(actions)
 }
 
 /// One row of an ask sheet's option list.

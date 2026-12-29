@@ -159,6 +159,12 @@ pub struct Launch {
 	pub effort:        Option<String>,
 	/// A mode to select once the session exists.
 	pub mode:          Option<String>,
+	/// Another agent started the chat and its user may not be looking: without
+	/// a [`Self::mode`] it gets the one that asks least short of everything
+	/// ([`delegate_options::unattended`]).
+	pub unattended:    bool,
+	/// Other options to set once the session exists, by id.
+	pub options:       Vec<(String, String)>,
 	/// A first prompt to send.
 	pub prompt:        Option<String>,
 	/// Where agents are installed and cached.

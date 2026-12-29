@@ -368,7 +368,9 @@ until they're resolved, one stack per kind with how long each has waited.
 Click a stack to unfold it; hover a card for **Options**, **›** to open it
 in place and answer there, or **×** to put it off for later. A click on a
 card brings its pane up over the tab you're in, a double click goes to its
-tab. What finished shows as a passing banner instead.
+tab. What finished shows as a passing banner instead. What an agent started
+by the chat you're in asks stands over that chat's message box instead of on a
+card.
 
 ⇧⌘I (Ctrl+Shift+I) moves the keys to the cards: ↑↓ move, Space unfolds a
 stack or opens a card, Enter picks (Allow once, an option, a reply), 1–9
@@ -434,7 +436,8 @@ the menu and leaves your text in place.
   send your message. Enter asks your agent to queue the task. Ctrl+Enter
   asks it to steer the running turn in that chat.
   Click the chat title or **Reference** to let the agent read its latest reply.
-  A chat on a remote host can only choose chats it already has tasks with.
+  A chat on a remote host lists the chats on that host, and those on your
+  other machines once Settings › Hosts lets it use them.
 
 Your message goes to the chat you are in, word for word, with a short note
 on how to call the agents you named. That agent decides what each one does,
@@ -443,13 +446,14 @@ so you can write "`#claude` designs it, `#codex` builds it" in one message. A
 
 The agent starts the others with `tern agents start`, each in a chat of its
 own that the Agents sidebar shows under the original (**Show/hide agents** in
-the palette). A child chat gets a tab in the top bar while you view it.
-Use **Back to parent chat** above the draft to return one level, or press
+the palette). A child chat gets a tab in the top bar once you open it. The tab
+stays until you close it, which only takes it off the bar: the chat goes on
+under its parent in the Agents sidebar. Use **Back to parent chat** above the draft to return one level, or press
 Escape with an empty draft while the child is idle. On a phone, use Back
 in the top bar or swipe from the left edge.
 Each also has a card above the message box of the chat that
-started it. Click the card for a closer look, double-click it to open the
-chat, and right-click it to send a message, switch the model, stop the turn or
+started it. Click the card to open the chat, or, while it waits for you, to show
+what it asks. Right-click it to send a message, switch the model, stop the turn or
 finish and archive the task. For a running task, choose **Queue** (Enter),
 **Steer** (Ctrl+Enter) or **Stop and send**. The agent can ask to be woken
 when they finish, need an approval or stop making progress, and then reads
@@ -458,39 +462,92 @@ wakes the original chat once you open it again. A machine whose Tern is too
 old to keep tasks forgets them with the window (`window only` in `tern
 agents hosts`).
 
-- An agent controls only the tasks it started. The agents it starts can
-  start others, which can start none, and one chat runs at most eight tasks
-  at once.
-- An agent can refuse a task's permission request or allow it once. Lasting
-  permissions stay yours to give, in the task's own chat.
+- An agent can read, message, answer, watch and stop every open chat on its
+  machine, not only the tasks it started. It can archive only its own tasks.
+  To the chat it works for it can leave a message, which says who wrote it; on
+  another machine only once Settings › Hosts lets it use that one.
+  The agents it starts can start others, which can start none, and one chat
+  runs at most sixteen tasks at once.
+- A Tern window has to be open: it starts the agents, gives them their messages
+  and wakes the chat that asked. With none open, agents at work go on, and the
+  rest happens once you open one.
+- When an agent writes to a task whose chat you closed, or that was archived,
+  Tern opens the chat again in a tab of its own, with all that was said in it.
+  A chat you opened yourself keeps its own settings then.
+- A task stands as its chat does. Stop an agent in its chat and go on there
+  whenever you like: the task runs again, and ends with what comes of it. The
+  agent that started it hears that you stopped it, and hears again once there
+  is a result. If you only talk on after a task is done, it isn't woken, and
+  reading the task gives it the latest reply with a note that you wrote there.
+  What it had queued behind a turn you stopped, or that failed, waits until it
+  writes again or you go on there.
+- A Claude Code or OpenCode task isn't over while subagents of its own still
+  work in the background.
+- The agent that started a task is woken for its permission requests and
+  questions and answers them: it can refuse with a reason, allow once or, as
+  you can, allow for longer. You can still answer first, in the sidebar or the
+  task's chat. Tern notifies you only when a request is left to you, or has
+  waited for half a minute while you are in another app.
+- When it's your turn, the request stands over the message box of the chat that
+  started the task, exactly as the task's own chat shows it: allow, refuse with
+  a reason, change the command or fill in the form there, and go on writing
+  below it. That is when agents don't answer approvals, when Tern can't tell
+  all of a request, and when the agent that started the task hasn't answered
+  and rests or is busy with something else. The arrow puts the request aside,
+  and its card brings it back. A sign-in still needs the task's own chat.
+- To answer everything yourself, turn off **Agents answer
+  approvals** in Settings › Agents › Agent delegation. The switch of the window
+  that shows the chats counts, also for agents on remote hosts.
 - The Agents sidebar shows all of a request before you answer it: the whole
   command, every other input and the changes to each file. When Tern isn't
   told all of it, you and the agent that asked can only deny it there. To
-  allow it, open the task's own chat. Requests from omp are yours to allow, as
-  omp can't confirm that it told all of them.
+  allow it, use the request over the message box of the chat that started the
+  task, or open the task's own chat. omp can't confirm that it told all of a
+  request, so read those with care.
 - An agent on a remote host can start agents on that same host. To let it use
   your other machines, this one included, turn on the switch for that host in
   Settings › Hosts. Turn it on only for hosts you trust: their agents can then
-  give work to agents on every machine you are connected to. Hosts you keep
-  from other devices stay hidden from them, and you answer every approval
-  yourself.
+  start agents on every machine you are connected to, and read, answer and
+  stop every chat there. Hosts you keep from other devices stay hidden from
+  them.
 
 Settings › Hosts also has the model, permission mode and reasoning effort
 each agent on a machine starts with when another agent calls it. Agents you
 open yourself keep their own. The choices come from the agent's last chat on
-that machine, so one never used there has none yet.
+that machine, so one never used there has none yet. With no permission mode
+chosen, a called agent starts in the one that decides by itself what is safe
+(such as **Auto**), or accepts edits where it has no such mode. It never starts
+with full access unless you or the agent that calls it chose that.
 
-`tern agents guide` lists the commands: an agent can also read a task's last
-turns, send follow-ups, switch its model (`tern agents model REF MODEL`) and
-archive it. `tern agents tasks` shows every task from any shell.
+`tern agents guide` lists the commands. Among others an agent can:
+
+- see in `tern agents hosts` which models, modes, efforts and options each
+  agent takes, and start one with them (`--model`, `--mode`, `--effort`,
+  `--option ID=VALUE`), in one of the folders in use there (`--cwd`);
+- give a task a checkout of its own with `--worktree BRANCH` (and `--base REV`),
+  in `<repository>.worktrees/<branch>` beside the repository, so that several
+  agents can edit at once. What you have not committed is not in it, and Tern
+  leaves the checkout for you to merge and remove;
+- list every open chat (`tern agents chats`), read its last turns or a range of
+  them (`--from`, `--to`) with what was done in each, wait for it
+  (`tern agents wait REF`), switch its model or archive a task. An archived
+  task can still be read;
+- have a `--note` repeated to it when it is woken.
+
+`tern agents tasks` shows every task from any shell. When an agent tells you of
+a task it can link it (`tern://chat/REF`): click the link to go to the chat, or
+to open an archived one again.
+
+Tern tells your agents of all this in a skill, `tern-delegation`, which it
+writes to `~/.agents/skills` and `~/.claude/skills` on each machine and keeps
+up to date. If you edit it or delete its `SKILL.md`, Tern leaves it alone.
 
 `tern agents send REF TEXT` queues the message by default. Use `--queue`
 to request this explicitly, `--steer` to insert it into a running task or
 chat, or `--interrupt` to stop the task's current turn first. The MCP
 `send` tool takes `delivery` set to `queue` or `steer`, or `interrupt` set
-to true. When an agent joins an existing conversation mid-turn, the user
-keeps control of that turn's approvals. A chat waiting for approval takes
-the message once it can accept input.
+to true. A chat waiting for approval takes the message once it can accept
+input.
 
 For agents that prefer tools, `tern agents mcp` is an MCP server over stdio
 with the same operations and the same limits. Add it under Settings › Agents ›

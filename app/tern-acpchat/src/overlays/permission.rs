@@ -67,6 +67,9 @@ pub(super) struct Told {
 	/// card that has no room for all of it.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	gist:     Option<String>,
+	/// The sheet takes a refusal that says why ([`Action::Refuse`]).
+	#[serde(skip_serializing_if = "std::ops::Not::not")]
+	refuse:   bool,
 }
 
 impl Told {
@@ -96,6 +99,7 @@ impl Told {
 				.collect(),
 			lasting: None,
 			gist: None,
+			refuse: false,
 		}
 	}
 
@@ -382,6 +386,7 @@ impl Permission {
 		if let Some(note) = asked.only_note() {
 			told = told.in_short(note);
 		}
+		told.refuse = true;
 		let mut sheet = Self {
 			key,
 			id,
@@ -898,9 +903,14 @@ impl Overlay for Permission {
 				)
 				.on_action("change", msg(&self.key, Action::Act("change".to_owned())));
 		}
+		let sheet = self.key.clone();
 		self
 			.sheet(&asked)
 			.prop("request", &self.told)
+			.on_action_with("refuse", move |action| {
+				let why = action.value.as_ref().and_then(Value::as_str);
+				msg(&sheet, Action::Refuse(why.unwrap_or_default().to_owned()))
+			})
 			.child(actions_after(Some(menu.into()), &self.key, &buttons))
 			.into()
 	}
@@ -953,6 +963,12 @@ impl Overlay for Permission {
 				"send" => self.send(),
 				_ => Step::Stay,
 			},
+			Action::Refuse(why) if why.trim().is_empty() => self.reject(),
+			Action::Refuse(why) => Step::Finish(Effect::Refuse {
+				id:      self.id.clone(),
+				outcome: self.rejection(),
+				say:     why.trim().to_owned(),
+			}),
 			Action::Act(act) if act == "deny" => self.reject(),
 			Action::Act(act) if act == "menu-open" || act == "menu-closed" => {
 				self.menu = act == "menu-open";

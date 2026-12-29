@@ -978,6 +978,7 @@ const fn empty_tab(id: u64, space: u64) -> Tab {
 		pips: Vec::new(),
 		sheets: Vec::new(),
 		glimpse: None,
+		kept: false,
 	}
 }
 

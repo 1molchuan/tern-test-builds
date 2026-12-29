@@ -28,6 +28,10 @@
 //! (`super::file::guard_close`). Window close and quitting keep that text
 //! as hot exit instead.
 //!
+//! A child chat's own tab ends nothing: closing it takes it off the strip, and
+//! the chat goes on under its parent in Agents
+//! ([`crate::session::Session::put_away`]).
+//!
 //! New resource limits for a tab restart its programs ([`limit`]): the same
 //! setting decides whether a message box ([`super::ask::limit`]) asks first
 //! when busy programs would end.
@@ -91,6 +95,12 @@ fn whole(app: &Tern, target: Target) -> Target {
 /// [`Settings::confirm_close`](crate::settings::Settings::confirm_close)
 /// says.
 pub fn close(app: &mut Tern, target: Target) -> Closing {
+	if let Target::Tab(id) = target
+		&& app.session.put_away(id)
+	{
+		app.render();
+		return Closing::Closed;
+	}
 	let target = whole(app, target);
 	if let Some(space) = locked(app, target) {
 		refuse_locked(app, space);
@@ -119,6 +129,12 @@ pub fn close(app: &mut Tern, target: Target) -> Closing {
 /// Closes the focused pane, taking the desktop window with its final tab.
 /// The quick terminal instead hides with a fresh shell (`super::quick`).
 pub(super) fn close_focused(app: &mut Tern) {
+	if let Some(tab) = app.session.tab().map(|tab| tab.id)
+		&& app.session.put_away(tab)
+	{
+		app.render();
+		return;
+	}
 	let s = &app.session;
 	let target = s.focus_id().map(|id| {
 		if cfg!(desktop)
@@ -177,7 +193,15 @@ pub fn window_requested(app: &mut Tern) -> bool {
 /// [`Settings::confirm_close`](crate::settings::Settings::confirm_close)
 /// says, rather than each question replacing the one before.
 pub fn close_tabs(app: &mut Tern, ids: &[u64]) -> Closing {
-	let targets: Vec<Target> = ids.iter().map(|&id| Target::Tab(id)).collect();
+	let targets: Vec<Target> = ids
+		.iter()
+		.filter(|&&id| !app.session.put_away(id))
+		.map(|&id| Target::Tab(id))
+		.collect();
+	app.render();
+	if targets.is_empty() {
+		return Closing::Closed;
+	}
 	if let Some(space) = targets.iter().find_map(|&t| locked(app, t)) {
 		refuse_locked(app, space);
 		return Closing::Refused;

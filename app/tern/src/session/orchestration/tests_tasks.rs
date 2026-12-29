@@ -13,7 +13,7 @@ use stencil_encoding::base64::{Engine as _, STANDARD};
 
 use super::{
 	Chat,
-	api::{self, Caller, ChatRef, Delivery, Error, Reason, Reply, Start, State, Task},
+	api::{self, By, ChatRef, Delivery, Error, Reason, Reply, Shown, Start, State, Task},
 	ledger::{self, Mark, Op, Wake, WakeItem},
 	tasks::{GATHER_MAX_MS, GATHER_MS, turn_view},
 };
@@ -27,7 +27,7 @@ use crate::{
 	plugins::ops::agents::{self, Turn},
 	session::{
 		Session,
-		hosts::{self, HostId, HostState},
+		hosts::{self, HostId, HostState, LOCAL},
 		tests::{Heard, heard},
 	},
 	settings::Settings,
@@ -36,7 +36,7 @@ use crate::{
 
 pub(super) type Log = Arc<Mutex<Vec<u8>>>;
 
-pub(super) fn add_chat(s: &mut Session, id: u64, sendable: bool) -> Arc<Mutex<Vec<u8>>> {
+pub(crate) fn add_chat(s: &mut Session, id: u64, sendable: bool) -> Arc<Mutex<Vec<u8>>> {
 	let buf = Arc::new(Mutex::new(Vec::new()));
 	s.pane_mut(id).unwrap().term =
 		Some(crate::view::surface::omp_chat(json!({"sendable": sendable}), Heard(buf.clone())));
@@ -55,7 +55,7 @@ pub(super) fn frame(s: &mut Session, id: u64, ops: serde_json::Value) {
 		.feed(format!("\x1b_tsp;f;{body}\x1b\\").as_bytes());
 }
 
-pub(super) fn prompt(s: &mut Session, id: u64, node: &str, text: &str) {
+pub(crate) fn prompt(s: &mut Session, id: u64, node: &str, text: &str) {
 	frame(
 		s,
 		id,
@@ -68,7 +68,7 @@ pub(super) fn prompt(s: &mut Session, id: u64, node: &str, text: &str) {
 	);
 }
 
-pub(super) fn reply(s: &mut Session, id: u64, node: &str, text: &str) {
+pub(crate) fn reply(s: &mut Session, id: u64, node: &str, text: &str) {
 	frame(
 		s,
 		id,
@@ -81,7 +81,7 @@ pub(super) fn reply(s: &mut Session, id: u64, node: &str, text: &str) {
 	);
 }
 
-pub(super) fn status(s: &mut Session, id: u64, state: &str) {
+pub(crate) fn status(s: &mut Session, id: u64, state: &str) {
 	let term = s.pane_mut(id).unwrap().term.as_mut().expect("terminal");
 	term
 		.screen_mut()
@@ -112,20 +112,43 @@ fn rig() -> Rig {
 	Rig { s, main, log, parent, devbox }
 }
 
+/// The agent of `chat`, on this machine.
+pub(super) const fn by(chat: &ChatRef) -> By<'_> {
+	By { home: LOCAL, me: Some(chat) }
+}
+
+/// The state of the task an operation answered with.
+fn stands(shown: Result<Shown, Error>) -> State {
+	match shown {
+		Ok(Shown::Task(task)) => task.state,
+		shown => panic!("no task: {shown:?}"),
+	}
+}
+
 impl Rig {
 	fn start(&mut self, prompt: &str) -> Result<Task, Error> {
-		api::start(&mut self.s, &self.parent, Start {
-			node:   Some("me@devbox".into()),
-			cwd:    None,
-			agent:  "codex".into(),
-			title:  None,
+		self.start_on("codex", prompt)
+	}
+
+	fn start_on(&mut self, agent: &str, prompt: &str) -> Result<Task, Error> {
+		let home = self
+			.s
+			.chat_pane(&self.parent)
+			.map_or(LOCAL, |p| hosts::host_of(p.id));
+		let by = By { home, me: Some(&self.parent) };
+		api::start(&mut self.s, by, Start {
+			node: Some("me@devbox".into()),
+			cwd: None,
+			agent: agent.into(),
+			title: None,
 			prompt: prompt.into(),
-			watch:  true,
+			watch: true,
+			..Start::default()
 		})
 	}
 
-	fn agent(&self) -> Caller {
-		Caller::Agent(self.parent.clone())
+	fn agent(&self) -> ChatRef {
+		self.parent.clone()
 	}
 
 	fn pane(&self, task: &Task) -> u64 {
@@ -138,7 +161,11 @@ impl Rig {
 
 	/// A task whose prompt reached its agent, that agent's pane and log.
 	fn running(&mut self, text: &str) -> (Task, u64, Log) {
-		let task = self.start(text).unwrap();
+		self.running_on("codex", text)
+	}
+
+	fn running_on(&mut self, agent: &str, text: &str) -> (Task, u64, Log) {
+		let task = self.start_on(agent, text).unwrap();
 		let pane = self.pane(&task);
 		let log = add_chat(&mut self.s, pane, true);
 		self.s.poll();
@@ -319,6 +346,281 @@ fn a_turn_its_user_stopped_is_interrupted_and_keeps_what_was_said() {
 	assert_eq!((read.task.reason, read.reply), (Some(Reason::UserStopped), None));
 }
 
+/// Its user writes `text` into the chat of `pane`, whose agent takes it up.
+fn goes_on(s: &mut Session, pane: u64, node: &str, text: &str) {
+	prompt(s, pane, node, text);
+	status(s, pane, "working");
+	s.poll();
+}
+
+#[test]
+fn a_task_goes_on_with_its_chat_after_its_user_stopped_it() {
+	let mut r = rig();
+	let (task, pane, _) = r.running("long work");
+	reply(&mut r.s, pane, "part", "half of it");
+	abort(&mut r.s, pane, "part");
+	assert_eq!(r.at(&task).reason, Some(Reason::UserStopped));
+	assert_eq!(texts(&r.log).len(), 1);
+	r.parent_rests();
+	tick(&mut r.s, 60_000);
+	assert_eq!(r.at(&task).state, State::Failed, "nothing more happened");
+
+	goes_on(&mut r.s, pane, "more", "go on, but shorter");
+	let at = r.at(&task);
+	assert_eq!((at.state, at.reason, at.ended_ms), (State::Running, None, None));
+	// What it asks meanwhile is the task's.
+	permission(&mut r.s, pane, "perm", &SHEET);
+	r.s.poll();
+	assert_eq!(r.at(&task).state, State::AwaitingApproval);
+	assert!(texts(&r.log)[0].contains(stencil_i18n::tr!("stage.tasks.wake_approval").as_ref()));
+	r.parent_rests();
+	frame(&mut r.s, pane, json!([["del", "perm"]]));
+	status(&mut r.s, pane, "working");
+	r.s.poll();
+	r.finish(pane, "whole", "all of it");
+	let read = api::read(&r.s, &task.id).unwrap();
+	assert_eq!((read.task.state, read.reply.as_deref()), (State::Done, Some("all of it")));
+	assert_eq!(read.note.as_deref(), Some(stencil_i18n::tr!("stage.tasks.note_taken").as_ref()));
+	// It was told of no result before.
+	let sent = texts(&r.log);
+	assert_eq!(sent.len(), 1);
+	assert!(sent[0].contains(stencil_i18n::tr!("stage.tasks.wake_completed").as_ref()), "{sent:?}");
+	r.parent_rests();
+
+	// What they talk about in there from now on is theirs.
+	goes_on(&mut r.s, pane, "chat", "and what is a mutex?");
+	assert_eq!(r.at(&task).state, State::Running);
+	r.finish(pane, "talk", "a lock");
+	assert_eq!(r.at(&task).state, State::Done);
+	assert!(texts(&r.log).is_empty());
+	// A result asked for again is one of the parent's own.
+	let me = r.agent();
+	api::send(&mut r.s, by(&me), &task.id, "again".into(), Delivery::Queue, true, None).unwrap();
+	prompt(&mut r.s, pane, "again", "again");
+	r.finish(pane, "last", "once more");
+	let read = api::read(&r.s, &task.id).unwrap();
+	assert_eq!((read.reply.as_deref(), read.note), (Some("once more"), None));
+	assert_eq!(texts(&r.log).len(), 1);
+}
+
+#[test]
+fn a_task_stopped_and_gone_on_with_at_once_never_ends_in_between() {
+	let mut r = rig();
+	let (task, pane, _) = r.running("long work");
+	reply(&mut r.s, pane, "nothing", "");
+	let mark = json!({"id": "cut", "k": "text", "p": {"role": "omp.assistant.abort"}});
+	frame(&mut r.s, pane, json!([["add", "cut", "nothing", null, mark]]));
+	goes_on(&mut r.s, pane, "more", "use the other branch");
+	assert_eq!(r.at(&task).state, State::Running);
+	r.finish(pane, "done", "used it");
+	let read = api::read(&r.s, &task.id).unwrap();
+	assert_eq!((read.task.state, read.reply.as_deref()), (State::Done, Some("used it")));
+	let sent = texts(&r.log);
+	assert_eq!(sent.len(), 1, "{sent:?}");
+	assert!(sent[0].contains(stencil_i18n::tr!("stage.tasks.wake_completed").as_ref()));
+	r.parent_rests();
+
+	// The same between two looks of the window.
+	let (task, pane, _) = r.running("other work");
+	reply(&mut r.s, pane, "none", "");
+	let mark = json!({"id": "cut2", "k": "text", "p": {"role": "omp.assistant.abort"}});
+	frame(&mut r.s, pane, json!([["add", "cut2", "none", null, mark]]));
+	prompt(&mut r.s, pane, "quick", "just say yes");
+	r.finish(pane, "yes", "yes");
+	let read = api::read(&r.s, &task.id).unwrap();
+	assert_eq!((read.task.state, read.reply.as_deref()), (State::Done, Some("yes")));
+	assert_eq!(texts(&r.log).len(), 1);
+}
+
+#[test]
+fn a_task_stopped_again_after_it_went_on_stands_as_stopped() {
+	let mut r = rig();
+	let (task, pane, _) = r.running("long work");
+	reply(&mut r.s, pane, "one", "half");
+	abort(&mut r.s, pane, "one");
+	texts(&r.log);
+	r.parent_rests();
+	goes_on(&mut r.s, pane, "more", "go on");
+	reply(&mut r.s, pane, "two", "three quarters");
+	abort(&mut r.s, pane, "two");
+	let read = api::read(&r.s, &task.id).unwrap();
+	assert_eq!((read.task.state, read.task.reason), (State::Failed, Some(Reason::UserStopped)));
+	assert_eq!(read.reply.as_deref(), Some("three quarters"));
+	assert_eq!(texts(&r.log).len(), 1);
+}
+
+#[test]
+fn a_cancelled_task_stays_so_until_its_chat_goes_on() {
+	let mut r = rig();
+	let (task, pane, _) = r.running("long work");
+	let me = r.agent();
+	api::cancel(&mut r.s, by(&me), &task.id).unwrap();
+	// The agent takes its time to stop.
+	for _ in 0..5 {
+		tick(&mut r.s, 1_000);
+	}
+	assert_eq!(r.at(&task).state, State::Cancelled);
+	reply(&mut r.s, pane, "part", "half");
+	abort(&mut r.s, pane, "part");
+	tick(&mut r.s, 60_000);
+	assert_eq!(r.at(&task).state, State::Cancelled);
+	goes_on(&mut r.s, pane, "mine", "finish it for me");
+	assert_eq!(r.at(&task).state, State::Running);
+	// It is the user's now: it takes no room of the parent's, which cancelled
+	// it itself and hears nothing.
+	assert!(texts(&r.log).is_empty());
+	r.finish(pane, "whole", "there");
+	assert_eq!(r.at(&task).state, State::Done);
+	assert!(texts(&r.log).is_empty());
+	api::archive(&mut r.s, by(&me), &task.id).unwrap();
+	assert!(r.s.pane(pane).is_some(), "and theirs to close");
+}
+
+#[test]
+fn an_agent_that_goes_on_by_itself_has_its_task_go_on() {
+	let mut r = rig();
+	let (task, pane, _) = r.running("build it in the background");
+	r.finish(pane, "first", "it builds");
+	assert_eq!(texts(&r.log).len(), 1);
+	r.parent_rests();
+	// Its command is done, and it takes that up unasked.
+	tick(&mut r.s, 60_000);
+	status(&mut r.s, pane, "working");
+	r.s.poll();
+	assert_eq!(r.at(&task).state, State::Done, "that may be a moment's");
+	tick(&mut r.s, 2_000);
+	assert_eq!(r.at(&task).state, State::Running);
+	r.finish(pane, "second", "it is built");
+	let read = api::read(&r.s, &task.id).unwrap();
+	assert_eq!((read.task.state, read.last.as_deref()), (State::Done, Some("it is built")));
+	assert_eq!(read.note, None, "nobody took it over");
+	assert!(texts(&r.log).is_empty());
+}
+
+#[test]
+fn a_parent_hears_again_once_the_agents_of_its_agent_are_done() {
+	let mut r = rig();
+	let (task, pane, _) = r.running("split it up");
+	let called = api::chat_ref(&mut r.s, pane).unwrap();
+	let mut below = Vec::new();
+	for (name, text) in [("one", "part one"), ("two", "part two")] {
+		let home = r.devbox;
+		let by = By { home, me: Some(&called) };
+		let start =
+			Start { agent: "codex".into(), prompt: text.into(), watch: true, ..Start::default() };
+		let sub = api::start(&mut r.s, by, start).unwrap();
+		let at = r.pane(&sub);
+		add_chat(&mut r.s, at, true);
+		r.s.poll();
+		prompt(&mut r.s, at, name, text);
+		status(&mut r.s, at, "working");
+		r.s.poll();
+		below.push((sub, at));
+	}
+	r.finish(pane, "waits", "two agents are on it");
+	assert_eq!(texts(&r.log).len(), 1);
+	r.parent_rests();
+	for (n, (_, at)) in below.iter().enumerate() {
+		r.finish(*at, &format!("r{n}"), "done");
+		let news = stencil_i18n::tr!("stage.tasks.wake", id = format!("w{n}"));
+		goes_on(&mut r.s, pane, &format!("news{n}"), &news);
+		assert_eq!(r.at(&task).state, State::Running);
+		r.finish(pane, &format!("took{n}"), &format!("took {n}"));
+		let read = api::read(&r.s, &task.id).unwrap();
+		assert_eq!((read.task.state, read.note), (State::Done, None));
+		assert_eq!(texts(&r.log).len(), n, "only with the last of them");
+		r.parent_rests();
+	}
+}
+
+/// Has the tray of `pane`'s chat show a subagent of its agent's own.
+fn subagent(s: &mut Session, pane: u64, name: &str, status: &str) {
+	let id = format!("card-{name}");
+	let tray = json!({"id": "own-tray", "k": "col", "p": {"role": "omp.tray"}, "c": [
+		{"id": id, "k": "col", "p": {"role": "omp.tray.card", "item": "agent",
+			"ref": name, "status": status}}]});
+	frame(s, pane, json!([["del", "own-tray"], ["add", "own-tray", "dock", null, tray]]));
+}
+
+#[test]
+fn a_task_is_not_over_while_subagents_of_its_agent_report_back() {
+	let mut r = rig();
+	let offered = r#"{"available_agents":[["codex","Codex"],["claude","Claude"]]}"#;
+	r.s.hear_host_prefs(r.devbox, offered, String::new());
+	let (task, pane, _) = r.running_on("claude", "split it up");
+	let (left, other, log) = r.running_on("claude", "split that too");
+	subagent(&mut r.s, pane, "Look", "running");
+	r.finish(pane, "waits", "one is looking");
+	tick(&mut r.s, 60_000);
+	assert_eq!(r.at(&task).state, State::Running);
+	assert!(texts(&r.log).is_empty());
+	// It reports, and its agent takes a moment to go on with that.
+	subagent(&mut r.s, pane, "Look", "done");
+	tick(&mut r.s, 3_000);
+	assert_eq!(r.at(&task).state, State::Running);
+	status(&mut r.s, pane, "working");
+	r.s.poll();
+	r.finish(pane, "whole", "it found two");
+	let read = api::read(&r.s, &task.id).unwrap();
+	assert_eq!((read.task.state, read.last.as_deref()), (State::Done, Some("it found two")));
+	assert_eq!(texts(&r.log).len(), 1);
+	r.parent_rests();
+
+	// One that takes nothing up by itself is over with its reply.
+	let (codex, its, _) = r.running("ask two");
+	subagent(&mut r.s, its, "Look", "running");
+	r.finish(its, "asked", "asked them");
+	assert_eq!(r.at(&codex).state, State::Done);
+	assert_eq!(texts(&r.log).len(), 1);
+	r.parent_rests();
+
+	// Cancelled, it is not brought back by them.
+	subagent(&mut r.s, other, "Dig", "running");
+	r.finish(other, "waits2", "one digs");
+	assert_eq!(r.at(&left).state, State::Running);
+	texts(&log);
+	api::cancel(&mut r.s, By::USER, &left.id).unwrap();
+	let stop = heard(&log, "action");
+	assert_eq!((&stop[0]["act"], &stop[0]["value"]), (&json!("tray.stop"), &json!("Dig")));
+	assert_eq!(r.at(&left).state, State::Cancelled);
+}
+
+#[test]
+fn a_chat_opened_again_does_not_bring_its_task_back() {
+	let mut r = rig();
+	let (task, pane, _) = r.running("long work");
+	reply(&mut r.s, pane, "part", "half of it");
+	abort(&mut r.s, pane, "part");
+	texts(&r.log);
+	r.parent_rests();
+	// Its program starts again and reads the transcript anew, with a line of
+	// its agent's own after the turn.
+	r.s.pane_mut(pane).unwrap().term = None;
+	tick(&mut r.s, 1_000);
+	add_chat(&mut r.s, pane, true);
+	prompt(&mut r.s, pane, "again-p", "long work");
+	reply(&mut r.s, pane, "again-r", "half of it");
+	r.s.poll();
+	prompt(&mut r.s, pane, "again-i", "[Request interrupted by user]");
+	r.s.poll();
+	tick(&mut r.s, 60_000);
+	assert_eq!(r.at(&task).reason, Some(Reason::UserStopped));
+	assert!(texts(&r.log).is_empty());
+	// Nor does a message that had joined the turn, which it shows as a turn of
+	// its own now.
+	reply(&mut r.s, pane, "again-l", "the rest");
+	status(&mut r.s, pane, "done");
+	tick(&mut r.s, 60_000);
+	assert_eq!(r.at(&task).reason, Some(Reason::UserStopped));
+	assert!(texts(&r.log).is_empty());
+	// What comes from now on does.
+	goes_on(&mut r.s, pane, "more", "go on");
+	assert_eq!(r.at(&task).state, State::Running);
+	r.finish(pane, "end", "all of it");
+	assert_eq!(api::read(&r.s, &task.id).unwrap().reply.as_deref(), Some("all of it"));
+	assert_eq!(texts(&r.log).len(), 1);
+}
+
 #[test]
 fn a_reply_that_goes_on_after_a_stop_or_only_talks_of_one_completes() {
 	let mut r = rig();
@@ -330,7 +632,8 @@ fn a_reply_that_goes_on_after_a_stop_or_only_talks_of_one_completes() {
 	frame(&mut r.s, pane, json!([["add", "cut.abort", "cut", null, mark]]));
 	r.finish(pane, "rest", "Interrupted");
 	let read = api::read(&r.s, &task.id).unwrap();
-	assert_eq!((read.task.state, read.reply.as_deref()), (State::Done, Some("Interrupted")));
+	assert_eq!((read.task.state, read.last.as_deref()), (State::Done, Some("Interrupted")));
+	assert_eq!(read.reply.as_deref(), Some("one moment\n\nInterrupted"), "its parent reads it all");
 }
 
 #[test]
@@ -348,8 +651,8 @@ fn a_reply_reads_without_what_the_chat_says_of_its_turn() {
 	gather(&mut r.s);
 	let read = api::read(&r.s, &task.id).unwrap();
 	assert_eq!((read.task.state, read.reply.as_deref()), (State::Done, Some("worker result 7")));
-	let chat = api::chat(&r.s, task.chat.as_str()).unwrap();
-	assert_eq!(chat.as_deref(), Some("worker result 7"));
+	let last = api::history(&r.s, By::USER, task.chat.as_str(), 1).unwrap();
+	assert_eq!(last.messages.last().unwrap().text, "worker result 7");
 }
 
 #[test]
@@ -357,43 +660,401 @@ fn an_unwatched_task_wakes_nobody_until_it_is_watched() {
 	let mut r = rig();
 	let (task, pane, _) = r.running("quietly");
 	let me = r.agent();
-	assert!(!api::watch(&mut r.s, &me, &task.id, false).unwrap().watched);
+	assert!(
+		!api::watch(&mut r.s, by(&me), &task.id, false, None)
+			.unwrap()
+			.watched
+	);
+	// Of one that ended it is told at once, and never woken.
 	r.finish(pane, "r-new", "done");
-	assert!(texts(&r.log).is_empty());
-	api::watch(&mut r.s, &me, &task.id, true).unwrap();
+	let told = api::watch(&mut r.s, by(&me), &task.id, true, None).unwrap();
+	assert_eq!((told.state, told.watched), (State::Done, false));
 	gather(&mut r.s);
+	assert!(texts(&r.log).is_empty());
+	// At work again it is watched to its end.
+	let sent = api::send(&mut r.s, by(&me), &task.id, "more".into(), Delivery::Queue, false, None);
+	assert!(!sent.unwrap().watched);
+	assert!(
+		api::watch(&mut r.s, by(&me), &task.id, true, None)
+			.unwrap()
+			.watched
+	);
+	prompt(&mut r.s, pane, "p-more", "more");
+	r.finish(pane, "r-more", "done too");
 	assert_eq!(texts(&r.log).len(), 1);
 }
 
+/// Has the chat in `pane` say how it stands.
+fn stands_as(s: &mut Session, pane: u64, own: bool, was: &[&str]) {
+	let says = json!({"own": own, "was": was});
+	frame(s, pane, json!([["set", "dock", {tern_mentions::STANDING: says}]]));
+}
+
 #[test]
-fn an_agent_only_controls_tasks_it_started() {
+fn a_subagents_conversation_on_screen_is_not_the_tasks() {
+	let mut r = rig();
+	let (task, pane, _) = r.running("split it up");
+	reply(&mut r.s, pane, "r1", "one looks");
+	// The user looks into the subagent while the chat works, and as it ends.
+	stands_as(&mut r.s, pane, false, &[]);
+	for (id, text) in [("sub-1", "its assignment"), ("sub-2", "a word to it")] {
+		prompt(&mut r.s, pane, id, text);
+	}
+	reply(&mut r.s, pane, "sub-r", "what it found");
+	r.s.poll();
+	assert_eq!(r.at(&task).turn, 1);
+	status(&mut r.s, pane, "done");
+	r.s.poll();
+	tick(&mut r.s, 3_000);
+	let read = api::read(&r.s, &task.id).unwrap();
+	assert_eq!((read.task.state, read.task.turn, read.note), (State::Done, 1, None));
+	frame(&mut r.s, pane, json!([["del", "sub-1"], ["del", "sub-2"], ["del", "sub-r"]]));
+	stands_as(&mut r.s, pane, true, &[]);
+	tick(&mut r.s, 60_000);
+	let read = api::read(&r.s, &task.id).unwrap();
+	assert_eq!((read.task.turn, read.reply.as_deref()), (1, Some("one looks")));
+}
+
+#[test]
+fn a_task_stays_its_chats_when_the_user_goes_back_in_it() {
+	let mut r = rig();
+	let (task, pane, _) = r.running("long work");
+	acp_session(&mut r.s, pane, "s1");
+	reply(&mut r.s, pane, "part", "half of it");
+	abort(&mut r.s, pane, "part");
+	texts(&r.log);
+	r.parent_rests();
+	tick(&mut r.s, 60_000);
+	// Its prompt edited, the agent goes on in a session of its own.
+	let node = format!("p-{}", task.id);
+	frame(&mut r.s, pane, json!([["del", node], ["del", "part"]]));
+	stands_as(&mut r.s, pane, true, &["codex:s1"]);
+	acp_session(&mut r.s, pane, "s2");
+	goes_on(&mut r.s, pane, "edited", "shorter work");
+	assert_eq!(r.at(&task).state, State::Running);
+	r.finish(pane, "whole", "all of it");
+	let read = api::read(&r.s, &task.id).unwrap();
+	assert_eq!((read.task.state, read.reply.as_deref()), (State::Done, Some("all of it")));
+	assert_eq!(texts(&r.log).len(), 1);
+	// Another conversation is another chat.
+	stands_as(&mut r.s, pane, true, &[]);
+	acp_session(&mut r.s, pane, "s3");
+	assert!(r.s.chat_pane(&task.chat).is_none());
+}
+
+#[test]
+fn a_prompt_its_user_wrote_anew_has_the_task_go_on() {
+	// Seen as they went back, or only as the agent took it up.
+	for seen in [true, false] {
+		let mut r = rig();
+		let (task, pane, log) = r.running("long work");
+		let me = r.agent();
+		let queue = Delivery::Queue;
+		api::send(&mut r.s, by(&me), &task.id, "then the docs".into(), queue, false, None).unwrap();
+		reply(&mut r.s, pane, "part", "half of it");
+		abort(&mut r.s, pane, "part");
+		assert_eq!(texts(&r.log).len(), 1);
+		r.parent_rests();
+		// What it showed before the task stands there again, with its reply.
+		let node = format!("p-{}", task.id);
+		frame(&mut r.s, pane, json!([["del", node], ["del", "part"]]));
+		if seen {
+			tick(&mut r.s, 60_000);
+			let at = r.at(&task);
+			assert_eq!((at.state, at.turn, at.queued), (State::Failed, 1, 1));
+			assert!(texts(&r.log).is_empty() && texts(&log).is_empty(), "nothing was written yet");
+		}
+		// It goes in where the one before did.
+		goes_on(&mut r.s, pane, "edited", "shorter work");
+		assert_eq!(r.at(&task).state, State::Running, "{seen}");
+		reply(&mut r.s, pane, "whole", "all of it");
+		status(&mut r.s, pane, "done");
+		r.s.poll();
+		assert_eq!(
+			(texts(&log).as_slice(), r.at(&task).turn),
+			(["then the docs".to_owned()].as_slice(), 3)
+		);
+		prompt(&mut r.s, pane, "docs", "then the docs");
+		r.finish(pane, "docs-r", "written");
+		let read = api::read(&r.s, &task.id).unwrap();
+		assert_eq!((read.task.state, read.reply.as_deref()), (State::Done, Some("written")));
+		let told = texts(&r.log);
+		assert_eq!(told.len(), 1, "{told:?}");
+	}
+}
+
+#[test]
+fn a_chat_its_user_goes_back_and_forth_in_brings_no_news() {
+	let mut r = rig();
+	let (task, pane, _) = r.running("first");
+	r.finish(pane, "r1", "one");
+	r.parent_rests();
+	let me = r.agent();
+	api::send(&mut r.s, by(&me), &task.id, "second".into(), Delivery::Queue, true, None).unwrap();
+	goes_on(&mut r.s, pane, "p2", "second");
+	reply(&mut r.s, pane, "r2", "tw");
+	abort(&mut r.s, pane, "r2");
+	texts(&r.log);
+	r.parent_rests();
+	frame(&mut r.s, pane, json!([["del", "p2"], ["del", "r2"]]));
+	tick(&mut r.s, 10_000);
+	// Undone.
+	prompt(&mut r.s, pane, "p2", "second");
+	reply(&mut r.s, pane, "r2", "tw");
+	tick(&mut r.s, 10_000);
+	let at = r.at(&task);
+	assert_eq!((at.state, at.reason, at.turn), (State::Failed, Some(Reason::UserStopped), 2));
+	assert!(texts(&r.log).is_empty());
+}
+
+#[test]
+fn a_chat_tells_what_its_new_session_is_after_its_name() {
+	let mut r = rig();
+	let (task, pane, _) = r.running("long work");
+	let tells = |s: &mut Session, session: &str, was: &[&str]| {
+		let says = json!({"own": true, "was": was, "session": session});
+		frame(s, pane, json!([["set", "dock", {tern_mentions::STANDING: says}]]));
+		s.poll();
+	};
+	acp_session(&mut r.s, pane, "s1");
+	tells(&mut r.s, "codex:s1", &[]);
+	acp_session(&mut r.s, pane, "s2");
+	assert_eq!(pane_of(&r.s, &task.chat), pane, "whose it is is to come");
+	tells(&mut r.s, "codex:s2", &["codex:s1"]);
+	assert_eq!(pane_of(&r.s, &task.chat), pane, "its user went back in it");
+	acp_session(&mut r.s, pane, "s3");
+	tells(&mut r.s, "codex:s3", &[]);
+	assert!(r.s.chat_pane(&task.chat).is_none(), "another conversation");
+}
+
+#[test]
+fn what_others_ask_of_a_chat_is_not_its_parents() {
+	let mut r = rig();
+	let (task, pane, _) = r.running("first");
+	reply(&mut r.s, pane, "part", "half of it");
+	abort(&mut r.s, pane, "part");
+	texts(&r.log);
+	r.parent_rests();
+	tick(&mut r.s, 60_000);
+	r.s.new_tab();
+	let other = r.s.focus_id().unwrap();
+	let heard = add_chat(&mut r.s, other, true);
+	let stranger = api::chat_ref(&mut r.s, other).unwrap();
+	let queue = Delivery::Queue;
+	api::send(&mut r.s, by(&stranger), &task.id, "and you?".into(), queue, true, None).unwrap();
+	goes_on(&mut r.s, pane, "asked", "and you?");
+	assert_eq!(r.at(&task).state, State::Running, "it stands as its chat does");
+	r.finish(pane, "answer", "fine");
+	assert_eq!(texts(&heard).len(), 1);
+	assert!(texts(&r.log).is_empty(), "its parent asked nothing");
+	assert_eq!(api::read(&r.s, &task.id).unwrap().note, None, "nor did its user write");
+}
+
+#[test]
+fn what_the_users_own_agents_report_in_a_chat_is_not_its_parents() {
+	let mut r = rig();
+	let (task, pane, _) = r.running("look into it");
+	r.finish(pane, "r1", "done");
+	assert_eq!(texts(&r.log).len(), 1);
+	r.parent_rests();
+	// The user has it call another one, which reports back.
+	goes_on(&mut r.s, pane, "mine", "ask codex about that");
+	r.finish(pane, "r2", "codex is on it");
+	let news = stencil_i18n::tr!("stage.tasks.wake", id = "w1");
+	goes_on(&mut r.s, pane, "news", &news);
+	r.finish(pane, "r3", "codex says yes");
+	assert_eq!(r.at(&task).state, State::Done);
+	assert!(texts(&r.log).is_empty());
+}
+
+#[test]
+fn what_a_chat_said_is_read_while_it_sleeps() {
+	let mut r = rig();
+	let (task, pane, _) = r.running("look into it");
+	reply(&mut r.s, pane, "r1", "the finding");
+	r.finish(pane, "r2", "tests pass");
+	r.s.pane_mut(pane).unwrap().term = None;
+	r.s.pane_mut(pane).unwrap().hibernated = true;
+	r.s.poll();
+	let read = api::read(&r.s, &task.id).unwrap();
+	assert_eq!(read.reply.as_deref(), Some("the finding\n\ntests pass"));
+	let last = api::history(&r.s, By::USER, &task.id, 1).unwrap();
+	assert_eq!(last.messages.last().unwrap().text, "the finding\n\ntests pass");
+	let me = r.agent();
+	api::archive(&mut r.s, by(&me), &task.id).unwrap();
+	let op = Operation::Read(task.id.clone());
+	let kept = operate(&mut r.s, Some(r.main), op).unwrap();
+	assert_eq!(kept["reply"], "the finding\n\ntests pass");
+}
+
+#[test]
+fn a_stopped_turn_holds_what_waits_behind_it_and_says_so() {
+	let mut r = rig();
+	let (task, pane, log) = r.running("long work");
+	let me = r.agent();
+	let send = |r: &mut Rig, text: &str, how| {
+		api::send(&mut r.s, by(&me), &task.id, text.into(), how, false, None).unwrap()
+	};
+	send(&mut r, "then the docs", Delivery::Queue);
+	reply(&mut r.s, pane, "part", "half of it");
+	abort(&mut r.s, pane, "part");
+	let at = r.at(&task);
+	assert_eq!((at.reason, at.queued), (Some(Reason::UserStopped), 1));
+	assert!(texts(&log).is_empty(), "the user stopped it");
+	assert!(texts(&r.log)[0].contains(stencil_i18n::tr!("stage.tasks.wake_user_stopped").as_ref()));
+	r.parent_rests();
+	// The user goes on, and the rest follows.
+	goes_on(&mut r.s, pane, "more", "go on");
+	r.finish(pane, "whole", "all of it");
+	assert_eq!(texts(&log), ["then the docs"]);
+	prompt(&mut r.s, pane, "docs", "then the docs");
+	status(&mut r.s, pane, "working");
+	r.s.poll();
+	// What stops it goes before what waits.
+	send(&mut r, "and the changelog", Delivery::Queue);
+	send(&mut r, "in French", Delivery::Interrupt);
+	reply(&mut r.s, pane, "docs-r", "some");
+	abort(&mut r.s, pane, "docs-r");
+	r.s.poll();
+	assert_eq!(texts(&log), ["in French"]);
+	assert_eq!(r.at(&task).queued, 1);
+}
+
+#[test]
+fn what_waits_behind_an_ended_task_can_be_called_off() {
+	let mut r = rig();
+	let (task, pane, log) = r.running("long work");
+	let me = r.agent();
+	let queue = Delivery::Queue;
+	api::send(&mut r.s, by(&me), &task.id, "then the docs".into(), queue, false, None).unwrap();
+	reply(&mut r.s, pane, "part", "half of it");
+	abort(&mut r.s, pane, "part");
+	api::cancel(&mut r.s, by(&me), &task.id).unwrap();
+	let at = r.at(&task);
+	assert_eq!((at.state, at.reason, at.queued), (State::Failed, Some(Reason::UserStopped), 0));
+	api::cancel(&mut r.s, by(&me), &task.id).unwrap_err();
+	goes_on(&mut r.s, pane, "more", "go on");
+	r.finish(pane, "whole", "all of it");
+	assert!(texts(&log).is_empty());
+}
+
+#[test]
+fn a_failed_turn_says_why() {
+	let mut r = rig();
+	let (task, pane, _) = r.running("long work");
+	reply(&mut r.s, pane, "part", "half of it");
+	let card = json!({"id": "err", "k": "card", "p": {"role": "omp.error"}, "c": [
+		{"id": "err.t", "k": "text", "p": {"text": "Usage limit reached"}},
+		{"id": "err.a", "k": "row", "p": {"role": "omp.error.actions"}, "c": [
+			{"id": "err.r", "k": "text", "p": {"text": "Retry"}}]}]});
+	frame(&mut r.s, pane, json!([["add", "err", "part", null, card]]));
+	status(&mut r.s, pane, "error");
+	gather(&mut r.s);
+	let read = api::read(&r.s, &task.id).unwrap();
+	assert_eq!((read.task.state, read.task.reason), (State::Failed, Some(Reason::AgentError)));
+	assert_eq!(read.error.as_deref(), Some("Usage limit reached"));
+	assert_eq!(read.reply.as_deref(), Some("half of it"));
+}
+
+#[test]
+fn an_agent_controls_every_chat_but_puts_away_only_its_own_tasks() {
 	let mut r = rig();
 	let (task, pane, worker) = r.running("mine");
 	r.s.new_tab();
 	let other = r.s.focus_id().unwrap();
 	add_chat(&mut r.s, other, true);
-	let stranger = Caller::Agent(api::chat_ref(&mut r.s, other).unwrap());
-	let refused = Error::NotYours(task.id.clone());
+	let stranger = api::chat_ref(&mut r.s, other).unwrap();
 	let s = &mut r.s;
-	assert_eq!(api::cancel(s, &stranger, &task.id), Err(refused.clone()));
-	assert_eq!(api::watch(s, &stranger, &task.id, true), Err(refused.clone()));
-	let yes = Reply::Option("allow-once".into());
-	assert_eq!(api::answer(s, &stranger, &task.id, "", &yes), Err(refused.clone()));
-	let sent = api::send(s, &stranger, &task.id, "x".into(), Delivery::Queue, false);
-	assert_eq!(sent, Err(refused));
-	// Nor may the called agent write to the chat it works for.
-	let called = Caller::Agent(api::chat_ref(s, pane).unwrap());
-	let parent = r.parent.to_string();
-	let back = api::send(s, &called, &parent, "x".into(), Delivery::Queue, false);
-	assert_eq!(back, Err(Error::NotYours(parent)));
+	assert_eq!(api::archive(s, by(&stranger), &task.id), Err(Error::NotYours(task.id.clone())));
+	// What it watches and asks for are tasks of its own.
+	let watched = api::watch(s, by(&stranger), &task.id, true, None).unwrap();
+	assert_eq!((&watched.parent, &watched.chat), (&stranger, &task.chat));
+	assert_eq!((watched.state, watched.watched), (State::Running, true));
+	assert_ne!(watched.id, task.id);
+	let queue = Delivery::Queue;
+	let sent =
+		api::send(s, by(&stranger), &task.id, "then this".into(), queue, false, None).unwrap();
+	assert_eq!((&sent.parent, sent.state), (&stranger, State::Queued));
 	assert!(texts(&worker).is_empty());
+	// But the called agent may not write to the chat it works for.
+	let called = api::chat_ref(s, pane).unwrap();
+	let parent = r.parent.to_string();
+	let back = api::send(s, by(&called), &parent, "x".into(), Delivery::Queue, false, None);
+	assert_eq!(back, Err(Error::NotYours(parent)));
 	assert_eq!(r.at(&task).state, State::Running);
-	assert_eq!(
-		api::cancel(&mut r.s, &Caller::User, &task.id)
-			.unwrap()
-			.state,
-		State::Cancelled
-	);
+
+	// The chat's approvals are anyone's to answer.
+	permission(&mut r.s, pane, "perm", &SHEET);
+	r.s.poll();
+	answer(&mut r.s, by(&stranger), task.chat.as_str(), &Reply::Primary).unwrap();
+	assert_eq!(heard(&worker, "action")[0]["id"], "perm.actions.0");
+	frame(&mut r.s, pane, json!([["del", "perm"]]));
+	status(&mut r.s, pane, "working");
+	r.s.poll();
+	// And its turn is anyone's to stop; the task is its parent's all the same.
+	api::cancel(&mut r.s, by(&stranger), task.chat.as_str()).unwrap();
+	assert_eq!(heard(&worker, "action")[0]["act"], "interrupt");
+	assert_eq!(r.at(&task).state, State::Running);
+	assert_eq!(stands(api::cancel(&mut r.s, By::USER, &task.id)), State::Cancelled);
+}
+
+#[test]
+fn a_chat_that_is_no_task_is_listed_read_watched_answered_and_stopped() {
+	let mut r = rig();
+	r.s.new_tab();
+	let pane = r.s.focus_id().unwrap();
+	let theirs = add_chat(&mut r.s, pane, true);
+	let main = Some(r.main);
+	let ask =
+		|r: &mut Rig, op: Operation| operate(&mut r.s, main, op).map_err(|error| error.to_string());
+	let listed = ask(&mut r, Operation::Chats { host: None }).unwrap();
+	assert_eq!(listed.as_array().unwrap().len(), 2, "the asker's own and this one: {listed}");
+	let chat = listed
+		.as_array()
+		.unwrap()
+		.iter()
+		.find(|chat| chat["chat"] != json!(r.parent))
+		.unwrap();
+	assert_eq!((&chat["state"], &chat["host"]), (&json!("idle"), &json!("local")));
+	let spec = chat["chat"].as_str().unwrap().to_owned();
+	// Nothing goes on that could end.
+	let watch =
+		|note: &str| Operation::Watch { spec: spec.clone(), on: true, note: Some(note.into()) };
+	assert_eq!(ask(&mut r, watch("x")), Err(Error::Ended.to_string()));
+
+	prompt(&mut r.s, pane, "own", "the user's request");
+	status(&mut r.s, pane, "working");
+	r.s.poll();
+	let watched = ask(&mut r, watch("compare the two")).unwrap();
+	assert_eq!((&watched["state"], &watched["watched"]), (&json!("running"), &json!(true)));
+	permission(&mut r.s, pane, "perm", &SHEET);
+	r.s.poll();
+	let woken = texts(&r.log).concat();
+	assert!(woken.contains("compare the two"), "{woken}");
+	let read = ask(&mut r, Operation::Read(spec.clone())).unwrap();
+	let request = read["question"]["request"].as_str().unwrap().to_owned();
+	assert!(woken.contains(&request) && woken.contains("Run it?"), "{woken}");
+	let answer = json!({"ref": spec, "request": request, "option": "opt:0"});
+	tool(&mut r.s, main, "answer", answer).unwrap();
+	assert_eq!(heard(&theirs, "action")[0]["id"], "perm.actions.0");
+	frame(&mut r.s, pane, json!([["del", "perm"]]));
+	r.parent_rests();
+	r.finish(pane, "answer", "looks fine");
+	let woken = texts(&r.log).concat();
+	assert!(woken.contains("compare the two"), "{woken}");
+	// The sample chat has a turn of its own before.
+	let turns = Operation::Turns { spec: spec.clone(), from: Some(2), to: None };
+	let turns = ask(&mut r, turns).unwrap();
+	assert_eq!((&turns["total"], &turns["turns"][0]["reply"]), (&json!(2), &json!("looks fine")));
+
+	prompt(&mut r.s, pane, "more", "another");
+	status(&mut r.s, pane, "working");
+	r.s.poll();
+	ask(&mut r, Operation::Cancel(spec.clone())).unwrap();
+	assert_eq!(heard(&theirs, "action")[0]["act"], "interrupt");
+	status(&mut r.s, pane, "done");
+	r.s.poll();
+	assert_eq!(ask(&mut r, Operation::Cancel(spec)), Err(Error::Ended.to_string()));
 }
 
 #[test]
@@ -417,13 +1078,14 @@ fn called_agents_call_others_once_and_running_tasks_are_limited() {
 fn what_cannot_start_says_why() {
 	let mut r = rig();
 	let mut start = |node: Option<&str>, agent: &str, prompt: &str| {
-		api::start(&mut r.s, &r.parent, Start {
-			node:   node.map(str::to_owned),
-			cwd:    None,
-			agent:  agent.into(),
-			title:  None,
+		api::start(&mut r.s, by(&r.parent), Start {
+			node: node.map(str::to_owned),
+			cwd: None,
+			agent: agent.into(),
+			title: None,
 			prompt: prompt.into(),
-			watch:  false,
+			watch: false,
+			..Start::default()
 		})
 	};
 	let node = Some("me@devbox");
@@ -440,14 +1102,14 @@ fn a_cancelled_task_is_stopped_and_a_late_reply_changes_nothing() {
 	let mut r = rig();
 	let (task, pane, worker) = r.running("long work");
 	let me = r.agent();
-	assert_eq!(api::cancel(&mut r.s, &me, &task.id).unwrap().state, State::Cancelled);
+	assert_eq!(stands(api::cancel(&mut r.s, by(&me), &task.id)), State::Cancelled);
 	assert_eq!(heard(&worker, "action")[0]["act"], "interrupt");
 	r.finish(pane, "late", "finished anyway");
 	assert_eq!(r.at(&task).state, State::Cancelled);
 	assert!(texts(&r.log).is_empty(), "it cancelled the task itself");
-	assert_eq!(api::cancel(&mut r.s, &me, &task.id), Err(Error::Ended));
+	assert_eq!(api::cancel(&mut r.s, by(&me), &task.id), Err(Error::Ended));
 	// Asked again, only what answers the new prompt counts.
-	api::send(&mut r.s, &me, &task.id, "again".into(), Delivery::Queue, true).unwrap();
+	api::send(&mut r.s, by(&me), &task.id, "again".into(), Delivery::Queue, true, None).unwrap();
 	assert_eq!(texts(&worker), ["again"]);
 	assert_eq!(api::read(&r.s, &task.id).unwrap().reply, None);
 	prompt(&mut r.s, pane, "p2", "again");
@@ -463,7 +1125,8 @@ fn a_further_prompt_waits_for_the_turn_or_stops_it() {
 	let (task, pane, worker) = r.running("draft");
 	let me = r.agent();
 	let queued =
-		api::send(&mut r.s, &me, &task.id, "polish".into(), Delivery::Queue, false).unwrap();
+		api::send(&mut r.s, by(&me), &task.id, "polish".into(), Delivery::Queue, false, None)
+			.unwrap();
 	assert_eq!((queued.turn, queued.queued), (1, 1));
 	assert!(texts(&worker).is_empty());
 	r.finish(pane, "r1", "a draft");
@@ -472,7 +1135,8 @@ fn a_further_prompt_waits_for_the_turn_or_stops_it() {
 	prompt(&mut r.s, pane, "p2", "polish");
 	status(&mut r.s, pane, "working");
 	r.s.poll();
-	api::send(&mut r.s, &me, &task.id, "stop, do this".into(), Delivery::Interrupt, false).unwrap();
+	api::send(&mut r.s, by(&me), &task.id, "stop, do this".into(), Delivery::Interrupt, false, None)
+		.unwrap();
 	assert_eq!(heard(&worker, "action")[0]["act"], "interrupt");
 	status(&mut r.s, pane, "idle");
 	r.s.poll();
@@ -507,15 +1171,11 @@ fn a_question_shows_as_one_and_an_agent_grants_it_only_once() {
 	assert_eq!(ids, ["allow-once", "allow-session", "deny"]);
 	assert_eq!(texts(&r.log).len(), 1, "the parent hears of it");
 	let me = r.agent();
-	let lasting = Reply::Option("allow-session".into());
-	assert_eq!(
-		answer(&mut r.s, &me, &task.id, &lasting),
-		Err(Error::BadAnswer("allow-session".into()))
-	);
-	assert!(heard(&worker, "action").is_empty());
-	answer(&mut r.s, &me, &task.id, &Reply::Option("allow-once".into())).unwrap();
-	let sent = heard(&worker, "action");
-	assert_eq!((&sent[0]["act"], &sent[0]["value"]), (&json!("allow"), &json!("once")));
+	for (option, scope) in [("allow-session", "session"), ("allow-once", "once")] {
+		answer(&mut r.s, by(&me), &task.id, &Reply::Option(option.into())).unwrap();
+		let sent = heard(&worker, "action");
+		assert_eq!((&sent[0]["act"], &sent[0]["value"]), (&json!("allow"), &json!(scope)));
+	}
 	frame(&mut r.s, pane, json!([["set", "ask1", {"status": "ok"}]]));
 	status(&mut r.s, pane, "working");
 	// However long the user took, the task goes on.
@@ -523,16 +1183,16 @@ fn a_question_shows_as_one_and_an_agent_grants_it_only_once() {
 	r.s.poll();
 	assert_eq!(r.at(&task).state, State::Running);
 	assert_eq!(
-		answer(&mut r.s, &me, &task.id, &Reply::Option("deny".into())),
+		answer(&mut r.s, by(&me), &task.id, &Reply::Option("deny".into())),
 		Err(Error::NoQuestion)
 	);
 }
 
 /// Answers what `spec`'s agent asks now, as one who has just read it.
-fn answer(s: &mut Session, caller: &Caller, spec: &str, reply: &Reply) -> Result<Task, Error> {
-	let asked = api::read(s, spec)?.question;
-	let request = asked.map_or_default(|question| question.request);
-	api::answer(s, caller, spec, &request, reply)
+fn answer(s: &mut Session, caller: By<'_>, spec: &str, reply: &Reply) -> Result<Shown, Error> {
+	let read = api::operate(s, LOCAL, caller.me, Operation::Read(spec.to_owned()))?;
+	let request = read["question"]["request"].as_str().unwrap_or_default();
+	api::answer(s, caller, spec, request, reply)
 }
 
 /// Has `pane`'s agent ask for a permission with `buttons` (key and label).
@@ -575,7 +1235,7 @@ fn permission_for(
 const SHEET: [(&str, &str); 2] = [("deny", "Reject"), ("0", "Allow once")];
 
 #[test]
-fn steering_an_existing_chat_joins_its_turn_but_its_user_keeps_approvals() {
+fn steering_an_existing_chat_joins_its_turn_and_hears_what_it_asks() {
 	let mut r = rig();
 	r.s.new_tab();
 	let pane = r.s.focus_id().unwrap();
@@ -587,16 +1247,17 @@ fn steering_an_existing_chat_joins_its_turn_but_its_user_keeps_approvals() {
 		status(&mut r.s, pane, "working");
 		r.s.poll();
 		let task =
-			api::send(&mut r.s, &caller, &spec, "check it".into(), Delivery::Steer, false).unwrap();
+			api::send(&mut r.s, by(&caller), &spec, "check it".into(), Delivery::Steer, false, None)
+				.unwrap();
 		assert_eq!((task.turn, task.state), (turn, State::Running));
 		assert_eq!(texts(&worker), ["check it"]);
 		prompt(&mut r.s, pane, &format!("extra-{turn}"), "check it");
 		permission(&mut r.s, pane, "perm", &SHEET);
 		r.s.poll();
-		assert_eq!(api::read(&r.s, &task.id).unwrap().question, None);
+		assert_eq!(r.at(&task).state, State::AwaitingApproval);
 		let yes = Reply::Text("Allow once".into());
-		assert_eq!(answer(&mut r.s, &caller, &task.id, &yes), Err(Error::NoQuestion));
-		assert!(heard(&worker, "action").is_empty());
+		answer(&mut r.s, by(&caller), &task.id, &yes).unwrap();
+		assert_eq!(heard(&worker, "action")[0]["id"], "perm.actions.0");
 		frame(&mut r.s, pane, json!([["del", "perm"]]));
 		r.finish(pane, &format!("done-{turn}"), "checked");
 		let read = api::read(&r.s, &task.id).unwrap();
@@ -606,28 +1267,38 @@ fn steering_an_existing_chat_joins_its_turn_but_its_user_keeps_approvals() {
 }
 
 #[test]
-fn an_old_task_cannot_steer_another_callers_work_in_the_same_chat() {
+fn an_old_task_steers_another_callers_work_in_the_same_chat() {
 	let mut r = rig();
 	r.s.new_tab();
 	let pane = r.s.focus_id().unwrap();
 	let worker = add_chat(&mut r.s, pane, true);
 	let spec = api::chat_ref(&mut r.s, pane).unwrap().to_string();
 	let first = r.agent();
-	let old = api::send(&mut r.s, &first, &spec, "start".into(), Delivery::Queue, false).unwrap();
+	let old =
+		api::send(&mut r.s, by(&first), &spec, "start".into(), Delivery::Queue, false, None).unwrap();
 	assert_eq!(texts(&worker), ["start"]);
 	prompt(&mut r.s, pane, "initial", "start");
 	r.finish(pane, "initial-result", "done");
 	r.s.new_tab();
 	let other = r.s.focus_id().unwrap();
 	add_chat(&mut r.s, other, true);
-	let second = Caller::Agent(api::chat_ref(&mut r.s, other).unwrap());
-	api::send(&mut r.s, &second, &spec, "other".into(), Delivery::Queue, false).unwrap();
+	let second = api::chat_ref(&mut r.s, other).unwrap();
+	api::send(&mut r.s, by(&second), &spec, "other".into(), Delivery::Queue, false, None).unwrap();
 	assert_eq!(texts(&worker), ["other"]);
 	status(&mut r.s, pane, "working");
 	r.s.poll();
-	let result = api::send(&mut r.s, &first, &old.id, "not yours".into(), Delivery::Steer, false);
-	assert_eq!(result, Err(Error::NotYours(old.id)));
-	assert!(texts(&worker).is_empty());
+	let result = api::send(
+		&mut r.s,
+		by(&first),
+		&old.id,
+		"look here too".into(),
+		Delivery::Steer,
+		false,
+		None,
+	);
+	let steered = result.unwrap();
+	assert_eq!((steered.id, steered.turn, steered.state), (old.id, 2, State::Running));
+	assert_eq!(texts(&worker), ["look here too"]);
 }
 
 #[test]
@@ -641,17 +1312,18 @@ fn steering_past_a_waiting_request_preserves_the_queue_and_the_original_turn() {
 	prompt(&mut r.s, pane, "own", "user work");
 	status(&mut r.s, pane, "working");
 	r.s.poll();
-	let task = api::send(&mut r.s, &me, &spec, "later".into(), Delivery::Queue, false).unwrap();
+	let task =
+		api::send(&mut r.s, by(&me), &spec, "later".into(), Delivery::Queue, false, None).unwrap();
 	assert_eq!(task.state, State::Queued);
 	assert!(texts(&worker).is_empty());
-	api::send(&mut r.s, &me, &spec, "first".into(), Delivery::Steer, false).unwrap();
+	api::send(&mut r.s, by(&me), &spec, "first".into(), Delivery::Steer, false, None).unwrap();
 	assert_eq!(texts(&worker), ["first"]);
 	r.finish(pane, "answered", "done");
 	assert_eq!(texts(&worker), ["later"]);
 }
 
 #[test]
-fn a_permission_the_users_own_turn_asks_for_is_none_of_a_waiting_tasks() {
+fn a_permission_the_users_own_turn_asks_for_wakes_no_waiting_task() {
 	let mut r = rig();
 	r.s.new_tab();
 	let chat = r.s.focus_id().unwrap();
@@ -661,15 +1333,16 @@ fn a_permission_the_users_own_turn_asks_for_is_none_of_a_waiting_tasks() {
 	let spec = api::chat_ref(&mut r.s, chat).unwrap().to_string();
 	let me = r.agent();
 	let queue = Delivery::Queue;
-	let task = api::send(&mut r.s, &me, &spec, "after that".into(), queue, true).unwrap();
+	let task = api::send(&mut r.s, by(&me), &spec, "after that".into(), queue, true, None).unwrap();
 	permission(&mut r.s, chat, "perm1", &SHEET);
 	r.s.poll();
 	let read = api::read(&r.s, &task.id).unwrap();
 	assert_eq!((read.task.state, read.question), (State::Queued, None));
 	assert!(texts(&r.log).is_empty(), "nobody is woken for it");
+	// Whoever reads the chat is told, and may answer.
 	let yes = Reply::Text("Allow once".into());
-	assert_eq!(answer(&mut r.s, &me, &task.id, &yes), Err(Error::NoQuestion));
-	assert!(heard(&theirs, "action").is_empty());
+	answer(&mut r.s, by(&me), &task.id, &yes).unwrap();
+	assert_eq!(heard(&theirs, "action")[0]["id"], "perm1.actions.0");
 
 	// Its own turn's is its own.
 	frame(&mut r.s, chat, json!([["del", "perm1"]]));
@@ -683,16 +1356,16 @@ fn a_permission_the_users_own_turn_asks_for_is_none_of_a_waiting_tasks() {
 	assert_eq!(read.task.state, State::AwaitingApproval);
 	assert!(read.question.is_some());
 	assert_eq!(texts(&r.log).len(), 1);
-	answer(&mut r.s, &me, &task.id, &yes).unwrap();
+	answer(&mut r.s, by(&me), &task.id, &yes).unwrap();
 	assert_eq!(heard(&theirs, "action")[0]["id"], "perm2.actions.0");
 
-	// Once the user wrote again, what it asks is theirs again.
+	// Once the user wrote again, what it asks is of their turn again.
 	frame(&mut r.s, chat, json!([["del", "perm2"]]));
 	prompt(&mut r.s, chat, "mine2", "and now this");
 	permission(&mut r.s, chat, "perm3", &SHEET);
 	r.s.poll();
 	assert_eq!(api::read(&r.s, &task.id).unwrap().question, None);
-	assert_eq!(answer(&mut r.s, &me, &task.id, &yes), Err(Error::NoQuestion));
+	assert_eq!(answer(&mut r.s, By::USER, &task.id, &yes), Err(Error::NoQuestion));
 	assert!(texts(&r.log).is_empty() && heard(&theirs, "action").is_empty());
 }
 
@@ -746,7 +1419,7 @@ fn what_is_not_known_in_full_nobody_can_allow() {
 		assert_eq!(labels, ["Reject"], "{at}");
 		// Its ID is known all the same: from the sidebar, the command and MCP.
 		for reply in [Reply::Option("opt:0".into()), Reply::Text("Allow once".into())] {
-			for caller in [&me, &Caller::User] {
+			for caller in [by(&me), By::USER] {
 				let allowed = api::answer(&mut r.s, caller, &task.id, &question.request, &reply);
 				assert_eq!(allowed, Err(Error::Incomplete), "{at}");
 			}
@@ -763,13 +1436,13 @@ fn what_is_not_known_in_full_nobody_can_allow() {
 		assert_eq!(answered, refused);
 		assert!(heard(&worker, "action").is_empty());
 		let deny = Reply::Option(question.options[0].id.clone());
-		api::answer(&mut r.s, &Caller::User, &task.id, &question.request, &deny).unwrap();
+		api::answer(&mut r.s, By::USER, &task.id, &question.request, &deny).unwrap();
 		assert_eq!(heard(&worker, "action")[0]["id"], format!("{node}.actions.deny"));
 		frame(&mut r.s, pane, json!([["del", node]]));
 	}
 
-	// omp's own approvals cannot say that they tell all. The user goes by what
-	// they show, as in its chat; an agent does not.
+	// omp's own approvals cannot say that they tell all: whoever answers goes by
+	// what they show, as in its chat.
 	frame(
 		&mut r.s,
 		pane,
@@ -786,12 +1459,45 @@ fn what_is_not_known_in_full_nobody_can_allow() {
 	};
 	assert_eq!(offered(&json!(question.options)), ["allow-once", "deny"]);
 	let read = operate(&mut r.s, main, Operation::Read(task.id.clone())).unwrap();
-	assert_eq!(offered(&read["question"]["options"]), ["deny"]);
-	let allowed = api::answer(&mut r.s, &me, &task.id, &question.request, &once);
-	assert_eq!(allowed, Err(Error::Incomplete));
+	assert_eq!(offered(&read["question"]["options"]), ["allow-once", "deny"]);
 	assert!(heard(&worker, "action").is_empty());
-	api::answer(&mut r.s, &Caller::User, &task.id, &question.request, &once).unwrap();
+	api::answer(&mut r.s, by(&me), &task.id, &question.request, &once).unwrap();
 	assert_eq!(heard(&worker, "action")[0]["act"], "allow");
+}
+
+#[test]
+fn the_user_can_keep_approvals_to_themself() {
+	for answers in [true, false] {
+		let mut r = rig();
+		r.s.settings.agents.answer_approvals = answers;
+		let (task, pane, worker) = r.running("tidy up");
+		permission(&mut r.s, pane, "perm", &SHEET);
+		r.s.poll();
+		// The parent is told whose turn it is.
+		let woken = texts(&r.log).concat();
+		let (told, untold) = (
+			stencil_i18n::tr!("stage.tasks.wake_answer"),
+			stencil_i18n::tr!("stage.tasks.wake_users_answer"),
+		);
+		assert_eq!(
+			(woken.contains(&*told), woken.contains(&*untold)),
+			(answers, !answers),
+			"{woken}"
+		);
+		let read = operate(&mut r.s, Some(r.main), Operation::Read(task.id.clone())).unwrap();
+		assert_eq!(read["question"]["options"].as_array().unwrap().is_empty(), !answers);
+		let me = r.agent();
+		for reply in ["Allow once", "Reject"] {
+			let reply = Reply::Text(reply.into());
+			if !answers {
+				assert_eq!(answer(&mut r.s, by(&me), &task.id, &reply), Err(Error::UsersToAnswer));
+			}
+		}
+		assert!(heard(&worker, "action").is_empty());
+		let caller = if answers { by(&me) } else { By::USER };
+		answer(&mut r.s, caller, &task.id, &Reply::Text("Allow once".into())).unwrap();
+		assert_eq!(heard(&worker, "action")[0]["id"], "perm.actions.0");
+	}
 }
 
 #[test]
@@ -814,7 +1520,7 @@ fn an_answer_never_goes_to_the_request_that_took_its_ones_place() {
 		ask(&mut r.s, id, text);
 		for option in ["opt:0", "opt:1"] {
 			let reply = Reply::Option(option.into());
-			for caller in [&me, &Caller::User] {
+			for caller in [by(&me), By::USER] {
 				let late = api::answer(&mut r.s, caller, &task.id, &read.request, &reply);
 				assert_eq!(late, Err(Error::Replaced));
 			}
@@ -828,7 +1534,7 @@ fn an_answer_never_goes_to_the_request_that_took_its_ones_place() {
 		assert_eq!(operate(&mut r.s, main, old), Err(Error::Replaced));
 	}
 	assert!(heard(&worker, "action").is_empty());
-	answer(&mut r.s, &me, &task.id, &Reply::Option("opt:0".into())).unwrap();
+	answer(&mut r.s, by(&me), &task.id, &Reply::Option("opt:0".into())).unwrap();
 	assert_eq!(heard(&worker, "action").len(), 1);
 }
 
@@ -845,7 +1551,7 @@ fn a_launched_agents_sign_in_counts_as_its_tasks_question() {
 }
 
 #[test]
-fn an_agent_grants_a_permission_only_where_it_surely_lasts_once() {
+fn an_agent_is_told_which_answers_last_and_may_give_any() {
 	let mut r = rig();
 	let (task, pane, worker) = r.running("edit it");
 	let sheet = [
@@ -865,22 +1571,21 @@ fn an_agent_grants_a_permission_only_where_it_surely_lasts_once() {
 		let certain = ["Yes", "拒绝"].contains(&option.label.as_str());
 		assert_eq!(certain, matches!(option.effect, api::Effect::Once | api::Effect::Deny));
 		for reply in [Reply::Option(option.id.clone()), Reply::Text(option.label.clone())] {
-			let answered = answer(&mut r.s, &me, &task.id, &reply);
-			assert_eq!(answered.is_ok(), certain, "{}", option.label);
-			if !certain {
-				assert!(matches!(answered, Err(Error::BadAnswer(_))));
-			}
-			assert_eq!(heard(&worker, "action").len(), usize::from(certain));
+			answer(&mut r.s, by(&me), &task.id, &reply).unwrap();
+			let (key, _) = sheet
+				.iter()
+				.find(|(_, label)| *label == option.label)
+				.unwrap();
+			assert_eq!(heard(&worker, "action")[0]["id"], format!("perm.actions.{key}"));
 		}
 	}
-	// The user may choose any.
-	let lasting = Reply::Text("始终允许".into());
-	answer(&mut r.s, &Caller::User, &task.id, &lasting).unwrap();
-	assert_eq!(heard(&worker, "action")[0]["id"], "perm.actions.3");
+	// Said yes to without naming one, it allows no more than this.
+	answer(&mut r.s, by(&me), &task.id, &Reply::Primary).unwrap();
+	assert_eq!(heard(&worker, "action")[0]["id"], "perm.actions.0");
 }
 
 #[test]
-fn a_plan_only_a_lasting_option_approves_says_so_and_is_the_users_to_approve() {
+fn a_plan_only_a_lasting_option_approves_says_so() {
 	let mut r = rig();
 	let (task, pane, worker) = r.running("plan it");
 	let plan = |node: &str, request: serde_json::Value| {
@@ -917,9 +1622,7 @@ fn a_plan_only_a_lasting_option_approves_says_so_and_is_the_users_to_approve() {
 	assert_eq!(labels(&r.s), [name, &*deny]);
 	let me = r.agent();
 	let yes = Reply::Text(name.into());
-	assert_eq!(answer(&mut r.s, &me, &task.id, &yes), Err(Error::BadAnswer(name.into())));
-	assert!(heard(&worker, "action").is_empty());
-	answer(&mut r.s, &Caller::User, &task.id, &yes).unwrap();
+	answer(&mut r.s, by(&me), &task.id, &yes).unwrap();
 	assert_eq!(heard(&worker, "action")[0]["id"], "p3.approve");
 }
 
@@ -1018,13 +1721,16 @@ fn a_parent_out_of_reach_is_woken_once_it_is_back() {
 	assert_eq!(hosts::host_of(main), devbox);
 	let log = add_chat(&mut s, main, true);
 	let parent = key(&mut s, main);
-	let task = api::start(&mut s, &parent, Start {
-		node:   Some("local".into()),
-		cwd:    None,
-		agent:  "claude".into(),
-		title:  None,
+	let by = By { home: devbox, me: Some(&parent) };
+	let own = s.address_from(devbox, LOCAL);
+	let task = api::start(&mut s, by, Start {
+		node: Some(own),
+		cwd: None,
+		agent: "claude".into(),
+		title: None,
 		prompt: "review".into(),
-		watch:  true,
+		watch: true,
+		..Start::default()
 	})
 	.unwrap();
 	let worker = pane_of(&s, &task.chat);
@@ -1069,13 +1775,14 @@ fn an_owner_can_steer_and_start_watching_without_adding_a_turn() {
 	let mut r = rig();
 	let (task, pane, log) = r.running("review");
 	let me = r.agent();
-	api::watch(&mut r.s, &me, &task.id, false).unwrap();
+	api::watch(&mut r.s, by(&me), &task.id, false, None).unwrap();
 	let command = Operation::Send {
 		spec:      task.id.clone(),
 		prompt:    "also test".into(),
 		delivery:  Some(crate::daemon::agents::SendMode::Steer),
 		interrupt: false,
 		watch:     true,
+		note:      None,
 	};
 	let sent = operate(&mut r.s, Some(r.main), command).unwrap();
 	assert_eq!(sent["watched"], true);
@@ -1092,7 +1799,7 @@ fn a_card_steer_keeps_the_task_and_its_final_answer() {
 	let (task, pane, log) = r.running("review");
 	reply(&mut r.s, pane, "partial", "first look");
 	let sent =
-		api::send(&mut r.s, &Caller::User, &task.id, "also test".into(), Delivery::Steer, false)
+		api::send(&mut r.s, By::USER, &task.id, "also test".into(), Delivery::Steer, false, None)
 			.unwrap();
 	assert_eq!(sent.queued, 0);
 	assert_eq!(texts(&log), ["also test"]);
@@ -1101,26 +1808,51 @@ fn a_card_steer_keeps_the_task_and_its_final_answer() {
 	r.finish(pane, "after", "final answer");
 	let read = api::read(&r.s, &task.id).unwrap();
 	assert_eq!(read.task.state, State::Done);
-	assert_eq!(read.reply.as_deref(), Some("final answer"));
+	assert_eq!(read.last.as_deref(), Some("final answer"));
 }
 
 #[test]
-fn a_user_who_takes_the_chat_over_ends_the_task_without_a_reply() {
+fn a_user_who_takes_the_chat_over_has_the_task_end_as_the_chat_does() {
 	let mut r = rig();
-	let (taken, pane, _) = r.running("review");
-	prompt(&mut r.s, pane, "user1", "different question");
-	r.finish(pane, "user1-answer", "for the user");
-	let read = api::read(&r.s, &taken.id).unwrap();
-	assert_eq!((read.task.state, read.task.reason), (State::Failed, Some(Reason::UserStopped)));
-	assert_eq!(read.reply, None);
-	// What the user asks after the reply takes nothing from it.
-	let (answered, pane, _) = r.running("review again");
-	reply(&mut r.s, pane, "own", "task answer");
-	prompt(&mut r.s, pane, "user2", "follow up");
-	r.finish(pane, "user2-answer", "for the user again");
-	let read = api::read(&r.s, &answered.id).unwrap();
-	assert_eq!(read.task.state, State::Done);
-	assert_eq!(read.reply.as_deref(), Some("task answer"));
+	// Before the agent replied, or after: what counts is what came last.
+	for (first, text) in [(None, "different question"), (Some("task answer"), "follow up")] {
+		let (task, pane, _) = r.running("review");
+		if let Some(first) = first {
+			reply(&mut r.s, pane, "own", first);
+		}
+		prompt(&mut r.s, pane, "user", text);
+		r.s.poll();
+		assert_eq!(r.at(&task).state, State::Running);
+		r.finish(pane, "answer", "for the user");
+		let read = api::read(&r.s, &task.id).unwrap();
+		assert_eq!((read.task.state, read.task.reason), (State::Done, None));
+		assert_eq!(read.reply.as_deref(), Some("for the user"));
+		// Its parent is told that this is not its own question's.
+		let taken = stencil_i18n::tr!("stage.tasks.note_taken");
+		assert_eq!(read.note.as_deref(), Some(taken.as_ref()));
+		assert_eq!(texts(&r.log).len(), 1);
+		r.parent_rests();
+	}
+}
+
+#[test]
+fn a_task_whose_agent_did_not_start_goes_on_once_its_user_gets_it_going() {
+	let mut r = rig();
+	let task = r.start("review").unwrap();
+	let pane = r.pane(&task);
+	add_chat(&mut r.s, pane, false);
+	cannot_start(&mut r.s, pane, Some(NO_NPM));
+	gather(&mut r.s);
+	assert_eq!(r.at(&task).reason, Some(Reason::NotStarted));
+	assert_eq!(texts(&r.log).len(), 1);
+	r.parent_rests();
+	cannot_start(&mut r.s, pane, None);
+	goes_on(&mut r.s, pane, "mine", "review it, then");
+	assert_eq!((r.at(&task).state, r.at(&task).reason), (State::Running, None));
+	r.finish(pane, "there", "looks right");
+	let read = api::read(&r.s, &task.id).unwrap();
+	assert_eq!((read.task.state, read.reply.as_deref()), (State::Done, Some("looks right")));
+	assert_eq!(texts(&r.log).len(), 1);
 }
 
 #[test]
@@ -1136,16 +1868,16 @@ fn a_closed_chat_takes_no_request_and_an_open_one_shows_under_who_asked() {
 	status(&mut s, worker, "done");
 	s.poll();
 	assert!(s.delegations().is_empty(), "its chat was never the parent's own");
-	let (caller, gone) = (Caller::Agent(key(&mut s, main)), key(&mut s, worker).to_string());
+	let (caller, gone) = (key(&mut s, main), key(&mut s, worker).to_string());
 	s.close_pane(worker);
-	let sent = api::send(&mut s, &caller, &gone, "more".into(), Delivery::Queue, true);
+	let sent = api::send(&mut s, by(&caller), &gone, "more".into(), Delivery::Queue, true, None);
 	assert!(sent.is_ok_and(|task| task.turn == 2));
 	s.poll();
 	s.set_test_clock_ms(60_000);
 	s.poll();
 	let task = &api::tasks(&s, None)[0];
 	assert_eq!((task.state, task.reason), (State::Failed, Some(Reason::Gone)));
-	let unknown = api::send(&mut s, &caller, "nobody", "x".into(), Delivery::Queue, true);
+	let unknown = api::send(&mut s, by(&caller), "nobody", "x".into(), Delivery::Queue, true, None);
 	assert_eq!(unknown, Err(Error::Unknown("nobody".into())));
 }
 
@@ -1153,10 +1885,13 @@ fn a_closed_chat_takes_no_request_and_an_open_one_shows_under_who_asked() {
 fn a_chat_that_stands_still_is_reported_once() {
 	let mut r = rig();
 	let (task, pane, _) = r.running("stuck");
-	r.s.set_test_clock_ms(11 * 60_000);
+	r.s.set_test_clock_ms(14 * 60_000);
+	gather(&mut r.s);
+	assert!(texts(&r.log).is_empty());
+	r.s.set_test_clock_ms(16 * 60_000);
 	gather(&mut r.s);
 	assert_eq!(texts(&r.log).len(), 1);
-	r.s.set_test_clock_ms(30 * 60_000);
+	r.s.set_test_clock_ms(40 * 60_000);
 	r.s.poll();
 	assert!(texts(&r.log).is_empty());
 	assert_eq!(r.at(&task).state, State::Running);
@@ -1215,7 +1950,7 @@ fn a_daemon_too_old_to_keep_tasks_leaves_them_to_the_window() {
 	let log = add_chat(&mut s, main, true);
 	let working = add_chat(&mut s, worker, true);
 	let task = ask(&mut s, main, worker, "by hand");
-	assert!(!task.persists && !api::nodes(&s)[0].persists);
+	assert!(!task.persists && !api::nodes(&s, LOCAL)[0].persists);
 	assert_eq!(texts(&working), ["by hand"]);
 	prompt(&mut s, worker, "p-new", "by hand");
 	reply(&mut s, worker, "r-new", "ok");
@@ -1301,14 +2036,14 @@ fn key(s: &mut Session, pane: u64) -> ChatRef {
 }
 
 fn ask(s: &mut Session, main: u64, worker: u64, text: &str) -> Task {
-	let caller = Caller::Agent(key(s, main));
+	let caller = key(s, main);
 	let worker = key(s, worker).to_string();
-	api::send(s, &caller, &worker, text.into(), Delivery::Queue, true).unwrap()
+	api::send(s, by(&caller), &worker, text.into(), Delivery::Queue, true, None).unwrap()
 }
 
 fn listed(s: &mut Session) {
 	until(s, "the daemon lists its tasks", |s| {
-		api::nodes(s)[0].persists && s.task_records().count() == 0 && s.tasks_listed()
+		api::nodes(s, LOCAL)[0].persists && s.task_records().count() == 0 && s.tasks_listed()
 	});
 }
 
@@ -1448,6 +2183,53 @@ fn of_two_windows_one_acts_and_the_other_takes_over_when_it_leaves() {
 	assert!(texts(&logs[1]).is_empty());
 }
 
+#[test]
+fn a_daemon_keeps_that_a_task_went_on_and_an_older_one_is_not_asked() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let socket = serve(dir.path());
+	let mut s = window(&socket, dir.path());
+	let (main, worker) = two_chats(&mut s);
+	listed(&mut s);
+	let asked = ask(&mut s, main, worker, "ask first");
+	until(&mut s, "the prompt goes out", |s| state(s, &asked) == Some(State::Running));
+	prompt(&mut s, worker, "p-first", "ask first");
+	reply(&mut s, worker, "r-first", "yes?");
+	status(&mut s, worker, "done");
+	until(&mut s, "the first ends", |s| state(s, &asked) == Some(State::Done));
+	// One whose chat Tern opened for it, that is.
+	let (_, record) = s.task_records().find(|(_, t)| t.id == asked.id).unwrap();
+	let opened = ledger::Record {
+		id: "opened".into(),
+		launch: true,
+		state: State::Running,
+		mark: Some(super::tasks::mark_of(s.pane(worker).unwrap())),
+		..record.clone()
+	};
+	let task = Task { id: opened.id.clone(), ..asked };
+	s.change_task(LOCAL, Op::Add { task: Box::new(opened) })
+		.unwrap();
+	prompt(&mut s, worker, "p-new", "work");
+	reply(&mut s, worker, "r-new", "part");
+	abort(&mut s, worker, "r-new");
+	until(&mut s, "the task ends", |s| state(s, &task) == Some(State::Failed));
+	let client = s.host(LOCAL).unwrap().link.client().cloned().unwrap();
+	client.orchestrates_at(wire::FOLLOW_LEVEL - 1);
+	goes_on(&mut s, worker, "more", "go on");
+	idle(&mut s);
+	assert_eq!(state(&s, &task), Some(State::Failed));
+	client.orchestrates_at(wire::FOLLOW_LEVEL);
+	until(&mut s, "it goes on", |s| state(s, &task) == Some(State::Running));
+	reply(&mut s, worker, "r-more", "all of it");
+	status(&mut s, worker, "done");
+	until(&mut s, "it is done", |s| state(s, &task) == Some(State::Done));
+	let (a, b) = (key(&mut s, main), key(&mut s, worker));
+	s.leave_daemon();
+	drop(s);
+	let (s, ..) = reopened(&socket, dir.path(), &a, &b);
+	let kept = api::read(&s, &task.id).unwrap().task;
+	assert_eq!((kept.state, kept.turn), (State::Done, 2));
+}
+
 /// Runs a task to its end in a window that dies having written a wake down,
 /// then opens another; `arrived`: the wake reached the parent before that.
 /// How many wakes the second window sends.
@@ -1534,17 +2316,14 @@ fn tool(
 	name: &str,
 	arguments: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-	let request = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-		"params": {"name": name, "arguments": arguments}});
-	let mut output = Vec::new();
-	crate::daemon::agents::mcp::serve(request.to_string().as_bytes(), &mut output, |op| {
+	let s = std::cell::RefCell::new(s);
+	let params = json!({"name": name, "arguments": arguments});
+	let result = crate::daemon::agents::mcp::call(params, &|op| {
 		// As the relay carries it.
 		let op = serde_json::from_value(json!(op)).unwrap();
-		operate(s, pane, op).map_err(|error| error.to_string())
+		operate(&mut s.borrow_mut(), pane, op).map_err(|error| error.to_string())
 	})
-	.unwrap();
-	let reply: serde_json::Value = serde_json::from_slice(&output).unwrap();
-	let result = &reply["result"];
+	.expect("a tool there is");
 	let text = result["content"][0]["text"]
 		.as_str()
 		.expect("a tool's result");
@@ -1611,7 +2390,8 @@ fn every_mcp_tool_does_what_its_command_does() {
 	frame(&mut r.s, pane, json!([["set", "p2", {"steer": true}]]));
 	r.finish(pane, "r2", "no\n\"lints\"");
 	let read = tool(&mut r.s, me, "read", named).unwrap();
-	assert_eq!((&read["task"]["state"], &read["reply"]), (&json!("done"), &json!("no\n\"lints\"")));
+	let said = json!("all pass\n\nno\n\"lints\"");
+	assert_eq!((&read["task"]["state"], &read["reply"]), (&json!("done"), &said));
 
 	let (queued, _, log) = r.running("other");
 	for (n, request) in [
@@ -1636,11 +2416,7 @@ fn every_mcp_tool_is_refused_what_its_command_is() {
 	let mut r = rig();
 	let (task, ..) = r.running("mine");
 	let id = task.id.as_str();
-	// Another agent's chat, a program in no agent's pane, and one of
-	// another machine.
-	r.s.new_tab();
-	let other = r.s.focus_id().unwrap();
-	add_chat(&mut r.s, other, true);
+	// A program in no agent's pane, and one of another machine.
 	let far = r.pane(&task);
 	let start = json!({"agent": "codex", "host": "me@devbox", "prompt": "go"});
 	let acts = [
@@ -1655,13 +2431,9 @@ fn every_mcp_tool_is_refused_what_its_command_is() {
 		assert_eq!(started, Err(Error::NoChat.to_string()));
 	}
 	for (name, arguments) in &acts {
-		for (pane, why) in [
-			(None, Error::NoChat),
-			(Some(far), Error::NoChat),
-			(Some(other), Error::NotYours(id.into())),
-		] {
+		for pane in [None, Some(far)] {
 			let refused = tool(&mut r.s, pane, name, arguments.clone());
-			assert_eq!(refused, Err(why.to_string()), "{name} from {pane:?}");
+			assert_eq!(refused, Err(Error::NoChat.to_string()), "{name} from {pane:?}");
 		}
 	}
 	let me = Some(r.main);
@@ -1733,7 +2505,7 @@ fn a_chat_whose_agent_cannot_start_fails_its_task_at_once_and_says_why() {
 	assert!(texts(&r.log).is_empty(), "nor is its parent told again");
 	// Asked again, it does what it is asked now, once.
 	let me = r.agent();
-	api::send(&mut r.s, &me, &task.id, "try now".into(), Delivery::Queue, true).unwrap();
+	api::send(&mut r.s, by(&me), &task.id, "try now".into(), Delivery::Queue, true, None).unwrap();
 	assert_eq!(texts(&worker), ["try now"]);
 	prompt(&mut r.s, pane, "p2", "try now");
 	r.finish(pane, "r2", "fine");
@@ -1753,7 +2525,7 @@ fn another_prompt_for_a_chat_that_still_cannot_start_fails_at_once_too() {
 	gather(&mut r.s);
 	texts(&r.log);
 	let me = r.agent();
-	api::send(&mut r.s, &me, &task.id, "again".into(), Delivery::Queue, true).unwrap();
+	api::send(&mut r.s, by(&me), &task.id, "again".into(), Delivery::Queue, true, None).unwrap();
 	gather(&mut r.s);
 	let read = api::read(&r.s, &task.id).unwrap();
 	assert_eq!((read.task.turn, read.task.reason), (2, Some(Reason::NotStarted)));
@@ -1867,7 +2639,7 @@ fn a_parent_is_told_not_to_run_again_what_the_user_stopped() {
 	r.parent_rests();
 
 	let (cancelled, ..) = r.running("more work");
-	api::cancel(&mut r.s, &Caller::User, &cancelled.id).unwrap();
+	api::cancel(&mut r.s, By::USER, &cancelled.id).unwrap();
 	gather(&mut r.s);
 	let told = texts(&r.log);
 	assert!(told[0].contains(stencil_i18n::tr!("stage.tasks.wake_cancelled").as_ref()), "{told:?}");
@@ -1875,7 +2647,7 @@ fn a_parent_is_told_not_to_run_again_what_the_user_stopped() {
 	// What the parent cancelled itself needs no such word.
 	let (own, ..) = r.running("not that");
 	let me = r.agent();
-	api::cancel(&mut r.s, &me, &own.id).unwrap();
+	api::cancel(&mut r.s, by(&me), &own.id).unwrap();
 	assert!(!note(&r.s, &own).contains(advice.as_ref()));
 }
 
@@ -1975,6 +2747,51 @@ fn pending_history_stays_with_the_new_session_across_switches() {
 }
 
 #[test]
+fn a_handoff_takes_along_what_came_of_the_agents_a_chat_started() {
+	let mut r = rig();
+	let main = r.main;
+	prompt(&mut r.s, main, "u1", "split it up");
+	reply(&mut r.s, main, "r1", "three agents are on it");
+	let (_, pane, _) = r.running("part one");
+	r.finish(pane, "done", "found a bug");
+	let news = texts(&r.log).remove(0);
+	prompt(&mut r.s, main, "news", &news);
+	reply(&mut r.s, main, "r2", "all of it, in short");
+	let source = Chat::of(&r.s, r.s.pane(main).unwrap()).unwrap();
+	let target = super::Target::Launch {
+		host:    r.devbox,
+		address: "me@devbox".into(),
+		agent:   "codex".into(),
+	};
+	let id =
+		r.s.hand_off_chat(&source, &target, Some("r2"), "source")
+			.unwrap();
+	let context = &r.s.pane(id).unwrap().pending_handoff().unwrap().context;
+	assert!(context.contains("all of it, in short"), "{context}");
+	assert!(!context.contains("tern wake"), "{context}");
+}
+
+#[test]
+fn a_handoff_says_where_to_read_more_only_to_one_that_can() {
+	for allowed in [false, true] {
+		let mut r = rig();
+		r.s.set_host_delegates("me@devbox", allowed);
+		prompt(&mut r.s, r.main, "question", "ask here");
+		reply(&mut r.s, r.main, "answer", "all of it");
+		let source = Chat::of(&r.s, r.s.pane(r.main).unwrap()).unwrap();
+		let target = super::Target::Launch {
+			host:    r.devbox,
+			address: "me@devbox".into(),
+			agent:   "codex".into(),
+		};
+		let id = r.s.hand_off_chat(&source, &target, None, "source").unwrap();
+		let context = &r.s.pane(id).unwrap().pending_handoff().unwrap().context;
+		let more = format!("agents read {} --turns 10", r.parent);
+		assert_eq!(context.contains(&more), allowed, "{context}");
+	}
+}
+
+#[test]
 fn another_session_in_the_pane_is_another_chat_until_the_first_is_back() {
 	let mut r = rig();
 	let main = r.main;
@@ -1989,8 +2806,8 @@ fn another_session_in_the_pane_is_another_chat_until_the_first_is_back() {
 	assert_ne!(now, r.parent);
 	assert!(picked.current(&r.s).is_none(), "a `#` picker open on the first one has lost it");
 	assert!(r.s.delegated(main).is_empty());
-	let me = Caller::Agent(now.clone());
-	assert_eq!(api::cancel(&mut r.s, &me, &task.id), Err(Error::NotYours(task.id.clone())));
+	let refused = Err(Error::NotYours(task.id.clone()));
+	assert_eq!(api::archive(&mut r.s, by(&now), &task.id), refused);
 	// Its task goes on, and wakes nobody else.
 	texts(&r.log);
 	r.finish(pane, "r1", "done");
@@ -2020,9 +2837,9 @@ fn a_model_is_changed_for_the_session_as_its_program_takes_it() {
 	r.s.new_tab();
 	let other = r.s.focus_id().unwrap();
 	add_chat(&mut r.s, other, true);
-	let stranger = Caller::Agent(api::chat_ref(&mut r.s, other).unwrap());
-	let refused = Err(Error::NotYours(task.id.clone()));
-	assert_eq!(api::set_model(&mut r.s, &stranger, &task.id, "opus"), refused);
+	let stranger = api::chat_ref(&mut r.s, other).unwrap();
+	api::set_model(&mut r.s, by(&stranger), task.chat.as_str(), "sonnet").unwrap();
+	assert_eq!(texts(&worker), ["/switch sonnet"]);
 
 	// Tern's own chat, on a machine that listed its agent's models.
 	r.s.hear_host_prefs(
@@ -2034,9 +2851,607 @@ fn a_model_is_changed_for_the_session_as_its_program_takes_it() {
 	let chat = crate::view::surface::chat_of("codex", json!({"sendable": true}), link);
 	r.s.pane_mut(pane).unwrap().term = Some(chat);
 	acp_session(&mut r.s, pane, "one");
-	api::set_model(&mut r.s, &me, &task.id, "gpt 9").unwrap();
+	api::set_model(&mut r.s, by(&me), &task.id, "gpt 9").unwrap();
 	assert_eq!(texts(&worker), ["/model gpt-9"]);
-	let wrong = api::set_model(&mut r.s, &me, &task.id, "gpt-1").unwrap_err();
+	let wrong = api::set_model(&mut r.s, by(&me), &task.id, "gpt-1").unwrap_err();
 	assert_eq!(wrong, Error::UnknownModel("gpt-1".into(), "gpt-9".into()));
 	assert!(texts(&worker).is_empty());
+}
+
+#[test]
+fn another_request_right_after_the_first_wakes_the_parent_again() {
+	let mut r = rig();
+	let (task, pane, worker) = r.running("two steps");
+	permission(&mut r.s, pane, "perm1", &SHEET);
+	r.s.poll();
+	assert_eq!(texts(&r.log).len(), 1);
+	r.parent_rests();
+	assert!(texts(&r.log).is_empty(), "told once");
+	let me = r.agent();
+	let first = api::read(&r.s, &task.id).unwrap().question.unwrap().request;
+	answer(&mut r.s, by(&me), &task.id, &Reply::Primary).unwrap();
+	assert_eq!(heard(&worker, "action")[0]["id"], "perm1.actions.0");
+	// The next stands there before anyone looked.
+	frame(&mut r.s, pane, json!([["del", "perm1"]]));
+	permission(&mut r.s, pane, "perm2", &SHEET);
+	gather(&mut r.s);
+	gather(&mut r.s);
+	let woken = texts(&r.log);
+	let next = api::read(&r.s, &task.id).unwrap().question.unwrap().request;
+	assert_ne!(first, next);
+	assert_eq!(woken.len(), 1, "{woken:?}");
+	assert!(woken[0].contains(&next) && woken[0].contains("opt:0"), "{woken:?}");
+	r.parent_rests();
+	gather(&mut r.s);
+	assert!(texts(&r.log).is_empty(), "told once");
+}
+
+/// A question sheet of `tern-acpchat` with `form` in it.
+fn sheet(s: &mut Session, pane: u64, node: &str, form: &serde_json::Value) {
+	let first = form[0]["question"].clone();
+	frame(
+		s,
+		pane,
+		json!([["add", node, "dock", null, {
+			"id": node, "k": "overlay",
+			"p": {"role": "omp.overlay.ask", "request": {"id": node, "form": form}},
+			"c": [{"id": format!("{node}.q"), "k": "md", "p": {"role": "omp.ask.question", "md": first}}]
+		}]]),
+	);
+	status(s, pane, "blocked");
+	s.poll();
+}
+
+#[test]
+fn an_agent_answers_every_question_of_a_sheet_at_once() {
+	let mut r = rig();
+	let (task, pane, worker) = r.running("ask me");
+	let choices = |labels: &[&str]| {
+		labels
+			.iter()
+			.map(|l| json!({"label": l}))
+			.collect::<Vec<_>>()
+	};
+	sheet(
+		&mut r.s,
+		pane,
+		"ask1",
+		&json!([
+			{"question": "Which database?", "choices": choices(&["SQLite", "Postgres"]), "own": true, "required": true},
+			{"question": "Which systems?", "choices": choices(&["macOS", "Linux"]), "multi": true},
+			{"question": "Name it", "own": true, "required": true},
+		]),
+	);
+	let main = Some(r.main);
+	let woken = texts(&r.log).concat();
+	assert!(woken.contains("Which systems?") && woken.contains("SQLite / Postgres"), "{woken}");
+	let read = operate(&mut r.s, main, Operation::Read(task.id.clone())).unwrap();
+	let question = &read["question"];
+	assert_eq!(question["form"].as_array().unwrap().len(), 3);
+	assert_eq!(question["options"], json!([]), "one tap answers no three questions");
+	let mut say = |answers: serde_json::Value| {
+		let said = json!({"ref": task.id, "request": question["request"], "answers": answers});
+		tool(&mut r.s, main, "answer", said)
+	};
+	for wrong in [
+		json!([["SQLite"]]),
+		json!([["SQLite", "Postgres"], [], ["x"]]),
+		json!([["SQLite"], ["Windows"], ["x"]]),
+		json!([["SQLite"], [], []]),
+	] {
+		assert!(say(wrong.clone()).is_err(), "{wrong}");
+	}
+	assert!(heard(&worker, "action").is_empty());
+	let mut say = |answers: serde_json::Value| {
+		let said = json!({"ref": task.id, "request": question["request"], "answers": answers});
+		tool(&mut r.s, main, "answer", said)
+	};
+	say(json!([["duckdb, please"], ["linux", "macOS"], ["Tern"]])).unwrap();
+	let sent = heard(&worker, "action");
+	assert_eq!((&sent[0]["id"], &sent[0]["act"]), (&json!("ask1"), &json!("answer")));
+	assert_eq!(sent[0]["value"], json!([["duckdb, please"], ["Linux", "macOS"], ["Tern"]]));
+}
+
+#[test]
+fn an_agent_answers_a_question_in_its_own_words() {
+	let mut r = rig();
+	let (task, pane, worker) = r.running("ask me");
+	let form = |own: bool| {
+		json!([{"question": "Which one?", "own": own, "required": true,
+			"choices": [{"label": "Red"}, {"label": "Blue", "detail": "like the sky"}]}])
+	};
+	sheet(&mut r.s, pane, "ask1", &form(false));
+	let me = r.agent();
+	let offered = api::read(&r.s, &task.id).unwrap().question.unwrap();
+	let ids: Vec<_> = offered
+		.options
+		.iter()
+		.map(|o| (o.id.as_str(), o.label.as_str()))
+		.collect();
+	assert_eq!(ids, [("opt:0", "Red"), ("opt:1", "Blue")]);
+	let own = Reply::Text("green".into());
+	assert_eq!(answer(&mut r.s, by(&me), &task.id, &own), Err(Error::BadAnswer("green".into())));
+	answer(&mut r.s, by(&me), &task.id, &Reply::Option("opt:1".into())).unwrap();
+	assert_eq!(heard(&worker, "action")[0]["value"], json!([["Blue"]]));
+	frame(&mut r.s, pane, json!([["del", "ask1"]]));
+	sheet(&mut r.s, pane, "ask2", &form(true));
+	answer(&mut r.s, by(&me), &task.id, &own).unwrap();
+	assert_eq!(heard(&worker, "action")[0]["value"], json!([["green"]]));
+}
+
+#[test]
+fn a_refusal_carries_its_reason() {
+	let mut r = rig();
+	let (task, pane, worker) = r.running("tidy up");
+	let me = r.agent();
+	let why = Reply::Refuse { option: None, why: "use the staging copy".into() };
+	// A chat that passes the reason on with it, and one that does not.
+	let request = json!({"id": "1", "title": "Run it?", "text": "make all", "complete": true,
+		"once": ["0"], "refuse": true});
+	permission_for(&mut r.s, pane, "perm1", &request, &SHEET);
+	r.s.poll();
+	answer(&mut r.s, by(&me), &task.id, &why).unwrap();
+	let sent = heard(&worker, "action");
+	assert_eq!((&sent[0]["id"], &sent[0]["act"]), (&json!("perm1"), &json!("refuse")));
+	assert_eq!(sent[0]["value"], "use the staging copy");
+	frame(&mut r.s, pane, json!([["del", "perm1"]]));
+
+	permission(&mut r.s, pane, "perm2", &SHEET);
+	r.s.poll();
+	let allow = Reply::Refuse { option: Some("opt:0".into()), why: "x".into() };
+	assert_eq!(answer(&mut r.s, by(&me), &task.id, &allow), Err(Error::BadAnswer("opt:0".into())));
+	answer(&mut r.s, by(&me), &task.id, &why).unwrap();
+	assert_eq!(texts(&worker), ["use the staging copy"]);
+}
+
+#[test]
+fn every_approval_takes_the_answers_the_guide_names() {
+	let mut r = rig();
+	let (task, pane, worker) = r.running("tidy up");
+	let me = r.agent();
+	for (n, (said, at)) in [("allow-once", "0"), ("deny", "deny")]
+		.into_iter()
+		.enumerate()
+	{
+		let node = format!("perm{n}");
+		let sheet = [("deny", "Reject"), ("1", "Always allow"), ("0", "Allow once")];
+		let request = json!({"id": node, "title": "Run it?", "text": "make all", "complete": true,
+			"once": ["0"]});
+		permission_for(&mut r.s, pane, &node, &request, &sheet);
+		r.s.poll();
+		let options = api::read(&r.s, &task.id).unwrap().question.unwrap().options;
+		assert!(options.iter().all(|o| o.id != said), "{options:?}");
+		answer(&mut r.s, by(&me), &task.id, &Reply::Option(said.into())).unwrap();
+		assert_eq!(heard(&worker, "action")[0]["id"], format!("{node}.actions.{at}"));
+		frame(&mut r.s, pane, json!([["del", node]]));
+	}
+}
+
+#[test]
+fn an_archived_task_can_still_be_read() {
+	let mut r = rig();
+	let (task, pane, _) = r.running("look around");
+	r.finish(pane, "r1", "all well");
+	let main = Some(r.main);
+	operate(&mut r.s, main, Operation::Archive(task.id.clone())).unwrap();
+	assert!(r.s.chat_pane(&task.chat).is_none(), "its chat closed");
+	for spec in [task.id.clone(), task.chat.to_string()] {
+		let read = operate(&mut r.s, main, Operation::Read(spec.clone())).unwrap();
+		assert_eq!((&read["archived"], &read["reply"]), (&json!(true), &json!("all well")));
+		let last = Operation::Turns { spec, from: Some(2), to: None };
+		let turns = operate(&mut r.s, main, last).unwrap();
+		assert_eq!(turns["turns"][0]["prompt"], "look around");
+	}
+	let kept = api::Kept::named(&r.s, &task.id).unwrap();
+	assert_eq!(kept.at, "me@devbox");
+}
+
+/// A task on this machine whose chat is session `codex:s1`.
+fn working_here(r: &mut Rig) -> (Task, u64) {
+	r.s.agents.offer(&["codex"]);
+	let me = r.agent();
+	let task = api::start(&mut r.s, by(&me), Start {
+		agent: "codex".into(),
+		prompt: "look around".into(),
+		watch: true,
+		..Start::default()
+	})
+	.unwrap();
+	let pane = r.pane(&task);
+	add_chat(&mut r.s, pane, true);
+	acp_session(&mut r.s, pane, "s1");
+	prompt(&mut r.s, pane, "p1", "look around");
+	status(&mut r.s, pane, "working");
+	r.s.poll();
+	assert_eq!(r.at(&task).state, State::Running);
+	(task, pane)
+}
+
+/// [`working_here`], which said "all well".
+fn done_here(r: &mut Rig) -> (Task, u64) {
+	let (task, pane) = working_here(r);
+	r.finish(pane, "r1", "all well");
+	assert_eq!(r.at(&task).state, State::Done);
+	r.parent_rests();
+	texts(&r.log);
+	(task, pane)
+}
+
+/// What the program of `pane` was started with.
+fn started_with(s: &Session, pane: u64) -> ledger::Start {
+	let command = s.pane(pane).unwrap().agent.command.as_deref().unwrap();
+	let data = command.strip_prefix("tern acp codex --delegated=").unwrap();
+	ledger::Start::decode(data).unwrap()
+}
+
+#[test]
+fn a_task_whose_chat_was_closed_goes_on_in_a_new_tab() {
+	for archived in [false, true] {
+		let mut r = rig();
+		let (task, pane) = done_here(&mut r);
+		let me = r.agent();
+		if archived {
+			api::archive(&mut r.s, by(&me), &task.id).unwrap();
+		} else {
+			r.s.close_pane(pane);
+			r.s.poll();
+		}
+		assert!(r.s.chat_pane(&task.chat).is_none());
+
+		let send = |s: &mut Session, text: &str| {
+			api::send(s, by(&me), &task.id, text.into(), Delivery::Queue, true, None)
+		};
+		let again = send(&mut r.s, "and the tests?").unwrap();
+		assert_eq!((&again.id, &again.chat), (&task.id, &task.chat), "{archived}");
+		r.s.poll();
+		let pane = r.pane(&task);
+		assert_eq!(r.s.focus_id(), Some(r.main), "the focus stays");
+		let start = started_with(&r.s, pane);
+		assert_eq!(start.resume.as_deref(), Some("codex:s1"));
+		// It shows what was said before, and gets the prompt after that.
+		let worker = add_chat(&mut r.s, pane, true);
+		stands_as(&mut r.s, pane, false, &[]);
+		r.s.poll();
+		assert!(texts(&worker).is_empty(), "its session is still opening");
+		acp_session(&mut r.s, pane, "s1");
+		prompt(&mut r.s, pane, "old-p", "look around");
+		reply(&mut r.s, pane, "old-r", "all well");
+		stands_as(&mut r.s, pane, true, &[]);
+		r.s.poll();
+		assert_eq!(texts(&worker), ["and the tests?"]);
+		assert_eq!(r.at(&task).state, State::Running);
+		prompt(&mut r.s, pane, "new-p", "and the tests?");
+		r.finish(pane, "new-r", "they pass");
+		let read = api::read(&r.s, &task.id).unwrap();
+		assert_eq!((read.task.state, read.reply.as_deref()), (State::Done, Some("they pass")));
+		assert_eq!(texts(&r.log).len(), 1);
+		// Its next prompt goes into the chat that is open now.
+		send(&mut r.s, "thanks").unwrap();
+		r.s.poll();
+		assert_eq!(
+			(texts(&worker).as_slice(), r.pane(&task)),
+			(["thanks".to_owned()].as_slice(), pane)
+		);
+	}
+}
+
+#[test]
+fn a_chat_closed_in_its_first_turn_or_left_by_its_program_opens_again() {
+	for closed in [true, false] {
+		let mut r = rig();
+		let (task, pane) = working_here(&mut r);
+		let me = r.agent();
+		if closed {
+			r.s.close_pane(pane);
+		} else {
+			r.s.pane_mut(pane).unwrap().exited = Some(1);
+		}
+		gather(&mut r.s);
+		assert_eq!(r.at(&task).reason, Some(Reason::Gone));
+		let queue = Delivery::Queue;
+		api::send(&mut r.s, by(&me), &task.id, "go on".into(), queue, true, None).unwrap();
+		r.s.poll();
+		let again = r.pane(&task);
+		assert_ne!(again, pane);
+		assert!(r.s.pane(pane).is_none(), "{closed}");
+		assert_eq!(started_with(&r.s, again).resume.as_deref(), Some("codex:s1"));
+		assert_eq!(r.at(&task).state, State::Starting);
+	}
+}
+
+#[test]
+fn a_chat_two_agents_worked_with_opens_again_once() {
+	let mut r = rig();
+	let (task, pane) = done_here(&mut r);
+	r.s.new_tab();
+	let other = r.s.focus_id().unwrap();
+	add_chat(&mut r.s, other, true);
+	let (me, second) = (r.agent(), key(&mut r.s, other));
+	let ask = |s: &mut Session, who: &ChatRef, spec: &str, text: &str| {
+		api::send(s, by(who), spec, text.into(), Delivery::Queue, true, None).unwrap()
+	};
+	let theirs = ask(&mut r.s, &second, task.chat.as_str(), "and you?");
+	goes_on(&mut r.s, pane, "asked", "and you?");
+	r.finish(pane, "answer", "fine");
+	api::archive(&mut r.s, by(&second), &theirs.id).unwrap();
+	r.s.close_pane(pane);
+	r.s.poll();
+	// The first has it open again, and the second writes before it says which
+	// session it is.
+	ask(&mut r.s, &me, &task.id, "more");
+	r.s.poll();
+	let panes = r.s.panes.len();
+	let again = ask(&mut r.s, &second, &theirs.id, "me too");
+	r.s.poll();
+	assert_eq!((again.chat, r.s.panes.len()), (task.chat, panes));
+}
+
+#[test]
+fn a_chat_opened_again_keeps_its_name_and_its_users_settings() {
+	let mut r = rig();
+	let (task, pane) = done_here(&mut r);
+	// It called agents itself.
+	let inner = Start { agent: "codex".into(), prompt: "deeper".into(), ..Start::default() };
+	api::start(&mut r.s, by(&task.chat), inner).unwrap();
+	let main = Some(r.main);
+	let below = api::tasks(&r.s, Some(&task.chat))[0].clone();
+	api::cancel(&mut r.s, By::USER, &below.id).unwrap();
+	operate(&mut r.s, main, Operation::Archive(task.id.clone())).unwrap();
+	assert!(r.s.pane(pane).is_none());
+	let me = r.agent();
+	let queue = Delivery::Queue;
+	let again = api::send(&mut r.s, by(&me), &task.id, "more".into(), queue, false, None).unwrap();
+	assert_eq!(again.chat, task.chat);
+	r.s.poll();
+	assert!(!started_with(&r.s, r.pane(&again)).users);
+
+	// One its user opened is set up as they had it.
+	r.s.new_tab();
+	let theirs = r.s.focus_id().unwrap();
+	add_chat(&mut r.s, theirs, true);
+	acp_session(&mut r.s, theirs, "own");
+	let chat = key(&mut r.s, theirs);
+	let asked =
+		api::send(&mut r.s, by(&me), chat.as_str(), "look".into(), queue, false, None).unwrap();
+	r.s.poll();
+	prompt(&mut r.s, theirs, "look", "look");
+	r.finish(theirs, "seen", "seen it");
+	r.s.close_pane(theirs);
+	r.s.poll();
+	for _ in 0..2 {
+		api::send(&mut r.s, by(&me), &asked.id, "again".into(), queue, false, None).unwrap();
+		r.s.poll();
+		let pane = pane_of(&r.s, &chat);
+		assert!(started_with(&r.s, pane).users);
+		add_chat(&mut r.s, pane, true);
+		acp_session(&mut r.s, pane, "own");
+		prompt(&mut r.s, pane, "again", "again");
+		r.finish(pane, "still", "still there");
+		r.s.close_pane(pane);
+		r.s.poll();
+	}
+}
+
+#[test]
+fn a_task_is_put_away_with_its_own_conversation() {
+	let mut r = rig();
+	let (task, pane) = done_here(&mut r);
+	stands_as(&mut r.s, pane, false, &[]);
+	frame(&mut r.s, pane, json!([["del", "p1"], ["del", "r1"]]));
+	prompt(&mut r.s, pane, "sub-1", "its assignment");
+	reply(&mut r.s, pane, "sub-r", "what it found");
+	let main = Some(r.main);
+	operate(&mut r.s, main, Operation::Archive(task.id.clone())).unwrap();
+	let read = operate(&mut r.s, main, Operation::Read(task.id)).unwrap();
+	assert_eq!(read["reply"], "all well");
+}
+
+#[test]
+fn a_closed_chat_its_user_opened_again_is_not_opened_twice() {
+	let mut r = rig();
+	let (task, pane) = done_here(&mut r);
+	r.s.close_pane(pane);
+	r.s.new_tab();
+	let theirs = r.s.focus_id().unwrap();
+	let worker = add_chat(&mut r.s, theirs, true);
+	acp_session(&mut r.s, theirs, "s1");
+	let (me, panes) = (r.agent(), r.s.panes.len());
+	let on = api::send(&mut r.s, by(&me), &task.id, "more".into(), Delivery::Queue, true, None);
+	r.s.poll();
+	assert_eq!(on.unwrap().chat, key(&mut r.s, theirs));
+	assert_eq!((r.s.panes.len(), texts(&worker)), (panes, vec!["more".to_owned()]));
+}
+
+#[test]
+fn an_agent_can_tell_the_chat_it_works_for_something() {
+	let mut r = rig();
+	// One on another machine may not write to this one's unless the user lets
+	// it.
+	let (_, far, _) = r.running("port it");
+	let there = hosts::native(far);
+	let (devbox, parent) = (r.devbox, r.parent.to_string());
+	let send = |watch| Operation::Send {
+		spec: parent.clone(),
+		prompt: "which branch?".into(),
+		delivery: None,
+		interrupt: false,
+		watch,
+		note: None,
+	};
+	let refused =
+		r.s.remote_operation(devbox, there, &json!(send(false)).to_string());
+	assert_eq!(refused, Err(Error::Unknown(parent.clone()).to_string()));
+	assert!(texts(&r.log).is_empty());
+
+	r.s.agents.offer(&["codex"]);
+	let me = r.agent();
+	let start = Start { agent: "codex".into(), prompt: "port it".into(), ..Start::default() };
+	let task = api::start(&mut r.s, by(&me), start).unwrap();
+	let pane = r.pane(&task);
+	let worker = add_chat(&mut r.s, pane, true);
+	prompt(&mut r.s, pane, "p1", "port it");
+	status(&mut r.s, pane, "working");
+	r.s.poll();
+	texts(&worker);
+	let (mut once, watched) = (send(false), send(true));
+	assert!(operate(&mut r.s, Some(pane), watched).is_err(), "that would go round in a circle");
+	let shown = operate(&mut r.s, Some(pane), once.clone()).unwrap();
+	assert_eq!(shown["id"], json!(parent));
+	let sent = texts(&r.log);
+	assert_eq!(sent.len(), 1);
+	let head = format!("[tern message {}] ", task.chat);
+	assert!(sent[0].starts_with(&head) && sent[0].ends_with("\n\nwhich branch?"), "{sent:?}");
+	assert_eq!(api::tasks(&r.s, None).len(), 2, "it is no task");
+	// It need not know what that one goes by.
+	let Operation::Send { spec, .. } = &mut once else {
+		unreachable!()
+	};
+	*spec = "parent".into();
+	r.parent_rests();
+	let shown = operate(&mut r.s, Some(pane), once.clone()).unwrap();
+	assert_eq!((&shown["id"], texts(&r.log).len()), (&json!(parent), 1));
+	// One that waits for its user takes nothing.
+	permission(&mut r.s, r.main, "perm", &SHEET);
+	r.s.poll();
+	let refused = operate(&mut r.s, Some(pane), once).unwrap_err();
+	assert_eq!(refused, Error::NotReady);
+	assert!(texts(&worker).is_empty());
+}
+
+#[test]
+fn an_agent_goes_by_its_name_too() {
+	let mut r = rig();
+	let hears = r#"{"available_agents":[["agy","Antigravity"],["claude","Claude Code"]]}"#;
+	r.s.hear_host_prefs(r.devbox, hears, String::new());
+	for (called, id) in [("claude-code", "claude"), ("Antigravity", "agy"), ("agy", "agy")] {
+		assert_eq!(r.start_on(called, "go").unwrap().agent, id);
+	}
+	assert_eq!(r.start_on("codex", "go"), Err(Error::UnknownAgent("codex".into())));
+}
+
+#[test]
+fn a_sleeping_chat_is_woken_to_be_read() {
+	let mut r = rig();
+	r.s.new_tab();
+	let other = r.s.focus_id().unwrap();
+	add_chat(&mut r.s, other, true);
+	let chat = key(&mut r.s, other).to_string();
+	let term = {
+		let pane = r.s.pane_mut(other).unwrap();
+		pane.agent.command = Some("tern acp codex".into());
+		pane.hibernated = true;
+		pane.term.take()
+	};
+	let main = Some(r.main);
+	let read = operate(&mut r.s, main, Operation::Read(chat.clone())).unwrap();
+	assert_eq!(read["asleep"], json!(true));
+	let pane = r.s.pane_mut(other).unwrap();
+	(pane.hibernated, pane.term) = (false, term);
+	let read = operate(&mut r.s, main, Operation::Read(chat)).unwrap();
+	assert!(read.get("asleep").is_none() && read["info"].is_object());
+}
+
+#[test]
+fn turns_are_read_by_their_number() {
+	let mut r = rig();
+	let (task, pane, _) = r.running("one");
+	reply(&mut r.s, pane, "r1", "first");
+	for (n, text) in [(2, "second"), (3, "third")] {
+		prompt(&mut r.s, pane, &format!("p{n}"), &format!("ask {n}"));
+		let tool = json!({"id": format!("t{n}"), "k": "tool",
+			"p": {"name": "bash", "status": "ok", "title": "bash", "target": "make"}});
+		frame(&mut r.s, pane, json!([["add", format!("t{n}"), "main", null, tool]]));
+		reply(&mut r.s, pane, &format!("r{n}"), text);
+	}
+	let main = Some(r.main);
+	// The first is the sample chat's own.
+	let mut read = |from: Option<usize>, to: Option<usize>| {
+		let op = Operation::Turns { spec: task.id.clone(), from, to };
+		let turns = operate(&mut r.s, main, op).unwrap();
+		assert_eq!(turns["total"], 4);
+		turns["turns"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.map(|turn| (turn["index"].as_u64().unwrap(), turn["reply"].as_str().unwrap().to_owned()))
+			.collect::<Vec<_>>()
+	};
+	let (one, two, three) =
+		((2, "first".to_owned()), (3, "second".to_owned()), (4, "third".to_owned()));
+	assert_eq!(read(None, None)[1..], [one.clone(), two.clone(), three.clone()]);
+	assert_eq!(read(Some(3), None), [two.clone(), three]);
+	assert_eq!(read(Some(2), Some(3)), [one, two]);
+	assert_eq!(read(Some(9), None), []);
+	let op = Operation::Turns { spec: task.id.clone(), from: Some(3), to: Some(3) };
+	let turn = operate(&mut r.s, main, op).unwrap()["turns"][0].take();
+	assert_eq!(turn["activities"], json!(["bash make"]));
+	assert_eq!(turn["outcome"], "completed");
+}
+
+#[test]
+fn a_task_starts_with_what_it_is_told_and_an_older_machine_says_it_cannot() {
+	let mut r = rig();
+	r.s.agents.offer(&["codex", "omp"]);
+	let main = Some(r.main);
+	let start = |agent: &str, extra: serde_json::Value| {
+		let mut start = json!({"agent": agent, "prompt": "go"});
+		for (key, value) in extra.as_object().unwrap() {
+			start[key] = value.clone();
+		}
+		start
+	};
+	let setup = json!({"model": "gpt-9; rm -rf ~", "mode": "auto", "effort": "high",
+		"options": {"fast": "on"}, "worktree": "fix/a", "base": "main", "note": "then merge"});
+	let task = tool(&mut r.s, main, "start", start("codex", setup)).unwrap();
+	assert_eq!((&task["setup"]["mode"], &task["note"]), (&json!("auto"), &json!("then merge")));
+	let chat = ChatRef(task["chat"].as_str().unwrap().into());
+	let command = r.s.chat_pane(&chat).unwrap().agent.command.clone().unwrap();
+	let data = command.strip_prefix("tern acp codex --delegated=").unwrap();
+	assert!(
+		data
+			.chars()
+			.all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)),
+		"{data}"
+	);
+	let told = ledger::Start::decode(data).unwrap();
+	assert_eq!(told.chat, chat.to_string());
+	assert_eq!(told.setup.model.as_deref(), Some("gpt-9; rm -rf ~"));
+	assert_eq!(told.setup.worktree.unwrap().branch, "fix/a");
+	// omp has no modes, and a value is one line.
+	for (agent, wrong) in [
+		("omp", json!({"mode": "auto"})),
+		("codex", json!({"model": " "})),
+		("codex", json!({"effort": "a\nb"})),
+	] {
+		let refused = tool(&mut r.s, main, "start", start(agent, wrong.clone()));
+		assert!(refused.is_err(), "{agent} {wrong}");
+	}
+	let mut far = start("codex", json!({"model": "gpt-9"}));
+	far["host"] = json!("me@devbox");
+	assert_eq!(tool(&mut r.s, main, "start", far), Err(Error::TooOld("devbox".into()).to_string()));
+}
+
+#[test]
+fn hosts_lists_what_each_agent_can_be_started_with() {
+	let mut r = rig();
+	r.s.hear_host_prefs(
+		r.devbox,
+		r#"{"available_agents":[["codex","Codex"],["claude","Claude"]],
+			"agents":{"delegate_defaults":{"codex":{"model":"gpt-9"}}},
+			"delegate_options":{"codex":{"known":true,"auto":"agent",
+				"model":[["gpt-9","GPT 9"],["gpt-8","GPT 8"]],
+				"mode":[["read-only","Read only"],["agent","Agent"]],
+				"effort":[["high","High"]]}}}"#,
+		String::new(),
+	);
+	let hosts = operate(&mut r.s, Some(r.main), Operation::Hosts).unwrap();
+	let devbox = hosts
+		.as_array()
+		.unwrap()
+		.iter()
+		.find(|h| h["address"] == "me@devbox");
+	let agents = &devbox.unwrap()["agents"];
+	assert_eq!(agents[0]["model"], json!({"default": "gpt-9", "choices": ["gpt-9", "gpt-8"]}));
+	assert_eq!(agents[0]["mode"]["default"], "agent", "what it takes unless told otherwise");
+	assert!(agents[1].get("model").is_none(), "nothing is known of it yet");
 }

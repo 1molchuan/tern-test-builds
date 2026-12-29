@@ -9,6 +9,7 @@ use stencil_hash::HashMap;
 use stencil_i18n::tr;
 use stencil_ui::NodeId;
 use tern_surface::{
+	Asker, ExcerptAct,
 	fleet::Status,
 	tray::{Delegate, DelegateAct, Switch},
 };
@@ -21,6 +22,7 @@ use super::{
 };
 use crate::{
 	agent_snapshot as read,
+	attention::{self, Asking},
 	program::Program,
 	session::{
 		Pane, Session, hosts,
@@ -39,6 +41,26 @@ pub(in crate::view) struct ByPane {
 	pub cards:    HashMap<u64, Rc<[Delegate]>>,
 	pub parents:  HashMap<u64, Rc<str>>,
 	pub handoffs: HashMap<u64, (Rc<str>, usize)>,
+	/// What the user is to answer in a chat for an agent it started.
+	pub raised:   HashMap<u64, Raised>,
+	/// The panes, by id, whose question is for now the agent's that started
+	/// them: the user is not called for it.
+	pub left:     Vec<u64>,
+}
+
+/// What an agent asks, for the user to answer in the chat that started it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::view) struct Raised {
+	/// The agent's task.
+	pub task:   String,
+	/// Its chat's pane.
+	pub pane:   u64,
+	/// Where that chat asks it.
+	pub asking: Asking,
+	/// Who asks, and how many others do.
+	pub asker:  Asker,
+	/// The panes of those others.
+	pub others: Vec<u64>,
 }
 
 /// The least time between looks at the agents' output (ms).
@@ -46,6 +68,14 @@ const EVERY_MS: f64 = 200.0;
 /// How long the models an agent offers are taken as told (ms).
 #[cfg(native)]
 const MODELS_MS: f64 = 5_000.0;
+/// How long an agent that may answer for the user is given to begin (ms).
+const GRACE_MS: f64 = 3_000.0;
+/// How long a request is left to the agent that may answer, whatever that does
+/// (ms): then it calls the user too, who may still find it answered.
+const LEFT_MS: f64 = 30_000.0;
+/// How long after the user answered an agent its next question comes to them
+/// at once (ms).
+const TAKEN_MS: f64 = 60_000.0;
 
 /// What the panel keeps for the trays.
 #[derive(Default)]
@@ -55,6 +85,30 @@ pub(super) struct Trays {
 	at:    Option<(u64, f64)>,
 	/// What each agent's chat told, by pane.
 	told:  HashMap<u64, Told>,
+	/// The requests that wait, by the chat they show in and their task.
+	waits: Vec<Wait>,
+	/// The task whose request the user asked to see.
+	asked: Option<String>,
+}
+
+/// A request that waits for an answer.
+struct Wait {
+	chat:   u64,
+	task:   String,
+	asking: Asking,
+	/// Since when it waits (document ms).
+	from:   f64,
+	/// Since when its parent could answer it but does not (document ms).
+	since:  Option<f64>,
+	/// The user put it aside.
+	later:  bool,
+	/// The user answered one of the same task before, at this time (document
+	/// ms).
+	taken:  Option<f64>,
+	/// It is the user's turn.
+	due:    bool,
+	/// This look found it.
+	here:   bool,
 }
 
 /// What an agent's chat tells of it, at a version of its screen.
@@ -62,6 +116,8 @@ struct Told {
 	version: u64,
 	about:   About,
 	reply:   String,
+	/// What it asks its user.
+	asking:  Option<Asking>,
 	/// Its [`Switch`], the model it was read with and when.
 	switch:  Option<(f64, Switch)>,
 }
@@ -127,6 +183,9 @@ pub(in crate::view) fn all(app: &mut Tern) -> Rc<ByPane> {
 	trays.at = Some((version, now));
 	let (session, panel) = (&app.session, &mut app.agent_panel);
 	trays.told.retain(|&id, _| session.pane(id).is_some());
+	for wait in &mut trays.waits {
+		wait.here = false;
+	}
 	let mut by_pane = ByPane::default();
 	for pane in session.panes.iter().filter(|p| p.is_agent()) {
 		if let Some(pending) = pane.pending_handoff() {
@@ -143,18 +202,214 @@ pub(in crate::view) fn all(app: &mut Tern) -> Rc<ByPane> {
 			continue;
 		}
 		let list = cards(session, panel, &mut trays.told, pane.id, &found, now);
+		if let Some(raised) = raise(session, &mut trays, pane.id, &found, &mut by_pane.left, now) {
+			by_pane.raised.insert(pane.id, raised);
+		}
 		let list = match trays.shown.cards.get(&pane.id) {
 			Some(old) if **old == *list => Rc::clone(old),
 			_ => Rc::from(list),
 		};
 		by_pane.cards.insert(pane.id, list);
 	}
+	by_pane.left.sort_unstable();
+	by_pane.left.dedup();
+	trays
+		.waits
+		.retain(|w| w.here || w.taken.is_some_and(|at| now - at < TAKEN_MS));
+	let waits = &trays.waits;
+	trays
+		.asked
+		.take_if(|task| !waits.iter().any(|w| w.here && w.task == *task));
 	if *trays.shown != by_pane {
 		trays.shown = Rc::new(by_pane);
 	}
 	let shown = Rc::clone(&trays.shown);
 	app.agent_panel.trays = trays;
 	shown
+}
+
+/// What the user is to answer in pane `chat` for one of the agents `found` it
+/// started: the one they asked to see, else the one shown, else the first
+/// that waited. The panes that wait for an agent's answer go to `left_to`.
+fn raise(
+	session: &Session,
+	trays: &mut Trays,
+	chat: u64,
+	found: &[Delegated<'_>],
+	left_to: &mut Vec<u64>,
+	now: f64,
+) -> Option<Raised> {
+	for d in found
+		.iter()
+		.filter(|d| d.task.state == State::AwaitingApproval)
+	{
+		let Some(asking) = d.pane.and_then(|p| trays.told.get(&p.id)?.asking.as_ref()) else {
+			continue;
+		};
+		let at = trays
+			.waits
+			.iter()
+			.position(|w| w.chat == chat && w.task == d.task.id);
+		let at = at.unwrap_or_else(|| {
+			trays.waits.push(Wait {
+				chat,
+				task: d.task.id.clone(),
+				asking: asking.clone(),
+				from: now,
+				since: None,
+				later: false,
+				taken: None,
+				due: false,
+				here: true,
+			});
+			trays.waits.len() - 1
+		});
+		let wait = &mut trays.waits[at];
+		wait.here = true;
+		if !wait.asking.is(asking) {
+			wait.from = now;
+			wait.since = None;
+			wait.later = false;
+		}
+		wait.asking = asking.clone();
+		let parent = session.caller_of(d.task);
+		let grace = wait.taken.is_none();
+		wait.due = match turn(session, d, parent, asking) {
+			Turn::Parents => {
+				wait.since = None;
+				false
+			},
+			Turn::Either if grace => now - *wait.since.get_or_insert(now) >= GRACE_MS,
+			Turn::Either | Turn::Users => true,
+		};
+		let left = now - wait.from < LEFT_MS && trays.asked.as_ref() != Some(&d.task.id);
+		if left && !wait.due {
+			left_to.extend(d.pane.map(|p| p.id));
+		}
+	}
+	let asked = trays.asked.as_deref();
+	let shown = trays.shown.raised.get(&chat).map(|r| r.task.as_str());
+	let ready: Vec<&Wait> = trays
+		.waits
+		.iter()
+		.filter(|w| w.here && w.chat == chat)
+		.filter(|w| asked == Some(&*w.task) || w.due && !w.later)
+		.collect();
+	let of = |task: Option<&str>| ready.iter().find(|w| Some(&*w.task) == task);
+	let wait = of(asked).or_else(|| of(shown)).or_else(|| ready.first())?;
+	let task = |wait: &Wait| found.iter().find(|d| d.task.id == wait.task);
+	let d = task(wait)?;
+	let others: Vec<u64> = ready
+		.iter()
+		.filter(|other| other.task != wait.task)
+		.filter_map(|other| Some(task(other)?.pane?.id))
+		.collect();
+	let Delegate { icon, name, agent, machine, open, .. } = card(session, chat, d, None);
+	Some(Raised {
+		task: wait.task.clone(),
+		pane: d.pane?.id,
+		asking: wait.asking.clone(),
+		asker: Asker { icon, name, agent, machine, others: others.len(), open },
+		others,
+	})
+}
+
+/// Who answers a request.
+enum Turn {
+	/// The user alone.
+	Users,
+	/// The agent that started the one that asks, which was told and works on
+	/// it.
+	Parents,
+	/// That agent may, but does not yet.
+	Either,
+}
+
+/// Whose turn it is to answer what the agent of `d`, called by the chat in
+/// `parent`, asks.
+fn turn(session: &Session, d: &Delegated<'_>, parent: Option<&Pane>, asking: &Asking) -> Turn {
+	let busy = parent.is_some_and(Pane::working);
+	if !session.settings.agents.answer_approvals || !asking.known || !d.task.watched && !busy {
+		Turn::Users
+	} else if busy && d.task.asked_parent() {
+		Turn::Parents
+	} else {
+		Turn::Either
+	}
+}
+
+/// Whether what pane `pane` waits on is for now the agent's that started it to
+/// answer.
+pub(in crate::view) fn left_to_agent(app: &mut Tern, pane: u64) -> bool {
+	all(app).left.binary_search(&pane).is_ok()
+}
+
+/// [`left_to_agent`] as the last frame had it.
+#[cfg(any(target_os = "macos", test))]
+pub(in crate::view) fn was_left(app: &Tern, pane: u64) -> bool {
+	let left = &app.agent_panel.trays.shown.left;
+	left.binary_search(&pane).is_ok()
+}
+
+/// The user answered what the agent of task `task` asks in pane `chat`: its
+/// next question is theirs too.
+pub(in crate::view) fn answered(app: &mut Tern, chat: u64, task: &str) {
+	let now = app.ui.now;
+	let trays = &mut app.agent_panel.trays;
+	for wait in trays.waits.iter_mut().filter(|w| w.task == task) {
+		wait.taken = Some(now);
+	}
+	if trays.shown.raised.contains_key(&chat) {
+		trays.at = None;
+	}
+}
+
+/// Has the next frame look at the agents again: one's question is over.
+pub(in crate::view) const fn look_again(app: &mut Tern) {
+	app.agent_panel.trays.at = None;
+}
+
+/// Does what the user asked of the question of task `task` shown in pane
+/// `chat`.
+pub(in crate::view) fn on_raised(app: &mut Tern, chat: u64, task: &str, what: ExcerptAct) {
+	let trays = &mut app.agent_panel.trays;
+	match what {
+		ExcerptAct::Open => return act(app, task, DelegateAct::Open, None),
+		ExcerptAct::Later => {
+			trays.asked.take_if(|asked| asked == task);
+			for wait in trays.waits.iter_mut().filter(|w| w.task == task) {
+				wait.later = true;
+			}
+		},
+		ExcerptAct::Next => {
+			let mut ready: Vec<&str> = trays
+				.waits
+				.iter()
+				.filter(|w| w.here && w.chat == chat && (w.task == task || w.due && !w.later))
+				.map(|w| &*w.task)
+				.collect();
+			if let Some(at) = ready.iter().position(|t| *t == task) {
+				ready.rotate_left(at + 1);
+			}
+			trays.asked = ready.first().map(|&task| task.to_owned());
+		},
+	}
+	trays.at = None;
+	app.render();
+}
+
+/// Shows the user what the agent of task `task` asks in the chat that started
+/// it; whether its chat asks anything that can be drawn there.
+fn review(app: &mut Tern, task: &str) -> bool {
+	let trays = &mut app.agent_panel.trays;
+	let Some(wait) = trays.waits.iter_mut().find(|w| w.here && w.task == task) else {
+		return false;
+	};
+	wait.later = false;
+	trays.asked = Some(task.to_owned());
+	trays.at = None;
+	app.render();
+	true
 }
 
 fn cards(
@@ -209,6 +464,10 @@ fn look(
 	});
 	#[cfg(not(native))]
 	let reply = String::new();
+	let asking = pane
+		.term
+		.as_ref()
+		.and_then(|t| attention::asking(t.screen()));
 	let same_model = old.is_some_and(|t| t.about.raw == about.raw);
 	let kept = old.and_then(|t| t.switch.clone());
 	let switch = if stale || !same_model {
@@ -216,7 +475,7 @@ fn look(
 	} else {
 		kept
 	};
-	told.insert(pane.id, Told { version, about, reply, switch });
+	told.insert(pane.id, Told { version, about, reply, asking, switch });
 }
 
 #[cfg(native)]
@@ -252,8 +511,8 @@ fn switch(_: &Session, _: &Pane, _: &str, _: &str, _: f64) -> Option<(f64, Switc
 
 fn card(session: &Session, chat: u64, d: &Delegated<'_>, told: Option<&Told>) -> Delegate {
 	let Delegated { task, pane, at, busy, .. } = *d;
-	let state = SubtaskState::Task(task.state);
 	let reason = task.why();
+	let state = SubtaskState::of(task.state, reason);
 	let (agent, icon) = if let Some(pane) = pane {
 		let face = deck::Card::of(session, pane);
 		(face.program.label(), face.icon.unwrap_or_else(|| face.program.glyph()))
@@ -349,7 +608,8 @@ pub(in crate::view) fn act(app: &mut Tern, id: &str, act: DelegateAct, at: Optio
 		},
 	};
 	match act {
-		DelegateAct::Open => {
+		DelegateAct::Review if review(app, id) => {},
+		DelegateAct::Open | DelegateAct::Review => {
 			if let Some(pane) = overlay::pane_for_task(app, &task) {
 				super::act(app, super::Action::Open(pane, None));
 			}
@@ -370,7 +630,10 @@ pub(in crate::view) fn act(app: &mut Tern, id: &str, act: DelegateAct, at: Optio
 
 #[cfg(not(native))]
 pub(in crate::view) fn act(app: &mut Tern, id: &str, act: DelegateAct, _: Option<NodeId>) {
-	if act != DelegateAct::Open && act != DelegateAct::Sheet {
+	if act == DelegateAct::Review && review(app, id) {
+		return;
+	}
+	if !matches!(act, DelegateAct::Open | DelegateAct::Review | DelegateAct::Sheet) {
 		return;
 	}
 	let chat = app
@@ -388,7 +651,7 @@ pub(in crate::view) fn act(app: &mut Tern, id: &str, act: DelegateAct, _: Option
 /// Changes the model of task `id`'s agent to `model`.
 #[cfg(native)]
 pub(super) fn set_model(app: &mut Tern, id: &str, model: &str) {
-	let done = api::set_model(&mut app.session, &api::Caller::User, id, model);
+	let done = api::set_model(&mut app.session, api::By::USER, id, model);
 	if let Err(why) = done {
 		let level = stencil_kit::ToastLevel::Error;
 		stencil_kit::toast_level(&mut app.ui, level, &why.to_string(), "");

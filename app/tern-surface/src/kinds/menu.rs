@@ -187,6 +187,14 @@ fn collect(items: &[Item], out: &mut Marks) {
 	}
 }
 
+/// Takes the shortcuts off `items` and their submenus.
+fn unkeyed(items: &mut [Item]) {
+	for item in items {
+		item.keys = Default::default();
+		unkeyed(&mut item.items);
+	}
+}
+
 /// Adapts surface props to the shared menu data model.
 fn menu_data(item: &Item) -> stencil_kit::MenuData<String> {
 	let mut data = stencil_kit::MenuData::new(item.act.clone(), item.label.clone());
@@ -422,6 +430,10 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	}
 	let p = Props(node.props());
 	let mut items = items(p.arr("items"));
+	if cx.st.excerpt.is_some() {
+		// They are its own chat's.
+		unkeyed(&mut items);
+	}
 	let menu = m.state::<Menu>();
 	let Some(trigger) = menu.trigger else {
 		return;

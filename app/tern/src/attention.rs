@@ -15,9 +15,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use stencil_hash::stable_hash;
 use stencil_term::{
-	Notification, Screen,
+	Notification, Screen, SurfaceId,
 	status::{Blocker, Record, Records, State, invisible},
-	surface::{Document, Kind, Node},
+	surface::{Document, EpochId, Kind, Node},
 };
 
 use crate::{
@@ -689,28 +689,209 @@ const REQUEST_MAX: usize = 64 << 10;
 pub struct Request {
 	/// Which request this is: another has another, and so does one whose words
 	/// changed.
-	pub id:       String,
+	pub id:             String,
 	/// The question, or what is to be allowed.
-	pub text:     String,
+	pub text:           String,
 	/// The command, the changes and whatever else comes with it.
-	pub detail:   Option<String>,
+	pub detail:         Option<String>,
 	/// The labels of [`Prompt::options`].
-	pub options:  Vec<String>,
+	pub options:        Vec<String>,
 	/// Which of them allow a permission this once and no longer; of a plan,
 	/// which has no options here, whether approving it does. Only the chat
 	/// knows: a label is its agent's own words.
-	pub once:     Vec<bool>,
+	pub once:           Vec<bool>,
 	/// The agent's own name of what approving a plan gives, where that lasts
 	/// longer than the plan: what a button that approves it says.
-	pub lasting:  Option<String>,
+	pub lasting:        Option<String>,
 	/// Whether this is all of it. Only a program that says so itself is taken
 	/// to have told all that a permission or plan covers.
-	pub complete: bool,
+	pub complete:       bool,
 	/// Whether this is all there is to go by: it is [`Self::complete`], or its
 	/// program (omp) has no way to say so and this is all its own chat shows.
-	pub known:    bool,
+	pub known:          bool,
 	/// [`Self::detail`] in one line without its Markdown, as its chat puts it.
-	pub gist:     Option<String>,
+	pub gist:           Option<String>,
+	/// Every question of it, where all can be answered at once.
+	pub form:           Option<Form>,
+	/// The surface and node that take a refusal with its reason.
+	pub(crate) refuses: Option<(String, String)>,
+}
+
+/// The questions of a [`Request`] and how its program takes the answers to
+/// all of them together: those of a sheet that shows one at a time, takes
+/// several answers or one in other words too.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Form {
+	/// The questions, in order.
+	pub questions: Vec<Asked>,
+	/// The surface that asks.
+	surface:       String,
+	/// Its node that does.
+	node:          String,
+	/// For a [`Kind::Questions`], what each question and its choices are
+	/// called; empty for a sheet, which takes what they say.
+	names:         Vec<(String, Vec<String>)>,
+}
+
+/// One question of a [`Form`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Asked {
+	/// The question.
+	pub question: String,
+	/// What stands with it.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub note:     Option<String>,
+	/// The answers to pick from.
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub choices:  Vec<Pick>,
+	/// Several of them may be picked.
+	pub multi:    bool,
+	/// It takes an answer in other words.
+	pub own:      bool,
+	/// It needs an answer.
+	pub required: bool,
+	/// The answer is a secret.
+	#[serde(skip_serializing_if = "std::ops::Not::not")]
+	pub secret:   bool,
+}
+
+/// An answer to pick of an [`Asked`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Pick {
+	/// What it says.
+	pub label:  String,
+	/// What stands under it.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub detail: Option<String>,
+	/// [`Self::label`] as its program wrote it.
+	#[serde(skip)]
+	raw:        String,
+}
+
+impl Pick {
+	fn of(label: &str, detail: Option<&str>) -> Self {
+		Self { label: visible(label), detail: detail.map(visible), raw: label.to_owned() }
+	}
+}
+
+impl Form {
+	/// The form in the `request` prop `told` of `node`, or that of a
+	/// questionnaire.
+	fn of(surface: &str, node: &Node, told: Option<&Value>) -> Option<Self> {
+		let text = |item: &Value, key: &str| {
+			item
+				.get(key)
+				.and_then(Value::as_str)
+				.filter(|text| !text.is_empty())
+				.map(visible)
+		};
+		let flag = |item: &Value, key: &str| item.get(key).and_then(Value::as_bool) == Some(true);
+		let list = |item: &Value| {
+			item
+				.get("choices")
+				.and_then(Value::as_array)
+				.cloned()
+				.unwrap_or_default()
+		};
+		let pick = |choice: &Value| {
+			let said = |key: &str| choice.get(key).and_then(Value::as_str);
+			Some(Pick::of(said("label").or_else(|| said("value"))?, said("detail")))
+		};
+		let (items, names) = if node.kind() == Kind::Questions {
+			let items = node.prop("items")?.as_array()?;
+			let name = |v: &Value| Some(v.get("value")?.as_str()?.to_owned());
+			let names = items
+				.iter()
+				.map(|item| {
+					let id = item.get("id")?.as_str()?.to_owned();
+					Some((id, list(item).iter().filter_map(name).collect()))
+				})
+				.collect::<Option<Vec<(String, Vec<String>)>>>()?;
+			(items, names)
+		} else {
+			(told?.get("form")?.as_array()?, Vec::new())
+		};
+		let questions: Vec<Asked> = items
+			.iter()
+			.map(|item| Asked {
+				question: text(item, "question")
+					.or_else(|| text(item, "prompt"))
+					.unwrap_or_default(),
+				note:     text(item, "note").or_else(|| text(item, "description")),
+				choices:  list(item).iter().filter_map(pick).collect(),
+				multi:    flag(item, "multi"),
+				own:      flag(item, "own")
+					|| item
+						.get("other")
+						.is_some_and(|other| !matches!(other, Value::Null | Value::Bool(false))),
+				required: flag(item, "required"),
+				secret:   flag(item, "secret"),
+			})
+			.collect();
+		let whole = names.is_empty()
+			|| questions
+				.iter()
+				.zip(&names)
+				.all(|(asked, (_, values))| asked.choices.len() == values.len());
+		(!questions.is_empty() && whole).then(|| Self {
+			questions,
+			surface: surface.to_owned(),
+			node: node.id().to_owned(),
+			names,
+		})
+	}
+
+	/// The event that answers all of it with `answers`, for each question in
+	/// turn the labels picked or the answer in other words.
+	///
+	/// # Errors
+	/// The answer that is none of its question's, or what of them is missing.
+	pub fn fill(&self, answers: &[Vec<String>]) -> Result<Value, String> {
+		if answers.len() != self.questions.len() {
+			return Err(format!("{} / {}", answers.len(), self.questions.len()));
+		}
+		let mut filled = Vec::new();
+		for (asked, given) in self.questions.iter().zip(answers) {
+			let mut said: Vec<(Option<usize>, String)> = Vec::new();
+			for answer in given.iter().map(|a| a.trim()).filter(|a| !a.is_empty()) {
+				let is = |pick: &Pick| pick.raw == answer || pick.label == answer;
+				let like = |pick: &Pick| pick.label.to_lowercase() == answer.to_lowercase();
+				let at = asked.choices.iter().position(is);
+				let at = at.or_else(|| asked.choices.iter().position(like));
+				match at {
+					Some(at) => said.push((Some(at), asked.choices[at].raw.clone())),
+					None if asked.own => said.push((None, answer.to_owned())),
+					None => return Err(answer.to_owned()),
+				}
+			}
+			if said.is_empty() && asked.required || said.len() > 1 && !asked.multi {
+				return Err(asked.question.clone());
+			}
+			filled.push(said);
+		}
+		let (act, value) = if self.names.is_empty() {
+			let labels = |said: Vec<(_, String)>| said.into_iter().map(|(_, text)| text).collect();
+			let all: Vec<Vec<String>> = filled.into_iter().map(labels).collect();
+			("answer", json!(all))
+		} else {
+			let mut all = Map::new();
+			for ((asked, (id, values)), said) in self.questions.iter().zip(&self.names).zip(filled) {
+				let mut said = said
+					.into_iter()
+					.map(|(at, text)| at.map_or(text, |at| values[at].clone()));
+				let value = if asked.multi {
+					Some(json!(said.collect::<Vec<_>>())).filter(|v| *v != json!([]))
+				} else {
+					said.next().map(Value::String)
+				};
+				if let Some(value) = value {
+					all.insert(id.clone(), value);
+				}
+			}
+			("submit", Value::Object(all))
+		};
+		Ok(json!({ "ev": "action", "sf": self.surface, "id": self.node, "act": act, "value": value }))
+	}
 }
 
 /// The most a card says of a [`Request`] at a glance: its first two lines.
@@ -726,6 +907,14 @@ pub struct Brief {
 }
 
 impl Request {
+	/// The event that turns it down and tells the agent `why`; `None` where its
+	/// chat takes no reason with a refusal.
+	#[must_use]
+	pub fn refusal(&self, why: &str) -> Option<Value> {
+		let (surface, node) = self.refuses.as_ref()?;
+		Some(json!({ "ev": "action", "sf": surface, "id": node, "act": "refuse", "value": why }))
+	}
+
 	/// What it asks, unless its detail opens with the same words: many agents
 	/// call a command by the command.
 	#[must_use]
@@ -917,7 +1106,8 @@ impl Glance {
 /// The prompt of [`prompt_all`] with all that it asks.
 #[must_use]
 pub fn request(screen: &Screen) -> Option<(Prompt, Request)> {
-	let doc = screen.surfaces().live()?.doc();
+	let live = screen.surfaces().live()?;
+	let doc = live.doc();
 	let (prompt, node) = read_prompt(screen, "", usize::MAX)?;
 	let told = node.prop("request").filter(|told| !told.is_null());
 	// omp's own approvals do not say whether they tell all: what they show is
@@ -951,6 +1141,13 @@ pub fn request(screen: &Screen) -> Option<(Prompt, Request)> {
 		complete: whole,
 		known:    whole || silent,
 		gist:     said("gist").map(|gist| visible(&gist.replace('\n', " "))),
+		form:     Some(prompt.kind)
+			.filter(|kind| *kind == AskKind::Question)
+			.and_then(|_| Form::of(live.id(), node, told)),
+		refuses:  told
+			.and_then(|told| told.get("refuse")?.as_bool())
+			.filter(|refuse| *refuse)
+			.map(|_| (live.id().to_owned(), node.id().to_owned())),
 	};
 	let mut left = REQUEST_MAX;
 	let texts = std::iter::once(&mut request.text)
@@ -965,11 +1162,55 @@ pub fn request(screen: &Screen) -> Option<(Prompt, Request)> {
 		}
 		left -= text.len();
 	}
-	let labels = (&request.options, &request.lasting);
-	let own = (node.id(), said("id"), &request.text, &request.detail, labels);
-	let own = json!([prompt.events(Answer::Deny), own]).to_string();
+	// Which question of a sheet shows is no matter of what it asks.
+	let sheet = request.form.as_ref().filter(|form| form.names.is_empty());
+	let said_there = (&request.text, &request.detail, &request.options, &request.lasting);
+	let asked = (sheet.is_none().then_some(said_there), sheet.map(|form| &form.questions));
+	let deny = sheet.is_none().then(|| prompt.events(Answer::Deny));
+	let own = json!([deny, (node.id(), said("id"), asked)]).to_string();
 	request.id = format!("{:016x}", stable_hash(own.as_bytes()));
 	Some((prompt, request))
+}
+
+/// The sheet a program's chat asks something in, to draw it elsewhere.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asking {
+	/// The surface it is in.
+	pub surface: SurfaceId,
+	/// Its node: the dialog docked over the composer, or what asks where
+	/// there is none (a tool in the transcript).
+	pub node:    String,
+	/// The node that asks and when it came: another request has another,
+	/// while the steps of one share it.
+	sheet:       (String, EpochId),
+	/// [`Request::known`].
+	pub known:   bool,
+}
+
+/// Where the program of `screen` asks what [`request`] tells.
+#[must_use]
+pub fn asking(screen: &Screen) -> Option<Asking> {
+	let (_, asked) = request(screen)?;
+	let live = screen.surfaces().live()?;
+	let doc = live.doc();
+	let (_, node) = read_prompt(screen, "", usize::MAX)?;
+	let above = |node: &Node| node.parent().and_then(|id| doc.get(id));
+	let dialog = std::iter::successors(Some(node), |node| above(node))
+		.find(|node| role(node) == "omp.dock.dialog");
+	Some(Asking {
+		surface: live.key(),
+		node:    dialog.unwrap_or(node).id().to_owned(),
+		sheet:   (node.id().to_owned(), doc.birth_epoch(node)),
+		known:   asked.known,
+	})
+}
+
+impl Asking {
+	/// Whether `other` is the same request, however far its sheet got.
+	#[must_use]
+	pub fn is(&self, other: &Self) -> bool {
+		self.surface == other.surface && self.sheet == other.sheet
+	}
 }
 
 /// What the asking `node` itself shows of `prompt`: its question, and what

@@ -644,8 +644,13 @@ fn dock_badge(app: &Tern) -> Option<usize> {
 	let mut panes = smallvec::SmallVec::<[u64; 8]>::new();
 	if enabled {
 		panes.extend(app.session.inbox.entries().iter().filter_map(|entry| {
-			matches!(entry.kind(), Kind::StatusWait | Kind::Finished | Kind::Failed)
-				.then_some(entry.pane)
+			let counts = match entry.kind() {
+				// An agent's to answer calls nobody yet.
+				Kind::StatusWait => !super::agent_panel::delegates::was_left(app, entry.pane),
+				Kind::Finished | Kind::Failed => true,
+				_ => false,
+			};
+			counts.then_some(entry.pane)
 		}));
 		panes.sort_unstable();
 		panes.dedup();

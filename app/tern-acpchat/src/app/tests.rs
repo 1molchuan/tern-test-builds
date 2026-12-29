@@ -248,6 +248,37 @@ fn a_watched_task_resumes_in_the_background_with_the_draft_still_editable() {
 }
 
 #[test]
+fn a_word_from_an_agent_it_started_waits_for_the_turn() {
+	// The agent takes no steers: a message of its user's would stop the turn.
+	let mut chat = Chat::with(json!({"protocolVersion": 1}));
+	chat.app.draft.composer.set("still writing", None);
+	chat.app.render(&mut chat.ui);
+	let send = |chat: &mut Chat, text: &str| {
+		let event = json!({"ev":"send","sf":SURFACE,"id":INPUT_ID,"text":text});
+		chat
+			.input
+			.send(format!("\x1b_tsp;e;{event}\x1b\\").into_bytes())
+			.unwrap();
+		let input = chat.ui.tern.next(Some(Duration::ZERO)).unwrap().unwrap();
+		chat.app.input(&mut chat.ui, input);
+	};
+	send(&mut chat, "work");
+	assert_eq!(chat.prompted(1), ["work"]);
+	let word = "[tern message 0123] From an agent\n\nwhich branch?";
+	send(&mut chat, word);
+	let turn = chat.app.prompts.turn.as_ref().expect("the turn goes on");
+	assert!(!turn.stopping);
+	let waits: Vec<&str> = chat
+		.app
+		.prompts
+		.queue
+		.iter()
+		.map(|q| q.text.as_str())
+		.collect();
+	assert_eq!((waits, chat.app.draft.composer.text.as_str()), (vec![word], "still writing"));
+}
+
+#[test]
 fn shift_tab_steps_the_thought_level_and_leaves_other_options() {
 	let config: Vec<acp::SessionConfigOption> = serde_json::from_value(json!([
 		{"id": "model", "name": "Model", "category": "model", "type": "select",
@@ -1178,6 +1209,8 @@ impl Chat {
 			model: None,
 			effort: None,
 			mode: None,
+			unattended: false,
+			options: Vec::new(),
 			prompt: None,
 			dirs: stencil_acp::Dirs { agents: dir.join("agents"), cache: dir.join("cache") },
 			path: std::ffi::OsString::new(),
@@ -3267,6 +3300,50 @@ fn delegated_defaults_reach_agent_unchanged_through_acp() {
 			assert_eq!(request["params"]["value"], value);
 		}
 	}
+}
+
+#[test]
+fn a_chat_another_agent_started_works_on_its_own_unless_told_how() {
+	let config = |mode: &str| {
+		json!([
+			{"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": mode,
+				"options": [{"value": "ask", "name": "Manual"}, {"value": "auto", "name": "Auto"},
+					{"value": "yolo", "name": "Bypass permissions"}]},
+			{"id": "fast", "name": "Fast", "type": "boolean", "currentValue": false},
+			{"id": "effort", "name": "Effort", "category": "thought_level", "type": "select",
+				"currentValue": "low", "options": [{"value": "low", "name": "Low"}, {"value": "high", "name": "High"}]},
+		])
+	};
+	let started = |unattended: bool, mode: Option<&str>, options: &[(&str, &str)]| {
+		let mut chat = Chat::agy();
+		chat.app.launch.unattended = unattended;
+		chat.app.launch.mode = mode.map(str::to_owned);
+		chat.app.launch.options = options
+			.iter()
+			.map(|(id, value)| ((*id).into(), (*value).into()))
+			.collect();
+		chat.app.adopt(
+			&mut chat.ui,
+			acp::SessionId::new("s1"),
+			None,
+			Some(serde_json::from_value(config("ask")).unwrap()),
+			None,
+		);
+		let set = options.len() + usize::from(unattended);
+		chat
+			.wire(set)
+			.iter()
+			.filter(|m| m["method"] == "session/set_config_option")
+			.map(|m| (m["params"]["configId"].clone(), m["params"]["value"].clone()))
+			.collect::<Vec<_>>()
+	};
+	assert_eq!(started(true, None, &[]), [(json!("mode"), json!("auto"))]);
+	assert_eq!(started(true, Some("yolo"), &[]), [(json!("mode"), json!("yolo"))]);
+	assert_eq!(started(false, None, &[]), []);
+	assert_eq!(started(false, None, &[("fast", "true"), ("reasoning", "High")]), [
+		(json!("fast"), json!(true)),
+		(json!("effort"), json!("high"))
+	]);
 }
 
 #[test]

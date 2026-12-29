@@ -2158,6 +2158,31 @@ fn a_limited_tabs_panes_start_in_its_sandbox() {
 /// no more starts, as at a launch against a daemon that pushes.
 #[cfg(desktop)]
 #[test]
+fn a_child_tab_the_user_opened_is_there_at_the_next_launch() {
+	use crate::daemon::{
+		client::{self, Welcome},
+		identity::Identity,
+		wire::CHILD_PID_LEVEL,
+	};
+	let mut before = session();
+	before.new_tab();
+	before.tabs[1].kept = true;
+	let layout = serde_json::to_string(&before.structure(hosts::LOCAL)).expect("a structure");
+	let mut s = Session::new(Settings::default(), std::env::temp_dir(), true);
+	s.attach(client::recording(CHILD_PID_LEVEL, None).0, Welcome {
+		ids:      1 << 20,
+		layout:   Some(layout),
+		identity: Identity::local(),
+		conn:     1,
+		build:    None,
+		version:  CHILD_PID_LEVEL,
+		plugins:  None,
+		window:   Some(String::new()),
+	});
+	assert_eq!(s.tabs.iter().map(|tab| tab.kept).collect::<Vec<_>>(), [false, true]);
+}
+
+#[test]
 fn a_launch_never_starts_the_panes_its_daemon_runs() {
 	use bytes::Bytes;
 

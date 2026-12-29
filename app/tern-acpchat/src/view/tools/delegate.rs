@@ -7,10 +7,10 @@ use serde_json::Value;
 use stencil_i18n::tr;
 use tern_sdk::{
 	Node,
-	ui::{self, BadgeSpec},
+	ui::{self, BadgeSpec, Span, Text},
 };
 
-use super::{Card, Cx, args, error_message, fail, shell};
+use super::{Card, Cx, args, error_message, fail, output, shell};
 use crate::{
 	model::{Tool, ToolStatus},
 	msg::Msg,
@@ -79,27 +79,34 @@ pub(super) fn card(tool: &Tool, cx: &Cx<'_>) -> Option<Card> {
 		}
 		return Some(card);
 	}
+	let several = starts.len() > 1;
+	let printed = output(tool, cx.terminal).unwrap_or_default();
+	let chats: Vec<Option<&str>> = starts
+		.iter()
+		.map(|start| chat_of(start, &printed, several))
+		.collect();
 	let state = match tool.status {
 		ToolStatus::Pending | ToolStatus::Running => Some(tr!("subagents.starting")),
 		ToolStatus::Done => Some(tr!("subagents.started")),
 		ToolStatus::Error | ToolStatus::Cancelled => None,
 	};
-	card
-		.meta
-		.extend(state.map(|state| state.into_owned().into()));
-	let several = starts.len() > 1;
+	card.meta.extend(state.map(|state| match chats.as_slice() {
+		[Some(chat)] => Text::from(Span::new(state.into_owned()).href(link(chat))),
+		_ => state.into_owned().into(),
+	}));
 	for (i, start) in starts.iter().enumerate() {
 		if several {
 			let mut head = ui::row()
 				.key(format!("start{i}"))
 				.gap("xs")
 				.align("center")
-				.child(
-					ui::text(start.title.as_deref().unwrap_or(&start.agent))
-						.key("name")
-						.wrap("none")
-						.truncate("end"),
-				);
+				.child({
+					let mut name = Span::new(start.title.as_deref().unwrap_or(&start.agent));
+					if let Some(chat) = chats[i] {
+						name = name.href(link(chat));
+					}
+					ui::text(name).key("name").wrap("none").truncate("end")
+				});
 			for (n, spec) in badges(start).into_iter().enumerate() {
 				head = head.child(ui::badge(spec.text).key(format!("badge{n}")));
 			}
@@ -108,6 +115,47 @@ pub(super) fn card(tool: &Tool, cx: &Cx<'_>) -> Option<Card> {
 		card.body.extend(assignment(i, start));
 	}
 	Some(card)
+}
+
+/// The link that opens `chat`.
+fn link(chat: &str) -> String {
+	format!("tern://chat/{chat}")
+}
+
+/// The chat `printed` says `start` got: the one it tells of, or with `several`
+/// started, whose lines come as each is done, the only one of that agent and
+/// name.
+fn chat_of<'a>(start: &Start, printed: &'a str, several: bool) -> Option<&'a str> {
+	let name = start
+		.title
+		.as_deref()
+		.or_else(|| start.prompt.trim().lines().next());
+	let its = |line: &str| {
+		let mut fields = line.split('\t').skip(3);
+		fields.next() == Some(start.agent.as_str()) && fields.next() == name.map(str::trim)
+	};
+	let mut found = printed
+		.lines()
+		.filter(|line| !several || its(line))
+		.filter_map(chat_in);
+	let first = found.next()?;
+	found.all(|chat| chat == first).then_some(first)
+}
+
+/// The chat a line of the command's output tells of: `chat=REF`, or as JSON
+/// `"chat": "REF"`.
+fn chat_in(line: &str) -> Option<&str> {
+	line.match_indices("chat").find_map(|(at, name)| {
+		let rest = &line[at + name.len()..];
+		let rest = rest.strip_prefix('=').or_else(|| {
+			let rest = rest.strip_prefix('"')?.trim_start().strip_prefix(':')?;
+			rest.trim_start().strip_prefix('"')
+		})?;
+		let end = rest
+			.find(|c: char| !matches!(c, '0'..='9' | 'a'..='f'))
+			.unwrap_or(rest.len());
+		(end == 32).then(|| &rest[..end])
+	})
 }
 
 /// The agent and the machine of `start`.
@@ -129,13 +177,19 @@ fn assignment(i: usize, start: &Start) -> Option<Node<Msg>> {
 	})
 }
 
+/// What else a start takes, which its card leaves out: the command's flags and
+/// the tool's arguments by name (`options` is `--option`, given many times).
+const SETUP: [&str; 8] = ["cwd", "model", "mode", "effort", "options", "worktree", "base", "note"];
+
 /// The start an MCP `start` tool's arguments ask for: Tern's own takes an
 /// agent and a prompt and nothing but these.
 fn in_arguments(tool: &Tool) -> Option<Start> {
 	let (_, name) = tool.name.strip_prefix("mcp__")?.split_once("__")?;
 	let args = args(tool).filter(|_| name == "start")?.as_object()?;
-	let known = ["agent", "prompt", "host", "cwd", "title", "watch"];
-	if !args.keys().all(|key| known.contains(&key.as_str())) {
+	if !args.keys().all(|key| {
+		matches!(key.as_str(), "agent" | "prompt" | "host" | "title" | "watch")
+			|| SETUP.contains(&key.as_str())
+	}) {
 		return None;
 	}
 	let text = |key: &str| args.get(key).and_then(Value::as_str).map(str::to_owned);
@@ -209,7 +263,8 @@ fn start(args: &[&str], input: Option<String>) -> Option<Start> {
 			"agent" => start.agent = value,
 			"host" => start.host = Some(value),
 			"title" => start.title = Some(value),
-			"cwd" => {},
+			"option" => {},
+			flag if SETUP.contains(&flag) => {},
 			_ => return None,
 		}
 	}
@@ -466,8 +521,40 @@ mod tests {
 			one(r#"& "$env:TERN_EXE" agents start --agent codex "Look""#),
 			("codex".into(), None, None, "Look".into())
 		);
+		assert_eq!(
+			one(
+				"tern agents start --agent claude --model opus --mode auto --effort high --option a=b \
+				 --option c=d --worktree fix/a --base main --note 'then merge' --watch --title Fix \
+				 'Go'"
+			),
+			("claude".into(), None, some("Fix"), "Go".into())
+		);
 		let two = "tern agents start --agent codex A &\ntern agents start --agent claude B\nwait";
 		assert_eq!(in_script(two).len(), 2);
+	}
+
+	#[test]
+	fn a_start_finds_the_chat_it_got_in_what_was_printed() {
+		let (a, b) = ("0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210");
+		let line = |agent: &str, title: &str, chat: &str| {
+			format!("4f\tstarting\tlocal\t{agent}\t{title}\tchat={chat} parent={b} cwd=/w\n")
+		};
+		let start = |agent: &str, title: Option<&str>| Start {
+			agent: agent.into(),
+			title: title.map(str::to_owned),
+			prompt: "Fix chat=1\nand test".into(),
+			..Start::default()
+		};
+		let (one, two) = (start("codex", None), start("claude", Some("Look")));
+		assert_eq!(chat_of(&one, &line("codex", "Fix chat=1", a), false), Some(a));
+		let json = format!("{{\"title\": \"chat\", \"chat\": \"{a}\"}}");
+		assert_eq!(chat_of(&one, &json, false), Some(a));
+		// The second was done first.
+		let both = line("claude", "Look", b) + &line("codex", "Fix chat=1", a);
+		assert_eq!((chat_of(&one, &both, true), chat_of(&two, &both, true)), (Some(a), Some(b)));
+		let same = line("claude", "Look", b) + &line("claude", "Look", a);
+		assert_eq!(chat_of(&two, &same, true), None, "whose is whose is not to be told");
+		assert_eq!(chat_of(&one, "chat=12 chat=, no chat", false), None);
 	}
 
 	/// Naming the command isn't running it, and a script doing other work

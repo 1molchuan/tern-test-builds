@@ -29,6 +29,7 @@ use super::{
 use crate::{
 	layout::{Axis, Corner, Dir},
 	plugins::cli as plugin,
+	session::orchestration::ledger::{Setup, Worktree},
 };
 
 /// The commands, as `tern <command>` (`crate::completion` completes each).
@@ -288,8 +289,17 @@ fn usage(name: &str) -> String {
 }
 
 /// Flags that take a value.
-const VALUED: [&str; 24] = [
+const VALUED: [&str; 33] = [
 	"--turns",
+	"--from",
+	"--to",
+	"--model",
+	"--mode",
+	"--effort",
+	"--worktree",
+	"--base",
+	"--note",
+	"--answers",
 	"--agent",
 	"--host",
 	"--title",
@@ -552,8 +562,10 @@ fn agent_operation(args: &Args, stdin: impl io::Read) -> Result<Option<agents::O
 		.chain(&args.command)
 		.map(String::as_str)
 		.collect();
+	let starts = matches!(words.first(), Some(&"start"));
 	for (i, (name, value)) in args.flags.iter().enumerate() {
-		if args.flags[..i].iter().any(|(flag, _)| flag == name) {
+		let many = starts && name == "--option";
+		if !many && args.flags[..i].iter().any(|(flag, _)| flag == name) {
 			return Err(Fail::Usage(format!("duplicate {name}")));
 		}
 		if let Some(value) = value {
@@ -583,25 +595,79 @@ fn agent_operation(args: &Args, stdin: impl io::Read) -> Result<Option<agents::O
 			Operation::Hosts
 		},
 		["start", text] => {
-			args.allow(&["--agent", "--host", "--cwd", "--title", "--watch"])?;
+			args.allow(&[
+				"--agent",
+				"--host",
+				"--cwd",
+				"--title",
+				"--watch",
+				"--model",
+				"--mode",
+				"--effort",
+				"--option",
+				"--worktree",
+				"--base",
+				"--note",
+			])?;
 			let agent =
 				value("--agent").ok_or_else(|| Fail::Usage("start requires --agent ID".into()))?;
-			Operation::Start {
-				agent,
-				host: value("--host"),
-				cwd: value("--cwd"),
-				title: value("--title"),
-				prompt: prompt(text)?,
-				watch: args.has("--watch"),
+			let mut options = std::collections::BTreeMap::new();
+			for option in args.values("--option") {
+				let (id, value) = option
+					.split_once('=')
+					.map(|(id, value)| (id.trim(), value.trim()))
+					.filter(|(id, value)| !id.is_empty() && !value.is_empty())
+					.ok_or_else(|| Fail::Usage("--option takes ID=VALUE".into()))?;
+				options.insert(id.to_owned(), value.to_owned());
 			}
+			let base = value("--base");
+			let worktree = match value("--worktree") {
+				Some(branch) => Some(Worktree { branch, base }),
+				None if base.is_some() => {
+					return Err(Fail::Usage("--base goes with --worktree".into()));
+				},
+				None => None,
+			};
+			let setup = Setup {
+				model: value("--model"),
+				mode: value("--mode"),
+				effort: value("--effort"),
+				options,
+				worktree,
+			};
+			let (host, cwd, title) = (value("--host"), value("--cwd"), value("--title"));
+			let (prompt, watch, note) = (prompt(text)?, args.has("--watch"), value("--note"));
+			// As older windows know it, while it says nothing they do not.
+			if setup.is_empty() && note.is_none() {
+				Operation::Start { agent, host, cwd, title, prompt, watch }
+			} else {
+				Operation::Launch { agent, host, cwd, title, prompt, watch, setup, note }
+			}
+		},
+		["chats"] => {
+			args.allow(&["--host"])?;
+			Operation::Chats { host: value("--host") }
 		},
 		["tasks"] => {
 			args.allow(&["--parent"])?;
 			Operation::Tasks { parent: value("--parent") }
 		},
 		["read", spec] => {
-			args.allow(&["--turns"])?;
+			args.allow(&["--turns", "--from", "--to"])?;
 			let spec = (*spec).to_owned();
+			let turn = |name: &str| {
+				let turn = args.value(name).map(str::parse).transpose();
+				turn.map_err(|_| Fail::Usage(format!("{name} takes a turn, from 1")))
+			};
+			let (from, to) = (turn("--from")?, turn("--to")?);
+			if from.is_some() || to.is_some() {
+				if args.has("--turns") {
+					return Err(Fail::Usage("choose --turns, or --from and --to".into()));
+				}
+				let op = Operation::Turns { spec, from, to };
+				op.check().map_err(Fail::Usage)?;
+				return Ok(Some(op));
+			}
 			match args.value("--turns") {
 				Some(turns) => {
 					let turns = turns
@@ -613,7 +679,7 @@ fn agent_operation(args: &Args, stdin: impl io::Read) -> Result<Option<agents::O
 			}
 		},
 		["send", spec, text] => {
-			args.allow(&["--queue", "--steer", "--interrupt", "--watch"])?;
+			args.allow(&["--queue", "--steer", "--interrupt", "--watch", "--note"])?;
 			let delivery = match (args.has("--queue"), args.has("--steer")) {
 				(true, true) => return Err(Fail::Usage("choose --queue or --steer".into())),
 				(true, false) => Some(SendMode::Queue),
@@ -626,21 +692,30 @@ fn agent_operation(args: &Args, stdin: impl io::Read) -> Result<Option<agents::O
 				prompt: prompt(text)?,
 				interrupt: args.has("--interrupt"),
 				watch: args.has("--watch"),
+				note: value("--note"),
 			}
 		},
 		["answer", spec] => {
-			args.allow(&["--request", "--option", "--text"])?;
+			args.allow(&["--request", "--option", "--text", "--answers"])?;
 			let request = value("--request").ok_or_else(|| {
 				Fail::Usage("answer requires --request ID, as agents read shows it".into())
 			})?;
-			let reply = Answer::one_of(value("--option"), value("--text")).ok_or_else(|| {
-				Fail::Usage("answer requires exactly one of --option ID or --text T".into())
-			})?;
+			let answers = args
+				.value("--answers")
+				.map(serde_json::from_str)
+				.transpose()
+				.map_err(|_| Fail::Usage("--answers takes a JSON list of lists of text".into()))?;
+			let reply =
+				Answer::given(value("--option"), value("--text"), answers).map_err(Fail::Usage)?;
 			Operation::Answer { spec: (*spec).to_owned(), request, reply }
 		},
 		[verb @ ("watch" | "unwatch"), spec] => {
-			args.allow(&[])?;
-			Operation::Watch { spec: (*spec).to_owned(), on: *verb == "watch" }
+			args.allow(if *verb == "watch" { &["--note"] } else { &[] })?;
+			Operation::Watch {
+				spec: (*spec).to_owned(),
+				on:   *verb == "watch",
+				note: value("--note"),
+			}
 		},
 		["cancel", spec] => {
 			args.allow(&[])?;
@@ -1244,6 +1319,16 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			args.allow(&["--all-windows"])?;
 			let everywhere = args.has("--all-windows");
 			let script = args.script()?;
+			if agents::away(&script) {
+				let op = agents::Operation::Chats { host: None };
+				let chats = agents::operate(&script, &op)?;
+				if json {
+					print_json(&chats)?;
+				} else {
+					out(&agents::operation_text(&op, &chats));
+				}
+				return Ok(ExitCode::SUCCESS);
+			}
 			let rows = if everywhere {
 				agents::everywhere(&script)?
 			} else {
@@ -1269,7 +1354,17 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 					})
 				})
 				.transpose()?;
-			let messages = agents::transcript(&args.script()?, agent, last)?;
+			let script = args.script()?;
+			let messages = if agents::away(&script) {
+				let op = agents::Operation::History { spec: (*agent).to_owned(), turns: u16::MAX };
+				let said = agents::operate(&script, &op)?["messages"].take();
+				let mut said = said.as_array().cloned().unwrap_or_default();
+				let over = said.len().saturating_sub(usize::from(last.unwrap_or(50)));
+				said.drain(..over);
+				said
+			} else {
+				agents::transcript(&script, agent, last)?
+			};
 			if json {
 				print_json(&messages)?;
 			} else {
@@ -1291,8 +1386,35 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 						word = stencil_i18n::Arg::display(&word),
 					))),
 				})?;
+			let script = args.script()?;
+			let away = agents::away(&script);
+			if away || agents::is_ref(agents::bare(agent)) {
+				let read = |op: &agents::Operation| agents::operate(&script, op);
+				let known = away || read(&agents::Operation::Read((*agent).to_owned())).is_ok();
+				if known {
+					let questions = !args.has("--until") || until.waiting_input;
+					let timeout = args.timeout()?.unwrap_or(agents::WAIT_REF);
+					let now = agents::wait_for(read, agent, questions, timeout, || false)?;
+					if json {
+						print_json(&now)?;
+					} else {
+						let op = agents::Operation::Read((*agent).to_owned());
+						out(&agents::operation_text(&op, &now));
+					}
+					if now["timed_out"] == true {
+						return Err(Fail::Io(io::Error::new(
+							io::ErrorKind::TimedOut,
+							stencil_i18n::tr!(
+								"daemon.cli.agents_wait_timed_out",
+								agent = stencil_i18n::Arg::display(&agent)
+							),
+						)));
+					}
+					return Ok(ExitCode::SUCCESS);
+				}
+			}
 			let timeout = args.timeout()?.unwrap_or(agents::WAIT);
-			let row = agents::wait(&args.script()?, agent, until, timeout)?;
+			let row = agents::wait(&script, agent, until, timeout)?;
 			if json {
 				print_json(&row)?;
 			} else {
@@ -1308,7 +1430,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 		},
 		("agents", ["mcp"]) => {
 			args.allow(&[])?;
-			agents::mcp::serve(io::stdin().lock(), io::stdout().lock(), |op| {
+			agents::mcp::serve(io::stdin().lock(), io::stdout(), |op| {
 				operate(args, op).map_err(|error| match error {
 					Fail::Usage(why) => why,
 					Fail::Io(error) => error.to_string(),
@@ -2357,6 +2479,7 @@ mod tests {
 					delivery:  Some(agents::SendMode::Steer),
 					interrupt: false,
 					watch:     false,
+					note:      None,
 				}),
 			),
 			(
@@ -2367,16 +2490,92 @@ mod tests {
 					delivery:  Some(agents::SendMode::Queue),
 					interrupt: false,
 					watch:     false,
+					note:      None,
 				}),
 			),
 			(
-				&["send", "t", "--watch", "--interrupt", "-"],
+				&["send", "t", "--watch", "--interrupt", "--note", "why", "-"],
 				Some(Send {
 					spec:      "t".into(),
 					prompt:    " #1\n\"hi\"\n".into(),
 					delivery:  None,
 					watch:     true,
 					interrupt: true,
+					note:      Some("why".into()),
+				}),
+			),
+			(
+				&[
+					"start",
+					"--agent",
+					"a",
+					"--model",
+					"m",
+					"--mode",
+					"auto",
+					"--effort",
+					"high",
+					"--option",
+					"fast=true",
+					"--option",
+					"x=y=z",
+					"--worktree",
+					"fix/a",
+					"--base",
+					"main",
+					"--note",
+					"n",
+					"go",
+				],
+				Some(Launch {
+					agent:  "a".into(),
+					host:   None,
+					cwd:    None,
+					title:  None,
+					prompt: "go".into(),
+					watch:  false,
+					setup:  Setup {
+						model:    Some("m".into()),
+						mode:     Some("auto".into()),
+						effort:   Some("high".into()),
+						options:  [("fast", "true"), ("x", "y=z")]
+							.map(|(id, value)| (id.into(), value.into()))
+							.into(),
+						worktree: Some(Worktree { branch: "fix/a".into(), base: Some("main".into()) }),
+					},
+					note:   Some("n".into()),
+				}),
+			),
+			(&["chats", "--host", "dev"], Some(Chats { host: Some("dev".into()) })),
+			(
+				&["read", "t", "--from", "2", "--to", "4"],
+				Some(Turns { spec: "t".into(), from: Some(2), to: Some(4) }),
+			),
+			(
+				&["answer", "t", "--request", "r"],
+				Some(Answer {
+					spec:    "t".into(),
+					request: "r".into(),
+					reply:   agents::Answer::Primary,
+				}),
+			),
+			(
+				&["answer", "t", "--request", "r", "--option", "deny", "--text", "no"],
+				Some(Answer {
+					spec:    "t".into(),
+					request: "r".into(),
+					reply:   agents::Answer::Refuse { option: Some("deny".into()), why: "no".into() },
+				}),
+			),
+			(
+				&["answer", "t", "--request", "r", "--answers", r#"[["A"],["b","c"]]"#],
+				Some(Answer {
+					spec:    "t".into(),
+					request: "r".into(),
+					reply:   agents::Answer::Answers(vec![vec!["A".into()], vec![
+						"b".into(),
+						"c".into(),
+					]]),
 				}),
 			),
 			(
@@ -2395,8 +2594,8 @@ mod tests {
 					reply:   agents::Answer::Text("no".into()),
 				}),
 			),
-			(&["watch", "t"], Some(Watch { spec: "t".into(), on: true })),
-			(&["unwatch", "t"], Some(Watch { spec: "t".into(), on: false })),
+			(&["watch", "t"], Some(Watch { spec: "t".into(), on: true, note: None })),
+			(&["unwatch", "t"], Some(Watch { spec: "t".into(), on: false, note: None })),
 			(&["cancel", "t"], Some(Cancel("t".into()))),
 		];
 		for (words, expected) in cases {
@@ -2421,9 +2620,16 @@ mod tests {
 			&["send", "t", "--queue", "--steer", "hi"],
 			&["send", "t", "--queue", "--interrupt", "hi"],
 			&["send", "t", "--steer", "--interrupt", "hi"],
-			&["answer", "t", "--request", "r"],
 			&["answer", "t", "--option", "ok"],
-			&["answer", "t", "--request", "r", "--option", "ok", "--text", "no"],
+			&["answer", "t", "--request", "r", "--option", "ok", "--answers", "[[\"a\"]]"],
+			&["answer", "t", "--request", "r", "--answers", "a"],
+			&["start", "--agent", "a", "--base", "main", "go"],
+			&["start", "--agent", "a", "--option", "fast", "go"],
+			&["start", "--agent", "a", "--model", "a", "--model", "b", "go"],
+			&["read", "t", "--from", "0"],
+			&["read", "t", "--from", "3", "--to", "2"],
+			&["read", "t", "--turns", "2", "--from", "1"],
+			&["unwatch", "t", "--note", "n"],
 			&["watch", " "],
 			&["mcp", "more"],
 			&["unwatch", "t", "--interrupt"],

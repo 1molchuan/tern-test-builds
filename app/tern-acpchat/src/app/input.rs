@@ -576,9 +576,12 @@ impl App {
 			},
 			dock::Action::Edit(edit) => self.draft.composer.edit_draft(&edit),
 			dock::Action::Undo => self.draft.composer.undo(),
-			dock::Action::Send(text) if tern_mentions::wake(&text).is_some() => {
-				// A watched task resumed this session. It owns no part of
-				// the draft, even if the user is composing another message.
+			dock::Action::Send(text)
+				if tern_mentions::wake(&text).is_some() || tern_mentions::is_message(&text) =>
+			{
+				// A watched task resumed this session, or an agent it started has
+				// something to say. It owns no part of the draft, even if the user
+				// is composing another message, and stops no turn.
 				self.dispatch(ui, Queued {
 					text,
 					attachments: Vec::new(),

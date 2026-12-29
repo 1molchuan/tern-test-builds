@@ -32,7 +32,7 @@ use crate::view::phone_sheet;
 use crate::{
 	attention::{self, broken},
 	program::Program,
-	session::orchestration::api::{self, Caller, Delivery, Reading, Reply, State},
+	session::orchestration::api::{self, By, Delivery, Reading, Reply, State},
 };
 
 /// Which anchored desktop popover is open.
@@ -365,10 +365,10 @@ fn open_at(
 	app.render();
 }
 
-/// Cancels a task as [`Caller::User`] via [`api::cancel`].
+/// Cancels a task as [`By::USER`] via [`api::cancel`].
 #[cfg(native)]
 pub(super) fn cancel_task(app: &mut Tern, task_id: &str) {
-	match api::cancel(&mut app.session, &Caller::User, task_id) {
+	match api::cancel(&mut app.session, By::USER, task_id) {
 		Ok(_) => {
 			if app.agent_panel.overlay.is_open_for(task_id) {
 				close(app, true);
@@ -381,10 +381,10 @@ pub(super) fn cancel_task(app: &mut Tern, task_id: &str) {
 	}
 }
 
-/// Archives a finished task as [`Caller::User`] via [`api::archive`].
+/// Archives a finished task as [`By::USER`] via [`api::archive`].
 #[cfg(native)]
 pub(super) fn archive_task(app: &mut Tern, task_id: &str) {
-	match api::archive(&mut app.session, &Caller::User, task_id) {
+	match api::archive(&mut app.session, By::USER, task_id) {
 		Ok(_) => {
 			if app.agent_panel.overlay.is_open_for(task_id) {
 				close(app, true);
@@ -410,7 +410,7 @@ pub(super) fn open_phone_sheet(app: &mut Tern, task_id: String, push_kind: Optio
 		},
 	};
 	let pane_id = pane_for_task(app, &reading.task);
-	let state = SubtaskState::Task(reading.task.state);
+	let state = SubtaskState::of(reading.task.state, reading.task.reason);
 	let now_ms = now_unix_ms();
 	let status = state.popover_status(
 		reading.task.reason,
@@ -607,7 +607,7 @@ fn push_phone_approval(app: &mut Tern, task_id: &str) {
 						super::super::defer(doc, move |app| {
 							match api::answer(
 								&mut app.session,
-								&Caller::User,
+								By::USER,
 								&tid,
 								&request,
 								&Reply::Option(opt_id),
@@ -664,13 +664,13 @@ fn push_phone_result(app: &mut Tern, task_id: &str) {
 		return;
 	};
 	let pane_id = pane_for_task(app, &reading.task);
-	let state = SubtaskState::Task(reading.task.state);
+	let state = SubtaskState::of(reading.task.state, reading.task.reason);
 	let ops = TaskOps::compute(state, reading.task.reason, true, pane_id.is_some());
 	let tid = task_id.to_owned();
 	phone_sheet::push(app, tr!("stage.tasks.sheet_result"), move |app, page| {
 		let doc = &mut app.ui;
 		let (preview, cut_local) = reading
-			.reply
+			.last
 			.as_deref()
 			.filter(|s| !s.trim().is_empty())
 			.map(|r| truncate_preview(r, PREVIEW_CHARS))
@@ -696,7 +696,7 @@ fn push_phone_result(app: &mut Tern, task_id: &str) {
 					.mount(doc, slot);
 		}
 		let group = phone_sheet::group(doc, page, &tr!("stage.tasks.action_more"));
-		if let Some(full) = reading.reply.filter(|s| !s.trim().is_empty()) {
+		if let Some(full) = reading.last.filter(|s| !s.trim().is_empty()) {
 			phone_sheet::Row::new(tr!("stage.tasks.action_copy"))
 				.icon(Icon::Copy)
 				.key("ap-ps-copy")
@@ -826,7 +826,7 @@ fn bind_followup(
 #[cfg(native)]
 fn submit_phone_followup(app: &mut Tern, task_id: &str, input: NodeId, delivery: Delivery) {
 	let prompt = app.ui.input_value(input).trim().to_owned();
-	match api::send(&mut app.session, &Caller::User, task_id, prompt, delivery, false) {
+	match api::send(&mut app.session, By::USER, task_id, prompt, delivery, false, None) {
 		Ok(_) => {
 			phone_sheet::close(app);
 			app.render();
@@ -876,7 +876,7 @@ fn handle_pop_action(app: &mut Tern, action: PopAction) {
 		},
 		PopAction::Answer { request, option } => {
 			let reply = Reply::Option(option);
-			match api::answer(&mut app.session, &Caller::User, &task_id, &request, &reply) {
+			match api::answer(&mut app.session, By::USER, &task_id, &request, &reply) {
 				Ok(_) => {
 					close(app, true);
 				},
@@ -891,7 +891,7 @@ fn handle_pop_action(app: &mut Tern, action: PopAction) {
 				return;
 			};
 			let prompt = app.ui.input_value(field.input).trim().to_owned();
-			match api::send(&mut app.session, &Caller::User, &task_id, prompt, delivery, false) {
+			match api::send(&mut app.session, By::USER, &task_id, prompt, delivery, false, None) {
 				Ok(_) => close(app, true),
 				Err(err) => {
 					stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &err.to_string(), "");
@@ -909,7 +909,7 @@ fn paint_popover(
 	reading: &Reading,
 	pane_id: Option<u64>,
 ) {
-	let state = SubtaskState::Task(reading.task.state);
+	let state = SubtaskState::of(reading.task.state, reading.task.reason);
 	let now_ms = now_unix_ms();
 	let status = state.popover_status(
 		reading.task.reason,
@@ -937,7 +937,7 @@ fn paint_popover(
 	}
 	match kind {
 		PopoverKind::Result => {
-			let full_reply = reading.reply.clone().filter(|s| !s.trim().is_empty());
+			let full_reply = reading.last.clone().filter(|s| !s.trim().is_empty());
 			let (preview, cut_local) = full_reply
 				.as_deref()
 				.map(|r| truncate_preview(r, PREVIEW_CHARS))
@@ -1186,7 +1186,7 @@ fn snapshot_of(reading: &Reading, has_pane: bool) -> Snapshot {
 	Snapshot {
 		state: reading.task.state,
 		title: reading.task.title.clone(),
-		reply: reading.reply.clone(),
+		reply: reading.last.clone(),
 		truncated: reading.truncated,
 		question: reading.question.clone(),
 		has_pane,

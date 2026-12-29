@@ -45,6 +45,7 @@ use crate::{
 	session::{
 		Launch, Pane,
 		hosts::{self, HostId, LOCAL},
+		orchestration::api::{self, Kept},
 		shell_events::SessionHandle,
 	},
 	themes,
@@ -138,11 +139,13 @@ fn is_link(url: &str) -> bool {
 #[derive(Default)]
 pub struct Lookups {
 	/// Each worker's answer, with the link it looked up.
-	asks: Vec<Receiver<(Link, Found)>>,
+	asks:  Vec<Receiver<(Link, Found)>>,
 	/// Links that came before what they name could show ([`open_held`]):
 	/// while this machine's daemon could still replace the launch's tabs,
 	/// or their host was on its way.
-	held: Vec<Link>,
+	held:  Vec<Link>,
+	/// The references of chats asked for as early (`tern://chat/REF`).
+	chats: Vec<String>,
 }
 
 pub(in crate::view) fn install(app: &mut Tern) {
@@ -268,6 +271,44 @@ pub fn open_url(app: &mut Tern, url: &str) -> bool {
 	true
 }
 
+/// Whether chats of some machine may still show by themselves.
+fn arriving(app: &Tern) -> bool {
+	let mut hosts = app.session.hosts().iter();
+	!app.session.local_settled() || hosts.any(|host| app.session.host_arriving(host.id))
+}
+
+/// Opens the chat of an archived task again by its reference or the task's
+/// ([`Kept`]), as a link to its session does; false when no such task was put
+/// away. One asked for as Tern opens waits for the machines to list theirs.
+pub(super) fn open_chat(app: &mut Tern, spec: &str) -> bool {
+	if !spec.is_empty() && arriving(app) {
+		app.desktop.session_links.chats.push(spec.to_owned());
+		return true;
+	}
+	let Some(kept) = Kept::named(&app.session, spec) else {
+		return false;
+	};
+	let session = kept.session.as_deref().and_then(SessionHandle::parse);
+	let host = app
+		.session
+		.hosts()
+		.iter()
+		.find(|host| host.address() == kept.at);
+	let host = host.map_or_else(|| kept.at.clone(), |host| host.name.clone());
+	let Some(session) = session else {
+		super::chat_link::gone(app, &tr!("stage.session_link.its_block_closed_and_omp_never_said"));
+		return true;
+	};
+	open(app, Link {
+		// No pane has it any more; the session is what is looked for.
+		pane:    0,
+		session: Some(session.owned()),
+		cwd:     Some(kept.cwd.to_string_lossy().into_owned()).filter(|dir| is_folder(dir)),
+		host:    (!kept.at.is_empty()).then_some(host),
+	});
+	true
+}
+
 /// Brings Tern forward on the pane running `link`'s session, asks the
 /// daemon for it when this window holds none, else resumes it. A link
 /// whose session cannot show yet waits ([`open_held`]).
@@ -326,6 +367,16 @@ fn open(app: &mut Tern, link: Link) {
 /// a link to another host's session waits on until that host attached and
 /// listed its panes, or failed.
 pub(in crate::view) fn open_held(app: &mut Tern) {
+	if !app.desktop.session_links.chats.is_empty() {
+		let more = arriving(app);
+		let waits = |spec: &String| more && api::pane_called(&app.session, spec).is_err();
+		let chats = std::mem::take(&mut app.desktop.session_links.chats);
+		let (waiting, due): (Vec<_>, Vec<_>) = chats.into_iter().partition(waits);
+		app.desktop.session_links.chats = waiting;
+		for spec in due {
+			super::chat_link::open_url(app, &super::chat_link::to(&spec));
+		}
+	}
 	if app.desktop.session_links.held.is_empty() || !app.session.local_settled() {
 		return;
 	}
@@ -713,6 +764,63 @@ mod tests {
 		assert_ne!(pane.id, id);
 		assert_eq!(pane.agent.command.as_deref(), Some("tern acp --resume claude:abc"));
 		assert_eq!(pane.dir.path, folder.path());
+	}
+
+	/// A link to an archived task's chat runs its session again in the folder
+	/// it worked in, once the user agrees; one there is none of says so.
+	#[test]
+	fn an_archived_tasks_chat_comes_back_from_its_link() {
+		use crate::session::orchestration::{
+			api::{By, Start},
+			tests_tasks::{add_chat, prompt, reply, status},
+		};
+		let folder = tempfile::tempdir().expect("tmp");
+		let mut s = crate::session::Session::new(
+			crate::settings::Settings::default(),
+			folder.path().to_path_buf(),
+			true,
+		);
+		s.set_test_clock_ms(0);
+		s.agents.offer(&["claude"]);
+		let main = s.focus_id().expect("a pane");
+		add_chat(&mut s, main, true);
+		let parent = api::chat_ref(&mut s, main).expect("a chat");
+		let by = By { home: LOCAL, me: Some(&parent) };
+		let new = Start { agent: "claude".into(), prompt: "look".into(), ..Start::default() };
+		let task = api::start(&mut s, by, new).expect("a task");
+		let pane = api::pane_called(&s, task.chat.as_str()).expect("its chat");
+		add_chat(&mut s, pane, true);
+		let screen = s
+			.pane_mut(pane)
+			.unwrap()
+			.term
+			.as_mut()
+			.unwrap()
+			.screen_mut();
+		// `claude:abc`.
+		screen.feed(b"\x1b]1337;SetUserVar=tern_acp_session=Y2xhdWRlOmFiYw==\x07");
+		s.poll();
+		prompt(&mut s, pane, "p1", "look");
+		status(&mut s, pane, "working");
+		s.poll();
+		reply(&mut s, pane, "r1", "seen");
+		status(&mut s, pane, "done");
+		s.poll();
+		api::archive(&mut s, by, &task.id).expect("it ended");
+		assert!(api::pane_called(&s, task.chat.as_str()).is_err());
+		let kept = Kept::named(&s, task.chat.as_str()).expect("kept");
+		assert_eq!(kept.session.as_deref(), Some("claude:abc"));
+
+		let mut app = Tern::new(s);
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.render();
+		let panes = app.session.panes.len();
+		assert!(!open_chat(&mut app, "zzzz"));
+		assert_eq!(app.system.dialogs().count(), 0);
+		assert!(open_chat(&mut app, task.chat.as_str()));
+		assert_eq!(app.system.dialogs().count(), 1, "it asks before it runs anything");
+		assert_eq!(app.session.panes.len(), panes);
 	}
 
 	/// Only a file that really lies in an agent directory's sessions folder

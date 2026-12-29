@@ -108,41 +108,44 @@ fn carried(owed: &[Owed], grant: &Grant, panes: &BTreeMap<u64, Pane>) -> Vec<Car
 /// The daemon's pushes.
 pub(super) struct Pushes {
 	/// The grants and what each phone shows.
-	store:    Store,
+	store:     Store,
 	/// The thread posting to the gateways.
-	sender:   Sender,
+	sender:    Sender,
 	/// How the panes stood at the last look.
-	watched:  BTreeMap<u64, Watched>,
+	watched:   BTreeMap<u64, Watched>,
 	/// When a push held back while somebody looked is due.
-	next:     Option<Instant>,
+	next:      Option<Instant>,
+	/// Nobody looked at the last look: what is held back now waits for an agent
+	/// alone.
+	unwatched: bool,
 	/// The panes of the last look: how many, their ids' sum and the sum of
 	/// their question numbers. A pane that went since changes it, as ids
 	/// are not used twice, and so does an approval asked or answered.
-	panes:    Option<(usize, u64, u64)>,
+	panes:     Option<(usize, u64, u64)>,
 	/// This host's name, as the phones show it.
-	host:     String,
+	host:      String,
 	/// The live surfaces, by grant: one per grant that asks for it.
-	surfaces: BTreeMap<String, Live>,
+	surfaces:  BTreeMap<String, Live>,
 	/// The ids of the approvals the panes ask.
-	asks:     Asks,
+	asks:      Asks,
 	/// When an approval's id stops taking answers: its buttons leave the
 	/// surfaces then.
-	ask_due:  Option<Instant>,
+	ask_due:   Option<Instant>,
 	/// The threads collecting the answers given on the surfaces.
-	poller:   Poller,
+	poller:    Poller,
 	/// Something the surfaces show changed that no pane's attention tells
 	/// (a grant handed over, an approval answered): the next turn looks.
-	stale:    bool,
+	stale:     bool,
 	/// Asks the system how long ago the host's user last touched the
 	/// machine ([`Pushes::idle_from`]); `None` asks nobody, and a focused
 	/// window stands in for its user.
-	idle:     Option<fn() -> Option<Duration>>,
+	idle:      Option<fn() -> Option<Duration>>,
 	/// Where the host's user was when the system was last asked, and until
 	/// when that stands.
-	desk:     Option<(Desk, Instant)>,
+	desk:      Option<(Desk, Instant)>,
 	/// Until when the host's user holds back a push or the start of a
 	/// surface, as last found: the loop looks again then.
-	here:     Option<Instant>,
+	here:      Option<Instant>,
 }
 
 impl Pushes {
@@ -164,6 +167,7 @@ impl Pushes {
 			}),
 			watched: BTreeMap::new(),
 			next: None,
+			unwatched: false,
 			panes: None,
 			host: identity::hostname(),
 			surfaces,
@@ -452,10 +456,10 @@ impl Daemon {
 				.values()
 				.any(|live| live.surface.withheld());
 		let watch = held.then(|| self.watch(now));
-		let due = self
-			.push
-			.next
-			.is_some_and(|at| at <= now || watch == Some(Watch::Nobody));
+		// Whoever held it back left; nobody else does but an agent that may
+		// answer yet.
+		let left = watch == Some(Watch::Nobody) && !self.push.unwatched;
+		let due = self.push.next.is_some_and(|at| at <= now || left);
 		let gone = !matches!(watch, Some(Watch::Here { .. }));
 		let live = self.push.stale
 			|| self.push.ask_due.is_some_and(|at| at <= now)
@@ -468,6 +472,8 @@ impl Daemon {
 			return;
 		}
 		self.push.stale = false;
+		let answers =
+			std::cell::LazyCell::new(|| crate::settings::Settings::load().agents.answer_approvals);
 		let facts: Vec<Fact> = self
 			.panes
 			.iter_mut()
@@ -477,10 +483,14 @@ impl Daemon {
 				label: p.label(),
 				state: p.attention.state(),
 				message: p.attention.message().to_owned(),
+				// Unless its user keeps the answers to themself.
+				led: self.tasks.leads(&p.args)
+					&& (p.attention.state() != AttentionState::Waiting || *answers),
 				entered: p.attention.take_entered(),
 			})
 			.collect();
 		let watch = watch.unwrap_or_else(|| self.watch(now));
+		self.push.unwatched = watch == Watch::Nobody;
 		let fronts: Vec<bool> = self
 			.push
 			.surfaces

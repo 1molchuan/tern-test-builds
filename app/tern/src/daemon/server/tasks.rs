@@ -15,6 +15,8 @@ use std::{io, path::PathBuf};
 use stencil_hash::HashMap;
 
 use super::*;
+#[cfg(hosts)]
+use crate::session::orchestration::ledger::Start;
 use crate::session::orchestration::{
 	api::ChatRef,
 	ledger::{Ask, Change, LEASE, Ledger, Op, Refused, Told},
@@ -34,6 +36,25 @@ impl Tasks {
 	/// No tasks yet, kept at `path`.
 	pub(super) fn new(path: Option<PathBuf>) -> Self {
 		Self { ledger: Ledger::default(), path, leases: HashMap::default() }
+	}
+
+	/// Whether the program started with `args` is an agent at work for another
+	/// one of this machine, which hears how that ends: its user did not go on in
+	/// its chat.
+	#[cfg(hosts)]
+	pub(super) fn leads(&self, args: &[String]) -> bool {
+		args
+			.iter()
+			.filter_map(|arg| arg.split_once(" --delegated=")?.1.split_whitespace().next())
+			.filter_map(Start::decode)
+			.any(|start| {
+				self.ledger.tasks.iter().any(|task| {
+					task.chat.as_str() == start.chat
+						&& task.watched
+						&& !task.state.ended()
+						&& !task.taken
+				})
+			})
 	}
 
 	/// Reads what the daemon before this one kept. A file that does not read
@@ -77,6 +98,15 @@ impl Tasks {
 			.leases
 			.get(parent)
 			.is_some_and(|&(holder, until)| holder == conn && now < until)
+	}
+
+	/// Whether a task of `parent` is yet to be started with what only windows
+	/// from [`wire::SETUP_LEVEL`] on read of it.
+	fn needs_setups(&self, parent: &ChatRef) -> bool {
+		self.ledger.tasks.iter().any(|task| {
+			let told = !task.setup.is_empty() || task.resume.is_some();
+			task.parent == *parent && !task.state.ended() && task.opens() && !task.delivered && told
+		})
 	}
 
 	/// Connection `conn` asks to work for `parent` at `now`.
@@ -124,12 +154,17 @@ impl Daemon {
 			return;
 		};
 		client.offers.tasks = true;
+		let older = client.conn.orchestration < wire::SETUP_LEVEL;
 		let now = Instant::now();
 		let told = match serde_json::from_str::<Ask>(json) {
 			Ok(Ask::List) => Ok(Told::All {
 				ledger: self.tasks.ledger.clone(),
 				os:     Some(std::env::consts::OS.into()),
 			}),
+			// It would start them without.
+			Ok(Ask::Claim { parent }) if older && self.tasks.needs_setups(&parent) => {
+				Err(Refused::Claimed)
+			},
 			Ok(Ask::Claim { parent }) => self.tasks.claim(parent, from, now).map(|()| Told::Done),
 			Ok(Ask::Change { change }) => self.tasks.change(change, from, now).map(|change| {
 				// Before the answer: who asked holds the outcome once it
@@ -276,6 +311,58 @@ mod tests {
 			(0, Told::Changed { .. }),
 			(7, Told::Done)
 		]));
+	}
+
+	#[test]
+	fn a_window_that_cannot_read_what_a_task_starts_with_does_not_start_it() {
+		let mut daemon = daemon(None);
+		let older = window(&mut daemon, 1, wire::VERSION);
+		daemon.clients.get_mut(&1).unwrap().conn.orchestration = wire::SETUP_LEVEL - 1;
+		let newer = window(&mut daemon, 2, wire::VERSION);
+		let Ask::Change { change: Op::Add { mut task } } = add() else {
+			unreachable!()
+		};
+		task.setup.model = Some("large".into());
+		ask(&mut daemon, 2, &Ask::Change { change: Op::Add { task } });
+		told(&newer);
+		ask(&mut daemon, 1, &claim());
+		assert_eq!(told(&older), [(7, CLAIMED)]);
+		ask(&mut daemon, 2, &claim());
+		assert_eq!(told(&newer), [(7, Told::Done)]);
+	}
+
+	#[test]
+	fn a_called_agent_is_looked_after_until_its_user_goes_on_with_it() {
+		let mut daemon = daemon(None);
+		let _window = window(&mut daemon, 1, wire::VERSION);
+		let start = |chat: &str| {
+			let start = Start { chat: chat.into(), ..Start::default() }.encode();
+			["-c".to_owned(), format!("tern acp codex --delegated={start}")]
+		};
+		let leads = |daemon: &Daemon, chat: &str| daemon.tasks.leads(&start(chat));
+		assert!(!leads(&daemon, "c"));
+		ask(&mut daemon, 1, &add());
+		assert!(leads(&daemon, "c") && !leads(&daemon, "d"));
+		assert!(
+			!daemon
+				.tasks
+				.leads(&["-c".into(), "tern acp codex --delegated".into()])
+		);
+		for op in [
+			Op::Mark { task: "a".into(), turn: 1, mark: Mark::default() },
+			Op::Delivered { task: "a".into(), turn: 1 },
+			Op::Follow {
+				task:  "a".into(),
+				turn:  1,
+				mark:  Mark::default(),
+				user:  true,
+				watch: false,
+			},
+		] {
+			ask(&mut daemon, 1, &claim());
+			ask(&mut daemon, 1, &Ask::Change { change: op });
+		}
+		assert!(!leads(&daemon, "c"));
 	}
 
 	#[test]

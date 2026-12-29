@@ -75,9 +75,11 @@ use stencil_i18n::tr;
 use stencil_window::system::{
 	AppPhase, Notification, NotificationAction, NotificationChannel, Sound,
 };
+use web_time::Instant;
 
 use super::{
 	Tern,
+	agent_panel::delegates,
 	inbox::Row,
 	reactive::{self, Change, Phase, Reaction},
 };
@@ -121,6 +123,11 @@ const PREFIX: &str = "pane:";
 #[cfg(native)]
 const PLUGIN_PREFIX: &str = "plugin:";
 
+/// How long a question left to an agent calls nobody, whatever that does: as
+/// long as a phone goes without a push of one
+/// (`crate::daemon::push::policy::DEFER`).
+const HOLD: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// The sound while Tern is in front, and its key: a newer one replaces it.
 const CHIME: (&str, Sound) = ("attention", Sound {
 	data:   include_bytes!("../../assets/sounds/attention.wav"),
@@ -148,6 +155,9 @@ pub struct Notices {
 	/// A click on a notification asked for this window to come to the front:
 	/// a desktop window shows itself on its next turn ([`take_raise`]).
 	raise:   bool,
+	/// Inbox entries whose question was left to the agent that started the one
+	/// that asks, and since when: they are considered once it is the user's.
+	held:    Vec<(u64, Instant)>,
 	/// The last notification posted per pane, while the inbox holds its
 	/// entry: a repeat of it does not post again.
 	posted:  HashMap<u64, Posted>,
@@ -281,20 +291,19 @@ pub fn sync(app: &mut Tern) {
 		app.notices.asked = true;
 		app.system.request_notifications();
 	}
-	let next = app.session.inbox.next();
-	let from = std::mem::replace(&mut app.notices.next, next);
+	let fresh = fresh(app);
 	let active = active(app.notices.phase, super::windows::any_focused(app));
 	// With nothing new, `due` has nothing to post, and what the hosts push
 	// does not matter.
 	#[cfg(native)]
-	let pushed = if from < next {
-		super::push::pushing(app)
-	} else {
+	let pushed = if fresh.is_empty() {
 		Vec::new()
+	} else {
+		super::push::pushing(app)
 	};
 	#[cfg(wasm)]
 	let pushed: Vec<(HostId, Pushes)> = Vec::new();
-	for mut notification in due(&app.session, from, active, &pushed, &mut app.notices.posted) {
+	for mut notification in due(&app.session, &fresh, active, &pushed, &mut app.notices.posted) {
 		if let Some(pane) = pane_of(&notification.id) {
 			let asked = approval(&app.session, pane).filter(|_| !notification.actions.is_empty());
 			if let Some((_, request)) = asked {
@@ -316,9 +325,9 @@ pub fn sync(app: &mut Tern) {
 		}
 		app.system.notify(notification);
 	}
-	if from < next
+	if !fresh.is_empty()
 		&& app.session.settings.agents.sound_in_front
-		&& news(&app.session, from, &mut app.notices.heard)
+		&& news(&app.session, &fresh, &mut app.notices.heard)
 		&& active
 	{
 		let (key, sound) = CHIME;
@@ -329,6 +338,63 @@ pub fn sync(app: &mut Tern) {
 			app.system.remove_notification(&id(pane));
 			app.notices.shown.retain(|&shown| shown != pane);
 		}
+	}
+}
+
+/// The inbox entries, by number, to consider since the last call: the new
+/// ones, but for a question left to the agent that started the one that asks
+/// ([`delegates::left_to_agent`]). That comes once it is the user's, or has
+/// waited for [`HOLD`].
+fn fresh(app: &mut Tern) -> Vec<u64> {
+	let next = app.session.inbox.next();
+	let from = std::mem::replace(&mut app.notices.next, next);
+	let held = std::mem::take(&mut app.notices.held);
+	if from == next && held.is_empty() {
+		return Vec::new();
+	}
+	let now = Instant::now();
+	let entries: Vec<(u64, u64, Alert)> = app
+		.session
+		.inbox
+		.entries()
+		.iter()
+		.map(|e| (e.seq, e.pane, e.alert))
+		.collect();
+	let mut fresh = Vec::new();
+	for (seq, pane, alert) in entries {
+		let since = held.iter().find(|(held, _)| *held == seq).map(|h| h.1);
+		if since.is_none() && seq < from {
+			continue;
+		}
+		let waited = since.is_some_and(|since| now.duration_since(since) >= HOLD);
+		if alert == Alert::Waiting && !waited && delegates::left_to_agent(app, pane) {
+			app.notices.held.push((seq, since.unwrap_or(now)));
+			if since.is_none() {
+				app.session.look_again_in(HOLD);
+			}
+		} else {
+			fresh.push(seq);
+		}
+	}
+	fresh
+}
+
+/// Whether a notification about pane `pane` was posted and stands.
+#[cfg(test)]
+pub(super) fn posted(app: &Tern, pane: u64) -> bool {
+	app.notices.posted.contains_key(&pane)
+}
+
+/// Considers the questions held back for [`HOLD`]: a window out of sight draws
+/// no frame that would.
+pub(super) fn look_held(app: &mut Tern) {
+	if app
+		.notices
+		.held
+		.iter()
+		.any(|(_, since)| since.elapsed() >= HOLD)
+	{
+		sync(app);
 	}
 }
 
@@ -404,13 +470,13 @@ fn channel(alert: Alert) -> NotificationChannel {
 	NotificationChannel { id: String::from(id), name: String::from(name), urgent }
 }
 
-/// The notifications session `s`'s inbox entries numbered `from` up post
+/// The notifications session `s`'s inbox entries `fresh` post
 /// ([`posts_here`]; Tern `active` or not, `pushed` what each host pushes to
 /// this phone by itself), oldest first, skipping a repeat that says the same
 /// as the last `posted` for its pane.
 fn due(
 	s: &Session,
-	from: u64,
+	fresh: &[u64],
 	active: bool,
 	pushed: &[(HostId, Pushes)],
 	posted: &mut HashMap<u64, Posted>,
@@ -426,7 +492,8 @@ fn due(
 		.entries()
 		.iter()
 		.rev()
-		.filter(|e| e.seq >= from && posts_here(e.alert, active, &s.settings.agents, pushes(e.pane)))
+		.filter(|e| fresh.contains(&e.seq))
+		.filter(|e| posts_here(e.alert, active, &s.settings.agents, pushes(e.pane)))
 		.filter_map(|e| Some((e, notification(s, e)?)))
 		.filter_map(|(e, n)| {
 			let repeat = posted
@@ -442,14 +509,14 @@ fn due(
 		.collect()
 }
 
-/// Whether session `s`'s inbox entries numbered `from` up hold one that
-/// [`calls`] and says something not `heard` of it yet; notes what they say.
-fn news(s: &Session, from: u64, heard: &mut HashMap<u64, String>) -> bool {
+/// Whether session `s`'s inbox entries `fresh` hold one that [`calls`] and
+/// says something not `heard` of it yet; notes what they say.
+fn news(s: &Session, fresh: &[u64], heard: &mut HashMap<u64, String>) -> bool {
 	let entries = s.inbox.entries();
 	heard.retain(|first, _| entries.iter().any(|e| e.first == *first));
 	let mut news = false;
 	for e in entries {
-		if e.seq < from || !calls(e.alert, &s.settings.agents) {
+		if !fresh.contains(&e.seq) || !calls(e.alert, &s.settings.agents) {
 			continue;
 		}
 		let Some(row) = Row::of(s, e) else {
@@ -767,6 +834,12 @@ mod tests {
 		}
 	}
 
+	/// The numbers of `s`'s inbox entries from `from` up.
+	fn since(s: &Session, from: u64) -> Vec<u64> {
+		let entries = s.inbox.entries().iter();
+		entries.map(|e| e.seq).filter(|&seq| seq >= from).collect()
+	}
+
 	/// A session whose shells never start (no wake).
 	fn session(agents: AgentSettings) -> Session {
 		let settings = crate::settings::Settings { agents, ..Default::default() };
@@ -788,7 +861,7 @@ mod tests {
 		assert_ne!(s.focus_id(), Some(pane));
 		let from = s.inbox.next();
 		s.record(pane, Alert::Waiting, String::from("Allow edit?"));
-		assert_eq!(due(&s, from, false, &[], &mut HashMap::new()), [Notification {
+		assert_eq!(due(&s, &since(&s, from), false, &[], &mut HashMap::new()), [Notification {
 			id: format!("pane:{pane}"),
 			title: label,
 			subtitle: Some(String::from("api")),
@@ -801,11 +874,11 @@ mod tests {
 			..Notification::default()
 		}]);
 		assert!(
-			due(&s, from, true, &[], &mut HashMap::new()).is_empty(),
+			due(&s, &since(&s, from), true, &[], &mut HashMap::new()).is_empty(),
 			"never while Tern is active"
 		);
 		assert!(
-			due(&s, s.inbox.next(), false, &[], &mut HashMap::new()).is_empty(),
+			due(&s, &since(&s, s.inbox.next()), false, &[], &mut HashMap::new()).is_empty(),
 			"each entry posts once"
 		);
 	}
@@ -820,7 +893,7 @@ mod tests {
 		let label = p.label();
 		let from = s.inbox.next();
 		s.record(pane, Alert::Finished, label);
-		let posted = due(&s, from, false, &[], &mut HashMap::new());
+		let posted = due(&s, &since(&s, from), false, &[], &mut HashMap::new());
 		let shown: Vec<_> = posted
 			.iter()
 			.map(|n| (n.title.as_str(), n.body.as_str()))
@@ -836,7 +909,7 @@ mod tests {
 		let mut record = |s: &mut Session, alert, text: &str| {
 			let from = s.inbox.next();
 			s.record(pane, alert, String::from(text));
-			due(s, from, false, &[], &mut posted).len()
+			due(s, &since(s, from), false, &[], &mut posted).len()
 		};
 		assert_eq!(record(&mut s, Alert::Waiting, "Allow edit?"), 1);
 		assert_eq!(record(&mut s, Alert::Waiting, "Allow edit?"), 0, "a repeat stays quiet");
@@ -934,9 +1007,12 @@ mod tests {
 		let pane = s.focus_id().expect("a pane");
 		let from = s.inbox.next();
 		s.record(pane, Alert::Finished, String::from("Refactored the parser"));
-		assert!(due(&s, from, false, &[], &mut HashMap::new()).is_empty(), "off by default");
+		assert!(
+			due(&s, &since(&s, from), false, &[], &mut HashMap::new()).is_empty(),
+			"off by default"
+		);
 		s.settings.agents.notify_turn_finished = true;
-		let posted = due(&s, from, false, &[], &mut HashMap::new());
+		let posted = due(&s, &since(&s, from), false, &[], &mut HashMap::new());
 		assert_eq!(posted.len(), 1);
 		assert_eq!(posted[0].body, "Finished: Refactored the parser");
 		assert_eq!(posted[0].subtitle, None, "the pane is in the current session");
@@ -982,13 +1058,13 @@ mod tests {
 		s.record(remote, Alert::Waiting, String::from("Allow edit?"));
 		s.record(local, Alert::Waiting, String::from("Allow push?"));
 		assert_eq!(
-			ids(due(&s, from, false, &[], &mut HashMap::new())),
+			ids(due(&s, &since(&s, from), false, &[], &mut HashMap::new())),
 			[there.clone(), here.clone()],
 			"no grant"
 		);
 		let needs = [(host, Pushes { needs: true, turns: false })];
 		assert_eq!(
-			ids(due(&s, from, false, &needs, &mut HashMap::new())),
+			ids(due(&s, &since(&s, from), false, &needs, &mut HashMap::new())),
 			[here],
 			"the host's wait is its push's"
 		);
@@ -996,13 +1072,13 @@ mod tests {
 		let from = s.inbox.next();
 		s.record(remote, Alert::Finished, String::from("Refactored the parser"));
 		assert_eq!(
-			ids(due(&s, from, false, &needs, &mut HashMap::new())),
+			ids(due(&s, &since(&s, from), false, &needs, &mut HashMap::new())),
 			[there],
 			"its grant leaves turns out"
 		);
 		let both = [(host, Pushes { needs: true, turns: true })];
 		assert!(
-			due(&s, from, false, &both, &mut HashMap::new()).is_empty(),
+			due(&s, &since(&s, from), false, &both, &mut HashMap::new()).is_empty(),
 			"the host pushes its turns too"
 		);
 	}
@@ -1067,7 +1143,7 @@ mod tests {
 	fn posted(app: &mut Tern) -> Notification {
 		app.notices.phase = Some(stencil_platform::AppPhase::Background);
 		let from = app.notices.next;
-		let mut said = due(&app.session, from, false, &[], &mut HashMap::new());
+		let mut said = due(&app.session, &since(&app.session, from), false, &[], &mut HashMap::new());
 		sync(app);
 		said.pop().expect("a notification")
 	}

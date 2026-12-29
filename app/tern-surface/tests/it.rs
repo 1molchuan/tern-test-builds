@@ -17,6 +17,7 @@ mod composer_scroll;
 mod doc;
 mod drag;
 mod effort_phone;
+mod excerpt;
 mod field;
 mod field_hold;
 mod fleet;

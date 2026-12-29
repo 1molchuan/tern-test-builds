@@ -1088,8 +1088,9 @@ impl Session {
 	}
 
 	/// Marks a change for the views and notes a newly shown tab (and the
-	/// space its host shows).
+	/// space its host shows). A child chat's stays in the strip from then on.
 	fn touch(&mut self) {
+		self.keep_shown();
 		self.settle_glimpse();
 		self.settle_summons();
 		#[cfg(debug_assertions)]

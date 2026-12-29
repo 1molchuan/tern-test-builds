@@ -243,6 +243,37 @@ struct Field {
 	note_on:   Option<(usize, String)>,
 }
 
+/// A question as the sheet tells it to whoever answers without seeing it.
+#[derive(serde::Serialize)]
+struct Asked<'a> {
+	/// The question.
+	question: &'a str,
+	/// What stands with it.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	note:     Option<&'a str>,
+	/// The answers to pick from.
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	choices:  Vec<Pick>,
+	/// Several of them may be picked.
+	multi:    bool,
+	/// It takes an answer in other words.
+	own:      bool,
+	/// It needs an answer.
+	required: bool,
+	/// The answer is a secret.
+	secret:   bool,
+}
+
+/// An answer to pick.
+#[derive(serde::Serialize)]
+struct Pick {
+	/// What it says.
+	label:  String,
+	/// What stands under it.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	detail: Option<String>,
+}
+
 /// How an agent takes a note on a picked answer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Notes {
@@ -1120,6 +1151,97 @@ impl Ask {
 		serde_json::json!({ "questions": questions, "answers": answers, "annotations": notes })
 	}
 
+	/// `sheet` telling every question it asks, in the `form` of its `request`
+	/// prop, and taking all their answers at once: Tern has another agent
+	/// answer them so (`tern::attention::Form`).
+	fn told(&self, sheet: ui::Col<Msg>) -> ui::Col<Msg> {
+		let form: Vec<Asked<'_>> = self
+			.questions()
+			.into_iter()
+			.map(|i| {
+				let field = &self.fields[i];
+				let question = field.question();
+				let titled = self.titled() && !generic(&self.message);
+				Asked {
+					question: if titled { &self.message } else { question },
+					note:     field.note.as_deref().filter(|note| *note != question),
+					choices:  field
+						.rows()
+						.into_iter()
+						.map(|(label, detail)| Pick {
+							label:  recommended(&label).0.to_owned(),
+							detail: detail.map(str::to_owned),
+						})
+						.collect(),
+					multi:    matches!(field.kind, Kind::Many { .. }),
+					own:      field.typed() || self.beside(i).is_some(),
+					required: field.required,
+					secret:   field.secret,
+				}
+			})
+			.collect();
+		let key = self.key.clone();
+		sheet
+			.prop(
+				"request",
+				serde_json::json!({ "id": format!("{:x}-{key}", std::process::id()), "form": form }),
+			)
+			.on_action_with("answer", move |action| {
+				let answers = action.value.clone().unwrap_or_default();
+				msg(&key, Action::Answer(serde_json::from_value(answers).unwrap_or_default()))
+			})
+	}
+
+	/// Answers every question with `answers` and submits. An answer that is
+	/// none of a question's leaves the sheet as it is.
+	fn answer(&mut self, answers: &[Vec<String>]) -> Step {
+		let questions = self.questions();
+		if answers.len() != questions.len() {
+			return Step::Stay;
+		}
+		let mut set: Vec<(usize, BTreeSet<usize>, Option<String>)> = Vec::new();
+		for (&i, given) in questions.iter().zip(answers) {
+			let field = &self.fields[i];
+			let rows: Vec<String> = field
+				.rows()
+				.iter()
+				.map(|(label, _)| recommended(label).0.to_owned())
+				.collect();
+			let (mut picked, mut own) = (BTreeSet::new(), Vec::new());
+			for answer in given {
+				match rows.iter().position(|row| row == answer) {
+					Some(row) => {
+						picked.insert(row);
+					},
+					None => own.push(answer.as_str()),
+				}
+			}
+			let own = (!own.is_empty()).then(|| own.join(", "));
+			let many = matches!(field.kind, Kind::Many { .. });
+			if own.is_some() && !field.typed() && self.beside(i).is_none()
+				|| !many && picked.len() + usize::from(own.is_some()) > 1
+			{
+				return Step::Stay;
+			}
+			set.push((i, picked, own));
+		}
+		self.draft = None;
+		self.aside = false;
+		for (i, picked, own) in set {
+			let beside = self.beside(i);
+			let field = &mut self.fields[i];
+			field.touched = true;
+			field.note_on = None;
+			field.chosen = picked.first().copied().filter(|_| !field.typed());
+			field.picked = picked;
+			let words = if field.typed() { Some(i) } else { beside };
+			if let Some(words) = words {
+				self.fields[words].text.set(own.unwrap_or_default(), None);
+			}
+		}
+		self.submit()
+	}
+
 	/// Submit: every field answered as its schema asks, or the sheet stays
 	/// on the first field with a problem.
 	fn submit(&mut self) -> Step {
@@ -1570,7 +1692,9 @@ impl Overlay for Ask {
 		};
 		if self.aside {
 			let kind = stencil_i18n::tr!("overlays_ask.question");
-			return parked_node(&self.key, "omp.overlay.ask.parked", &kind, self.title(), &decline);
+			let parked =
+				parked_node(&self.key, "omp.overlay.ask.parked", &kind, self.title(), &decline);
+			return self.told(parked).into();
 		}
 		let steps = self.steps();
 		let shown = self.in_view(&steps);
@@ -1624,7 +1748,9 @@ impl Overlay for Ask {
 					primary: *act == "save-note",
 				})
 				.collect();
-			return sheet.child(actions_row(&self.key, &buttons)).into();
+			return self
+				.told(sheet.child(actions_row(&self.key, &buttons)))
+				.into();
 		}
 		let hint = if self.fields.len() > 1 && !self.review {
 			stencil_i18n::tr!("overlays_ask.enter_tab_next_field").into_owned()
@@ -1660,8 +1786,8 @@ impl Overlay for Ask {
 			hint:    &hint,
 			primary: true,
 		});
-		sheet
-			.child(actions_after(Some(hide_button(&self.key)), &self.key, &buttons))
+		self
+			.told(sheet.child(actions_after(Some(hide_button(&self.key)), &self.key, &buttons)))
 			.into()
 	}
 
@@ -1798,6 +1924,7 @@ impl Overlay for Ask {
 					Step::Stay
 				},
 			},
+			Action::Answer(answers) => self.answer(&answers),
 			Action::Edit(edit) => {
 				if let Some(draft) = &mut self.draft {
 					draft.text.edit(&edit);

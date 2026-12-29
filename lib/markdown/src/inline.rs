@@ -185,6 +185,21 @@ impl Schemes {
 		out
 	}
 
+	/// These and links that start with `prefix` (`app://item/`), of a scheme
+	/// not kept anyway, where there is room for it.
+	#[must_use]
+	pub fn with_prefix(mut self, prefix: &str) -> Self {
+		if prefix.len() <= Self::LEN
+			&& scheme(prefix).is_some_and(|scheme| scheme.len() > 1 && !kept(scheme))
+			&& let Some(held) = self.0.iter_mut().find(|held| held[0] == 0)
+		{
+			for (to, b) in held.iter_mut().zip(prefix.bytes()) {
+				*to = b.to_ascii_lowercase();
+			}
+		}
+		self
+	}
+
 	/// Whether no scheme is held.
 	pub const fn is_empty(&self) -> bool {
 		self.0[0][0] == 0
@@ -198,9 +213,20 @@ impl Schemes {
 		})
 	}
 
+	/// Whether `href` starts with one of these held with
+	/// [`Self::with_prefix`].
+	fn starts(&self, href: &str) -> bool {
+		self.0.iter().any(|held| {
+			let len = held.iter().position(|&b| b == 0).unwrap_or(Self::LEN);
+			let head = href.as_bytes().get(..len);
+			held[..len].contains(&b':')
+				&& head.is_some_and(|head| head.eq_ignore_ascii_case(&held[..len]))
+		})
+	}
+
 	/// Whether `href` is a link of one of these schemes.
 	pub fn claims(&self, href: &str) -> bool {
-		!self.is_empty() && scheme(href).is_some_and(|s| self.has(s))
+		!self.is_empty() && scheme(href).is_some_and(|s| self.has(s) || self.starts(href))
 	}
 
 	/// Whether a link to `href` is kept: one [`allowed`] always, or of one

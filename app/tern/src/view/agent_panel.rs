@@ -1583,7 +1583,7 @@ fn build_task_only_row(
 				&& session.pane_space(p.id).is_some()
 		})
 		.map(|p| p.id);
-	let state = SubtaskState::Task(task.state);
+	let state = SubtaskState::of(task.state, task.reason);
 	let ops = TaskOps::compute(state, task.reason, true, pane_id.is_some());
 	let host = task_host_id(session, &task.node);
 	let detail = state.row_meta(task.reason, Some(task.updated_ms), task.ended_ms, now_ms, is_phone);
@@ -1645,7 +1645,7 @@ fn build_row(
 	let connected = node.link.state == HostState::Connected;
 	#[cfg(native)]
 	let (task_id, state, reason, ops) = if let Some(t) = task {
-		let s = SubtaskState::Task(t.state);
+		let s = SubtaskState::of(t.state, t.reason);
 		(Some(t.id.clone()), s, t.reason, TaskOps::compute(s, t.reason, true, true))
 	} else {
 		let s = SubtaskState::from_pane(pane, connected);

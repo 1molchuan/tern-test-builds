@@ -11,9 +11,10 @@
 //! ([`Op::Mark`] before a prompt goes out, [`Op::Wake`] before a parent is
 //! woken), so whoever takes over finds out whether it was.
 
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
+use stencil_encoding::base64::{Engine as _, URL_SAFE_NO_PAD};
 
 use super::api::{ChatRef, Reason, State};
 
@@ -22,10 +23,10 @@ use super::api::{ChatRef, Reason, State};
 pub(crate) const MAX_DEPTH: u8 = 2;
 
 /// How many tasks of one parent run at once.
-pub(crate) const MAX_RUNNING: usize = 8;
+pub(crate) const MAX_RUNNING: usize = 16;
 
 /// How many tasks run at once on one ledger.
-pub(crate) const MAX_RUNNING_TOTAL: usize = 32;
+pub(crate) const MAX_RUNNING_TOTAL: usize = 48;
 
 /// How many tasks a ledger remembers; the oldest that ended go first.
 pub(crate) const MAX_TASKS: usize = 200;
@@ -39,8 +40,109 @@ pub(crate) const ERROR_LIMIT: usize = 2 << 10;
 /// How many prompts wait behind a turn.
 pub(crate) const MAX_QUEUED: usize = 16;
 
+/// The most bytes of a note its parent gets back with the news of a task.
+pub(crate) const NOTE_LIMIT: usize = 1 << 10;
+
 /// How long a task nobody moved is kept though it never ended.
 const ABANDONED_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+
+/// What a task's chat is started with, where its parent said so: what it
+/// leaves out is its machine's to say (`agents.delegate_defaults`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Setup {
+	/// The model, by id or name.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub model:    Option<String>,
+	/// The permission mode, by id or name.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub mode:     Option<String>,
+	/// The reasoning effort, by id or name.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub effort:   Option<String>,
+	/// The agent's other options, by id.
+	#[serde(skip_serializing_if = "BTreeMap::is_empty")]
+	pub options:  BTreeMap<String, String>,
+	/// The checkout of its own it works in.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub worktree: Option<Worktree>,
+}
+
+/// A new git worktree on a new branch.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Worktree {
+	/// The branch.
+	pub branch: String,
+	/// What it starts at; `HEAD` unless given.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub base:   Option<String>,
+}
+
+/// The most bytes of one value of a [`Setup`].
+#[cfg(native)]
+const SETUP_VALUE: usize = 256;
+/// The most options of a [`Setup`].
+#[cfg(native)]
+const SETUP_OPTIONS: usize = 16;
+
+impl Setup {
+	/// Whether it says nothing.
+	pub(crate) fn is_empty(&self) -> bool {
+		*self == Self::default()
+	}
+
+	/// The value that is blank, too long or no single line, or one more option
+	/// than there may be.
+	#[cfg(native)]
+	pub(crate) fn wrong(&self) -> Option<&str> {
+		let bad = |value: &&str| {
+			value.trim().is_empty() || value.len() > SETUP_VALUE || value.chars().any(char::is_control)
+		};
+		let tree = self.worktree.as_ref();
+		let values = [&self.model, &self.mode, &self.effort]
+			.into_iter()
+			.flatten()
+			.chain(self.options.iter().flat_map(|(id, value)| [id, value]))
+			.chain(tree.map(|tree| &tree.branch))
+			.chain(tree.and_then(|tree| tree.base.as_ref()))
+			.map(String::as_str);
+		let mut over = self.options.keys().skip(SETUP_OPTIONS).map(String::as_str);
+		values.clone().find(bad).or_else(|| over.next())
+	}
+}
+
+/// What a task's chat gets on its command line (`tern acp AGENT
+/// --delegated=DATA`): letters, digits, `-` and `_` alone, so that no value
+/// of it means anything to a shell.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Start {
+	/// The task's chat: a program started again for it finds the worktree it
+	/// made.
+	pub chat:   String,
+	/// What to start with.
+	#[serde(default)]
+	pub setup:  Setup,
+	/// [`Record::resume`].
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub resume: Option<String>,
+	/// [`Record::users`].
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub users:  bool,
+}
+
+impl Start {
+	/// It as the command line has it.
+	pub(crate) fn encode(&self) -> String {
+		URL_SAFE_NO_PAD.encode(serde_json::to_vec(self).unwrap_or_default())
+	}
+
+	/// Reads [`Self::encode`] back; `None` for anything else.
+	#[cfg(any(desktop, test))]
+	pub(crate) fn decode(data: &str) -> Option<Self> {
+		let start: Self = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(data).ok()?).ok()?;
+		start.setup.wrong().is_none().then_some(start)
+	}
+}
 
 /// Where a chat's transcript ended before a prompt went into it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,6 +195,14 @@ pub(crate) struct Record {
 	pub depth:      u8,
 	/// Whether Tern opens its chat, rather than writing to an open one.
 	pub launch:     bool,
+	/// The session (`<agent>:<session>`, or omp's file) its chat had before it
+	/// was closed: Tern opens that again for this turn.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub resume:     Option<String>,
+	/// Its user opened that chat first: it keeps the settings it has, and none
+	/// of an agent's that another one starts.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub users:      bool,
 	/// Where its turn stands.
 	pub state:      State,
 	/// Why it failed, as every Tern that keeps tasks knows it
@@ -105,6 +215,10 @@ pub(crate) struct Record {
 	/// The user themselves stopped its turn, or cancelled it.
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub by_user:    bool,
+	/// The user went on in its chat after its parent's last prompt: the turn
+	/// is theirs, and the chat theirs to close.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub taken:      bool,
 	/// The turn, from 1.
 	pub turn:       u32,
 	/// Prompts not in the chat yet, the current turn's first until
@@ -133,6 +247,12 @@ pub(crate) struct Record {
 	/// What its parent was last woken for in this turn.
 	#[serde(default)]
 	pub told:       Option<Notice>,
+	/// What its chat was started with.
+	#[serde(default, skip_serializing_if = "Setup::is_empty")]
+	pub setup:      Setup,
+	/// What its parent wants to be reminded of when it is woken.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub note:       Option<String>,
 	/// When it was created, in Unix milliseconds.
 	pub created_ms: u64,
 	/// When it last changed.
@@ -152,6 +272,11 @@ impl Record {
 		}
 	}
 
+	/// Whether Tern opens its chat for this turn.
+	pub(crate) const fn opens(&self) -> bool {
+		self.launch && (self.turn == 1 || self.resume.is_some())
+	}
+
 	/// What its parent would be told of it now.
 	fn notice(&self) -> Option<Notice> {
 		match self.state {
@@ -166,6 +291,11 @@ impl Record {
 		}
 	}
 
+	/// Whether its parent was woken for what it asks now.
+	pub(crate) fn asked_parent(&self) -> bool {
+		self.state == State::AwaitingApproval && self.told == Some(Notice::Approval)
+	}
+
 	/// What its parent is still to be woken for.
 	pub(crate) fn due(&self) -> Option<Notice> {
 		self
@@ -174,12 +304,33 @@ impl Record {
 	}
 
 	/// Prompts waiting behind the current one.
-	#[cfg(native)]
 	pub(crate) fn queued(&self) -> usize {
 		self
 			.prompts
 			.len()
 			.saturating_sub(usize::from(!self.delivered))
+	}
+
+	/// Has it run the turn its chat went on with, whose prompt went in at
+	/// `mark`: the user's if `user`. Its parent hears how that ends if `watch`,
+	/// or if it still waits for the turn before.
+	fn follow(&mut self, mark: Mark, user: bool, watch: bool) {
+		if !self.delivered {
+			// It never got them, and must not once it rests.
+			self.prompts.clear();
+		}
+		let taken = self.taken || user;
+		// What it was woken for last, while it is told nothing more.
+		let told = self
+			.told
+			.filter(|told| !matches!(told, Notice::Approval | Notice::Stalled));
+		self.renew();
+		(self.state, self.delivered) = (State::Running, true);
+		(self.mark, self.taken) = (Some(mark), taken);
+		self.watched |= watch;
+		if !self.watched {
+			self.told = told;
+		}
 	}
 
 	/// Starts the next turn on the prompts left.
@@ -189,8 +340,10 @@ impl Record {
 		self.reason = None;
 		self.error = None;
 		self.by_user = false;
+		self.taken = false;
 		self.interrupt = false;
 		self.join = None;
+		self.resume = None;
 		self.mark = None;
 		self.delivered = false;
 		self.stalled = false;
@@ -242,8 +395,14 @@ pub(crate) enum Op {
 		/// The existing chat's turn to join when reopening an ended task.
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		join:      Option<Mark>,
+		/// The session to open again for it: the ended task's chat was closed.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		resume:    Option<String>,
 		/// Wake the parent as the turn ends; false leaves that as it is.
 		watch:     bool,
+		/// The note it gets then; `None` leaves that as it is.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		note:      Option<String>,
 	},
 	/// Wake the parent as the turn ends, or not.
 	Watch {
@@ -251,6 +410,9 @@ pub(crate) enum Op {
 		task: String,
 		/// Whether to.
 		on:   bool,
+		/// The note it gets then; `None` leaves that as it is.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		note: Option<String>,
 	},
 	/// Cancel a task.
 	Cancel {
@@ -297,6 +459,24 @@ pub(crate) enum Op {
 		#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 		by_user: bool,
 	},
+	/// The chat Tern opened for the task went on after its turn: its user
+	/// wrote, or the agent woke by itself. How the chat stands is how the task
+	/// does, so it goes on too, as a new turn.
+	Follow {
+		/// The task.
+		task:  String,
+		/// Its turn, over or under way.
+		turn:  u32,
+		/// Where the transcript ended before the prompt of the one that goes on.
+		mark:  Mark,
+		/// The user wrote that prompt ([`Record::taken`]).
+		#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+		user:  bool,
+		/// Wake the parent as it ends, though it heard of the turn before;
+		/// false leaves that as it is.
+		#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+		watch: bool,
+	},
 	/// Nothing moved for a long time, or something did again.
 	Stall {
 		/// The task.
@@ -333,6 +513,7 @@ impl Op {
 			Self::Mark { task, .. }
 			| Self::Delivered { task, .. }
 			| Self::Step { task, .. }
+			| Self::Follow { task, .. }
 			| Self::Stall { task, .. } => of(task),
 			Self::Wake { wake } => Some(wake.parent.clone()),
 			Self::Woken { id } => ledger
@@ -391,7 +572,8 @@ pub(crate) struct Ledger {
 
 impl State {
 	/// Whether a turn may go from here to `to`. Nothing leaves an ended
-	/// turn: what comes late is refused.
+	/// turn: what comes late is refused, and what goes on is another turn
+	/// ([`Op::Follow`]).
 	pub(crate) const fn leads_to(self, to: Self) -> bool {
 		match self {
 			Self::Queued => !matches!(to, Self::Queued | Self::Done),
@@ -424,12 +606,14 @@ impl Ledger {
 				.any(|t| t.parent == *parent && (!t.state.ended() || t.due().is_some()))
 	}
 
-	/// Whether `parent` may run one more task `depth` calls deep.
+	/// Whether `parent` may run one more task `depth` calls deep. Those its
+	/// user went on with take no room: nobody could tell the parent when there
+	/// is some.
 	pub(crate) fn room(&self, parent: &ChatRef, depth: u8) -> Result<(), Refused> {
 		if depth == 0 || depth > MAX_DEPTH {
 			return Err(Refused::Depth);
 		}
-		let running = || self.tasks.iter().filter(|t| !t.state.ended());
+		let running = || self.tasks.iter().filter(|t| !t.state.ended() && !t.taken);
 		if running().filter(|t| t.parent == *parent).count() >= MAX_RUNNING {
 			return Err(Refused::Running);
 		}
@@ -479,29 +663,44 @@ impl Ledger {
 				changed.push(task.id.clone());
 				self.tasks.push(Record { updated_ms: now, ..*task });
 			},
-			Op::Ask { task, prompt, interrupt, join, watch } => {
+			Op::Ask { task, prompt, interrupt, join, resume, watch, note } => {
 				let at = self.task(&task).ok_or(Refused::Unknown)?;
 				if !fits(&prompt) || at.prompts.len() >= MAX_QUEUED {
 					return Err(Refused::Prompt);
 				}
-				if at.state.ended() {
+				// One its user went on with took none, and is the parent's again.
+				if at.state.ended() || at.taken {
 					let (parent, depth) = (at.parent.clone(), at.depth);
 					self.room(&parent, depth)?;
 				}
 				let at = self.find(&task)?;
-				at.prompts.push(prompt);
+				if interrupt {
+					// What it is stopped for goes first, but for a prompt on its
+					// way.
+					let first = usize::from(!at.delivered && !at.state.ended());
+					at.prompts.insert(first.min(at.prompts.len()), prompt);
+				} else {
+					at.prompts.push(prompt);
+				}
 				at.watched |= watch;
+				at.note = note.map(noted).or_else(|| at.note.take());
 				if at.state.ended() {
 					at.renew();
 					at.join = join;
+					if resume.is_some() {
+						at.users |= !at.launch;
+						at.launch = true;
+					}
+					at.resume = resume;
 				} else {
 					at.interrupt |= interrupt;
 				}
 				at.updated_ms = now;
 				changed.push(task);
 			},
-			Op::Watch { task, on } => {
+			Op::Watch { task, on, note } => {
 				let at = self.find(&task)?;
+				at.note = note.map(noted).or_else(|| at.note.take());
 				if on && !at.watched {
 					// Asked again: what it stands at now is news.
 					at.told = None;
@@ -511,6 +710,13 @@ impl Ledger {
 			},
 			Op::Cancel { task, known } => {
 				let at = self.find(&task)?;
+				if at.state.ended() && !at.prompts.is_empty() {
+					// Only what was still to come is called off.
+					at.prompts.clear();
+					at.updated_ms = now;
+					changed.push(task);
+					return Ok(self.change(&changed, Vec::new()));
+				}
 				if !at.state.leads_to(State::Cancelled) {
 					return Err(Refused::Illegal);
 				}
@@ -582,12 +788,26 @@ impl Ledger {
 								| Reason::NotAllowed
 						)
 					);
+					// What failed or was stopped says so before anything more goes
+					// in: the prompts left wait for whoever goes on.
+					let next = to == State::Done || at.interrupt;
 					if lost {
 						at.prompts.clear();
-					} else if at.delivered && !at.prompts.is_empty() {
+					} else if next && at.delivered && !at.prompts.is_empty() {
 						at.renew();
 					}
 				}
+				changed.push(task);
+			},
+			Op::Follow { task, turn, mark, user, watch } => {
+				let at = self.turn(&task, turn)?;
+				// One to be stopped for the next prompt makes way for that.
+				let goes = at.state.ended() || (at.delivered && !at.interrupt);
+				if !at.launch || !goes {
+					return Err(Refused::Illegal);
+				}
+				at.follow(mark, user, watch);
+				at.updated_ms = now;
 				changed.push(task);
 			},
 			Op::Stall { task, turn, on } => {
@@ -624,16 +844,17 @@ impl Ledger {
 			},
 		}
 		gone.extend(self.prune(now));
-		Ok(Change {
-			tasks: self
-				.tasks
-				.iter()
-				.filter(|t| changed.contains(&t.id))
-				.cloned()
-				.collect(),
+		Ok(self.change(&changed, gone))
+	}
+
+	/// What changed: the tasks `changed`, and those `gone`.
+	fn change(&self, changed: &[String], gone: Vec<String>) -> Change {
+		let of = |task: &&Record| changed.contains(&task.id);
+		Change {
+			tasks: self.tasks.iter().filter(of).cloned().collect(),
 			gone,
 			wakes: self.wakes.clone(),
-		})
+		}
 	}
 
 	/// Takes `change`, which another ledger made.
@@ -685,6 +906,12 @@ impl Ledger {
 			!wake.items.is_empty()
 		});
 	}
+}
+
+/// `note` cut to what a ledger keeps of one.
+fn noted(mut note: String) -> String {
+	note.truncate(note.floor_char_boundary(NOTE_LIMIT));
+	note
 }
 
 /// Whether `prompt` says something and is not too long.
@@ -774,10 +1001,13 @@ mod tests {
 			title:      id.into(),
 			depth:      1,
 			launch:     true,
+			resume:     None,
+			users:      false,
 			state:      State::Queued,
 			reason:     None,
 			error:      None,
 			by_user:    false,
+			taken:      false,
 			turn:       1,
 			prompts:    vec!["go".into()],
 			interrupt:  false,
@@ -787,6 +1017,8 @@ mod tests {
 			stalled:    false,
 			watched:    true,
 			told:       None,
+			setup:      Setup::default(),
+			note:       None,
 			created_ms: 0,
 			updated_ms: 0,
 			ended_ms:   None,
@@ -843,7 +1075,9 @@ mod tests {
 			prompt:    prompt.into(),
 			interrupt: false,
 			join:      None,
+			resume:    None,
 			watch:     false,
+			note:      None,
 		};
 		ledger.apply(ask("again"), 3).unwrap();
 		let task = ledger.task("a").unwrap();
@@ -861,7 +1095,9 @@ mod tests {
 			prompt:    "and then".into(),
 			interrupt: false,
 			join:      None,
+			resume:    None,
 			watch:     false,
+			note:      None,
 		};
 		ledger.apply(ask, 2).unwrap();
 		assert_eq!(ledger.task("a").unwrap().queued(), 1);
@@ -901,6 +1137,90 @@ mod tests {
 	}
 
 	#[test]
+	fn a_task_goes_on_with_its_chat_as_another_turn() {
+		let follow = |turn, user, watch| Op::Follow {
+			task: "a".into(),
+			turn,
+			mark: Mark { prompts: 3, ..Mark::default() },
+			user,
+			watch,
+		};
+		let mut ledger = Ledger::default();
+		add(&mut ledger, record("a", "p")).unwrap();
+		assert_eq!(ledger.apply(follow(1, true, false), 1), Err(Refused::Illegal), "not begun");
+		let mut ledger = Ledger::default();
+		running(&mut ledger);
+		step(&mut ledger, 1, State::Failed).unwrap();
+		ledger.tasks[0].watched = false;
+		ledger.tasks[0].told = Some(Notice::Failed);
+		assert_eq!(ledger.apply(follow(2, true, false), 3), Err(Refused::Stale));
+		ledger.apply(follow(1, true, true), 3).unwrap();
+		let task = ledger.task("a").unwrap();
+		assert_eq!((task.turn, task.state, task.reason), (2, State::Running, None));
+		assert_eq!((task.ended_ms, task.told, task.watched), (None, None, true));
+		assert!(task.taken && task.delivered);
+		assert_eq!(task.mark.as_ref().map(|mark| mark.prompts), Some(3));
+		step(&mut ledger, 2, State::Done).unwrap();
+		assert_eq!(ledger.task("a").unwrap().due(), Some(Notice::Completed));
+		// One it is told nothing of leaves what it knows, and the chat its
+		// user's.
+		ledger.tasks[0].watched = false;
+		ledger.tasks[0].told = Some(Notice::Completed);
+		ledger.apply(follow(2, false, false), 4).unwrap();
+		step(&mut ledger, 3, State::Done).unwrap();
+		let task = ledger.task("a").unwrap();
+		assert_eq!((task.told, task.due(), task.taken), (Some(Notice::Completed), None, true));
+		// Its parent's next prompt makes it the parent's again, and one that is
+		// to stop the turn is not passed over.
+		let ask = |interrupt| Op::Ask {
+			task: "a".into(),
+			prompt: "next".into(),
+			interrupt,
+			join: None,
+			resume: None,
+			watch: false,
+			note: None,
+		};
+		ledger.apply(follow(3, true, false), 5).unwrap();
+		ledger.apply(ask(true), 5).unwrap();
+		assert_eq!(ledger.apply(follow(4, true, false), 5), Err(Refused::Illegal));
+		step(&mut ledger, 4, State::Failed).unwrap();
+		let task = ledger.task("a").unwrap();
+		assert_eq!((task.turn, task.state, task.taken), (5, State::Queued, false));
+		// A chat that was there before is its user's own.
+		let mut ledger = Ledger::default();
+		running(&mut ledger);
+		ledger.tasks[0].launch = false;
+		step(&mut ledger, 1, State::Done).unwrap();
+		assert_eq!(ledger.apply(follow(1, true, false), 3), Err(Refused::Illegal));
+	}
+
+	#[test]
+	fn tasks_their_user_went_on_with_take_no_room() {
+		let mut ledger = Ledger::default();
+		running(&mut ledger);
+		for n in 1..MAX_RUNNING {
+			add(&mut ledger, record(&n.to_string(), "p")).unwrap();
+		}
+		assert_eq!(add(&mut ledger, record("over", "p")), Err(Refused::Running));
+		let mark = Mark::default();
+		let follow = Op::Follow { task: "a".into(), turn: 1, mark, user: true, watch: false };
+		ledger.apply(follow, 2).unwrap();
+		add(&mut ledger, record("over", "p")).unwrap();
+		// Asked again it is the parent's, and there is none left for it.
+		let ask = Op::Ask {
+			task:      "a".into(),
+			prompt:    "x".into(),
+			interrupt: false,
+			join:      None,
+			resume:    None,
+			watch:     false,
+			note:      None,
+		};
+		assert_eq!(ledger.apply(ask, 3), Err(Refused::Running));
+	}
+
+	#[test]
 	fn depth_and_running_tasks_are_limited_and_ended_ones_make_room() {
 		let mut ledger = Ledger::default();
 		let deep = Record { depth: MAX_DEPTH + 1, ..record("deep", "p") };
@@ -920,7 +1240,9 @@ mod tests {
 			prompt:    "x".into(),
 			interrupt: false,
 			join:      None,
+			resume:    None,
 			watch:     false,
+			note:      None,
 		};
 		assert_eq!(ledger.apply(ask, 3), Err(Refused::Running), "asking again takes room too");
 		assert!(ledger.task("a").unwrap().prompts.is_empty());

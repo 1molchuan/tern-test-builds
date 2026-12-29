@@ -122,7 +122,14 @@ fn turns(doc: &Document, idle: bool, cutoff: Option<&str>) -> Vec<Turn> {
 		let role = agents::role(node);
 		if part::chat(node) == Some(part::Chat::Prompt) {
 			let prompt = agents::content(doc, node);
-			let text = tern_mentions::visible(&prompt).trim();
+			// What the agent did with news of its own agents is part of the
+			// conversation; the news is not.
+			let wake = prompt.trim_start().starts_with("[tern wake ");
+			let text = if wake {
+				"[An agent this chat started reported back.]"
+			} else {
+				tern_mentions::visible(&prompt).trim()
+			};
 			if node.prop("steer").and_then(Value::as_bool) == Some(true)
 				&& let Some(turn) = turns.last_mut()
 			{
@@ -133,8 +140,7 @@ fn turns(doc: &Document, idle: bool, cutoff: Option<&str>) -> Vec<Turn> {
 				turns.push(Turn {
 					number: turns.len() + 1,
 					user: format!("{text}\n"),
-					failed: node.prop("hidden").and_then(Value::as_bool) == Some(true)
-						|| prompt.trim_start().starts_with("[tern wake "),
+					failed: !wake && node.prop("hidden").and_then(Value::as_bool) == Some(true),
 					selected: cutoff == Some(node.id()),
 					..Turn::default()
 				});
@@ -326,8 +332,8 @@ impl Session {
 			line(to_model, 128),
 			line(&pane.dir.path.to_string_lossy(), 640)
 		);
-		if *host == hosts::LOCAL
-			&& cutoff.is_none()
+		if cutoff.is_none()
+			&& self.may_reach(*host, hosts::host_of(origin.pane))
 			&& let Some(reference) = self.refer(origin.pane)
 		{
 			let _ = writeln!(

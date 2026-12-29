@@ -58,6 +58,20 @@ impl Field {
 		}
 	}
 
+	/// What the field says unless the user chose: the agent starts in the mode
+	/// that decides by itself what is safe, where it has one.
+	fn unset(self, options: &DelegateOptions) -> String {
+		let auto = options.auto.as_deref().filter(|_| self == Self::Mode);
+		let mode = auto.and_then(|auto| options.mode.iter().find(|(id, _)| id == auto));
+		match mode {
+			Some((id, name)) => {
+				let name = if name.is_empty() { id } else { name };
+				tr!("prefs.hosts.delegate_default_mode", mode = name)
+			},
+			None => tr!("prefs.hosts.delegate_default").into_owned(),
+		}
+	}
+
 	fn apply(self, defaults: &DelegateDefaults, value: Option<String>) -> DelegateDefaults {
 		let mut next = defaults.clone();
 		match self {
@@ -173,14 +187,7 @@ pub(super) fn host_summary(count: usize) -> Option<String> {
 
 /// Resolves `value` to its human display name from `choices`, falling back to
 /// an unavailable tag when `options.known` is true and the value is missing.
-fn display_choice(
-	value: Option<&str>,
-	choices: &[(String, String)],
-	known: bool,
-) -> (String, bool) {
-	let Some(id) = value else {
-		return (tr!("prefs.hosts.delegate_default").into_owned(), false);
-	};
+fn display_choice(id: &str, choices: &[(String, String)], known: bool) -> (String, bool) {
 	if let Some((_, name)) = choices.iter().find(|(cid, _)| cid == id) {
 		let shown = if name.is_empty() { id } else { name.as_str() };
 		return (shown.to_owned(), false);
@@ -205,7 +212,7 @@ pub(super) fn agent_summary(agent: &AgentSnapshot) -> (String, bool, bool) {
 	for field in [Field::Model, Field::Mode, Field::Effort] {
 		if let Some(val) = field.current(&agent.defaults) {
 			let (label, stale) =
-				display_choice(Some(val), field.choices(&agent.options), agent.options.known);
+				display_choice(val, field.choices(&agent.options), agent.options.known);
 			any_stale |= stale;
 			parts.push(label);
 		}
@@ -507,7 +514,11 @@ fn dropdown_field(
 	let label = field.label();
 	let current = field.current(&agent.defaults).map(str::to_owned);
 	let choices: Vec<(String, String)> = field.choices(&agent.options).to_vec();
-	let (shown, stale) = display_choice(current.as_deref(), &choices, agent.options.known);
+	let unset = field.unset(&agent.options);
+	let (shown, stale) = current.as_deref().map_or_else(
+		|| (unset.clone(), false),
+		|id| display_choice(id, &choices, agent.options.known),
+	);
 	let disabled = choices.is_empty() && current.is_none();
 
 	let field_key = match field {
@@ -540,7 +551,7 @@ fn dropdown_field(
 		let anchor = ev.current;
 		let mut items = Vec::new();
 		let def_aid = agent_id.clone();
-		let def_item = MenuItem::new(tr!("prefs.hosts.delegate_default"));
+		let def_item = MenuItem::new(unset.clone());
 		let def_item = if current.is_none() {
 			def_item.lead(Icon::Check)
 		} else {
@@ -895,6 +906,21 @@ mod tests {
 		assert!(!app.session.host_delegates("me@devbox"));
 		click_node(&mut app, ".pf-doc [role='switch']");
 		assert!(app.session.host_delegates("me@devbox"));
+	}
+
+	#[test]
+	fn a_mode_nobody_chose_is_named_as_the_one_it_starts_in() {
+		let default = tr!("prefs.hosts.delegate_default").into_owned();
+		let mut options = DelegateOptions {
+			known: true,
+			mode: vec![("ask".into(), "Ask".into()), ("auto".into(), "Auto".into())],
+			..DelegateOptions::default()
+		};
+		assert_eq!(Field::Mode.unset(&options), default, "none decides by itself");
+		options.auto = Some("auto".into());
+		let named = tr!("prefs.hosts.delegate_default_mode", mode = "Auto");
+		assert_eq!(Field::Mode.unset(&options), named);
+		assert_eq!(Field::Effort.unset(&options), default);
 	}
 
 	#[test]

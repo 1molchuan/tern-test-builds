@@ -15,13 +15,14 @@ pub(super) mod tasks;
 #[cfg(all(test, desktop))]
 mod tests_remote;
 #[cfg(all(test, desktop))]
-mod tests_tasks;
+pub(crate) mod tests_tasks;
 
 use serde::{Deserialize, Serialize};
 use stencil_hash::HashMap;
 use stencil_term::surface::SurfaceId;
 
 use super::{Pane, Session, hosts, shell_events::SessionHandle, webdata};
+use crate::plugins::ops::agents;
 
 /// What keeps text whole on its way from Windows PowerShell 5 into a command:
 /// its pipes carry ASCII unless told otherwise.
@@ -94,9 +95,17 @@ impl Thread {
 	/// when the pane showed that before, else a new one, nobody's task. True
 	/// when anything of it changed. Until something is `spoken` in it a chat
 	/// is no session's, as an agent may open several before its first prompt.
-	fn follow(&mut self, now: &str, spoken: impl FnOnce() -> bool) -> bool {
+	/// It stays the same chat where `now` took the place of one of the sessions
+	/// `was`: its user went back in the conversation.
+	fn follow(&mut self, now: &str, was: &[String], spoken: impl FnOnce() -> bool) -> bool {
 		if self.session.as_deref() == Some(now) {
 			return false;
+		}
+		if let Some(before) = &self.session
+			&& was.contains(before)
+		{
+			self.session = Some(now.to_owned());
+			return true;
 		}
 		let known = self
 			.before
@@ -144,7 +153,17 @@ impl Pane {
 			return false;
 		};
 		let changed = self.chat_session().is_some_and(|session| {
-			thread.follow(session_name(session), || crate::plugins::ops::agents::spoken(self))
+			let now = session_name(session);
+			// Only then is its chat asked: every look comes by here.
+			let was = if thread.session.as_deref().is_none_or(|before| before == now) {
+				Vec::new()
+			} else if agents::tells_of(self).is_some_and(|told| told != now) {
+				// What it says of this one is on its way.
+				return false;
+			} else {
+				agents::took_place_of(self)
+			};
+			thread.follow(now, &was, || agents::spoken(self))
 		});
 		self.agent.thread = Some(thread);
 		changed
@@ -181,6 +200,16 @@ impl Session {
 		// Its machine keeps it with the window's structure.
 		self.touch();
 		Some(chat)
+	}
+
+	/// Whether a pane shows the chat `key`, or did before another session was
+	/// loaded in it.
+	#[cfg(native)]
+	fn has_chat(&self, key: &str) -> bool {
+		let threads = self.panes.iter().filter_map(|p| p.agent.thread.as_ref());
+		threads
+			.flat_map(|thread| thread.before.iter().chain([thread]))
+			.any(|thread| thread.id == key)
 	}
 
 	/// Keeps the chat in pane `pane` at the top of the navigator, or no
@@ -493,11 +522,11 @@ impl Session {
 	}
 
 	/// Whether the agent of pane `origin`'s chat may read and write to the
-	/// chat in pane `pane`: any of them on this machine; on another only
-	/// those at work for it.
+	/// chat in pane `pane`: any on a machine it may use, and those at work for
+	/// it wherever they are.
 	pub(crate) fn may_refer(&self, origin: u64, pane: u64) -> bool {
 		let home = hosts::host_of(origin);
-		if home == hosts::LOCAL {
+		if self.may_reach(home, hosts::host_of(pane)) {
 			return true;
 		}
 		let me = self
@@ -523,30 +552,15 @@ impl Session {
 		{
 			return false;
 		}
-		let Some(target) = &pane.agent.thread else {
-			return true;
-		};
-		let caller = self.pane(origin).and_then(|p| p.agent.thread.as_ref());
-		let me = caller.map(|t| t.id.as_str());
-		if target
-			.parent
-			.as_deref()
-			.is_some_and(|owner| Some(owner) != me)
-		{
-			return false;
-		}
+		// Asking the ones it works for would go round in a circle.
 		#[cfg(native)]
-		if caller.is_some_and(|t| {
-			self.works_for(&api::ChatRef(t.id.clone()), &api::ChatRef(target.id.clone()))
-		}) {
-			return false;
+		if let Some(target) = &pane.agent.thread
+			&& let Some(caller) = self.pane(origin).and_then(|p| p.agent.thread.as_ref())
+		{
+			return !self
+				.works_for(&api::ChatRef(caller.id.clone()), &api::ChatRef(target.id.clone()));
 		}
-		!self.task_records().any(|(host, task)| {
-			!task.state.ended()
-				&& Some(task.parent.0.as_str()) != me
-				&& task.chat.0 == target.id
-				&& self.task_pane(host, task).is_some_and(|p| p.id == pane.id)
-		})
+		true
 	}
 
 	/// Whether timers or a claim run for tasks, which need the window to

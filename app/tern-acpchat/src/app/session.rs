@@ -913,6 +913,9 @@ impl App {
 			self.transcript.session.title = Some(title);
 		}
 		let old = self.session.id.take_if(|old| *old != id);
+		if !std::mem::take(&mut self.session.was.1) && old.is_some() {
+			self.session.was.0.clear();
+		}
 		if old.is_some() {
 			self.prompts.claude = super::ClaudeCycle::default();
 		}
@@ -960,6 +963,10 @@ impl App {
 			self.move_to(ui, place);
 		}
 		self.session.moving = None;
+		// ACP asks clients that support config options to ignore the legacy
+		// modes when an agent sends both (pi-acp sends its thinking level as
+		// each), else the dock shows the same setting twice.
+		let modes = modes.filter(|_| config.as_ref().is_none_or(Vec::is_empty));
 		let options = crate::delegate_options::Options::observe(
 			config.as_deref().unwrap_or_default(),
 			modes.as_ref(),
@@ -968,10 +975,6 @@ impl App {
 		if let Err(error) = options.save(&self.launch.state_dir, &self.launch.agent.id) {
 			tracing::warn!(%error, "could not cache agent options");
 		}
-		// ACP asks clients that support config options to ignore the legacy
-		// modes when an agent sends both (pi-acp sends its thinking level as
-		// each), else the dock shows the same setting twice.
-		let modes = modes.filter(|_| config.as_ref().is_none_or(Vec::is_empty));
 		if let Some(modes) = &modes {
 			self.transcript.session.mode = Some(modes.current_mode_id.0.to_string());
 		}
@@ -1011,6 +1014,13 @@ impl App {
 			if let Some(mode) = self.launch.mode.clone() {
 				if self.valid_launch_selection(&mode) {
 					self.apply_mode(&mode);
+				}
+			} else if self.launch.unattended {
+				self.go_unattended();
+			}
+			for (id, value) in self.launch.options.clone() {
+				if self.valid_launch_selection(&id) && self.valid_launch_selection(&value) {
+					self.apply_option(&id, &value);
 				}
 			}
 			if let Some(text) = self.launch.prompt.take() {
@@ -1090,6 +1100,75 @@ impl App {
 						"app_session.has_no_effort_named",
 						agent = self.name(),
 						effort = effort
+					),
+				);
+			},
+		}
+	}
+
+	/// The mode for a chat whose user is another agent, when the agent has one.
+	fn go_unattended(&mut self) {
+		let modes: Vec<(String, String)> = match &self.session.modes {
+			Some(modes) => modes
+				.available_modes
+				.iter()
+				.map(|m| (m.id.0.to_string(), m.name.clone()))
+				.collect(),
+			None => {
+				select_of(&self.transcript.session.config, &acp::SessionConfigOptionCategory::Mode)
+					.map_or_default(|(_, select)| {
+						choices(select)
+							.into_iter()
+							.map(|o| (o.value.0.to_string(), o.name.clone()))
+							.collect()
+					})
+			},
+		};
+		let modes = modes.iter().map(|(id, name)| (id.as_str(), name.as_str()));
+		if let Some(mode) = crate::delegate_options::unattended(modes) {
+			self.apply_mode(mode);
+		}
+	}
+
+	/// `--option ID=VALUE`: config option `id`, its value by id or name; the
+	/// thought level goes by `effort` and `reasoning` too.
+	fn apply_option(&mut self, id: &str, value: &str) {
+		let found = self
+			.transcript
+			.session
+			.config
+			.iter()
+			.find(|o| o.id.0.eq_ignore_ascii_case(id));
+		let picked = found.and_then(|option| {
+			let value = match &option.kind {
+				acp::SessionConfigKind::Select(select) => {
+					let all = choices(select);
+					let hit = all.iter().find(|o| &*o.value.0 == value).or_else(|| {
+						all.iter().find(|o| {
+							o.value.0.eq_ignore_ascii_case(value) || o.name.eq_ignore_ascii_case(value)
+						})
+					})?;
+					acp::SessionConfigOptionValue::value_id(hit.value.clone())
+				},
+				acp::SessionConfigKind::Boolean(_) => {
+					acp::SessionConfigOptionValue::Boolean { value: value.parse().ok()? }
+				},
+				_ => return None,
+			};
+			Some((option.id.clone(), value))
+		});
+		match picked {
+			Some((id, value)) => self.set_config(id, value),
+			None if found.is_none() && matches!(id, "effort" | "reasoning") => {
+				self.apply_effort(value);
+			},
+			None => {
+				self.transcript.notice(
+					Tone::Warning,
+					stencil_i18n::tr!(
+						"app_session.has_no_option_named",
+						agent = self.name(),
+						option = format!("{id}={value}")
 					),
 				);
 			},

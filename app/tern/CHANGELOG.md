@@ -23,11 +23,15 @@ versions (`src/changelog.rs`).
 - **OpenCode**: typing `opencode` in a Tern shell opens it in Tern's chat, with its subagents, permissions, sessions and sign-in (OpenCode 2.4 or later).
 - **Delegate with `#`**: start a new chat or choose Delegate or Reference beside an existing one. Local and remote agents appear by icon and name in drafts and sent messages. The chat resumes in the background when they finish.
 - **Hand off a chat** — choose Hand off beside an agent in the `#` menu or right-click a message to continue through that turn in a new chat.
-- **Delegated agents beside the chat**: message, stop, archive or switch models from cards above the composer. Child chats appear in the top tab bar only while you view them. Use Back to parent chat above the draft to return.
-- `tern agents` can start agents, send them follow-ups, answer their approvals, switch their model, read their last turns and archive their tasks.
+- **Delegated agents beside the chat**: message, stop, archive or switch models from cards above the composer. A child chat you open keeps its tab until you close it, and goes on in Agents after. Stop one and go on in its chat, and its task goes on too. Use Back to parent chat above the draft to return.
+- `tern agents` can start agents with a model, mode, effort and worktree you name, and read, message, answer, stop and wait for every open chat. A message to a closed or archived one opens it again.
 - **MCP tools for delegation**: `tern agents mcp` gives an agent the same commands as MCP tools; add it to the agent's own MCP settings.
 - **Delegate from remote hosts**: agents on a remote host can start others there, and on your other machines once you allow it in Settings › Hosts.
-- **Delegation defaults**: choose the model, permission mode and reasoning effort each agent starts with when another one calls it (Settings › Hosts).
+- **Answer child agents from the main chat**: when an approval or question of an agent it started is yours to answer, it stands over that chat's message box, complete with its form, diff and reason field.
+- **Approvals by the calling agent**: an agent answers approvals and questions of the agents it starts, on any host. You are notified only of those left to you. To answer them all yourself, turn it off in Settings › Agents.
+- **Delegation skill**: agents learn of `tern agents` from a skill Tern keeps in `~/.agents/skills` and `~/.claude/skills`; edit it and it is yours.
+- **Links to chats**: click a link an agent gives to a task to go to its chat, or to open an archived one again.
+- **Delegation defaults**: choose the model, permission mode and reasoning effort each agent starts with when another one calls it (Settings › Hosts). Unless you do, it works in its automatic mode.
 - **Your own distribution**: a Tern built with your own source and signing key updates from there and installs itself on remote hosts, asking before it replaces another Tern.
 - Window plugins can launch an agent on a connected host and link it to a parent task with `cx.agents:start`.
 - Agents' status lights have a color per state, which you can change in Settings › Agents › Status lights

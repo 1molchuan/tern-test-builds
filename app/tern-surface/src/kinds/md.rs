@@ -54,6 +54,9 @@
 //! instead of opening it ([`claim_links`]). omp's extension links
 //! (`registerLinkScheme`) ride on this.
 //!
+//! A link to a chat by its reference ([`CHAT`]), as `tern agents` has agents
+//! write them, stays one as well, and the host goes there.
+//!
 //! A mark with an `expansion` (the whole text a collapsed paste stands for,
 //! omp's `📄 #3`) is a button (`span.sf-pasted`): a click asks the host to
 //! show that text ([`Output::Pasted`]).
@@ -576,7 +579,7 @@ impl Body {
 			skip_bare_locations: true,
 			recover_svg: self == Self::Reply,
 			math: self.math(),
-			schemes,
+			schemes: schemes.with_prefix(CHAT),
 			..Options::default()
 		}
 	}
@@ -1173,6 +1176,10 @@ fn draw(cx: &mut Cx<'_>, id: &str, el: NodeId, s: &mut MdState) {
 		s.rail.clear(cx.ui, el);
 	}
 }
+
+/// What a link to a chat starts with. Tern's other links pair hosts and attach
+/// windows, which no agent offers.
+const CHAT: &str = "tern://chat/";
 
 /// Marks the links under `root`, a chunk just drawn, whose scheme the node
 /// claims (`a[data-claimed]`): a click on one is the program's, and the host

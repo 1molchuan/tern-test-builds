@@ -2297,7 +2297,7 @@ fn shown(app: &Tern) -> Option<&Tab> {
 
 /// The panes the stage draws: the shown tab's ([`Tab::visible`]) and the
 /// front summoned pane over them ([`super::summon`]).
-fn drawn(app: &Tern) -> Vec<u64> {
+pub(super) fn drawn(app: &Tern) -> Vec<u64> {
 	let mut panes = shown(app).map_or_default(Tab::visible);
 	panes.extend(app.session.summoned().first());
 	panes
@@ -5042,6 +5042,7 @@ pub fn fit(app: &mut Tern) {
 		view.pace.after_fit(ui, view.root, settled);
 		view.pace.follow(ui, false);
 	}
+	super::surface::raised::fit(app, &shown, &mut asks);
 	super::surface::answer(app, asks);
 	if app.stage.warming.is_some() {
 		fit_warm(app, &shown.hidden(super::surface::Hidden::Warm));
@@ -5272,6 +5273,7 @@ pub fn tick(app: &mut Tern) -> bool {
 		frames |= view.pace.follow(ui, more);
 	}
 	app.stage.in_tick = false;
+	frames |= super::surface::raised::tick(app);
 	frames |= super::surface_media::tick(app);
 	frames |= super::file::tick(app, &visible, window);
 	frames |= super::sqlite::tick(app, window);

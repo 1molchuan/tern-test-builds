@@ -461,6 +461,10 @@ impl Program {
 		if lower.contains("codex") {
 			return Self::Codex;
 		}
+		// omp in a chat another agent started (`tern acp omp --delegated=…`).
+		if lower.starts_with("tern acp omp") {
+			return Self::Omp;
+		}
 		let words = words(line);
 		display_command(words.iter().map(String::as_str))
 			.map_or(Self::Other, |name| Self::named(&base(name).to_lowercase()))

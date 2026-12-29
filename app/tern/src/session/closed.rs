@@ -144,6 +144,22 @@ impl Session {
 			return false;
 		};
 		let host = hosts::host_of(space);
+		// An agent that wrote to its chat had it opened again meanwhile.
+		if let [saved] = closed.panes.as_slice()
+			&& let Some(thread) = &saved.thread
+			&& let Some(open) = self.panes.iter().find(|pane| {
+				hosts::host_of(pane.id) == host
+					&& pane.exited.is_none()
+					&& pane
+						.agent
+						.thread
+						.as_ref()
+						.is_some_and(|t| t.id == thread.id)
+			}) {
+			let open = open.id;
+			self.focus(open);
+			return true;
+		}
 		tracing::debug!(tab = closed.id, space, "closed tab reopened");
 		let mut ids = HashMap::with_capacity(closed.panes.len());
 		let mut programs = Vec::new();
@@ -194,6 +210,7 @@ impl Session {
 			pips,
 			sheets,
 			glimpse: None,
+			kept: false,
 		});
 		self
 			.plugin
@@ -267,6 +284,28 @@ mod tests {
 		assert_eq!(shape(&s, closed_at), was);
 		assert_eq!(s.closed_tabs().count(), 0);
 		assert!(!s.reopen_closed_tab(None), "nothing left to reopen");
+	}
+
+	#[test]
+	fn a_closed_chat_opened_again_meanwhile_is_shown_rather_than_run_twice() {
+		let mut s = session();
+		let chat = |s: &mut Session| {
+			s.new_tab_in(PathBuf::from("/usr"));
+			let id = s.focus_id().expect("a pane");
+			let pane = s.pane_mut(id).expect("the pane");
+			pane.agent.command = Some("tern acp codex".into());
+			pane.agent.thread =
+				Some(super::super::orchestration::Thread::with_id("c".into(), None, None));
+			id
+		};
+		chat(&mut s);
+		s.close_tab(s.tabs.len() - 1);
+		let open = chat(&mut s);
+		s.new_tab_in(PathBuf::from("/tmp"));
+		let (tabs, panes) = (s.tabs.len(), s.panes.len());
+		assert!(s.reopen_closed_tab(None));
+		assert_eq!((s.tabs.len(), s.panes.len(), s.focus_id()), (tabs, panes, Some(open)));
+		assert_eq!(s.closed_tabs().count(), 0);
 	}
 
 	#[test]

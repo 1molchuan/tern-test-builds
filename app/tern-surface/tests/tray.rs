@@ -5,7 +5,7 @@
 use serde_json::{Value, json};
 use stencil_math::Vec2;
 use stencil_ui::{
-	InputEvent, Key, Modifiers, NodeId, ScrollPhase, a11y::accesskit::Role, css::PseudoElement,
+	InputEvent, Key, Modifiers, NodeId, ScrollPhase, Tag, a11y::accesskit::Role, css::PseudoElement,
 };
 use tern_surface::{Chat, Output, tray, view::MenuItem};
 
@@ -398,6 +398,16 @@ fn the_tier_follows_the_room_the_pane_has_over_the_transcripts_200px() {
 	assert_eq!(tier(&p), "tier-dots");
 	room(&mut p, 400.0);
 	assert_eq!(tier(&p), "tier-full", "it grows back");
+	// What the host shows over the dock takes from it too.
+	let ui = &mut p.app.ui;
+	let dock = ui.query_all(".sf-dock").expect("selector")[0];
+	let host = ui.parent(dock).expect("its host");
+	let over = ui.create(Tag::Div);
+	ui.set_style(over, "height:300px");
+	ui.insert_before(host, over, Some(dock));
+	p.sync();
+	p.sync();
+	assert_eq!(tier(&p), "tier-row");
 }
 
 /// A queued message (anything omp docks between the tray and the composer)

@@ -17,6 +17,9 @@
 //!   ([`Kind::Clear`]), unless a newer push about the pane replaces it.
 //! - A pane's program finishes or fails its turn with nobody watching: grants
 //!   that take turns are pushed ([`Kind::Finished`], [`Kind::Failed`]).
+//! - Another agent started the one in a pane ([`Fact::led`]): it hears how the
+//!   turn ends and may answer what is asked, so it counts as somebody who may
+//!   be watching.
 //! - One alert per event: a grant whose live surface tells its phone what the
 //!   agents do hears of a wait or a turn's end there, with the surface's next
 //!   state, and is pushed no notification for it ([`Decision::announced`]). The
@@ -142,6 +145,8 @@ pub(in crate::daemon) struct Fact {
 	pub(in crate::daemon) state:   AttentionState,
 	/// What its program said of that.
 	pub(in crate::daemon) message: String,
+	/// Another agent started its agent, and looks after it.
+	pub(in crate::daemon) led:     bool,
 	/// The states it entered since the last look, oldest first, each with
 	/// what its program said of it; empty when its state did not change.
 	pub(in crate::daemon) entered: Vec<(AttentionState, String)>,
@@ -259,16 +264,20 @@ pub(in crate::daemon) fn decide(
 	surfaces: &[&str],
 	now: Instant,
 ) -> Decision {
-	let active = watch != Watch::Nobody;
-	// Whether a wait held back until `at` is held no longer.
-	let over = |at: Instant| match watch {
-		Watch::Nobody => true,
-		Watch::Maybe => at <= now,
-		Watch::Here { .. } => false,
-	};
 	let mut seqs: Vec<u64> = grants.iter().map(|g| g.seq).collect();
 	let mut decision = Decision::default();
 	for fact in facts {
+		let watch = match watch {
+			Watch::Nobody if fact.led => Watch::Maybe,
+			watch => watch,
+		};
+		let active = watch != Watch::Nobody;
+		// Whether a wait held back until `at` is held no longer.
+		let over = |at: Instant| match watch {
+			Watch::Nobody => true,
+			Watch::Maybe => at <= now,
+			Watch::Here { .. } => false,
+		};
 		let changed = !fact.entered.is_empty();
 		// A wait that began is told at once or held back; one that goes on
 		// is told when its time comes.
@@ -471,6 +480,7 @@ mod tests {
 			label: String::from("omp · stencil"),
 			state,
 			message: message.to_owned(),
+			led: false,
 			entered: Vec::new(),
 		}
 	}
@@ -562,6 +572,24 @@ mod tests {
 			theirs(Kind::NeedsYou, 4)
 		]);
 		assert_eq!(host.announced, []);
+	}
+
+	#[test]
+	fn an_agent_led_by_another_calls_a_phone_only_for_what_that_one_leaves_unanswered() {
+		let start = Instant::now();
+		let mut host = Host::with(&[(true, true)]);
+		let led = |fact| Fact { led: true, ..fact };
+		assert_eq!(host.look(&[led(entered(Waiting, "Allow?"))], &[], start), NONE);
+		assert_eq!(host.next, Some(start + DEFER));
+		assert_eq!(host.look(&[led(entered(Working, ""))], &[], start), NONE);
+		assert_eq!(host.look(&[led(entered(Waiting, "Allow?"))], &[], start), NONE);
+		let late = start + DEFER;
+		assert_eq!(host.look(&[led(still(Waiting, "Allow?"))], &[], late), [pushed(
+			Kind::NeedsYou,
+			1
+		)]);
+		// How its turn ends is that one's to hear.
+		assert_eq!(host.look(&[led(entered(Finished, "Done"))], &[], late), [pushed(Kind::Clear, 2)]);
 	}
 
 	#[test]

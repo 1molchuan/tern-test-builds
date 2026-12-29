@@ -683,6 +683,8 @@ mod tests {
 			complete: true,
 			known:    true,
 			gist:     None,
+			form:     None,
+			refuses:  None,
 		};
 		let glance = Glance::of(&prompt, &request);
 		(prompt, glance)

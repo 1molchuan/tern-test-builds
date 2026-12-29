@@ -9,6 +9,8 @@
 //! are `cx.agents:list()`'s, with the window's key added as `window`.
 
 pub(crate) mod mcp;
+#[cfg(desktop)]
+pub(super) mod skill;
 
 use std::{
 	fmt::{self, Write as _},
@@ -21,7 +23,21 @@ use stencil_i18n::{Arg, tr};
 use stencil_window::grammar::quoted;
 
 use super::script::{Script, spell_window};
-use crate::{plugins::cx::agents::WaitFacts, session::orchestration::PS5_PIPE};
+use crate::{
+	plugins::cx::agents::WaitFacts,
+	session::orchestration::{PS5_PIPE, ledger::Setup},
+};
+
+/// The reference `spec` gives, whether alone or as the link agents write it
+/// (`tern://chat/REF`).
+pub(crate) fn bare(spec: &str) -> &str {
+	const LINK: &str = "tern://chat/";
+	let spec = spec.trim();
+	match spec.split_at_checked(LINK.len()) {
+		Some((link, rest)) if link.eq_ignore_ascii_case(LINK) => rest.trim_end_matches('/'),
+		_ => spec,
+	}
+}
 
 /// Delivery within a task. Older callers omit it and use the queue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -32,7 +48,7 @@ pub(crate) enum SendMode {
 }
 
 /// One operation per relay line. The pane is resolved by the receiving window.
-#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Operation {
 	Hosts,
@@ -44,14 +60,40 @@ pub(crate) enum Operation {
 		prompt: String,
 		watch:  bool,
 	},
+	/// [`Self::Start`] with what the chat is started with and a note for the
+	/// wake: an older window says that it knows no such thing rather than
+	/// leave it out.
+	Launch {
+		agent:  String,
+		host:   Option<String>,
+		cwd:    Option<String>,
+		title:  Option<String>,
+		prompt: String,
+		watch:  bool,
+		#[serde(default)]
+		setup:  Setup,
+		#[serde(default)]
+		note:   Option<String>,
+	},
 	Tasks {
 		parent: Option<String>,
+	},
+	/// Every open chat, on one machine or all.
+	Chats {
+		host: Option<String>,
 	},
 	Read(String),
 	/// The chat's last `turns` turns, prompts and replies.
 	History {
 		spec:  String,
 		turns: u16,
+	},
+	/// Turns `from` to `to` of the chat, from 1, each with how it ended and
+	/// what was done in it.
+	Turns {
+		spec: String,
+		from: Option<usize>,
+		to:   Option<usize>,
 	},
 	Send {
 		spec:      String,
@@ -60,6 +102,8 @@ pub(crate) enum Operation {
 		delivery:  Option<SendMode>,
 		interrupt: bool,
 		watch:     bool,
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		note:      Option<String>,
 	},
 	Answer {
 		spec:    String,
@@ -72,6 +116,8 @@ pub(crate) enum Operation {
 	Watch {
 		spec: String,
 		on:   bool,
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		note: Option<String>,
 	},
 	Cancel(String),
 	/// Changes the model of its agent.
@@ -84,6 +130,43 @@ pub(crate) enum Operation {
 }
 
 impl Operation {
+	/// Whether it does something, which takes an agent's chat to answer for.
+	pub(crate) const fn acts(&self) -> bool {
+		!matches!(
+			self,
+			Self::Hosts
+				| Self::Tasks { .. }
+				| Self::Chats { .. }
+				| Self::Read(_)
+				| Self::History { .. }
+				| Self::Turns { .. }
+		)
+	}
+
+	/// It with the task or chat named by its reference alone, where it was
+	/// given as the link ([`bare`]).
+	fn bare(&self) -> Self {
+		let mut op = self.clone();
+		match &mut op {
+			Self::Tasks { parent: Some(spec) }
+			| Self::Read(spec)
+			| Self::History { spec, .. }
+			| Self::Turns { spec, .. }
+			| Self::Send { spec, .. }
+			| Self::Answer { spec, .. }
+			| Self::Watch { spec, .. }
+			| Self::Cancel(spec)
+			| Self::Model { spec, .. }
+			| Self::Archive(spec) => *spec = bare(spec).to_owned(),
+			Self::Hosts
+			| Self::Start { .. }
+			| Self::Launch { .. }
+			| Self::Tasks { parent: None }
+			| Self::Chats { .. } => {},
+		}
+		op
+	}
+
 	/// Fails when it leaves blank what it needs or was given.
 	pub(crate) fn check(&self) -> Result<(), String> {
 		let filled = |value: &str, what: &str| {
@@ -97,7 +180,8 @@ impl Operation {
 		let prompted = |prompt: &str| filled(prompt, "a non-empty prompt");
 		match self {
 			Self::Hosts => Ok(()),
-			Self::Start { agent, host, cwd, title, prompt, watch: _ } => {
+			Self::Start { agent, host, cwd, title, prompt, watch: _ }
+			| Self::Launch { agent, host, cwd, title, prompt, watch: _, setup: _, note: _ } => {
 				filled(agent, "an agent ID")?;
 				for (value, what) in [(host, "a host"), (cwd, "a directory"), (title, "a title")] {
 					value.as_ref().map_or(Ok(()), |value| filled(value, what))?;
@@ -105,13 +189,30 @@ impl Operation {
 				prompted(prompt)
 			},
 			Self::Tasks { parent } => parent.as_deref().map_or(Ok(()), reference),
+			Self::Chats { host } => host
+				.as_deref()
+				.map_or(Ok(()), |host| filled(host, "a host")),
+			Self::Turns { spec, from, to } => reference(spec).and_then(|()| {
+				if *from == Some(0) || *to == Some(0) {
+					Err(String::from("turns count from 1"))
+				} else if from.zip(*to).is_some_and(|(from, to)| from > to) {
+					Err(String::from("expected the first turn before the last"))
+				} else {
+					Ok(())
+				}
+			}),
 			Self::Send { interrupt: true, delivery: Some(_), .. } => {
 				Err("choose only one of queue, steer or interrupt".into())
 			},
 			Self::Send { spec, prompt, .. } => reference(spec).and_then(|()| prompted(prompt)),
-			Self::Answer { spec, reply: Answer::Option(reply) | Answer::Text(reply), .. } => {
-				reference(spec).and_then(|()| filled(reply, "an answer"))
-			},
+			Self::Answer { spec, reply, .. } => reference(spec).and_then(|()| match reply {
+				Answer::Option(said) | Answer::Text(said) => filled(said, "an answer"),
+				Answer::Refuse { why, .. } => filled(why, "a reason"),
+				Answer::Answers(answers) if answers.is_empty() => {
+					Err(String::from("expected an answer for each question"))
+				},
+				Answer::Answers(_) | Answer::Primary => Ok(()),
+			}),
 			Self::Model { spec, model } => reference(spec).and_then(|()| filled(model, "a model")),
 			Self::History { spec, turns } => reference(spec).and_then(|()| {
 				if *turns == 0 {
@@ -127,20 +228,40 @@ impl Operation {
 	}
 }
 
-#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Answer {
+	/// The option with this id.
 	Option(String),
+	/// The option that says this, or an answer in other words.
 	Text(String),
+	/// What allows it.
+	Primary,
+	/// For each question the labels picked, or the answer in other words.
+	Answers(Vec<Vec<String>>),
+	/// The option that turns it down, and why.
+	Refuse { option: Option<String>, why: String },
 }
 
 impl Answer {
-	/// The one of the two that is given; none when both or neither are.
-	pub(crate) fn one_of(option: Option<String>, text: Option<String>) -> Option<Self> {
-		match (option, text) {
-			(Some(id), None) => Some(Self::Option(id)),
-			(None, Some(text)) => Some(Self::Text(text)),
-			_ => None,
+	/// What the given ones come to: an option, one with a reason to turn it
+	/// down, words, an answer for each question, or with none of them what
+	/// allows it.
+	///
+	/// # Errors
+	/// When they do not go together.
+	pub(crate) fn given(
+		option: Option<String>,
+		text: Option<String>,
+		answers: Option<Vec<Vec<String>>>,
+	) -> Result<Self, String> {
+		match (option, text, answers) {
+			(None, None, Some(answers)) => Ok(Self::Answers(answers)),
+			(_, _, Some(_)) => Err("answers go alone, without option or text".into()),
+			(Some(id), None, None) => Ok(Self::Option(id)),
+			(None, Some(text), None) => Ok(Self::Text(text)),
+			(option @ Some(_), Some(why), None) => Ok(Self::Refuse { option, why }),
+			(None, None, None) => Ok(Self::Primary),
 		}
 	}
 }
@@ -149,26 +270,48 @@ const GUIDE: &str = r#"Run "$TERN_EXE" agents from your own agent pane.
 In PowerShell use & "$env:TERN_EXE" agents, in cmd use "%TERN_EXE%" agents.
 Append --json for structured output.
   hosts
-  start --agent ID [--host H] [--cwd DIR] [--title T] [--watch] PROMPT
+  start --agent ID [--host H] [--cwd DIR] [--title T] [--model ID] [--mode ID] [--effort ID]
+        [--option ID=VALUE]... [--worktree BRANCH [--base REV]] [--watch] [--note T] PROMPT
   tasks [--parent REF]
-  read REF [--turns N]
-  send REF [--queue | --steer | --interrupt] [--watch] TEXT
-  answer REF --request ID (--option ID | --text T)
-  watch REF | unwatch REF | cancel REF | archive REF
+  chats [--host H]
+  read REF [--turns N | --from N --to M]
+  wait REF [--timeout SECONDS]
+  send REF [--queue | --steer | --interrupt] [--watch] [--note T] TEXT
+  answer REF --request ID [--option ID] [--text T] [--answers JSON]
+  watch REF [--note T] | unwatch REF | cancel REF | archive REF
   model REF MODEL
   mcp (serves these commands as MCP tools over stdio)
-Use - for PROMPT or TEXT to read stdin. Use a task ID or chat reference as REF.
+Use - for PROMPT or TEXT to read stdin. Use a task ID or chat reference as REF: chats lists every
+open chat, and you may read, message, answer, watch and stop any of them, not only your own tasks.
+A Tern window has to stay open: it starts the agents and wakes you.
+Use hosts to check availability and persistence. Its first column is what --host takes; under each
+machine it lists the models, modes and efforts its agents take, and the folders in use there, for
+--cwd. Without --mode an agent works in the one that decides by itself what is safe.
+--worktree gives the agent a checkout of its own on a new branch, beside the repository. Use it when
+several agents edit the same repository at once; what you have not committed is not in it. Tasks
+show its path as checkout.
 Send queues by default (--queue). Use --steer to insert a message into a running task or chat.
-Use --interrupt to stop your task's turn first. Approval requests in a chat you join stay with its user.
+Use --interrupt to stop its turn first. After a turn that failed or was stopped, what was queued
+waits until you send again or its user goes on there; cancel drops it. A closed or archived chat is opened again. The agent you
+work for, if one started you, is parent as REF: send leaves it a message, without --watch. On another
+machine that takes the user's leave.
 After dispatching with --watch, end your turn and do not poll.
-You will be woken when the task finishes. Read the result with "$TERN_EXE" agents read REF.
-Read shows the last reply; with --turns N, the prompts and replies of the last N turns.
-Archive a finished task once you need nothing more of it: that closes its chat.
-Model changes what the task's agent runs on, from its next turn if one is under way.
-Before you answer, read all of the request: answer takes the request ID read shows, and
-only for that request. One marked [incomplete] can only be denied here. An option marked
-[only the user] is not yours to give.
-Use hosts to check availability and persistence. Its first column is what --host takes."#;
+You will be woken when the task finishes, waits for an answer or stands still. The watch goes on until
+the turn ends: do not watch again after answering. Read the result with "$TERN_EXE" agents read REF.
+Read shows all the agent said in its last turn; with --turns N, the prompts and replies of the last
+N turns; with --from and --to, those turns with how each ended and what was done in it.
+Wait ends when the turn does or it needs an answer, else after --timeout (300 seconds) with an error.
+Archive a finished task once you need nothing more of it: that closes its chat. You can still read it.
+Model changes what the agent runs on, from its next turn if one is under way.
+When a task waits for an approval, you decide: allow what the work you gave it needs, deny
+the rest, and ask the user when unsure. Before you answer, read all of the request: answer
+takes the request ID read shows, and only for that request. Without --option it allows once.
+Where more is asked right after, answer shows that too: go on with it.
+An option marked [lasts] allows more than this one request. With an option that denies, --text says
+why. One marked [incomplete] may leave something out. To questions, --text answers one in your own
+words, and --answers takes a list for each: '[["Option A"],["B","C"]]'. Where read says that only the
+user can answer, tell them that the task waits.
+When you tell the user about a task or chat, link it as [title](tern://chat/REF): they can click it."#;
 
 /// How to use `tern agents`, for an agent on this machine: a `windows` one
 /// or not.
@@ -186,12 +329,28 @@ fn operation_line(pane: Option<u64>, op: &Operation) -> io::Result<String> {
 }
 
 pub(crate) fn operate(script: &Script, op: &Operation) -> io::Result<Value> {
+	let op = &op.bare();
+	let start = Instant::now();
+	loop {
+		let result = operate_once(script, op)?;
+		if result["asleep"] != true {
+			return Ok(result);
+		}
+		if start.elapsed() >= AWAKE {
+			let why = result["note"].as_str().unwrap_or_default();
+			return Err(io::Error::new(io::ErrorKind::TimedOut, why.to_owned()));
+		}
+		std::thread::sleep(WAIT_POLL);
+	}
+}
+
+/// How long a chat that slept may take to wake.
+const AWAKE: Duration = Duration::from_secs(20);
+
+fn operate_once(script: &Script, op: &Operation) -> io::Result<Value> {
 	let pane = super::script::socket().and_then(|socket| super::script::pane_here(&socket));
 	// Older daemons can relay commands without advertising their targets.
-	let away = script
-		.window_keys()
-		.is_ok_and(|keys| !keys.iter().any(|key| key == script.key()));
-	let mut reply = if away {
+	let mut reply = if away(script) {
 		// No window of this machine: one on another may show the pane, and
 		// takes operations, never commands.
 		if !script.relays_delegates() {
@@ -207,10 +366,103 @@ pub(crate) fn operate(script: &Script, op: &Operation) -> io::Result<Value> {
 	} else {
 		ask(script, &operation_line(pane, op)?, READ_TIMEOUT)?
 	};
-	reply
+	let mut result = reply
 		.get_mut("result")
 		.map(Value::take)
-		.ok_or_else(invalid_reply)
+		.ok_or_else(invalid_reply)?;
+	if let Operation::Answer { spec, request, .. } = op
+		&& let Some(next) = next_question(|op| operate(script, op), spec, request)
+	{
+		result["next"] = next;
+	}
+	Ok(result)
+}
+
+/// How long the next question may take to stand where the last was answered,
+/// and how long none has to be there for there to be none.
+const NEXT: (Duration, Duration) = (Duration::from_secs(3), Duration::from_millis(600));
+
+/// What the task or chat `spec` names asks after `request` was answered, if it
+/// had more to ask at once: whoever answers deals with it right away, rather
+/// than be woken for each.
+fn next_question(
+	read: impl Fn(&Operation) -> io::Result<Value>,
+	spec: &str,
+	request: &str,
+) -> Option<Value> {
+	let start = Instant::now();
+	let mut none = None;
+	while start.elapsed() < NEXT.0 {
+		std::thread::sleep(WAIT_POLL);
+		let mut now = read(&Operation::Read(spec.to_owned())).ok()?;
+		let question = now.get_mut("question").map(Value::take)?;
+		match question["request"].as_str() {
+			Some(id) if id != request.trim() => return Some(question),
+			Some(_) => none = None,
+			None if none.get_or_insert_with(Instant::now).elapsed() >= NEXT.1 => return None,
+			None => {},
+		}
+	}
+	None
+}
+
+/// What a task or chat waits on, and the answers that takes; nothing when it
+/// waits on nothing.
+fn question_text(out: &mut String, question: &Value) {
+	if let Some(id) = question["request"].as_str() {
+		let _ = writeln!(out, "request\t{id}");
+	}
+	for field in ["text", "detail"] {
+		if let Some(text) = question[field].as_str() {
+			let _ = writeln!(out, "{text}");
+		}
+	}
+	if question["complete"] == false {
+		out.push_str("[incomplete]\n");
+	}
+	for choice in question["options"].as_array().into_iter().flatten() {
+		let effect = match choice["effect"].as_str() {
+			Some("once") => "\t[allows once]",
+			Some("deny") => "\t[denies]",
+			Some("lasting") => "\t[lasts]",
+			_ => "",
+		};
+		let _ = writeln!(
+			out,
+			"{}\t{}{effect}",
+			choice["id"].as_str().unwrap_or_default(),
+			choice["label"].as_str().unwrap_or_default()
+		);
+	}
+	for (at, asked) in question["form"]
+		.as_array()
+		.into_iter()
+		.flatten()
+		.enumerate()
+	{
+		let _ = write!(out, "{}. {}", at + 1, asked["question"].as_str().unwrap_or_default());
+		for (key, mark) in [
+			("multi", " [several]"),
+			("own", " [own words]"),
+			("required", " [required]"),
+			("secret", " [secret]"),
+		] {
+			if asked[key] == true {
+				out.push_str(mark);
+			}
+		}
+		out.push('\n');
+		if let Some(text) = asked["note"].as_str() {
+			let _ = writeln!(out, "   {text}");
+		}
+		for choice in asked["choices"].as_array().into_iter().flatten() {
+			let _ = write!(out, "   - {}", choice["label"].as_str().unwrap_or_default());
+			if let Some(detail) = choice["detail"].as_str() {
+				let _ = write!(out, ": {detail}");
+			}
+			out.push('\n');
+		}
+	}
 }
 
 fn task_line(out: &mut String, task: &Value) {
@@ -226,14 +478,81 @@ fn task_line(out: &mut String, task: &Value) {
 		field("chat"),
 		field("parent")
 	);
+	for name in ["cwd", "checkout"] {
+		if !field(name).is_empty() {
+			let _ = write!(out, " {name}={}", field(name));
+		}
+	}
 	if let Some(reason) = task["reason"].as_str() {
 		let _ = write!(out, " {reason}");
 	}
 	if task["watched"] == true {
 		out.push_str(" watched");
 	}
+	if let Some(branch) = task["setup"]["worktree"]["branch"].as_str() {
+		let _ = write!(out, " worktree={branch}");
+	}
 	if task["persists"] == false {
 		out.push_str(" (window only)");
+	}
+	out.push('\n');
+}
+
+/// What agent `agent` of a machine can be started with, the default marked.
+fn offer_line(out: &mut String, agent: &Value) {
+	if !agent["model"].is_object() {
+		return;
+	}
+	let _ = write!(out, "  {}", agent["id"].as_str().unwrap_or_default());
+	for key in ["mode", "effort", "model"] {
+		let default = agent[key]["default"].as_str();
+		let values: Vec<String> = agent[key]["choices"]
+			.as_array()
+			.into_iter()
+			.flatten()
+			.filter_map(Value::as_str)
+			.map(|value| {
+				if Some(value) == default {
+					format!("{value}*")
+				} else {
+					value.to_owned()
+				}
+			})
+			.collect();
+		if !values.is_empty() {
+			let _ = write!(out, "\t{key}={}", values.join(","));
+		}
+	}
+	for option in agent["options"].as_array().into_iter().flatten() {
+		let values: Vec<&str> = option["choices"]
+			.as_array()
+			.into_iter()
+			.flatten()
+			.filter_map(Value::as_str)
+			.collect();
+		let _ = write!(out, "\t{}={}", option["id"].as_str().unwrap_or_default(), values.join(","));
+	}
+	out.push('\n');
+}
+
+/// An open chat: its reference, state, machine, agent and title, then what
+/// else is known.
+fn chat_line(out: &mut String, chat: &Value) {
+	let field = |name: &str| chat[name].as_str().unwrap_or_default();
+	let _ = write!(
+		out,
+		"{}\t{}\t{}\t{}\t{}\tcwd={}",
+		field("id"),
+		field("state"),
+		field("host"),
+		field("agent"),
+		field("title"),
+		field("cwd"),
+	);
+	for name in ["model", "task", "parent"] {
+		if !field(name).is_empty() {
+			let _ = write!(out, " {name}={}", field(name));
+		}
 	}
 	out.push('\n');
 }
@@ -261,10 +580,17 @@ pub(crate) fn operation_text(op: &Operation, result: &Value) -> String {
 					"window only"
 				};
 				let _ = write!(out, "{host_arg}\t{other}\t{status}\t{persistence}");
-				for agent in host["agents"].as_array().into_iter().flatten() {
+				let agents = || host["agents"].as_array().into_iter().flatten();
+				for agent in agents() {
 					let _ = write!(out, "\t{}", agent["id"].as_str().unwrap_or_default());
 				}
 				out.push('\n');
+				for agent in agents() {
+					offer_line(&mut out, agent);
+				}
+				for folder in host["folders"].as_array().into_iter().flatten() {
+					let _ = writeln!(out, "  folder\t{}", folder.as_str().unwrap_or_default());
+				}
 			}
 		},
 		Operation::Tasks { .. } => {
@@ -272,9 +598,41 @@ pub(crate) fn operation_text(op: &Operation, result: &Value) -> String {
 				task_line(&mut out, task);
 			}
 		},
+		Operation::Chats { .. } => {
+			for chat in result.as_array().into_iter().flatten() {
+				chat_line(&mut out, chat);
+			}
+		},
+		Operation::Turns { .. } => {
+			if result["task"].is_object() {
+				task_line(&mut out, &result["task"]);
+			}
+			let _ = writeln!(out, "{} turns", result["total"]);
+			if result["truncated"] == true {
+				out.push_str("[truncated]\n");
+			}
+			for turn in result["turns"].as_array().into_iter().flatten() {
+				let said = |key: &str| turn[key].as_str().unwrap_or_default();
+				let _ = writeln!(out, "\nturn {} {}", turn["index"], said("outcome"));
+				let _ = writeln!(out, "[user]\n{}", said("prompt"));
+				for did in turn["activities"].as_array().into_iter().flatten() {
+					let _ = writeln!(out, "- {}", did.as_str().unwrap_or_default());
+				}
+				let _ = writeln!(out, "[assistant]\n{}", said("reply"));
+			}
+		},
 		Operation::Read(_) => {
 			if result["task"].is_object() {
 				task_line(&mut out, &result["task"]);
+			}
+			if result["info"].is_object() {
+				chat_line(&mut out, &result["info"]);
+			}
+			if result["archived"] == true {
+				out.push_str("[archived]\n");
+			}
+			if result["timed_out"] == true {
+				out.push_str("[timed out]\n");
 			}
 			for field in ["note", "error"] {
 				if let Some(text) = result[field].as_str() {
@@ -287,32 +645,7 @@ pub(crate) fn operation_text(op: &Operation, result: &Value) -> String {
 			if result["truncated"] == true {
 				out.push_str("[truncated]\n");
 			}
-			let question = &result["question"];
-			if let Some(id) = question["request"].as_str() {
-				let _ = writeln!(out, "request\t{id}");
-			}
-			for field in ["text", "detail"] {
-				if let Some(text) = question[field].as_str() {
-					let _ = writeln!(out, "{text}");
-				}
-			}
-			if question["complete"] == false {
-				out.push_str("[incomplete]\n");
-			}
-			for choice in question["options"].as_array().into_iter().flatten() {
-				let effect = match choice["effect"].as_str() {
-					Some("once") => "\t[allows once]",
-					Some("deny") => "\t[denies]",
-					Some("lasting") => "\t[only the user]",
-					_ => "",
-				};
-				let _ = writeln!(
-					out,
-					"{}\t{}{effect}",
-					choice["id"].as_str().unwrap_or_default(),
-					choice["label"].as_str().unwrap_or_default()
-				);
-			}
+			question_text(&mut out, &result["question"]);
 		},
 		Operation::History { .. } => {
 			if result["task"].is_object() {
@@ -330,8 +663,11 @@ pub(crate) fn operation_text(op: &Operation, result: &Value) -> String {
 				);
 			}
 		},
+		// A chat that is no task goes by its own reference.
+		_ if result["id"] == result["chat"] => chat_line(&mut out, result),
 		_ => task_line(&mut out, result),
 	}
+	question_text(&mut out, &result["next"]);
 	out
 }
 
@@ -442,6 +778,65 @@ fn wait_reply(mut reply: Value) -> io::Result<(i64, Value, WaitFacts<String>)> {
 		.ok_or_else(invalid_reply)?;
 	let facts = serde_json::from_value(facts).map_err(|_| invalid_reply())?;
 	Ok((pane, row, facts))
+}
+
+/// How long [`wait_for`] waits unless told, as an agent's turn takes longer.
+pub(crate) const WAIT_REF: Duration = Duration::from_secs(300);
+
+/// How often [`wait_for`] asks: a window on another machine may answer.
+const REF_POLL: Duration = Duration::from_millis(500);
+
+/// Whether `spec` reads as a task's ID or a chat's reference, or a start of
+/// one that is no pane's id.
+pub(crate) fn is_ref(spec: &str) -> bool {
+	matches!(spec.len(), 8..=32) && spec.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Waits until the turn of the task or chat `spec` names is over, or, with
+/// `questions`, it waits for an answer; what [`Operation::Read`] tells of it
+/// then. `stop` gives up, as the time running out does: what it tells then is
+/// marked `timed_out`.
+///
+/// # Errors
+/// When `spec` names nothing or nobody can answer.
+pub(crate) fn wait_for(
+	mut read: impl FnMut(&Operation) -> io::Result<Value>,
+	spec: &str,
+	questions: bool,
+	timeout: Duration,
+	stop: impl Fn() -> bool,
+) -> io::Result<Value> {
+	let start = Instant::now();
+	let op = Operation::Read(bare(spec).to_owned());
+	loop {
+		let mut now = read(&op)?;
+		let state = now["task"]["state"]
+			.as_str()
+			.or_else(|| now["info"]["state"].as_str())
+			.unwrap_or_default();
+		let over = match state {
+			"queued" | "starting" | "running" | "offline" => false,
+			"awaiting_approval" => questions,
+			_ => true,
+		};
+		if over || questions && now["question"].is_object() {
+			return Ok(now);
+		}
+		let left = timeout.saturating_sub(start.elapsed());
+		if left.is_zero() || stop() {
+			now["timed_out"] = true.into();
+			return Ok(now);
+		}
+		std::thread::sleep(left.min(REF_POLL));
+	}
+}
+
+/// Whether no window of this machine shows the pane this runs in: one on
+/// another may, and takes operations alone.
+pub(crate) fn away(script: &Script) -> bool {
+	script
+		.window_keys()
+		.is_ok_and(|keys| !keys.iter().any(|key| key == script.key()))
 }
 
 /// The states of an agent that end a [`wait`].
@@ -600,6 +995,42 @@ mod tests {
 	use super::*;
 
 	#[test]
+	fn an_answer_brings_the_next_question_where_there_is_one() {
+		let asked =
+			|id: &str| json!({"task": {"state": "awaiting_approval"}, "question": {"request": id}});
+		let none = json!({"task": {"state": "running"}, "question": null});
+		let next = |mut told: Vec<Value>| {
+			told.reverse();
+			let told = std::cell::RefCell::new(told);
+			let read = |op: &Operation| {
+				assert_eq!(*op, Operation::Read("t".into()));
+				let mut told = told.borrow_mut();
+				// The last of them goes on.
+				let now = told.last().cloned().unwrap();
+				if told.len() > 1 {
+					told.pop();
+				}
+				Ok(now)
+			};
+			next_question(read, "t", "one").map(|question| question["request"].clone())
+		};
+		// The one answered stands there for a moment still.
+		assert_eq!(next(vec![asked("one"), none.clone(), asked("two")]), Some(json!("two")));
+		assert_eq!(next(vec![asked("one"), none]), None);
+	}
+
+	#[test]
+	fn a_chat_is_named_by_its_link_too() {
+		assert_eq!(bare(" tern://chat/0123abcd/ "), "0123abcd");
+		assert_eq!(bare("Tern://Chat/0123abcd"), "0123abcd");
+		for plain in ["0123abcd", "tern://pair", "聊天"] {
+			assert_eq!(bare(plain), plain);
+		}
+		let op = Operation::Cancel("tern://chat/0123abcd".into());
+		assert_eq!(op.bare(), Operation::Cancel("0123abcd".into()));
+	}
+
+	#[test]
 	fn agent_request_round_trips_through_window_grammar() {
 		use crate::view::sessworld::Sess;
 		let op = Operation::Send {
@@ -608,6 +1039,7 @@ mod tests {
 			delivery:  Some(SendMode::Steer),
 			interrupt: false,
 			watch:     false,
+			note:      None,
 		};
 		let line = operation_line(Some(12), &op).unwrap();
 		let Sess::Operate(request) = line.parse().unwrap() else {

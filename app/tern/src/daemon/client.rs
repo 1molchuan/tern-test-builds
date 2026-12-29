@@ -3215,6 +3215,25 @@ impl Client {
 		self.shared.transport.answers() && self.shared.orchestrates()
 	}
 
+	/// Whether the daemon's ledger keeps what a task is started with, and its
+	/// `tern acp` takes it ([`wire::SETUP_LEVEL`]).
+	pub fn takes_setups(&self) -> bool {
+		self.keeps_tasks() && self.shared.orchestration() >= wire::SETUP_LEVEL
+	}
+
+	/// Has the client take its daemon for one of [`wire::ORCHESTRATION`] level
+	/// `level`.
+	#[cfg(test)]
+	pub(crate) fn orchestrates_at(&self, level: u32) {
+		self.shared.orchestrated(level);
+	}
+
+	/// Whether the daemon's ledger has a task go on as its chat does
+	/// ([`wire::FOLLOW_LEVEL`]).
+	pub fn follows_chats(&self) -> bool {
+		self.keeps_tasks() && self.shared.orchestration() >= wire::FOLLOW_LEVEL
+	}
+
 	/// Asks about them with `json` (`session::orchestration::ledger::Ask`);
 	/// the answer arrives as [`Update::Tasks`] with the id returned.
 	pub fn tasks(&self, json: String) -> u64 {

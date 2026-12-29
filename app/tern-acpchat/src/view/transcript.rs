@@ -112,12 +112,18 @@ pub fn entry(
 			return self::turn(transcript, turn, item.id, key, cx, menu, assignments);
 		},
 		// Keep the wake receipt for the window's delivery ledger, even on replay.
-		Entry::User(user) if let Some(receipt) = tern_mentions::wake(&user.text) => ui::card()
-			.key(key)
-			.role("omp.user")
-			.hidden(true)
-			.child(ui::text(format!("[tern wake {receipt}]")).key("receipt"))
-			.into(),
+		Entry::User(user) if let Some(receipt) = tern_mentions::wake(&user.text) => {
+			let receipt = ui::card()
+				.key(key)
+				.role("omp.user")
+				.hidden(true)
+				.child(ui::text(format!("[tern wake {receipt}]")).key("receipt"))
+				.into();
+			return assignments
+				.map(|(_, node)| node)
+				.chain([receipt, news_line(&user.text, key)])
+				.collect();
+		},
 		Entry::User(user) if page => user_card(user, key, None, cx).into(),
 		Entry::Divider(divider) => divider_line(*divider, key, page),
 		Entry::Welcome => super::welcome::node(key, cx),
@@ -168,6 +174,23 @@ pub fn entry(
 		.map(|(_, node)| node)
 		.chain(std::iter::once(node))
 		.collect()
+}
+
+/// Why the agent works though nobody wrote: the agents it started that the
+/// wake `text` tells of, each a link to its chat.
+fn news_line(text: &str, key: &str) -> Node<Msg> {
+	let label = stencil_i18n::tr!("view_transcript.agents_reported").into_owned();
+	let mut spans = vec![Span::new(label).style("muted")];
+	for (i, (title, id)) in tern_mentions::news(text).into_iter().enumerate() {
+		spans.push(Span::new(if i == 0 { " " } else { " · " }).style("muted"));
+		spans.push(Span::new(title).href(format!("tern://chat/{id}")));
+	}
+	notice_row(Tone::Info, spans)
+		.key(format!("{key}-news"))
+		// It stands before the turn it starts, and is no part of the last one's
+		// work, which would fold it out of sight.
+		.prop("chatPart", "none")
+		.into()
 }
 
 /// The line where the conversation was cut, as omp draws one where it
@@ -810,7 +833,7 @@ pub(super) fn thinking(
 /// (`omp.notice.<tone>`): the tone's icon beside the wrapped message. The
 /// icon takes the tone's color unless it is info; a warning's or error's
 /// icon is named for screen readers, the word a terminal would lead with.
-fn notice_row(tone: Tone, message: Span) -> ui::Row<Msg> {
+fn notice_row(tone: Tone, message: impl Into<ui::Text>) -> ui::Row<Msg> {
 	let name = tone.name();
 	let mut icon = ui::icon(name).key("icon");
 	if tone != Tone::Info {
