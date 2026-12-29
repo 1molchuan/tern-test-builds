@@ -228,6 +228,8 @@ struct State {
 	wanted:   Vec<(u64, PathBuf)>,
 	/// An entry changed outside the decodes (bytes that never came).
 	changed:  bool,
+	/// The link each other host was last reached over ([`Images::linked`]).
+	links:    HashMap<HostId, u64>,
 	/// What [`Images::revision`] counts up on: bumped whenever an entry
 	/// changes, so a view showing these images knows to ask for them again.
 	revision: u64,
@@ -315,6 +317,21 @@ impl Images {
 	pub fn arrived(&self, host: HostId, path: &str, bytes: Result<Arc<[u8]>, String>) {
 		let key = Key::Host(host, PathBuf::from(path));
 		self.0.borrow_mut().landed(key, bytes);
+	}
+
+	/// Host `host` is reached over its `link`th connection: what it could not
+	/// give over the ones before is read again, as a link that dropped is no
+	/// word on its files.
+	pub fn linked(&self, host: HostId, link: u64) {
+		let mut state = self.0.borrow_mut();
+		if state.links.insert(host, link) == Some(link) {
+			return;
+		}
+		let before = state.entries.len();
+		state.entries.retain(|key, entry| {
+			!matches!(key, Key::Host(at, _) if *at == host) || !matches!(entry.slot, Slot::Missing)
+		});
+		state.changed |= state.entries.len() != before;
 	}
 
 	/// The key `src` is cached under; `None` for a file that is not there.
@@ -500,8 +517,9 @@ impl Images {
 
 	/// Image source `src` (as block `block` names it, see [`Self::lookup`])
 	/// for the lightbox, named `name`: the bytes it was drawn from and, for
-	/// a file on this machine or an address, what Open hands the system.
-	/// `None` until it has drawn, or when it could not.
+	/// a file on this machine or an address, what Open hands the system. A
+	/// file written anew or gone since shows as it was drawn. `None` until it
+	/// has drawn, or when it could not.
 	pub fn shot(
 		&self,
 		block: u64,
@@ -511,8 +529,18 @@ impl Images {
 		name: &str,
 	) -> Option<Shot> {
 		read_from(block, dir, attachments, src, |from| {
-			let key = Self::key(from)?;
-			let bytes = self.0.borrow().entries.get(&key)?.encoded.clone()?;
+			let state = self.0.borrow();
+			let now = Self::key(from).and_then(|key| state.entries.get(&key)?.encoded.clone());
+			let bytes = now.or_else(|| {
+				let Src::Path(path) = from else {
+					return None;
+				};
+				let drawn = state.entries.iter().filter(|(key, entry)| {
+					matches!(key, Key::File(at, _) if at == path) && entry.encoded.is_some()
+				});
+				let (_, last) = drawn.max_by_key(|(_, entry)| entry.used)?;
+				last.encoded.clone()
+			})?;
 			let href = match from {
 				Src::Path(path) => stencil_os::path::file_url(path),
 				Src::Url(url) => Some(url.to_owned()),
@@ -928,6 +956,74 @@ mod tests {
 		// Asked for already: drawing it again is no news.
 		assert!(matches!(ask(), Picture::Loading { .. }));
 		assert!(rx.try_recv().is_err());
+	}
+
+	/// Draws `src` of `block` until it is there, or not.
+	fn drawn(images: &Images, doc: &mut Document, block: u64, src: &str) -> bool {
+		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+		loop {
+			images.poll();
+			match images.lookup(doc, block, Path::new("/"), None, src).1 {
+				Picture::Loading { .. } => {},
+				picture => return !matches!(picture, Picture::Missing),
+			}
+			assert!(std::time::Instant::now() < deadline, "the picture is decoded");
+			std::thread::sleep(std::time::Duration::from_millis(2));
+		}
+	}
+
+	const DOT: &[u8] =
+		br#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><path d="M0 0H9V9Z"/></svg>"#;
+
+	#[test]
+	fn a_picture_whose_file_changed_or_went_opens_as_it_was_drawn() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("a.svg");
+		std::fs::write(&path, DOT).unwrap();
+		let (images, mut doc) = (Images::default(), Document::new());
+		let src = path.to_str().unwrap();
+		assert!(drawn(&images, &mut doc, 1, src));
+		let shot = || {
+			images
+				.shot(1, Path::new("/"), None, src, "a")
+				.map(|shot| shot.bytes)
+		};
+		assert_eq!(shot().as_deref(), Some(DOT));
+		std::fs::write(&path, b"<svg/>").unwrap();
+		let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+		let file = std::fs::File::options().write(true).open(&path).unwrap();
+		file.set_modified(later).unwrap();
+		assert_eq!(shot().as_deref(), Some(DOT));
+		std::fs::remove_file(&path).unwrap();
+		assert_eq!(shot().as_deref(), Some(DOT));
+	}
+
+	#[test]
+	fn a_picture_a_dropped_link_kept_back_is_read_once_the_host_is_back() {
+		let (images, mut doc) = (Images::default(), Document::new());
+		let (host, block) = (1, hosts::tagged(1, 2));
+		images.linked(host, 1);
+		let src = "/srv/a.svg";
+		assert!(matches!(
+			images.lookup(&mut doc, block, Path::new("/"), None, src).1,
+			Picture::Loading { .. }
+		));
+		images.wanted();
+		images.arrived(host, src, Err("the link dropped".into()));
+		assert!(!drawn(&images, &mut doc, block, src));
+		images.linked(host, 1);
+		assert!(images.wanted().is_empty(), "asked once a link");
+		let before = images.revision();
+		images.linked(host, 2);
+		assert!(images.poll() && images.revision() > before, "its views ask again");
+		assert!(matches!(
+			images.lookup(&mut doc, block, Path::new("/"), None, src).1,
+			Picture::Loading { .. }
+		));
+		assert_eq!(images.wanted(), [(block, PathBuf::from(src))]);
+		images.arrived(host, src, Ok(Arc::from(DOT)));
+		assert!(drawn(&images, &mut doc, block, src));
+		assert!(images.shot(block, Path::new("/"), None, src, "a").is_some());
 	}
 
 	#[test]

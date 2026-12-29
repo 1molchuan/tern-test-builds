@@ -92,6 +92,7 @@ versions (`src/changelog.rs`).
 - An omp chat reopened after a compaction had lost most of what came before it; scroll up to read all of it
 - An answered question's tab showed its name twice
 - Retrying or editing a message in an agent chat lost its images and files
+- Pictures in a chat didn't open after their file changed, and stayed blank after the connection to their host dropped
 - An agent chat stopped updating after a sign-in that runs in the terminal
 - An agent chat's tab kept the title of the session opened before
 - Subagents of older Codex versions had no cards and could show as finished while they worked

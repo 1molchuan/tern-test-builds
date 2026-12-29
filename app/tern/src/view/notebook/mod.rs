@@ -1085,6 +1085,11 @@ fn fetch_images(app: &mut Tern) {
 	// The pane's other file reads (a surface's) come back under it too:
 	// the images' keys say which are theirs.
 	const IMAGE: &str = "image:";
+	for host in app.session.hosts().iter().filter(|h| !h.is_local()) {
+		if host.link.state == hosts::HostState::Connected {
+			app.notebooks.images.linked(host.id, host.link.incarnation);
+		}
+	}
 	for (block, path) in app.notebooks.images.wanted() {
 		let key = format!("{IMAGE}{}", path.to_string_lossy());
 		let file = FileRef { host: hosts::host_of(block), path };

@@ -354,6 +354,11 @@ pub(in crate::view) fn asleep() -> Asleep {
 }
 
 fn asleep_with_surface(id: &str) -> Asleep {
+	asleep_showing(id, &[])
+}
+
+/// [`asleep`], its chat surface `id` having drawn `more` nodes at its end.
+fn asleep_showing(id: &str, more: &[serde_json::Value]) -> Asleep {
 	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
 	let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
 	app.session.set_wake(stencil_thread::Wake::Noop);
@@ -386,6 +391,14 @@ fn asleep_with_surface(id: &str) -> Asleep {
 		..stencil_term::SurfaceEnv::default()
 	});
 	screen.feed(&chat_surface(10));
+	if !more.is_empty() {
+		let ops: Vec<_> = more
+			.iter()
+			.map(|node| serde_json::json!(["add", node["id"], "main", null, node]))
+			.collect();
+		let frame = serde_json::json!({"sf": "s1", "s": 2, "ops": ops});
+		screen.feed(format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+	}
 	let surface = screen
 		.surfaces()
 		.iter()
@@ -2378,6 +2391,57 @@ fn wake_replays_each_return_and_the_remaining_draft_off_tab_once_ready() {
 	);
 	assert!(
 		received.find("third").unwrap() < received.find("typed-before-pasted-typed-after").unwrap()
+	);
+}
+
+/// A picture of a sleeping chat shows large on a click, as an awake one's.
+#[test]
+fn a_picture_in_a_sleeping_chat_opens() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let path = dir.path().join("shot.svg");
+	let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="teal"/></svg>"#;
+	std::fs::write(&path, svg).expect("written");
+	let node = serde_json::json!({
+		"id": "pic", "k": "md", "p": {"text": format!("![shot]({})", path.display())},
+	});
+	let Asleep { mut app, pane, .. } = asleep_showing("s1", &[node]);
+	let mut t = 16.66;
+	let mut found = None;
+	for _ in 0..200 {
+		std::thread::sleep(std::time::Duration::from_millis(5));
+		t += 16.0;
+		frame_at(&mut app, t);
+		deliver(&mut app);
+		found = app
+			.ui
+			.query_all(".md-img-zoom")
+			.expect("selector")
+			.first()
+			.copied();
+		if found.is_some() {
+			break;
+		}
+	}
+	let img = found.expect("it drew");
+	let c = app.ui.rect(img).raw().center();
+	let (x, y) = (c.x, c.y);
+	let (button, pointer, mods) = (PointerButton::Primary, Pointer::MOUSE, Modifiers::default());
+	app.ui
+		.handle_input(InputEvent::PointerMove { x, y, pointer, mods });
+	app.ui
+		.handle_input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+	app.ui
+		.handle_input(InputEvent::PointerUp { x, y, button, pointer, mods });
+	for _ in 0..5 {
+		t += 16.0;
+		deliver(&mut app);
+		frame_at(&mut app, t);
+	}
+	assert!(crate::view::lightbox::is_open(&app));
+	assert!(
+		app.session
+			.pane(pane)
+			.is_some_and(|p| p.hibernated && !p.waking)
 	);
 }
 
