@@ -1067,3 +1067,18 @@ zh-Hant = "Tern 無法更新以這種方式安裝的 {name}"
 en = "Another chat is updating it"
 zh-Hans = "另一个对话正在更新它"
 zh-Hant = "另一個對話正在更新它"
+
+[mcp.usage]
+en = "Write a name, then a command or address: github npx -y some-server"
+zh-Hans = "先写名称，再写命令或网址，例如：github npx -y some-server"
+zh-Hant = "先寫名稱，再寫指令或網址，例如：github npx -y some-server"
+
+[mcp.name]
+en = "{name} can't be a name: use letters, digits, - and _"
+zh-Hans = "{name} 不能用作名称：只能用字母、数字、- 和 _"
+zh-Hant = "{name} 不能用作名稱：只能用字母、數字、- 和 _"
+
+[mcp.taken]
+en = "There is a server named {name} already"
+zh-Hans = "已有名为 {name} 的服务器"
+zh-Hant = "已有名為 {name} 的伺服器"

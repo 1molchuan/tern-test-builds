@@ -29,7 +29,7 @@
 //! The rest finds agents ([`catalog`], [`registry`]), installs their
 //! adapters ([`install`]), updates their CLIs ([`update`]), builds their
 //! commands ([`launch`]), reads and changes their configuration
-//! ([`config`]), reads their release notes ([`news`]) and knows what
+//! ([`config`], [`mcp`]), reads their release notes ([`news`]) and knows what
 //! their models cost and can do ([`models`]).
 
 use std::path::PathBuf;
@@ -42,6 +42,7 @@ pub mod host;
 mod i18n;
 pub mod install;
 pub mod launch;
+pub mod mcp;
 pub mod models;
 pub mod news;
 pub mod registry;
