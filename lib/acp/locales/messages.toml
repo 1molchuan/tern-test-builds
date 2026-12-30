@@ -1057,3 +1057,13 @@ zh-Hant = "無法讀取 {path}：{error}"
 en = "{path} has no room for {key}: a setting above it is not a section"
 zh-Hans = "{path} 中放不下 {key}：它的上级不是一组设置"
 zh-Hant = "{path} 中放不下 {key}：它的上層不是一組設定"
+
+[update.unsupported]
+en = "Tern can't update this install of {name}"
+zh-Hans = "Tern 无法更新以这种方式安装的 {name}"
+zh-Hant = "Tern 無法更新以這種方式安裝的 {name}"
+
+[update.busy]
+en = "Another chat is updating it"
+zh-Hans = "另一个对话正在更新它"
+zh-Hant = "另一個對話正在更新它"

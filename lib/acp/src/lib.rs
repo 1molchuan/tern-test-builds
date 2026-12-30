@@ -27,7 +27,7 @@
 //! `TERN_ACP_LOG=/path` also appends it to that file.
 //!
 //! The rest finds agents ([`catalog`], [`registry`]), installs their
-//! adapters ([`install`]), builds their
+//! adapters ([`install`]), updates their CLIs ([`update`]), builds their
 //! commands ([`launch`]), reads and changes their configuration
 //! ([`config`]), reads their release notes ([`news`]) and knows what
 //! their models cost and can do ([`models`]).
@@ -48,6 +48,7 @@ pub mod registry;
 pub mod rpc;
 mod runtime;
 pub mod traffic;
+pub mod update;
 
 pub use agent_client_protocol_schema::{ProtocolVersion, v1 as acp};
 pub use client::{Client, Event};
