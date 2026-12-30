@@ -133,6 +133,8 @@ pub enum Effect {
 	PickSetting(String),
 	/// Edit one of the current agent's configuration files in Tern.
 	EditSettings(PathBuf),
+	/// Update the agent's CLI.
+	UpdateAgent,
 	/// Have this model look at replies in precise mode; `None`: the agent's
 	/// cheapest.
 	Judge(Option<String>),
@@ -266,6 +268,8 @@ pub enum Step {
 pub enum Feed {
 	/// The agent's current session options.
 	Settings(Vec<ui::PrefsRow>),
+	/// The agent's version, and how its update goes.
+	Update(crate::overlays::settings::Update),
 	/// A page of `session/list`.
 	Sessions {
 		/// The sessions.

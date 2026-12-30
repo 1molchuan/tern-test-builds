@@ -1227,6 +1227,7 @@ impl Chat {
 			add_dirs: Vec::new(),
 			show_thinking: false,
 			whats_new: false,
+			auto_update: false,
 			host_tools: false,
 			state_dir: dir.join("state"),
 			forward: crate::Forward::default(),

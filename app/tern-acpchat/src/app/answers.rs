@@ -114,6 +114,7 @@ impl App {
 						self.session.index = None;
 					}
 					self.check_news();
+					self.check_update();
 					self.open_start();
 				},
 				Err(err) => self.malformed("initialize", &err),

@@ -20520,9 +20520,9 @@ zh-Hans = "打开 Git 界面"
 zh-Hant = "開啟 Git 介面"
 
 [commands.settings]
-en = "Edit configuration files and session settings"
-zh-Hans = "编辑配置文件和当前会话设置"
-zh-Hant = "編輯設定檔和目前的工作階段設定"
+en = "Change the agent's settings or update it"
+zh-Hans = "更改智能体设置或更新智能体"
+zh-Hant = "變更智慧體設定或更新智慧體"
 
 [settings.search]
 en = "Search settings"
@@ -20648,3 +20648,653 @@ zh-Hant = "由 Tern 發起"
 en = "{path} is in no Git repository"
 zh-Hans = "{path} 不在 Git 仓库里"
 zh-Hant = "{path} 不在 Git 儲存庫裡"
+
+[settings.page_general]
+en = "General"
+zh-Hans = "通用"
+zh-Hant = "一般"
+
+[settings.page_permissions]
+en = "Permissions"
+zh-Hans = "权限"
+zh-Hant = "權限"
+
+[settings.page_personal]
+en = "Personalization"
+zh-Hans = "个性化"
+zh-Hant = "個人化"
+
+[settings.page_git]
+en = "Git"
+zh-Hans = "Git"
+zh-Hant = "Git"
+
+[settings.page_privacy]
+en = "Privacy"
+zh-Hans = "隐私"
+zh-Hant = "隱私"
+
+[settings.page_updates]
+en = "Updates"
+zh-Hans = "更新"
+zh-Hant = "更新"
+
+[settings.instructions]
+en = "Instructions"
+zh-Hans = "指令文件"
+zh-Hant = "指示檔"
+
+[settings.i_user]
+en = "Your instructions"
+zh-Hans = "用户指令"
+zh-Hant = "使用者指示"
+
+[settings.i_project]
+en = "Project instructions"
+zh-Hans = "项目指令"
+zh-Hant = "專案指示"
+
+[settings.scope]
+en = "Save to"
+zh-Hans = "保存到"
+zh-Hant = "儲存至"
+
+[settings.s_user]
+en = "User"
+zh-Hans = "用户"
+zh-Hant = "使用者"
+
+[settings.s_project]
+en = "Project"
+zh-Hans = "项目"
+zh-Hant = "專案"
+
+[settings.s_local]
+en = "Local"
+zh-Hans = "本地"
+zh-Hant = "本機"
+
+[settings.s_custom]
+en = "Custom"
+zh-Hans = "自定义"
+zh-Hant = "自訂"
+
+[settings.s_directory]
+en = "Folder"
+zh-Hans = "目录"
+zh-Hant = "目錄"
+
+[settings.restart]
+en = "New chats go by changes made here. Use /restart to apply them to this one."
+zh-Hans = "更改对新对话生效。要用于当前对话，请使用 /restart。"
+zh-Hant = "變更對新對話生效。要套用到目前對話，請使用 /restart。"
+
+[settings.overridden]
+en = "{file} has a value of its own, which wins"
+zh-Hans = "{file} 中的值优先于这里"
+zh-Hant = "{file} 中的值優先於此處"
+
+[settings.risk_unasked]
+en = "Runs any command without asking you"
+zh-Hans = "会直接执行任何命令，不再询问你"
+zh-Hant = "會直接執行任何指令，不再詢問你"
+
+[settings.risk_unconfined]
+en = "Commands reach every file and the network"
+zh-Hans = "命令可访问所有文件和网络"
+zh-Hant = "指令可存取所有檔案和網路"
+
+[settings.days]
+en = "days"
+zh-Hans = "天"
+zh-Hant = "天"
+
+[settings.check]
+en = "Check for updates"
+zh-Hans = "检查更新"
+zh-Hant = "檢查更新"
+
+[settings.updating]
+en = "Updating…"
+zh-Hans = "正在更新…"
+zh-Hant = "正在更新…"
+
+[settings.updated]
+en = "Updated to {version}. /restart uses it here."
+zh-Hans = "已更新到 {version}，用 /restart 在当前对话启用"
+zh-Hant = "已更新到 {version}，用 /restart 在目前對話啟用"
+
+[settings.updated_agent]
+en = "{agent} updated to {version}. /restart uses it here."
+zh-Hans = "{agent} 已更新到 {version}，用 /restart 在当前对话启用"
+zh-Hant = "{agent} 已更新到 {version}，用 /restart 在目前對話啟用"
+
+[settings.no_update]
+en = "No newer version was installed"
+zh-Hans = "没有安装更新的版本"
+zh-Hant = "沒有安裝更新的版本"
+
+[settings.packages]
+en = "Installed with {name}: updates only when you ask"
+zh-Hans = "由 {name} 安装，仅在你点击时更新"
+zh-Hant = "由 {name} 安裝，僅在你點擊時更新"
+
+[settings.opted_out]
+en = "Updates only when you ask: {switch} turns automatic updates off"
+zh-Hans = "仅在你点击时更新：{switch} 关闭了自动更新"
+zh-Hant = "僅在你點擊時更新：{switch} 關閉了自動更新"
+
+[settings.daily]
+en = "A new chat looks for updates once a day"
+zh-Hans = "新对话每天检查一次更新"
+zh-Hant = "新對話每天檢查一次更新"
+
+[settings.by_hand]
+en = "Updates only when you ask (Settings › Agents)"
+zh-Hans = "仅在你点击时更新（设置 › 智能体）"
+zh-Hant = "僅在你點擊時更新（設定 › 智慧體）"
+
+[settings.k_model]
+en = "Default model"
+zh-Hans = "默认模型"
+zh-Hant = "預設模型"
+
+[settings.k_small_model]
+en = "Model for small tasks"
+zh-Hans = "小任务模型"
+zh-Hant = "小任務模型"
+
+[settings.k_agent]
+en = "Default agent"
+zh-Hans = "默认智能体"
+zh-Hant = "預設智慧體"
+
+[settings.k_effort]
+en = "Default effort"
+zh-Hans = "默认推理强度"
+zh-Hant = "預設推理強度"
+
+[settings.k_summary]
+en = "Reasoning summaries"
+zh-Hans = "推理摘要"
+zh-Hant = "推理摘要"
+
+[settings.k_verbosity]
+en = "Answer length"
+zh-Hans = "回答详细程度"
+zh-Hant = "回答詳細程度"
+
+[settings.k_web_search]
+en = "Web search"
+zh-Hans = "网页搜索"
+zh-Hant = "網頁搜尋"
+
+[settings.k_subagents]
+en = "Subagents"
+zh-Hans = "子智能体"
+zh-Hant = "子智慧體"
+
+[settings.k_connectors]
+en = "Connectors"
+zh-Hans = "连接器"
+zh-Hant = "連接器"
+
+[settings.k_mcp]
+en = "MCP servers"
+zh-Hans = "MCP 服务器"
+zh-Hant = "MCP 伺服器"
+
+[settings.k_questions]
+en = "Ask clarifying questions"
+zh-Hans = "允许提问确认"
+zh-Hant = "允許提問確認"
+
+[settings.k_credits]
+en = "Use AI credits after the plan's quota"
+zh-Hans = "套餐额度用完后使用 AI 点数"
+zh-Hant = "方案額度用完後使用 AI 點數"
+
+[settings.k_compact]
+en = "Compact the context automatically"
+zh-Hans = "自动压缩上下文"
+zh-Hant = "自動壓縮上下文"
+
+[settings.k_retention]
+en = "Keep chats for"
+zh-Hans = "对话保留时间"
+zh-Hant = "對話保留時間"
+
+[settings.k_mode]
+en = "Default permission mode"
+zh-Hans = "默认权限模式"
+zh-Hant = "預設權限模式"
+
+[settings.k_approvals]
+en = "Approvals"
+zh-Hans = "审批策略"
+zh-Hant = "核准策略"
+
+[settings.k_reviewer]
+en = "Approvals go to"
+zh-Hans = "审批人"
+zh-Hant = "核准者"
+
+[settings.k_tools]
+en = "Tool approvals"
+zh-Hans = "工具审批"
+zh-Hant = "工具核准"
+
+[settings.k_plans]
+en = "Plans and other artifacts"
+zh-Hans = "计划等产物的审阅"
+zh-Hant = "計畫等產物的審閱"
+
+[settings.k_sandbox]
+en = "Sandbox"
+zh-Hans = "沙盒"
+zh-Hant = "沙盒"
+
+[settings.k_sandbox_on]
+en = "Run commands in a sandbox"
+zh-Hans = "在沙盒中运行命令"
+zh-Hant = "在沙盒中執行指令"
+
+[settings.k_sandbox_network]
+en = "Network access in the sandbox"
+zh-Hans = "沙盒内允许联网"
+zh-Hant = "沙盒內允許連網"
+
+[settings.k_sandbox_leave]
+en = "Commands may ask to leave the sandbox"
+zh-Hans = "允许命令申请离开沙盒"
+zh-Hant = "允許指令申請離開沙盒"
+
+[settings.k_outside]
+en = "Paths outside the project"
+zh-Hans = "访问项目外的路径"
+zh-Hant = "存取專案外的路徑"
+
+[settings.k_outside_on]
+en = "Access files outside the project"
+zh-Hans = "访问项目外的文件"
+zh-Hant = "存取專案外的檔案"
+
+[settings.k_language]
+en = "Reply language"
+zh-Hans = "回复语言"
+zh-Hant = "回覆語言"
+
+[settings.k_style]
+en = "Output style"
+zh-Hans = "输出风格"
+zh-Hant = "輸出風格"
+
+[settings.k_memory]
+en = "Memories"
+zh-Hans = "记忆"
+zh-Hant = "記憶"
+
+[settings.k_context]
+en = "Include project context"
+zh-Hans = "附带项目上下文"
+zh-Hant = "附帶專案上下文"
+
+[settings.k_git_context]
+en = "Git instructions and status"
+zh-Hans = "附带 Git 指令与状态"
+zh-Hant = "附帶 Git 指示與狀態"
+
+[settings.k_worktree]
+en = "Work in a worktree"
+zh-Hans = "在工作树中修改"
+zh-Hant = "在工作樹中修改"
+
+[settings.k_worktree_base]
+en = "New worktrees start from"
+zh-Hans = "新工作树的起点"
+zh-Hant = "新工作樹的起點"
+
+[settings.k_credit]
+en = "Credit the agent in commits"
+zh-Hans = "在提交中署名智能体"
+zh-Hant = "在提交中署名智慧體"
+
+[settings.k_merge]
+en = "Update pull requests by"
+zh-Hans = "更新拉取请求的方式"
+zh-Hant = "更新拉取請求的方式"
+
+[settings.k_share]
+en = "Share chats"
+zh-Hans = "分享对话"
+zh-Hant = "分享對話"
+
+[settings.k_feedback]
+en = "Allow /feedback"
+zh-Hans = "允许 /feedback"
+zh-Hant = "允許 /feedback"
+
+[settings.k_history]
+en = "Prompt history"
+zh-Hans = "提示词历史"
+zh-Hant = "提示詞歷史"
+
+[settings.k_sync]
+en = "Sync chats to your account"
+zh-Hans = "将对话同步到账户"
+zh-Hant = "將對話同步到帳戶"
+
+[settings.k_telemetry]
+en = "Send usage data"
+zh-Hans = "发送使用数据"
+zh-Hant = "傳送使用資料"
+
+[settings.k_auto_update]
+en = "Update automatically"
+zh-Hans = "自动更新"
+zh-Hant = "自動更新"
+
+[settings.k_channel]
+en = "Release channel"
+zh-Hans = "发布渠道"
+zh-Hant = "發佈通道"
+
+[settings.v_default]
+en = "Default"
+zh-Hans = "默认"
+zh-Hant = "預設"
+
+[settings.v_custom]
+en = "Set in the file"
+zh-Hans = "已在文件中自定义"
+zh-Hant = "已在檔案中自訂"
+
+[settings.v_on]
+en = "On"
+zh-Hans = "开"
+zh-Hant = "開"
+
+[settings.v_off]
+en = "Off"
+zh-Hans = "关"
+zh-Hant = "關"
+
+[settings.v_minimal]
+en = "Minimal"
+zh-Hans = "极低"
+zh-Hant = "極低"
+
+[settings.v_low]
+en = "Low"
+zh-Hans = "低"
+zh-Hant = "低"
+
+[settings.v_medium]
+en = "Medium"
+zh-Hans = "中"
+zh-Hant = "中"
+
+[settings.v_high]
+en = "High"
+zh-Hans = "高"
+zh-Hant = "高"
+
+[settings.v_xhigh]
+en = "Extra high"
+zh-Hans = "超高"
+zh-Hant = "超高"
+
+[settings.v_max]
+en = "Max"
+zh-Hans = "最高"
+zh-Hant = "最高"
+
+[settings.v_ultra]
+en = "Ultra"
+zh-Hans = "极限"
+zh-Hant = "極限"
+
+[settings.v_none]
+en = "Off"
+zh-Hans = "关闭"
+zh-Hant = "關閉"
+
+[settings.v_automatic]
+en = "Automatic"
+zh-Hans = "自动"
+zh-Hant = "自動"
+
+[settings.v_concise]
+en = "Concise"
+zh-Hans = "简洁"
+zh-Hant = "簡潔"
+
+[settings.v_detailed]
+en = "Detailed"
+zh-Hans = "详细"
+zh-Hant = "詳細"
+
+[settings.v_cached]
+en = "Cached pages"
+zh-Hans = "缓存网页"
+zh-Hant = "快取網頁"
+
+[settings.v_indexed]
+en = "Indexed pages"
+zh-Hans = "已索引网页"
+zh-Hant = "已索引網頁"
+
+[settings.v_live]
+en = "Live"
+zh-Hans = "实时"
+zh-Hant = "即時"
+
+[settings.v_ask]
+en = "Ask"
+zh-Hans = "询问"
+zh-Hant = "詢問"
+
+[settings.v_accept_edits]
+en = "Accept edits"
+zh-Hans = "自动接受编辑"
+zh-Hant = "自動接受編輯"
+
+[settings.v_plan]
+en = "Plan"
+zh-Hans = "计划"
+zh-Hant = "計畫"
+
+[settings.v_auto]
+en = "Auto"
+zh-Hans = "自动判断"
+zh-Hant = "自動判斷"
+
+[settings.v_deny]
+en = "Deny"
+zh-Hans = "拒绝"
+zh-Hant = "拒絕"
+
+[settings.v_bypass]
+en = "Never ask"
+zh-Hans = "从不询问"
+zh-Hant = "從不詢問"
+
+[settings.v_on_request]
+en = "When the agent asks"
+zh-Hans = "智能体请求时"
+zh-Hant = "智慧體請求時"
+
+[settings.v_never]
+en = "Never ask"
+zh-Hans = "从不询问"
+zh-Hant = "從不詢問"
+
+[settings.v_you]
+en = "You"
+zh-Hans = "你"
+zh-Hant = "你"
+
+[settings.v_reviewer]
+en = "Automatic review"
+zh-Hans = "自动审查"
+zh-Hant = "自動審查"
+
+[settings.v_read_only]
+en = "Read only"
+zh-Hans = "只读"
+zh-Hant = "唯讀"
+
+[settings.v_workspace]
+en = "Workspace"
+zh-Hans = "工作区可写"
+zh-Hant = "工作區可寫"
+
+[settings.v_full]
+en = "Full access"
+zh-Hans = "完全访问"
+zh-Hant = "完整存取"
+
+[settings.v_in_sandbox]
+en = "Run in the sandbox"
+zh-Hans = "沙盒内直接运行"
+zh-Hant = "沙盒內直接執行"
+
+[settings.v_always]
+en = "Never ask"
+zh-Hans = "从不询问"
+zh-Hant = "從不詢問"
+
+[settings.v_strict]
+en = "Ask for everything"
+zh-Hans = "全部询问"
+zh-Hant = "全部詢問"
+
+[settings.v_wait]
+en = "Wait for you"
+zh-Hans = "等你审阅"
+zh-Hant = "等你審閱"
+
+[settings.v_agent_decides]
+en = "Agent decides"
+zh-Hans = "智能体决定"
+zh-Hant = "智慧體決定"
+
+[settings.v_go_on]
+en = "Go on"
+zh-Hans = "直接继续"
+zh-Hant = "直接繼續"
+
+[settings.v_standard]
+en = "Default"
+zh-Hans = "默认"
+zh-Hant = "預設"
+
+[settings.v_proactive]
+en = "Proactive"
+zh-Hans = "主动"
+zh-Hant = "主動"
+
+[settings.v_explanatory]
+en = "Explanatory"
+zh-Hans = "讲解"
+zh-Hant = "講解"
+
+[settings.v_learning]
+en = "Learning"
+zh-Hans = "学习"
+zh-Hant = "學習"
+
+[settings.v_remote]
+en = "Remote default branch"
+zh-Hans = "远程默认分支"
+zh-Hant = "遠端預設分支"
+
+[settings.v_head]
+en = "Current commit"
+zh-Hans = "当前提交"
+zh-Hant = "目前提交"
+
+[settings.v_rebase]
+en = "Rebase"
+zh-Hans = "变基"
+zh-Hant = "變基"
+
+[settings.v_merge]
+en = "Merge"
+zh-Hans = "合并"
+zh-Hant = "合併"
+
+[settings.v_by_hand]
+en = "When you ask"
+zh-Hans = "手动"
+zh-Hant = "手動"
+
+[settings.v_notify]
+en = "Notify only"
+zh-Hans = "仅通知"
+zh-Hant = "僅通知"
+
+[settings.v_save]
+en = "Save"
+zh-Hans = "保存"
+zh-Hant = "儲存"
+
+[settings.v_latest]
+en = "Latest"
+zh-Hans = "最新版"
+zh-Hant = "最新版"
+
+[settings.v_stable]
+en = "Stable"
+zh-Hans = "稳定版"
+zh-Hant = "穩定版"
+
+[settings.v_prerelease]
+en = "Prerelease"
+zh-Hans = "预发布版"
+zh-Hant = "預先發佈版"
+
+[settings.version]
+en = "Version {version}"
+zh-Hans = "版本 {version}"
+zh-Hant = "版本 {version}"
+
+[settings.v_deny_rest]
+en = "Deny what isn't allowed"
+zh-Hans = "拒绝未允许的操作"
+zh-Hant = "拒絕未允許的操作"
+
+[settings.page_mcp]
+en = "MCP servers"
+zh-Hans = "MCP 服务器"
+zh-Hant = "MCP 伺服器"
+
+[settings.new_server]
+en = "New server"
+zh-Hans = "新服务器"
+zh-Hant = "新伺服器"
+
+[settings.add_server]
+en = "Add"
+zh-Hans = "添加"
+zh-Hant = "新增"
+
+[settings.add_server_like]
+en = "name, then command or address"
+zh-Hans = "名称 命令或网址"
+zh-Hant = "名稱 指令或網址"
+
+[settings.remove]
+en = "Remove"
+zh-Hans = "移除"
+zh-Hant = "移除"
+
+[settings.remove_from]
+en = "Remove it from {file}?"
+zh-Hans = "从 {file} 中移除？"
+zh-Hant = "從 {file} 中移除？"
+
+[settings.restart_mcp]
+en = "New chats go by changes made here; /restart applies them to this one. Servers in Tern's Settings › Agents go to every agent."
+zh-Hans = "更改对新对话生效，用 /restart 应用到当前对话。Tern“设置 › 智能体”中的服务器会提供给所有智能体。"
+zh-Hant = "變更對新對話生效，用 /restart 套用到目前對話。Tern「設定 › 智慧體」中的伺服器會提供給所有智慧體。"

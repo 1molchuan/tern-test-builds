@@ -87,6 +87,16 @@ updates; then nothing is downloaded unless you type `/changelog`. Claude
 Code's card also stays away while `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`
 is set.
 
+Once a day a new chat also has its agent look for a newer version, with the
+updater the agent came with, and says so when it installed one. The chat goes
+on with the version it started with; `/restart` or the next chat uses the new
+one. An agent stays as it is when its own settings turn updates off
+(`DISABLE_AUTOUPDATER` for Claude Code, `check_for_update_on_startup` for
+Codex, `autoUpdate` for Copilot, `update` for OpenCode,
+`enable_update_checks` for Mistral Vibe) or when Homebrew installed it; update
+it yourself from the Updates page of `/settings`. To turn this off for every
+agent, use Settings › Agents › ACP chats › **Update agents automatically**.
+
 Turn on Settings › Agents › ACP chats › **Show errors after an edit** to see
 what a [language server](files.md#language-servers) finds wrong with a file
 the agent edited: the count and the errors and warnings show on the edit's
@@ -229,7 +239,7 @@ the agent's own commands follow Tern's. If both have one of the same name,
 | `/model [NAME]` | Choose the model |
 | `/effort [LEVEL]` | Change the thinking level |
 | `/mode [NAME]` | Choose the mode, such as plan mode |
-| `/settings` | Change session options or edit a built-in agent's configuration files in Tern. After saving, use `/restart` if the agent needs to reload the file |
+| `/settings` | Change the session's options and the agent's [own settings](#agent-settings), or update the agent |
 | `/config` | Pick an option for the current session |
 | `/sessions` | Open an earlier session |
 | `/new` | Start a new session |
@@ -298,6 +308,38 @@ stop a running turn first.
   it instead, and `codex unarchive` brings it back.
 
 Start a new session before you archive or delete the open one.
+
+### Agent settings
+
+`/settings` opens the agent's settings in pages: the options of the current
+session, its models, permissions, personalization, Git, MCP servers, privacy,
+updates and the files behind them. Which pages there are depends on the agent; one you
+added yourself has its session options only. Type to search all pages, and
+press `Tab` for the next one.
+
+- **Save to** picks the file a change goes to: yours for every project, the
+  project's shared one, or your own for this project where the agent has one.
+  A setting the agent ignores in a project's file isn't offered there.
+- A dot marks what the file sets. **Reset** takes the setting out of the file,
+  so that the agent's default applies.
+- Tern changes that one setting and leaves comments and everything else in the
+  file as they are. It doesn't write to a file with a syntax error; open it
+  with **Edit** to fix it.
+- The options of the current session apply at once. Everything else applies to
+  new chats; `/restart` applies it to the open one.
+- **MCP servers** lists the servers in the agent's own files; turn one off or
+  remove it from the menu on its row. To add one, write its name and then its
+  command or address, as for the agent's own `mcp add`:
+  `github npx -y @modelcontextprotocol/server-github` or
+  `docs https://example.com/mcp`. Put `-e KEY=VALUE` before the name to set an
+  environment variable and `-H 'NAME: VALUE'` to send a header; the agent's
+  file keeps both as plain text, and the list doesn't show them. Claude Code
+  remembers for each project which servers are off, and asks before it first
+  uses one from a project's `.mcp.json`. For servers every agent gets, use
+  Settings › Agents › MCP servers.
+- **Configuration files** opens the files themselves in Tern's editor, with
+  the agent's instructions (`CLAUDE.md`, `AGENTS.md`). Settings without a
+  control, such as hooks, are changed there.
 
 ### Chat settings
 

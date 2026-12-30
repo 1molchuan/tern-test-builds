@@ -119,6 +119,9 @@ impl App {
 			self
 				.overlays
 				.feed(settings::KEY, Feed::Settings(self.setting_rows()));
+			self
+				.overlays
+				.feed(settings::KEY, Feed::Update(self.updates.state.clone()));
 		}
 		let child = self
 			.screen

@@ -57,6 +57,11 @@ pub struct AgentSettings {
 	/// chat's `/changelog` still is.
 	#[side(host)]
 	pub whats_new:              bool = true,
+	/// A new ACP chat has its agent update itself once a day, with the
+	/// updater the agent came with. Not where the user turned the agent's own
+	/// updates off, nor for one a package manager installed.
+	#[side(host)]
+	pub update_agents:          bool = true,
 	/// A session's first message in an ACP chat tells the agent that the chat
 	/// draws Markdown and typesets LaTeX math. Off, the agent goes by what it
 	/// tells its model itself: that it writes for a terminal.
@@ -741,6 +746,7 @@ mod tests {
 		let empty: AgentSettings = serde_json::from_str("{}").unwrap();
 		assert!(empty.show_claude_thinking);
 		assert!(empty.whats_new);
+		assert!(empty.update_agents);
 		assert!(empty.rich_replies);
 		assert!(empty.name_chats);
 		assert!(empty.own_tools.is_empty());
@@ -751,12 +757,13 @@ mod tests {
 		assert_eq!(empty, AgentSettings::default());
 
 		let settings: AgentSettings = serde_json::from_str(
-			r#"{"show_claude_thinking": false, "whats_new": false, "rich_replies": false, "name_chats": false,
+			r#"{"show_claude_thinking": false, "whats_new": false, "update_agents": false, "rich_replies": false, "name_chats": false,
 			"own_tools": ["codex", "my-agent"]}"#,
 		)
 		.unwrap();
 		assert!(!settings.show_claude_thinking);
 		assert!(!settings.whats_new);
+		assert!(!settings.update_agents);
 		assert!(!settings.rich_replies);
 		assert!(!settings.name_chats);
 		assert_eq!(settings.own_tools, ["codex", "my-agent"]);

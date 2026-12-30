@@ -206,6 +206,10 @@ pub struct Launch {
 	/// Whether a new chat shows the agent's release notes once after it was
 	/// updated (`/changelog` shows them either way).
 	pub whats_new:     bool,
+	/// Whether a new chat has the agent update itself once a day, where the
+	/// user left the agent's own updates on (`/settings` updates it either
+	/// way).
+	pub auto_update:   bool,
 	/// Whether Tern serves the agent's file reads, writes and terminals
 	/// (`clientCapabilities.fs` and `terminal`); off, the agent uses its own.
 	pub host_tools:    bool,

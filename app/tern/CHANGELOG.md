@@ -43,7 +43,8 @@ versions (`src/changelog.rs`).
 - **Guided goals in agent chats**: `/guided-goal` has Claude Code, Codex, OpenCode or Antigravity ask you what the goal is and how to check it, then work on it in its own goal mode.
 - **Precise mode in agent chats**: `/precise` has a small model check each reply for work left undone and the agent finish it, up to three times; `/precise model` picks the model.
 - Agent chats take `/restart` to start the agent anew in the same session and `/git` to open the Git view.
-- In agent chats, `/settings` lets you change session options and open the built-in agents’ configuration files in Tern’s editor.
+- **Settings for every agent**: `/settings` in agent chats has pages for the agent's models, permissions, Git, MCP servers and privacy, saved for you or for the project.
+- **Agents update themselves**: a new chat has its agent look for a newer version once a day, and `/settings` updates it on request (Settings › Agents › ACP chats › Update agents automatically).
 - Claude Code and Codex chats need neither Node.js nor Bun: a machine without them gets Tern's own copy of Bun with the first chat
 - **Fork and rewind anywhere**: right-click or long-press a message, in omp's chat too, to copy, edit, retry, rewind to or fork from it
 - **Subagent cards**: subagents show above the composer with their current step, result, tokens and time; open one to read it, or stop it from its card

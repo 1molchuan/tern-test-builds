@@ -789,6 +789,7 @@ impl App {
 					self.open_path(open, path, "app_commands.no_settings_file");
 				}
 			},
+			Effect::UpdateAgent => self.update_agent(),
 			Effect::RenameSession { id, title } => self.rename_session(id, title),
 			Effect::MarkSession { id, change } => self.mark_session(&id, change),
 			Effect::DeleteSession(id) => {

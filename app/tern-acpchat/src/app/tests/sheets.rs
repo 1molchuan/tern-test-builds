@@ -38,7 +38,7 @@ impl Chat {
 	}
 
 	/// Presses `keys` one after another.
-	fn press(&mut self, keys: &[&str]) {
+	pub(super) fn press(&mut self, keys: &[&str]) {
 		for key in keys {
 			self.app.key(&mut self.ui, &chord(key));
 		}

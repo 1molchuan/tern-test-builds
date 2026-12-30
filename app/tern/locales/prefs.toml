@@ -66671,3 +66671,13 @@ en = "Relayout on close"
 
 [prefs.pages.relayout_on_close_hint]
 en = "Arrange remaining blocks into an even layout when closing, parking or moving one leaves fewer than this many."
+
+[prefs.agents.update_agents]
+en = "Update agents automatically"
+zh-Hans = "自动更新智能体"
+zh-Hant = "自動更新智慧體"
+
+[prefs.agents.update_agents_detail]
+en = "Once a day a new chat has its agent look for a newer version, unless the agent’s own settings turn that off or a package manager such as Homebrew installed it"
+zh-Hans = "新对话每天让智能体检查一次新版本。智能体自身设置关闭了更新，或由 Homebrew 等包管理器安装时除外"
+zh-Hant = "新對話每天讓智慧體檢查一次新版本。智慧體自身設定關閉了更新，或由 Homebrew 等套件管理員安裝時除外"

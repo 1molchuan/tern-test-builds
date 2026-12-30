@@ -709,6 +709,16 @@ fn acp_chats(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 		prefs,
 		model,
 		sec,
+		&stencil_i18n::tr!("prefs.agents.update_agents"),
+		&stencil_i18n::tr!("prefs.agents.update_agents_detail"),
+		|s| s.agents.update_agents,
+		|s, v| s.agents.update_agents = v,
+	);
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
 		&stencil_i18n::tr!("prefs.agents.ask_agents_for_markdown_and_latex"),
 		&stencil_i18n::tr!("prefs.agents.a_sessions_first_message_tells_the_agent"),
 		|s| s.agents.rich_replies,

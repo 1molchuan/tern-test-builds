@@ -151,7 +151,9 @@ impl App {
 			"mode" => self.apply_mode(arg),
 			"setting" if self.agent_has(name) => return false,
 			"settings" | "setting" => {
-				if let Some(page) = settings::Settings::new(&self.launch, self.setting_rows()) {
+				self.look_version();
+				let update = self.updates.state.clone();
+				if let Some(page) = settings::Settings::new(&self.launch, self.setting_rows(), update) {
 					self.overlays.open(page);
 				} else {
 					self.hint(stencil_i18n::tr!(
@@ -307,7 +309,7 @@ impl App {
 		.is_some();
 		let goals = self.has_goals();
 		let git = self.launch.open_git.is_some();
-		let files = settings::offers_files(&self.launch);
+		let files = settings::configures(&self.launch);
 		COMMANDS
 			.iter()
 			.filter(|(name, _)| match *name {

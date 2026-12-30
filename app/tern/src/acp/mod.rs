@@ -495,6 +495,8 @@ fn run_chat(
 		add_dirs,
 		show_thinking: settings.show_claude_thinking,
 		whats_new: settings.whats_new,
+		// Not a headless run's: it would change the machine it runs on.
+		auto_update: settings.update_agents && in_pane,
 		prefs: prefs(settings),
 		follow_prefs: Some(Box::new(follow_prefs)),
 		host_tools,

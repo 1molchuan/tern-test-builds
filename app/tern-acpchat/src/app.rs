@@ -89,6 +89,7 @@ mod side;
 mod sign_in;
 mod subagents;
 mod titles;
+mod updates;
 mod wake;
 
 use agent::Installing;
@@ -112,6 +113,7 @@ fn picker_toggle(on: bool) -> String {
 	stencil_i18n::tr!(key).into_owned()
 }
 use side::Side;
+use updates::Updates;
 
 /// The composer's `editor` node id (dock → the composer's column → the
 /// composer → line → input).
@@ -207,6 +209,7 @@ fn chat(launch: Launch) -> Exit {
 		}
 		app.drain_install();
 		app.drain_news();
+		app.drain_updates();
 		app.drain_lists();
 		app.drain_leaving();
 		app.drain_diagnostics();
@@ -342,6 +345,8 @@ struct App {
 	lists:        Lists,
 	/// The agent's release notes being read.
 	news:         News,
+	/// The agent's version and its update.
+	updates:      Updates,
 	/// The readings the information panels show.
 	panels:       Panels,
 	/// The side questions out.
@@ -793,6 +798,7 @@ impl App {
 			},
 			lists: Lists::new(&launch.state_dir, &launch.agent.id),
 			news: News::new(&launch.tern_version),
+			updates: Updates::default(),
 			panels: Panels::default(),
 			side: Side::default(),
 			errands: errand::Errands::default(),
