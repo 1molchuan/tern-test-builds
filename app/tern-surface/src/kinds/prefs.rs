@@ -161,6 +161,12 @@ struct Pf {
 	row_seq:   u64,
 }
 
+/// The phone sheet builds its own header, editor and click targets.
+pub fn built_for_other_device(m: &Mounted, phone: bool) -> bool {
+	m.get::<Pf>()
+		.is_some_and(|pf| pf.root.is_some() && pf.phone.is_some() != phone)
+}
+
 /// Builds or patches a prefs page.
 pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	if pass.first || m.get::<Pf>().is_none_or(|pf| pf.root.is_none()) {
@@ -336,7 +342,16 @@ fn build(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	);
 	ui.add_class(root, "on");
 	let chrome = prefs::page_chrome(ui, &frame);
-	append_icon(ui, chrome.mark, Icon::PiMark);
+	let mark = if node.role() == Some("acp.settings") {
+		cx.env
+			.surfaces
+			.app()
+			.and_then(icons::named)
+			.unwrap_or(Icon::Sliders)
+	} else {
+		Icon::PiMark
+	};
+	append_icon(ui, chrome.mark, mark);
 	let title = chrome.title;
 	ui.set_attr(chrome.close, "data-act", "close");
 	ui.set_attr(chrome.close, "title", tr!("prefs.close_settings_esc"));

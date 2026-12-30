@@ -46,6 +46,45 @@ pub struct Queued {
 	pub delivery:    Delivery,
 	/// An interrupt waiting for a command to run, or the command itself.
 	pub held:        bool,
+	/// What the chat sends of its own with it; `None`: the user's words alone.
+	pub own:         Option<Own>,
+}
+
+/// What the chat itself sends the agent: with a prompt of the user's, or as a
+/// turn of its own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Own {
+	/// What the model alone reads ahead of the text.
+	pub note:  Option<String>,
+	/// The turn it starts has no card of the user's and is labelled this:
+	/// the chat, not the user, asked for it.
+	pub label: Option<String>,
+}
+
+impl Queued {
+	/// A prompt of `text` that interrupts, with what the chat sends of its
+	/// `own`.
+	pub const fn own(text: String, own: Own) -> Self {
+		Self {
+			text,
+			attachments: Vec::new(),
+			delivery: Delivery::Interrupt,
+			held: false,
+			own: Some(own),
+		}
+	}
+
+	/// What the model alone reads ahead of its text.
+	pub fn note(&self) -> Option<&str> {
+		self.own.as_ref()?.note.as_deref()
+	}
+
+	/// Whether it is the user's to see waiting and to take back: neither a
+	/// wake nor a turn the chat asks for itself.
+	pub fn users(&self) -> bool {
+		tern_mentions::wake(&self.text).is_none()
+			&& self.own.as_ref().is_none_or(|own| own.label.is_none())
+	}
 }
 
 /// When a prompt submitted while a turn runs reaches the agent.
@@ -252,7 +291,7 @@ pub fn nodes(cx: &Dock<'_>, dialog: Option<Node<Msg>>) -> Vec<Node<Msg>> {
 	if cx.child.is_none() && (!cx.queued.is_empty() || cx.steering.is_some()) {
 		nodes.push(queue(cx.steering, cx.queued));
 	}
-	let plan = cx.transcript.open_plan().filter(|_| cx.child.is_none());
+	let plan = super::tools::todo::hud(cx.transcript, cx.child);
 	if cx.busy.is_some()
 		|| running > 0
 		|| observed
@@ -275,7 +314,7 @@ pub fn nodes(cx: &Dock<'_>, dialog: Option<Node<Msg>>) -> Vec<Node<Msg>> {
 				.align("center")
 				.child(status);
 			if let Some(plan) = plan {
-				activity = activity.child(super::tools::todo::hud(plan));
+				activity = activity.child(plan);
 			}
 			nodes.push(activity.into());
 		} else {
@@ -589,15 +628,14 @@ fn working(busy: &Busy<'_>, now: u64) -> Node<Msg> {
 /// The steer in flight then the queued prompts; once a prompt is queued, the
 /// first pill holds Edit, which takes the last queued prompt back.
 fn queue(steering: Option<&str>, queued: &[Queued]) -> Node<Msg> {
-	let editable = queued
-		.iter()
-		.any(|q| tern_mentions::wake(&q.text).is_none());
+	let editable = queued.iter().any(Queued::users);
 	let pills = steering
 		.into_iter()
 		.map(|t| (t, stencil_i18n::tr!("view_dock.steering").into_owned()))
 		.chain(
 			queued
 				.iter()
+				.filter(|q| q.users())
 				.map(|q| (q.text.as_str(), stencil_i18n::tr!("view_dock.queued").into_owned())),
 		)
 		.filter(|(text, _)| tern_mentions::wake(text).is_none());
@@ -1489,6 +1527,73 @@ mod tests {
 	fn apply(t: &mut Transcript, update: serde_json::Value, now: u64) {
 		let update = serde_json::from_value(update).expect("valid update");
 		t.apply(update, now, &mut |_, _| None);
+	}
+
+	#[test]
+	fn todo_tools_feed_one_checklist_until_the_list_is_finished_or_cleared() {
+		let mut t = Transcript::new();
+		t.submit("Test the parser", 0, 1_000);
+		let composer = Composer::new(crate::history::History::default());
+		let items = |t: &Transcript| {
+			let nodes = dock_nodes(t, &composer);
+			let lists: Vec<_> = nodes
+				.iter()
+				.flat_map(|n| with_role(n, "omp.hud.todo"))
+				.collect();
+			assert!(lists.len() <= 1);
+			lists
+				.first()
+				.map(|list| list.props()["phases"][0]["items"].clone())
+		};
+		let write = |id: &str, todos: Value| {
+			json!({
+				"sessionUpdate":"tool_call", "toolCallId":id, "name":"TodoWrite", "title":"Update todos",
+				"status":"completed", "rawInput":{"todos":todos}
+			})
+		};
+		apply(
+			&mut t,
+			write(
+				"w",
+				json!([
+					{"content":"Read", "status":"completed"},
+					{"content":"Test", "activeForm":"Testing", "status":"in_progress"}
+				]),
+			),
+			1_100,
+		);
+		let todos = items(&t).unwrap();
+		assert_eq!(todos[0]["status"], "done");
+		assert_eq!(todos[1]["text"], "Testing");
+
+		apply(
+			&mut t,
+			json!({"sessionUpdate":"tool_call", "toolCallId":"list",
+			"title":"TaskList", "status":"pending"}),
+			1_200,
+		);
+		assert_eq!(items(&t), Some(todos), "a request alone has no new list");
+		apply(
+			&mut t,
+			json!({"sessionUpdate":"tool_call_update","toolCallId":"list",
+			"status":"completed", "rawOutput":{"tasks":[
+				{"id":"1", "subject":"Fix parser", "status":"in_progress"},
+				{"id":"2", "subject":"Verify", "status":"pending", "blockedBy":["1"]}
+			]}}),
+			1_300,
+		);
+		let tasks = items(&t).unwrap();
+		assert_eq!(tasks[0]["status"], "active");
+		assert_eq!(tasks[1]["status"], "blocked");
+		assert!(view::tools::todo::toggle(&mut t, None));
+		assert_eq!(t.fold("list"), Some(true));
+		assert_eq!(items(&t), Some(tasks), "the fold belongs to the card only");
+		apply(&mut t, write("end", json!([{"content":"Verify", "status":"cancelled"}])), 1_400);
+		assert!(items(&t).is_none());
+		apply(&mut t, write("next", json!([{"content":"Next", "status":"pending"}])), 1_500);
+		assert_eq!(items(&t).unwrap()[0]["text"], "Next");
+		apply(&mut t, write("clear", json!([])), 1_600);
+		assert!(items(&t).is_none());
 	}
 
 	/// A running shell call; `background` is Claude's `run_in_background`.

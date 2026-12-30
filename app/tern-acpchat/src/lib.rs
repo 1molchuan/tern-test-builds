@@ -45,6 +45,7 @@ mod overlays {
 	pub mod rename;
 	pub mod roster;
 	pub mod secret;
+	pub mod settings;
 	pub mod traffic;
 	pub mod usage;
 }
@@ -139,6 +140,10 @@ pub struct OpenSession {
 /// Blocks: called on a thread.
 pub type OpenHook = std::sync::Arc<dyn Fn() -> Option<Vec<OpenSession>> + Send + Sync>;
 
+/// Opens a path in the window showing the chat's pane. Blocks on a worker
+/// thread and returns the reason if the window couldn't open it.
+pub type PathHook = std::sync::Arc<dyn Fn(&std::path::Path) -> Result<(), String> + Send + Sync>;
+
 /// Everything [`run`] needs to open one agent's chat.
 pub struct Launch {
 	/// The agent to chat with.
@@ -176,6 +181,10 @@ pub struct Launch {
 	pub fork:          Option<ForkHook>,
 	/// Finds the sessions open in Tern's panes; `None` outside a daemon pane.
 	pub open_sessions: Option<OpenHook>,
+	/// Opens Tern's Git view (`/git`); `None` outside a daemon pane.
+	pub open_git:      Option<PathHook>,
+	/// Opens an agent configuration file in Tern's editor (`/settings`).
+	pub open_file:     Option<PathHook>,
 	/// Tern's version, for `clientInfo`.
 	pub tern_version:  String,
 	/// The program that runs this Tern from a console (`tern::exe`: on

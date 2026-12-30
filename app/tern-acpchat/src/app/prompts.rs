@@ -377,6 +377,7 @@ impl App {
 			attachments: self.draft.composer.take_attachments(),
 			delivery,
 			held: delivery == Delivery::Interrupt && self.held(text),
+			own: None,
 		};
 		// Written in place of an answer: the question is declined first.
 		if let Some(skipped) = self.overlays.skip() {
@@ -518,9 +519,15 @@ impl App {
 		self.requests.in_flight(|p| matches!(p, Pending::Prompt(_)))
 	}
 
-	/// `text` and `attachments` as prompt blocks for this agent, with a
-	/// notice when images had to stay behind.
-	fn build(&mut self, text: &str, attachments: &[Attachment]) -> prompt::Prompt {
+	/// `text` and `attachments` as prompt blocks for this agent, behind the
+	/// chat's own `note` for the model, with a notice when images had to stay
+	/// behind.
+	fn build(
+		&mut self,
+		text: &str,
+		attachments: &[Attachment],
+		note: Option<&str>,
+	) -> prompt::Prompt {
 		let none = acp::PromptCapabilities::default();
 		let caps = self.agent.caps().map_or(&none, |c| &c.prompt_capabilities);
 		let (text, history) = tern_mentions::split_handoff(text);
@@ -553,6 +560,11 @@ impl App {
 		{
 			built.blocks.insert(0, shell);
 		}
+		// It says how to read what the user wrote, or stands in for it.
+		if let Some(note) = note {
+			let note = format!("{}{note}", model::OURS);
+			built.blocks.insert(0, super::notes::for_the_model(note));
+		}
 		// What the chat draws and how the secrets named are used, ahead of
 		// everything else the model reads.
 		if !built.blocks.is_empty() {
@@ -577,8 +589,9 @@ impl App {
 		if self.steers_by_prompt() {
 			return self.prompt_into_turn(session, prompt);
 		}
+		self.spoken(&prompt);
 		// The images are kept to go with the text if it has to queue.
-		let built = self.build(&prompt.text, &prompt.attachments);
+		let built = self.build(&prompt.text, &prompt.attachments, prompt.note());
 		if built.blocks.is_empty() {
 			return;
 		}
@@ -599,7 +612,8 @@ impl App {
 	/// its answer ([`App::prompting`]). Nothing is cancelled: the agent's
 	/// subagents and background tasks keep running.
 	fn prompt_into_turn(&mut self, session: acp::SessionId, prompt: Queued) {
-		let built = self.build(&prompt.text, &prompt.attachments);
+		self.spoken(&prompt);
+		let built = self.build(&prompt.text, &prompt.attachments, prompt.note());
 		if built.blocks.is_empty() {
 			return;
 		}
@@ -682,7 +696,8 @@ impl App {
 		let Some(session) = self.session.id.clone() else {
 			return;
 		};
-		let mut built = self.build(&prompt.text, &prompt.attachments);
+		self.spoken(&prompt);
+		let mut built = self.build(&prompt.text, &prompt.attachments, prompt.note());
 		if built.blocks.is_empty() {
 			return;
 		}
@@ -690,23 +705,27 @@ impl App {
 		if let Some(history) = self.earlier_messages(&built) {
 			built.blocks.insert(0, history);
 		}
-		self.transcript.submit_user(User {
-			steer: continued,
-			attachments: built.media,
-			pastes: built.pastes,
-			sent: prompt.attachments,
-			..User::live(prompt.text.clone(), built.images, now_ms())
-		});
 		let request = acp::PromptRequest::new(session, built.blocks);
-		self.request(
-			acp::AGENT_METHOD_NAMES.session_prompt,
-			&request,
-			Pending::Prompt(Some(prompt.text)),
-		);
-		self.transcript.name_from_prompt();
-		self.title_prompted();
-		let title = self.transcript.session.title.clone();
-		self.index_session(title.as_deref());
+		let method = acp::AGENT_METHOD_NAMES.session_prompt;
+		if let Some(label) = prompt.own.and_then(|own| own.label) {
+			// The chat's own: no card of the user's, and nothing of theirs to
+			// send again or to name the session after.
+			self.transcript.own_turn(label, now_ms());
+			self.request(method, &request, Pending::Prompt(None));
+		} else {
+			self.transcript.submit_user(User {
+				steer: continued,
+				attachments: built.media,
+				pastes: built.pastes,
+				sent: prompt.attachments,
+				..User::live(prompt.text.clone(), built.images, now_ms())
+			});
+			self.request(method, &request, Pending::Prompt(Some(prompt.text)));
+			self.transcript.name_from_prompt();
+			self.title_prompted();
+			let title = self.transcript.session.title.clone();
+			self.index_session(title.as_deref());
+		}
 		self.model_used();
 		self.prompts.turn = Some(Turn {
 			started:   Instant::now(),
@@ -735,7 +754,7 @@ impl App {
 		let settled = settled_of(&end);
 		self.transcript.end_turn(end, now_ms());
 		self.record_turn();
-		self.settle_status(settled);
+		self.settle_status(settled.clone());
 		self.settle_carried();
 		ui.raw(osc::IDLE);
 		if answered {
@@ -751,12 +770,25 @@ impl App {
 			}
 		}
 		if std::mem::take(&mut self.sign_in.restart) {
-			return self.restart_signed_in();
+			return self.restart_agent();
 		}
 		self.drain_after(ui, continued);
+		if answered && settled.0 == osc::State::Done {
+			self.goal_due(ui);
+			self.precise_due();
+		}
 	}
 
-	/// Keeps when the turn that just ended ran and what it used.
+	/// `prompt` goes to the agent: what the chat was about to ask of its own
+	/// accord gives way to what the user says.
+	fn spoken(&mut self, prompt: &Queued) {
+		if prompt.users() {
+			self.precise_spoken();
+		}
+	}
+
+	/// Keeps when the turn that just ended ran, what it used and what the
+	/// session runs on.
 	pub(super) fn record_turn(&self) {
 		let Some(session) = &self.session.id else {
 			return;
@@ -768,6 +800,7 @@ impl App {
 		{
 			tracing::warn!(%err, "keeping a turn's time and usage failed");
 		}
+		self.keep_choice();
 	}
 
 	/// Sends the oldest queued prompt once a session exists, no turn runs
@@ -792,12 +825,7 @@ impl App {
 	/// Alt+Up / the queue's Edit: the last queued prompt back into the
 	/// composer, text and images ahead of the draft's.
 	pub(super) fn unqueue(&mut self) {
-		let Some(index) = self
-			.prompts
-			.queue
-			.iter()
-			.rposition(|q| tern_mentions::wake(&q.text).is_none())
-		else {
+		let Some(index) = self.prompts.queue.iter().rposition(Queued::users) else {
 			return;
 		};
 		let last = self.prompts.queue.remove(index);

@@ -124,6 +124,29 @@ impl Picker {
 		picker
 	}
 
+	/// The `models` (ids and names) that can look at replies in precise mode,
+	/// behind the agent's cheapest, which the chat finds itself; `picked` is
+	/// the one that does now.
+	pub fn judges(models: &[(String, String)], picked: Option<&str>) -> Self {
+		const AUTO: &str = "\0auto";
+		let mut picker = Self::new(
+			"judges",
+			stencil_i18n::tr!("overlays_picker.title_judges").into_owned(),
+			"precise",
+			"overlays_picker.noun_models",
+		);
+		picker.size = "md";
+		let cheapest = stencil_i18n::tr!("overlays_picker.cheapest").into_owned();
+		let auto = Row::new(AUTO, cheapest, Pick::Judge(None))
+			.detail(Some(stencil_i18n::tr!("overlays_picker.cheapest_detail").into_owned()));
+		let listed = models
+			.iter()
+			.map(|(id, name)| Row::new(id.as_str(), name.as_str(), Pick::Judge(Some(id.clone()))));
+		picker.rows = std::iter::once(auto).chain(listed).collect();
+		picker.mark_current(picked.unwrap_or(AUTO).to_owned());
+		picker
+	}
+
 	/// The agents `launch` offers to switch to (omp first when found).
 	pub fn agents(launch: &Launch) -> Self {
 		let current = launch.agent.id.as_str();

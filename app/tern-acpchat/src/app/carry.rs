@@ -3,13 +3,14 @@
 
 use std::path::Path;
 
-use stencil_acp::acp::{self, SessionConfigOptionCategory as Category};
+use stencil_acp::acp;
 
 use super::{App, requests::Pending};
 use crate::{
 	Start,
 	carry::{Carried, Waiting},
 	config::select_of,
+	ledger::Choice,
 	model::Tone,
 };
 
@@ -118,8 +119,9 @@ impl App {
 			said.clone_from(&waiting.carried.said);
 		}
 		let session = &self.transcript.session;
-		let current = |category: Category| {
-			let (_, select) = select_of(&session.config, &category)?;
+		let Choice { model, effort, .. } = self.running_on();
+		let mode = || {
+			let (_, select) = select_of(&session.config, &acp::SessionConfigOptionCategory::Mode)?;
 			Some(select.current_value.0.to_string())
 		};
 		Carried {
@@ -130,14 +132,12 @@ impl App {
 				(None, _) => None,
 			},
 			cwd: None,
-			model: current(Category::Model)
-				.or_else(|| self.session.legacy.as_ref().map(|m| m.current.clone()))
-				.or_else(|| self.launch.model.clone()),
-			effort: current(Category::ThoughtLevel).or_else(|| self.launch.effort.clone()),
+			model: model.or_else(|| self.launch.model.clone()),
+			effort: effort.or_else(|| self.launch.effort.clone()),
 			mode: session
 				.mode
 				.clone()
-				.or_else(|| current(Category::Mode))
+				.or_else(mode)
 				.or_else(|| self.launch.mode.clone()),
 			said,
 			known: 0,

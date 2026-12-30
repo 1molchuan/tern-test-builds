@@ -21,7 +21,7 @@ pub(super) fn fit_popup_rows(cx: &mut Cx<'_>) -> bool {
 		} else if cx.env.compact || size.w <= 800.0 || size.h <= 540.0 {
 			Some(3)
 		} else {
-			None
+			welcome_suggestions(cx, layer)
 		}
 	};
 	if rows == cx.st.popup_rows {
@@ -35,6 +35,33 @@ pub(super) fn fit_popup_rows(cx: &mut Cx<'_>) -> bool {
 		cx.ui.style(layer).clear_var("--sf-popup-rows");
 	}
 	true
+}
+
+/// A centered composer has controls below the caret. Keep as many whole
+/// suggestions above it as fit, leaving placement free to flip when even
+/// a short list needs the other side.
+fn welcome_suggestions(cx: &Cx<'_>, layer: NodeId) -> Option<u8> {
+	if !cx.st.composer.fresh || cx.st.composer.slot.is_none() {
+		return None;
+	}
+	let doc = cx.doc();
+	let overlay = doc
+		.children(doc.get("layer")?)
+		.find(|node| Props(node.props()).str("role") == Some("omp.autocomplete"))?;
+	let mounted = cx.st.nodes.get(overlay.id())?;
+	let Float::Anchored { top, room, .. } = kinds::overlay::float(cx.st, cx.ui, mounted, layer)?
+	else {
+		return None;
+	};
+	let list = find(doc, overlay, |node| node.kind() == Kind::List)?;
+	let limit = u8::try_from(Props(list.props()).obj("max")?.count("lines")?).ok()?;
+	let row = cx.st.nodes.get(list.children().first()?.as_ref())?.el;
+	let height = cx.ui.box_size(row).h;
+	let chrome = room - cx.ui.box_size(cx.st.nodes.get(list.id())?.el).h;
+	(3..=limit)
+		.rev()
+		.find(|&n| f32::from(n) * height + chrome <= top)
+		.filter(|&n| n < limit)
 }
 
 /// Redraws the nodes whose focus changed (editors show their caret).

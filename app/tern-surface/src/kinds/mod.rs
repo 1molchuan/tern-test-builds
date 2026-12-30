@@ -365,6 +365,7 @@ pub fn card_host(m: &Mounted) -> NodeId {
 pub fn device_stale(m: &Mounted, phone: bool) -> bool {
 	match m.kind {
 		Kind::Picker => picker::built_for_other_device(m, phone),
+		Kind::Prefs => prefs::built_for_other_device(m, phone),
 		_ => false,
 	}
 }

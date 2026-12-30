@@ -484,6 +484,11 @@ fn run_chat(
 		path,
 		fork,
 		open_sessions: in_pane.then(|| std::sync::Arc::new(open::sessions) as _),
+		open_git: in_pane.then(|| std::sync::Arc::new(open::git) as _),
+		open_file: (in_pane
+			|| std::env::var_os(crate::daemon::open::WINDOW_SOCKET_ENV)
+				.is_some_and(|socket| !socket.is_empty()))
+		.then(|| std::sync::Arc::new(open::file) as _),
 		tern_version: crate::VERSION.to_owned(),
 		exe: crate::exe().map(str::to_owned),
 		mcp_servers,

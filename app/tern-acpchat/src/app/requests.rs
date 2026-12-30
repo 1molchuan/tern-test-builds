@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use serde_json::Value;
 use stencil_acp::{Client, RpcError, acp, ext::cursor};
 
-use super::{params, session::Place};
+use super::{errand::What, params, session::Place};
 use crate::{osc, overlay::Stack};
 
 /// What an outstanding request was for.
@@ -89,17 +89,20 @@ pub(super) enum Pending {
 	SidePrompt(u64),
 	/// `session/delete` of the side question's copy.
 	SideDelete(u64),
-	/// `session/new`, for the session the open one's name is asked in.
-	TitleNew,
+	/// `session/new`, for the session a question of the chat's own is asked
+	/// in ([`super::errand`]).
+	ErrandNew(What),
 	/// A setting of that session: its model, or a mode that changes nothing.
-	TitleStep {
+	ErrandStep {
+		/// What the question is about.
+		what:   What,
 		/// The question is dropped when the agent refuses it.
 		needed: bool,
 	},
-	/// `session/prompt` asking for the name.
-	TitlePrompt,
+	/// `session/prompt` with the question.
+	ErrandPrompt(What),
 	/// `session/delete` of the session asked in.
-	TitleDelete(acp::SessionId),
+	ErrandDelete(acp::SessionId),
 	/// `session/set_title` with the name Tern gave.
 	TitleStore,
 	/// The legacy `session/set_model` to `model`; once it is answered,

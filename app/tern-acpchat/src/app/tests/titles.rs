@@ -2,7 +2,7 @@
 //! session, what of the answer the session takes, and where it is kept.
 
 use super::*;
-use crate::app::titles::EVERY;
+use crate::app::{errand::What, titles::EVERY};
 
 /// An agent that deletes and names sessions and takes instructions for one.
 fn able() -> Value {
@@ -39,7 +39,7 @@ fn asked(chat: &Chat) -> usize {
 	chat
 		.app
 		.requests
-		.ids(|p| matches!(p, Pending::TitleNew))
+		.ids(|p| matches!(p, Pending::ErrandNew(What::Title)))
 		.len()
 }
 
@@ -66,16 +66,19 @@ fn open(chat: &mut Chat, t: &str) {
 			"options": [{"value": "big", "name": "Big"}, {"value": "big-mini", "name": "Big mini"}],
 		}],
 	});
-	chat.reply(|p| matches!(p, Pending::TitleNew), Ok(result));
+	chat.reply(|p| matches!(p, Pending::ErrandNew(What::Title)), Ok(result));
 }
 
 /// The session asked in takes its settings, then says `answer`.
 fn answer(chat: &mut Chat, t: &str, steps: usize, answer: &str) {
 	for _ in 0..steps {
-		chat.reply(|p| matches!(p, Pending::TitleStep { .. }), Ok(json!({})));
+		chat.reply(|p| matches!(p, Pending::ErrandStep { .. }), Ok(json!({})));
 	}
 	chat.stream_in(t, answer);
-	chat.reply(|p| matches!(p, Pending::TitlePrompt), Ok(json!({"stopReason": "end_turn"})));
+	chat.reply(
+		|p| matches!(p, Pending::ErrandPrompt(What::Title)),
+		Ok(json!({"stopReason": "end_turn"})),
+	);
 }
 
 fn title(chat: &Chat) -> Option<&str> {
@@ -93,10 +96,10 @@ fn a_session_without_a_name_is_named_by_the_agents_small_model_in_a_session_of_i
 	// Its cheapest model, a mode that changes nothing, then the question.
 	let set = &sent_as(&chat, "session/set_config_option", 1)[0]["params"];
 	assert_eq!((&set["sessionId"], &set["value"]), (&json!("t1"), &json!("big-mini")));
-	chat.reply(|p| matches!(p, Pending::TitleStep { .. }), Ok(json!({})));
+	chat.reply(|p| matches!(p, Pending::ErrandStep { .. }), Ok(json!({})));
 	let mode = &sent_as(&chat, "session/set_mode", 1)[0]["params"];
 	assert_eq!((&mode["sessionId"], &mode["modeId"]), (&json!("t1"), &json!("plan")));
-	chat.reply(|p| matches!(p, Pending::TitleStep { .. }), Ok(json!({})));
+	chat.reply(|p| matches!(p, Pending::ErrandStep { .. }), Ok(json!({})));
 	let question = &sent_as(&chat, "session/prompt", 2)[1]["params"];
 	let text = question["prompt"][0]["text"].as_str().expect("text");
 	assert_eq!(question["sessionId"], "t1");
@@ -111,7 +114,7 @@ fn a_session_without_a_name_is_named_by_the_agents_small_model_in_a_session_of_i
 	let stored = &sent_as(&chat, "session/set_title", 1)[0]["params"];
 	assert_eq!((&stored["sessionId"], &stored["title"]), (&json!("s1"), &json!("Docs build fix")));
 	assert_eq!(sent_as(&chat, "session/delete", 1)[0]["params"]["sessionId"], "t1");
-	chat.reply(|p| matches!(p, Pending::TitleDelete(_)), Ok(json!({})));
+	chat.reply(|p| matches!(p, Pending::ErrandDelete(_)), Ok(json!({})));
 	assert!(chat.app.left().is_empty(), "nothing to keep out of the lists");
 	// The name the agent gives the session asked in is nobody's.
 	chat.update_in("t1", json!({"sessionUpdate": "session_info_update", "title": "Naming a chat"}));
@@ -198,7 +201,7 @@ fn a_question_the_agent_refuses_leaves_the_name_and_is_not_asked_again_at_once()
 	let mut chat = naming(able());
 	turn(&mut chat, "fix the build of the docs");
 	let refused = RpcError { code: -32603, message: "no".to_owned(), data: None };
-	chat.reply(|p| matches!(p, Pending::TitleNew), Err(refused.clone()));
+	chat.reply(|p| matches!(p, Pending::ErrandNew(What::Title)), Err(refused.clone()));
 	assert_eq!(title(&chat), Some("fix the build of the docs"));
 	turn(&mut chat, "and the tests");
 	assert_eq!(asked(&chat), 0, "not after every turn");
@@ -209,7 +212,7 @@ fn a_question_the_agent_refuses_leaves_the_name_and_is_not_asked_again_at_once()
 	}
 	turn(&mut chat, "last");
 	open(&mut chat, "t1");
-	chat.reply(|p| matches!(p, Pending::TitleStep { needed: true }), Err(refused));
+	chat.reply(|p| matches!(p, Pending::ErrandStep { needed: true, .. }), Err(refused));
 	assert_eq!(sent_as(&chat, "session/delete", 1)[0]["params"]["sessionId"], "t1");
 	let asked_in_t1 =
 		|m: &Value| m["method"] == "session/prompt" && m["params"]["sessionId"] == "t1";

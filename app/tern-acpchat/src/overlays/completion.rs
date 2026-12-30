@@ -13,14 +13,17 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use stencil_acp::acp;
-use stencil_textbuf::trigger::{self, Start};
+use stencil_textbuf::{
+	fuzzy,
+	trigger::{self, Start},
+};
 use tern_sdk::{Key, Node, ui};
 
 use crate::{
 	composer::Composer,
 	files::Files,
 	msg::Msg,
-	overlay::{Action, item_key},
+	overlay::{Action, item_key, moved},
 };
 
 /// The completion list's key in `layer` (its events arrive as
@@ -42,15 +45,23 @@ pub struct Command {
 
 /// The icon of command `name`, for the names agents share.
 fn icon(name: &str) -> &'static str {
+	let name = name.trim_start_matches('/');
 	match name.rsplit(':').next().unwrap_or(name) {
-		"model" | "models" => "sparkle",
-		"mode" | "approvals" | "permissions" | "allowed-tools" => "shield",
-		"config" | "settings" | "statusline" => "gear",
-		"effort" | "thinking" | "memory" => "brain",
+		"model" | "models" | "modelpreset" => "model",
+		"mode" | "approvals" | "permissions" | "allowed-tools" | "security" | "security-review" => {
+			"shield"
+		},
+		"secrets" => "lock",
+		"setup" => "gear",
+		"config" | "settings" | "statusline" => "settings",
+		"effort" | "cost" | "usage" | "status" => "gauge",
+		"thinking" | "memory" => "brain",
+		"rename" => "pencil",
 		"agent" => "user",
 		"agents" | "tasks" | "fleet" => "users",
 		"sessions" | "resume" | "history" => "history",
-		"new" | "clear" => "plus",
+		"new" => "plus",
+		"clear" => "eraser",
 		"fork" | "branch" => "branch",
 		"rewind" | "undo" => "undo",
 		"copy" => "copy",
@@ -59,24 +70,39 @@ fn icon(name: &str) -> &'static str {
 		"login" => "log-in",
 		"logout" | "quit" | "exit" => "log-out",
 		"help" => "help",
-		"review" | "security-review" | "pr-comments" => "eye",
-		"mcp" => "server",
+		"review" | "pr-comments" => "eye",
+		"mcp" => "mcp",
 		"init" => "file-plus",
-		"add-dir" => "folder-go",
-		"cost" | "usage" | "stats" | "status" | "context" => "gauge",
-		"compact" => "layers",
-		"retry" => "refresh",
+		"add-dir" => "folderPlus",
+		"remove-dir" => "folderMinus",
+		"stats" => "stats",
+		"context" => "context",
+		"compact" => "compress",
+		"retry" => "redo",
 		"jobs" => "jobs",
 		"session" => "info",
 		"export" => "download",
-		"move" | "dirs" => "folder",
-		"delete" | "remove-dir" => "trash",
+		"move" => "folderMove",
+		"dirs" => "folder-go",
+		"delete" => "trash",
 		"plan" | "plan-review" | "todo" | "todos" => "list-checks",
-		"doctor" | "bug" | "debug" => "bug",
+		"goal" | "pause_goal" | "resume_goal" => "goal",
+		"guided-goal" => "compass",
+		"precise" => "precise",
+		"git" => "git",
+		"restart" => "restart",
+		"doctor" => "stethoscope",
+		"bug" | "debug" => "bug",
 		"terminal-setup" | "bashes" | "ps" => "terminal",
 		"btw" | "feedback" => "message",
 		"theme" | "output-style" => "palette",
-		_ => "slash",
+		"browser" | "web" => "globe",
+		"simplify" => "shrink",
+		"reload-skills" => "refresh",
+		"skills" | "run-skill-generator" => "skill",
+		"plugins" | "extensions" => "extension",
+		_ if name.contains(':') => "skill",
+		_ => "action",
 	}
 }
 
@@ -86,12 +112,59 @@ struct Row {
 	text:   String,
 	/// What the row shows: a command, a file's or folder's name.
 	label:  String,
+	/// End of the matching command prefix in bytes. Other hits are unmarked.
+	prefix: usize,
 	/// A dim second column: what a command does, where a file lies.
 	detail: Option<String>,
 	/// What a command is set to.
 	value:  Option<String>,
 	/// Its icon.
 	icon:   &'static str,
+}
+
+/// Match names first, then commands whose description contains the query.
+/// Like omp, mark only the characters typed from the start of the name.
+fn command_rows(commands: &[Command], query: &str) -> Vec<Row> {
+	let mut ranked = fuzzy::rank(commands.iter(), query, |c| c.name.as_str());
+	// Enter runs what is typed: `/session` is not `/sessions`.
+	ranked.sort_by_key(|hit| hit.item.name != query);
+	if ranked.len() < LIMIT && !query.is_empty() && !query.starts_with('/') {
+		let names: stencil_hash::HashSet<_> = ranked.iter().map(|hit| &hit.item.name).collect();
+		let needle = stencil_i18n::search_key(query);
+		let details = commands.iter().filter(|c| {
+			!names.contains(&c.name) && stencil_i18n::search_key(&c.detail).contains(&needle)
+		});
+		let remaining = LIMIT - ranked.len();
+		ranked.extend(
+			details
+				.take(remaining)
+				.map(|item| fuzzy::Ranked { item, hits: Vec::new() }),
+		);
+	}
+	ranked
+		.into_iter()
+		.take(LIMIT)
+		.map(|hit| {
+			let command = hit.item;
+			let prefix = if hit.hits.iter().copied().eq(0..hit.hits.len()) {
+				command
+					.name
+					.char_indices()
+					.nth(hit.hits.len())
+					.map_or(command.name.len(), |(at, _)| at)
+			} else {
+				0
+			};
+			Row {
+				text: format!("/{} ", command.name),
+				label: command.name.clone(),
+				prefix,
+				detail: (!command.detail.is_empty()).then(|| command.detail.clone()),
+				value: command.value.clone(),
+				icon: icon(&command.name),
+			}
+		})
+		.collect()
 }
 
 /// The composer's completion list.
@@ -197,22 +270,8 @@ impl Completion {
 				canonical = format!("ck:{skill}");
 				query = &canonical;
 			}
-			let mut ranked = stencil_textbuf::fuzzy::rank(commands.iter(), query, |c| c.name.as_str());
-			// Enter runs what is typed: `/session` is not `/sessions`.
-			ranked.sort_by_key(|hit| hit.item.name != query);
-			self.rows = ranked
-				.into_iter()
-				.take(LIMIT)
-				.map(|hit| Row {
-					text:   format!("/{} ", hit.item.name),
-					label:  hit.item.name.clone(),
-					detail: (!hit.item.detail.is_empty()).then(|| hit.item.detail.clone()),
-					value:  hit.item.value.clone(),
-					icon:   icon(&hit.item.name),
-				})
-				.collect();
+			self.rows = command_rows(commands, query);
 			self.from = 0;
-			query.clone_into(&mut self.query);
 		} else {
 			let Some(found) = trigger::find(before, before.len(), "@", Start::Token, None) else {
 				return;
@@ -255,29 +314,16 @@ impl Completion {
 		self.asked = None;
 	}
 
-	/// The text before the caret with row `i` accepted.
-	fn applied(&self, i: usize) -> Option<String> {
-		let row = self.rows.get(i)?;
-		Some(format!("{}{}", &self.before[..self.from], row.text))
-	}
-
-	/// The dim suffix the highlighted row would add at the caret, or the
-	/// command's input hint while its argument is still empty.
-	pub fn ghost(&self, composer: &Composer) -> String {
-		// The mention bar draws what is typed in its own field.
-		if self.files || composer.cursor != len16(&composer.text) {
-			return String::new();
-		}
-		if !self.is_open()
-			&& let Some(hint) = &self.hint
-			&& self.asked.as_deref() == Some(composer.text.as_str())
+	/// The list previews command names. Only an argument hint goes in the
+	/// editor.
+	pub fn ghost(&self, composer: &Composer) -> &str {
+		if self.asked.as_deref() == Some(composer.text.as_str())
+			&& composer.cursor == len16(&composer.text)
 		{
-			return hint.clone();
+			self.hint.as_deref().unwrap_or_default()
+		} else {
+			""
 		}
-		self
-			.applied(self.selected)
-			.and_then(|next| next.strip_prefix(composer.text.as_str()).map(str::to_owned))
-			.unwrap_or_default()
 	}
 
 	/// Keys while the list is open; whether the key was used.
@@ -298,12 +344,8 @@ impl Completion {
 			}
 			return esc;
 		}
-		let count = self.rows.len();
-		if key.is("up") {
-			self.selected = (self.selected + count - 1) % count;
-			true
-		} else if key.is("down") {
-			self.selected = (self.selected + 1) % count;
+		if let Some(at) = moved(key, self.selected, self.rows.len()) {
+			self.selected = at;
 			true
 		} else if key.is("escape") {
 			self.dismiss();
@@ -311,10 +353,11 @@ impl Completion {
 		} else if key.is("tab") {
 			self.accept(self.selected, composer)
 		} else if key.is("enter") {
-			// Enter on a row the draft already reads sends it.
-			let changes = self
-				.applied(self.selected)
-				.is_some_and(|next| next.trim_end() != self.before.trim_end());
+			// Enter runs a complete command, including the /setting alias.
+			let typed = self.before[self.from..].trim_end();
+			let changes = self.rows.get(self.selected).is_some_and(|row| {
+				row.text.trim_end() != typed && !(typed == "/setting" && row.label == "settings")
+			});
 			if changes {
 				self.accept(self.selected, composer)
 			} else {
@@ -326,18 +369,18 @@ impl Completion {
 		}
 	}
 
-	/// A click on the list: `Select` highlights a row, `Activate` accepts it.
-	/// A scope's button lists its files.
+	/// A click on a command or its phone fill arrow completes the name.
+	/// In the mention picker a selection moves the file preview.
 	pub fn action(&mut self, action: &Action, composer: &mut Composer) {
 		match action {
 			Action::Act(scope) => self.rescope(scope == GIT),
-			Action::Select(item) => {
-				if let Ok(i) = item_key(item).parse::<usize>() {
+			Action::Select(item) | Action::Activate(item) => {
+				let Ok(i) = item_key(item).parse::<usize>() else {
+					return;
+				};
+				if self.files && matches!(action, Action::Select(_)) {
 					self.selected = i;
-				}
-			},
-			Action::Activate(item) => {
-				if let Ok(i) = item_key(item).parse::<usize>() {
+				} else {
 					self.accept(i, composer);
 				}
 			},
@@ -373,12 +416,18 @@ impl Completion {
 		}
 		let list_id = format!("layer.{KEY}.select.list");
 		let rows = self.rows.iter().enumerate().map(|(i, r)| {
-			let mut item = ui::item(r.label.as_str()).key(i).icon(r.icon);
+			let (prefix, rest) = r.label.split_at(r.prefix);
+			let label = match (prefix, rest) {
+				("", _) => ui::Text::from(rest),
+				(_, "") => ui::span(prefix).style("mark").into(),
+				_ => [ui::span(prefix).style("mark"), ui::span(rest)].into(),
+			};
+			let mut item = ui::item(label).key(i).icon(r.icon);
 			if let Some(detail) = &r.detail {
-				item = item.detail(ui::span(detail.as_str()).style("dim"));
+				item = item.detail(ui::span(detail.as_str()).style("muted"));
 			}
 			if let Some(value) = &r.value {
-				item = item.prop("value", value);
+				item = item.value(ui::span(value.as_str()).style("muted"));
 			}
 			item
 		});
@@ -391,8 +440,7 @@ impl Completion {
 					ui::col().key("select").role("omp.select").child(
 						ui::list()
 							.key("list")
-							.max_lines(8)
-							.filter(self.query.as_str())
+							.max_lines(10)
 							.empty(stencil_i18n::tr!("overlays_completion.no_commands").into_owned())
 							.selected(format!("{list_id}.{}", self.selected))
 							.on_select(move |item| msg(Action::Select(item.to_owned())))
@@ -521,6 +569,7 @@ fn file_row(path: &str) -> Row {
 			format!("@{path}{end}")
 		},
 		label:  name.to_owned(),
+		prefix: 0,
 		detail: (!dir.is_empty()).then(|| dir.to_owned()),
 		value:  None,
 		icon:   if folder { "folder" } else { "file" },
@@ -561,7 +610,7 @@ mod tests {
 		let composer = composer(text);
 		let commands = [command("review", "Review a file")];
 		completion.update(&composer, &commands, &agent(), &mut Files::default(), Path::new("/"));
-		completion.ghost(&composer)
+		completion.ghost(&composer).to_owned()
 	}
 
 	#[test]
@@ -569,7 +618,44 @@ mod tests {
 		assert_eq!(ghost("/review "), "file to review");
 		assert_eq!(ghost("/review a"), "");
 		assert_eq!(ghost("/compact "), "", "no input, no hint");
-		assert_eq!(ghost("/review"), " ", "the list's own ghost while typing the name");
+		assert_eq!(ghost("/rev"), "");
+		assert_eq!(ghost("/review"), "");
+	}
+
+	#[test]
+	fn slash_marks_only_name_prefixes_and_keeps_the_draft_literal_until_accepted() {
+		let mut completion = Completion::default();
+		let mut composer = composer("/se");
+		let commands = [
+			command("sessions", "Open a session"),
+			command("session", "Details"),
+			Command { value: Some("off".into()), ..command("precise", "Check work") },
+			command("config", "Settings"),
+		];
+		let mut files = Files::default();
+		completion.update(&composer, &commands, &[], &mut files, Path::new("/"));
+		let overlay = completion.node("input").unwrap();
+		let list = &overlay.child_nodes()[0].child_nodes()[0];
+		let rows = list.child_nodes();
+		assert_eq!(rows.len(), 4);
+		assert_eq!(rows[0].props()["label"], json!([{"t":"se", "s":"mark"}, {"t":"ssions"}]));
+		assert_eq!(rows[2].props()["label"], "precise");
+		assert_eq!(rows[2].props()["value"][0]["t"], "off");
+		assert_eq!(rows[3].props()["label"], "config");
+		assert!(completion.key_press(&Key::named("down"), &mut composer));
+		assert_eq!(completion.ghost(&composer), "");
+		assert!(completion.key_press(&Key::named("tab"), &mut composer));
+		assert_eq!(composer.text, "/session ");
+
+		composer.set("/session", None);
+		completion.update(&composer, &commands, &[], &mut files, Path::new("/"));
+		assert!(!completion.key_press(&Key::named("enter"), &mut composer));
+		assert_eq!(composer.text, "/session");
+
+		composer.set("/se", None);
+		completion.update(&composer, &commands, &[], &mut files, Path::new("/"));
+		completion.action(&Action::Select("layer.complete.select.list.0".into()), &mut composer);
+		assert_eq!(composer.text, "/sessions ");
 	}
 
 	#[test]

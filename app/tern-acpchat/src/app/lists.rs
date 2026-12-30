@@ -33,26 +33,29 @@ const VIBE_SET_TITLE: &str = "_session/set_title";
 /// What the lists show besides what the agent lists.
 pub(super) struct Lists {
 	/// The models used last.
-	recents: Recents,
+	recents:     Recents,
 	/// The user's marks on the agent's sessions.
-	marks:   Marks,
+	marks:       Marks,
 	/// The public model directory, empty until read.
-	catalog: Arc<Catalog>,
+	catalog:     Arc<Catalog>,
 	/// The directory being read; `None` before the first look at the models.
-	reading: Option<Receiver<Catalog>>,
+	reading:     Option<Receiver<Catalog>>,
 	/// The sessions open in Tern's panes, being asked for.
-	open:    Option<Receiver<HashMap<String, bool>>>,
+	open:        Option<Receiver<HashMap<String, bool>>>,
+	/// Errors opening Git or a configuration file in the chat's window.
+	open_errors: (flume::Sender<String>, Receiver<String>),
 }
 
 impl Lists {
 	/// The lists of `agent`, whose state is kept under `state_dir`.
 	pub(super) fn new(state_dir: &std::path::Path, agent: &str) -> Self {
 		Self {
-			recents: Recents::open(state_dir, agent),
-			marks:   Marks::new(state_dir, agent),
-			catalog: Arc::default(),
-			reading: None,
-			open:    None,
+			recents:     Recents::open(state_dir, agent),
+			marks:       Marks::new(state_dir, agent),
+			catalog:     Arc::default(),
+			reading:     None,
+			open:        None,
+			open_errors: flume::unbounded(),
 		}
 	}
 }
@@ -183,6 +186,26 @@ impl App {
 		}
 	}
 
+	/// Ask the window to open a path without blocking the chat on its answer.
+	pub(super) fn open_path(
+		&mut self,
+		open: crate::PathHook,
+		path: std::path::PathBuf,
+		error_key: &'static str,
+	) {
+		let tx = self.lists.open_errors.0.clone();
+		let wake = self.wake();
+		let spawned = Builder::new("acp-open", Qos::User).spawn(move || {
+			if let Err(why) = open(&path) {
+				let _ = tx.send(stencil_i18n::tr!(error_key, error = why));
+				wake.wake();
+			}
+		});
+		if let Err(error) = spawned {
+			self.hint(stencil_i18n::tr!(error_key, error = error.to_string()));
+		}
+	}
+
 	/// Takes what the threads read, for the list that shows it.
 	pub(super) fn drain_lists(&mut self) {
 		let newest = |rx: &Receiver<Catalog>| rx.try_iter().last();
@@ -200,6 +223,9 @@ impl App {
 			},
 			Some(Err(TryRecvError::Disconnected)) => self.lists.open = None,
 			Some(Err(TryRecvError::Empty)) | None => {},
+		}
+		while let Ok(error) = self.lists.open_errors.1.try_recv() {
+			self.hint(error);
 		}
 	}
 

@@ -18,6 +18,7 @@ use super::{
 use crate::{
 	BranchFrom, Start,
 	config::{choices, select_of},
+	ledger::Choice,
 	model::{Divider, Entry, Tone},
 	osc,
 	overlay::{self, Feed},
@@ -991,6 +992,9 @@ impl App {
 		// The agent reads the account's usage through a live session, so it
 		// has a full snapshot only once one exists.
 		self.refresh_quota();
+		if self.session.started || self.launch.model.is_none() {
+			self.choose_again();
+		}
 		if let Some(saved) = default_model
 			&& let Some((model, effort)) =
 				saved_model(&self.transcript.session.config, self.session.legacy.as_ref(), saved)
@@ -1029,6 +1033,7 @@ impl App {
 					attachments: Vec::new(),
 					delivery: Delivery::Interrupt,
 					held: false,
+					own: None,
 				});
 			}
 		}
@@ -1036,6 +1041,82 @@ impl App {
 			Some(Wanted::New) => self.new_session(),
 			Some(Wanted::Stored(id, place, title)) => self.reopen_in(id, place, title),
 			None => self.drain_queue(ui),
+		}
+	}
+
+	/// The model and thinking level the session runs on, as far as the agent
+	/// tells.
+	pub(super) fn running_on(&self) -> Choice {
+		let config = &self.transcript.session.config;
+		let current = |category| {
+			let (_, select) = select_of(config, &category)?;
+			Some(select.current_value.0.to_string())
+		};
+		let model = acp::SessionConfigOptionCategory::Model;
+		let legacy = self.session.legacy.as_ref();
+		let named = match select_of(config, &model) {
+			Some((_, select)) => crate::config::current_name(select).map(str::to_owned),
+			None => legacy.and_then(|m| Some(legacy_find(m, &m.current)?.name.clone())),
+		};
+		Choice {
+			model: current(model).or_else(|| legacy.map(|m| m.current.clone())),
+			named,
+			effort: current(acp::SessionConfigOptionCategory::ThoughtLevel),
+		}
+	}
+
+	/// Keeps what the open session runs on for when it is opened again. Not
+	/// while one opens or a change is unanswered: that isn't settled yet.
+	pub(super) fn keep_choice(&self) {
+		let Some(session) = &self.session.id else {
+			return;
+		};
+		let choice = self.running_on();
+		if choice == Choice::default() || self.opening_session() || self.settling() {
+			return;
+		}
+		if let Err(err) = self.session.ledger.choose(&session.0, choice) {
+			tracing::warn!(%err, "keeping a session's model failed");
+		}
+	}
+
+	/// Puts a session opened again back on the model and thinking level it was
+	/// left on: many agents bring it back on their default.
+	fn choose_again(&mut self) {
+		let Some(Choice { model, named, effort }) = self
+			.session
+			.id
+			.as_ref()
+			.and_then(|id| self.session.ledger.choice(&id.0))
+		else {
+			return;
+		};
+		// The launch's own level goes after this.
+		let effort = effort.filter(|_| self.session.started || self.launch.effort.is_none());
+		let config = &self.transcript.session.config;
+		let legacy = self.session.legacy.as_ref();
+		let offered = |saved: &str| {
+			let model = acp::SessionConfigOptionCategory::Model;
+			config_pick(config, &model, saved).is_some()
+				|| legacy.is_some_and(|models| legacy_find(models, saved).is_some())
+		};
+		// `default` names whatever is the default now, not what the session
+		// ran on: the agent knows that better. A model the session no longer
+		// lists by its id is looked for by its name.
+		let by = match (model, named) {
+			(Some(id), _) if id == "default" => None,
+			(Some(id), Some(name)) if !offered(&id) && offered(&name) => Some(name),
+			(id, _) => id,
+		};
+		let model = by.and_then(|saved| saved_model(config, legacy, &saved));
+		if let Some((model, own)) = model {
+			return self.switch_model(model, effort.map(acp::SessionConfigValueId::new).or(own));
+		}
+		let level = acp::SessionConfigOptionCategory::ThoughtLevel;
+		if let Some(effort) = effort
+			&& config_pick(config, &level, &effort).is_some()
+		{
+			self.apply_effort(&effort);
 		}
 	}
 

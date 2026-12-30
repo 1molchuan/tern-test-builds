@@ -161,7 +161,7 @@ impl App {
 						self.adopt(ui, r.session_id, r.modes, r.config_options, default.as_deref());
 						// The turn a sign-in waited for went with the old session.
 						if self.prompts.turn.is_none() && std::mem::take(&mut self.sign_in.restart) {
-							self.restart_signed_in();
+							self.restart_agent();
 						}
 					},
 					Err(err) => {
@@ -193,20 +193,21 @@ impl App {
 				}
 			},
 			Pending::Fork => match serde_json::from_value::<acp::ForkSessionResponse>(result) {
-				Ok(r) if self.agent.caps().is_some_and(|c| c.load_session) => {
+				Ok(r) => {
 					let source = request.params.get("sessionId").and_then(Value::as_str);
 					if let Some(source) = source
 						&& let Err(err) = self.session.ledger.copy(source, &r.session_id.0)
 					{
-						tracing::warn!(%err, "copying the turns' times and usage failed");
+						tracing::warn!(%err, "copying the turns' times, usage and model failed");
 					}
-					let origin = self.session.origin.take();
-					self.reopen(r.session_id);
-					self.session.origin = origin;
-				},
-				Ok(r) => {
-					self.transcript.forget_rewind_context();
-					self.adopt(ui, r.session_id, r.modes, r.config_options, None);
+					if self.agent.caps().is_some_and(|c| c.load_session) {
+						let origin = self.session.origin.take();
+						self.reopen(r.session_id);
+						self.session.origin = origin;
+					} else {
+						self.transcript.forget_rewind_context();
+						self.adopt(ui, r.session_id, r.modes, r.config_options, None);
+					}
 				},
 				Err(err) => self.malformed("session/fork", &err),
 			},
@@ -289,6 +290,7 @@ impl App {
 				if let Some(effort) = effort {
 					self.apply_effort(&effort.0);
 				}
+				self.keep_choice();
 				self.drain_queue(ui);
 			},
 			Pending::Steer => self.steered(ui, SteerOutcome::parse(&result)),
@@ -344,10 +346,10 @@ impl App {
 			Pending::SideMode(note) => self.side_ask(note),
 			Pending::SidePrompt(note) => self.side_settled(note, Ok(result)),
 			Pending::SideDelete(note) => self.side_deleted(note, true),
-			Pending::TitleNew => self.title_opened(result),
-			Pending::TitleStep { .. } => self.title_step(),
-			Pending::TitlePrompt => self.title_answered(),
-			Pending::TitleDelete(session) => self.forget_left(&session),
+			Pending::ErrandNew(what) => self.errand_opened(what, result),
+			Pending::ErrandStep { what, .. } => self.errand_step(what),
+			Pending::ErrandPrompt(what) => self.errand_answered(ui, what),
+			Pending::ErrandDelete(session) => self.forget_left(&session),
 			Pending::TitleStore => {},
 			// Closing stopped what ran; the session itself stays open here.
 			Pending::Halt => self.reattach(),
@@ -377,6 +379,7 @@ impl App {
 				if let Some(effort) = effort {
 					self.apply_effort(&effort.0);
 				}
+				self.keep_choice();
 				self.drain_queue(ui);
 			},
 		}
@@ -460,11 +463,16 @@ impl App {
 				self.prompts.turn = None;
 				self.status.settled = Some((osc::State::Idle, None));
 				ui.raw(osc::IDLE);
-				self.sign_in.resend =
-					Some(Queued { text, attachments, delivery: Delivery::Interrupt, held: false });
+				self.sign_in.resend = Some(Queued {
+					text,
+					attachments,
+					delivery: Delivery::Interrupt,
+					held: false,
+					own: None,
+				});
 				// Signed in meanwhile, which only a restarted agent knows.
 				if std::mem::take(&mut self.sign_in.restart) {
-					return self.restart_signed_in();
+					return self.restart_agent();
 				}
 				self.open_auth_for(&err, need);
 			},
@@ -572,9 +580,11 @@ impl App {
 			// what needs leave is refused.
 			Pending::SideMode(note) => self.side_ask(note),
 			Pending::Side(note) | Pending::SidePrompt(note) => self.side_settled(note, Err(err)),
-			Pending::TitleNew | Pending::TitlePrompt => self.title_failed(&err.message),
-			Pending::TitleStep { needed } => self.title_refused(needed, &err),
-			Pending::TitleDelete(_) | Pending::TitleStore => {
+			Pending::ErrandNew(what) | Pending::ErrandPrompt(what) => {
+				self.errand_failed(what, &err.message);
+			},
+			Pending::ErrandStep { what, needed } => self.errand_refused(what, needed, &err),
+			Pending::ErrandDelete(_) | Pending::TitleStore => {
 				let method = request.method;
 				tracing::debug!(method, code = err.code, message = %err.message, "refused, unmissed");
 			},
@@ -627,8 +637,10 @@ impl App {
 				self.side_settled(note, Err(withdrawn_error()));
 			},
 			Pending::SideDelete(note) => self.side_deleted(note, false),
-			Pending::TitleNew | Pending::TitleStep { .. } | Pending::TitlePrompt => {
-				self.title_failed(&withdrawn_error().message);
+			Pending::ErrandNew(what)
+			| Pending::ErrandStep { what, .. }
+			| Pending::ErrandPrompt(what) => {
+				self.errand_failed(what, &withdrawn_error().message);
 			},
 			Pending::SetMode(_) | Pending::SetConfig { .. } | Pending::SetLegacyModel { .. } => {
 				self.drain_queue(ui);

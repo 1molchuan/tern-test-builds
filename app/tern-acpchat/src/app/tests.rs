@@ -40,6 +40,7 @@ use crate::{
 
 mod carry;
 mod diagnostics;
+mod modes;
 mod news;
 mod notes;
 mod opencode;
@@ -47,6 +48,7 @@ mod panels;
 mod restarts;
 mod rewind;
 mod secrets;
+mod settings;
 mod sheets;
 mod shell;
 mod titles;
@@ -554,6 +556,7 @@ fn queued(text: &str) -> Queued {
 		attachments: Vec::new(),
 		delivery:    Delivery::Interrupt,
 		held:        false,
+		own:         None,
 	}
 }
 
@@ -1216,6 +1219,8 @@ impl Chat {
 			path: std::ffi::OsString::new(),
 			fork: None,
 			open_sessions: None,
+			open_git: None,
+			open_file: None,
 			tern_version: "1.0.0".to_owned(),
 			exe: None,
 			mcp_servers: Vec::new(),

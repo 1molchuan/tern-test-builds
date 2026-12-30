@@ -214,6 +214,7 @@ impl App {
 			attachments: Vec::new(),
 			delivery:    Delivery::FollowUp,
 			held:        false,
+			own:         None,
 		});
 		self.drain_queue(ui);
 	}
@@ -229,6 +230,7 @@ impl App {
 			attachments: user.sent.clone(),
 			delivery:    Delivery::Interrupt,
 			held:        false,
+			own:         None,
 		};
 		self.go_back(entry, Some(again));
 	}

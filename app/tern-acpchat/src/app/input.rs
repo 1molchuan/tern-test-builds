@@ -275,7 +275,8 @@ impl App {
 				&& let Some(log) = self.transcript.observed_mut(call)
 			{
 				log.expand_all();
-			} else if let Some(shortcut @ (Shortcut::Thinking | Shortcut::Tools)) = shortcut(key, true)
+			} else if let Some(shortcut @ (Shortcut::Thinking | Shortcut::Tools | Shortcut::Todos)) =
+				shortcut(key, true)
 			{
 				self.shortcut(ui, shortcut, false);
 			} else if let Some(aside) = self.aside() {
@@ -405,7 +406,8 @@ impl App {
 			Shortcut::CopyDraft => self.copy_draft(ui, true),
 			Shortcut::Agents => self.open_roster(),
 			Shortcut::Todos => {
-				self.transcript.toggle_todos();
+				let child = self.screen.child.as_ref().map(|(call, _)| call.as_str());
+				view::tools::todo::toggle(&mut self.transcript, child);
 			},
 			Shortcut::Help => {
 				self.local(ui, "help", "");
@@ -587,6 +589,7 @@ impl App {
 					attachments: Vec::new(),
 					delivery: Delivery::FollowUp,
 					held: false,
+					own: None,
 				});
 			},
 			dock::Action::Send(text) => self.send_text(ui, text, Delivery::Interrupt),
@@ -650,7 +653,13 @@ impl App {
 			whole.push_str(suffix);
 			self.submit(ui, &whole, delivery);
 		} else if !self.command(ui, &text) {
-			self.dispatch(ui, Queued { text, attachments: Vec::new(), delivery, held: false });
+			self.dispatch(ui, Queued {
+				text,
+				attachments: Vec::new(),
+				delivery,
+				held: false,
+				own: None,
+			});
 		}
 	}
 
@@ -755,6 +764,7 @@ impl App {
 					attachments: Vec::new(),
 					delivery:    Delivery::Interrupt,
 					held:        false,
+					own:         None,
 				};
 				self.say_after(ui, prompt, ends);
 			},
@@ -772,6 +782,12 @@ impl App {
 				}
 			},
 			Effect::PickModel => self.open_model(),
+			Effect::PickSetting(id) => self.pick_setting(&id),
+			Effect::EditSettings(path) => {
+				if let Some(open) = self.launch.open_file.clone() {
+					self.open_path(open, path, "app_commands.no_settings_file");
+				}
+			},
 			Effect::RenameSession { id, title } => self.rename_session(id, title),
 			Effect::MarkSession { id, change } => self.mark_session(&id, change),
 			Effect::DeleteSession(id) => {
@@ -832,6 +848,7 @@ impl App {
 			},
 			Effect::SetConfig { id, value } => self.set_config(id, value),
 			Effect::SetMode(mode) => self.set_mode(mode),
+			Effect::Judge(model) => self.set_judge(model),
 			Effect::Load { id, cwd, add_dirs, title } => {
 				if self.prompts.turn.is_some() {
 					self.hint(

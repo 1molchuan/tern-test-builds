@@ -16929,7 +16929,7 @@ zh-Hans = "选择模式"
 zh-Hant = "選擇模式"
 
 [commands.config]
-en = "Change the agent's settings"
+en = "Change settings for this session"
 ar = "تغيير إعدادات الوكيل"
 bg = "Промени настройките на агента"
 bn = "এজেন্টের সেটিংস পরিবর্তন করুন"
@@ -16970,8 +16970,8 @@ tr = "Ajanın ayarlarını değiştir"
 uk = "Змінити налаштування агента"
 ur = "ایجنٹ کی ترتیبات بدلیں"
 vi = "Thay đổi cài đặt của tác nhân"
-zh-Hans = "更改智能体设置"
-zh-Hant = "更改智慧代理設定"
+zh-Hans = "更改当前会话设置"
+zh-Hant = "變更目前的工作階段設定"
 
 [commands.sessions]
 en = "Open an earlier session"
@@ -20498,3 +20498,148 @@ zh-Hant = "還沒有可用來命名的內容"
 en = "{agent} has no option {option}"
 zh-Hans = "{agent} 没有选项 {option}"
 zh-Hant = "{agent} 沒有選項 {option}"
+
+[commands.guided_goal]
+en = "Have the agent interview you, then work on the goal"
+zh-Hans = "让智能体先向你问清目标，再按目标自主工作"
+zh-Hant = "讓智慧體先向你問清目標，再依目標自主工作"
+
+[commands.precise]
+en = "Check replies for work left undone and have the agent finish it"
+zh-Hans = "检查回复是否留下没做完的事，并让智能体接着做完"
+zh-Hant = "檢查回覆是否留下沒做完的事，並讓智慧體接著做完"
+
+[commands.git]
+en = "Open the Git view"
+zh-Hans = "打开 Git 界面"
+zh-Hant = "開啟 Git 介面"
+
+[commands.settings]
+en = "Edit configuration files and session settings"
+zh-Hans = "编辑配置文件和当前会话设置"
+zh-Hant = "編輯設定檔和目前的工作階段設定"
+
+[settings.search]
+en = "Search settings"
+zh-Hans = "搜索设置"
+zh-Hant = "搜尋設定"
+
+[settings.files]
+en = "Configuration files"
+zh-Hans = "配置文件"
+zh-Hant = "設定檔"
+
+[settings.user]
+en = "User settings"
+zh-Hans = "用户设置"
+zh-Hant = "使用者設定"
+
+[settings.project]
+en = "Project settings"
+zh-Hans = "项目设置"
+zh-Hant = "專案設定"
+
+[settings.local]
+en = "Local project settings"
+zh-Hans = "项目本地设置"
+zh-Hant = "專案本機設定"
+
+[settings.custom]
+en = "Custom configuration"
+zh-Hans = "自定义配置"
+zh-Hant = "自訂設定"
+
+[settings.session]
+en = "Current session"
+zh-Hans = "当前会话"
+zh-Hant = "目前的工作階段"
+
+[app_commands.no_settings_file]
+en = "Couldn't open the configuration file: {error}"
+zh-Hans = "无法打开配置文件：{error}"
+zh-Hant = "無法開啟設定檔：{error}"
+
+[commands.restart]
+en = "Restart the agent and reopen this session"
+zh-Hans = "重启智能体并恢复当前会话"
+zh-Hant = "重新啟動智慧體並恢復目前工作階段"
+
+[app_goals.no_goal_mode]
+en = "{agent} has no goal mode"
+zh-Hans = "{agent} 没有目标模式"
+zh-Hant = "{agent} 沒有目標模式"
+
+[app_goals.guided]
+en = "Guided goal"
+zh-Hans = "引导设定目标"
+zh-Hant = "引導設定目標"
+
+[app_precise.on]
+en = "Precise mode on: {model} checks {agent}'s replies"
+zh-Hans = "精确模式已开启，检查 {agent} 回复的是：{model}"
+zh-Hant = "精確模式已開啟，檢查 {agent} 回覆的是：{model}"
+
+[app_precise.off]
+en = "Precise mode off"
+zh-Hans = "精确模式已关闭"
+zh-Hant = "精確模式已關閉"
+
+[app_precise.cheapest]
+en = "its cheapest model"
+zh-Hans = "它最便宜的模型"
+zh-Hant = "它最便宜的模型"
+
+[app_precise.model]
+en = "Precise mode's checks go to {model}"
+zh-Hans = "精确模式的检查改用：{model}"
+zh-Hant = "精確模式的檢查改用：{model}"
+
+[app_precise.went_on]
+en = "Precise mode {attempt}/{max}: {followup}"
+zh-Hans = "精确模式 {attempt}/{max}：{followup}"
+zh-Hant = "精確模式 {attempt}/{max}：{followup}"
+
+[app_precise.unjudged]
+en = "Precise mode couldn't check the reply: {error}"
+zh-Hans = "精确模式没能检查这次回复：{error}"
+zh-Hant = "精確模式沒能檢查這次回覆：{error}"
+
+[app_commands.still_setting_up]
+en = "{agent} is still being set up"
+zh-Hans = "{agent} 还在安装"
+zh-Hant = "{agent} 還在安裝"
+
+[app_commands.git_needs_a_tern_pane]
+en = "The Git view needs a Tern pane"
+zh-Hans = "Git 界面只能在 Tern 的面板里打开"
+zh-Hant = "Git 介面只能在 Tern 的面板裡開啟"
+
+[app_commands.no_git_view]
+en = "Couldn't open the Git view: {error}"
+zh-Hans = "无法打开 Git 界面：{error}"
+zh-Hant = "無法開啟 Git 介面：{error}"
+
+[overlays_picker.title_judges]
+en = "Checking model"
+zh-Hans = "检查用模型"
+zh-Hant = "檢查用模型"
+
+[overlays_picker.cheapest]
+en = "Cheapest model"
+zh-Hans = "最便宜的模型"
+zh-Hant = "最便宜的模型"
+
+[overlays_picker.cheapest_detail]
+en = "Tern picks the cheapest one the agent offers"
+zh-Hans = "由 Tern 在智能体提供的模型里挑最便宜的"
+zh-Hant = "由 Tern 在智慧體提供的模型裡挑最便宜的"
+
+[view_transcript.started_by_tern]
+en = "Started by Tern"
+zh-Hans = "由 Tern 发起"
+zh-Hant = "由 Tern 發起"
+
+[app_commands.no_repository]
+en = "{path} is in no Git repository"
+zh-Hans = "{path} 不在 Git 仓库里"
+zh-Hant = "{path} 不在 Git 儲存庫裡"

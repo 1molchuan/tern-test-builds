@@ -563,18 +563,13 @@ fn sheet_icon(role: &str) -> Option<Icon> {
 	icons::named(name)
 }
 
-/// Target box in window px relative to the layer, shared by placement and
-/// the host's room claim. The target usually belongs to a different region:
+/// Target box in window px relative to the layer for the host's room claim.
+/// The target usually belongs to a different region:
 /// `offset_in(target, layer)` would walk all the way to the document root.
-fn target_box(
-	st: &State,
-	ui: &Document,
-	anchor: &Anchor,
-	layer: NodeId,
-) -> Option<(gfx::Rect, Side)> {
-	let (target, side) = match anchor {
-		Anchor::Node { id, side } => (st.nodes.get(id)?.el, *side),
-		Anchor::Caret(id) => (st.nodes.get(id)?.caret?, Side::Below),
+fn target_box(st: &State, ui: &Document, anchor: &Anchor, layer: NodeId) -> Option<gfx::Rect> {
+	let target = match anchor {
+		Anchor::Node { id, .. } => st.nodes.get(id)?.el,
+		Anchor::Caret(id) => st.nodes.get(id)?.caret?,
 		_ => return None,
 	};
 	// `rect_now` also handles inline anchors (and returns an empty rect
@@ -587,7 +582,7 @@ fn target_box(
 	if matches!(anchor, Anchor::Caret(_)) {
 		origin.x -= CARET_INSET * st.zoom;
 	}
-	Some((gfx::Rect::from_origin_size(origin, rect.size()), side))
+	Some(gfx::Rect::from_origin_size(origin, rect.size()))
 }
 
 /// The card with its body at the height its children occupy. A scroll
@@ -618,7 +613,7 @@ pub(crate) fn float(st: &State, ui: &Document, m: &Mounted, layer: NodeId) -> Op
 	let (card, body) = (o.card?, o.body?);
 	let anchor = o.anchor.as_ref()?;
 	if matches!(anchor, Anchor::Caret(_) | Anchor::Node { .. }) {
-		let (rect, _) = target_box(st, ui, anchor, layer)?;
+		let rect = target_box(st, ui, anchor, layer)?;
 		let room = (GAP + MARGIN).mul_add(st.zoom, card_height(ui, card, body, o.foot));
 		Some(crate::Float::Anchored { top: rect.y, bottom: rect.bottom(), room })
 	} else if matches!(anchor, Anchor::Edge(_))
@@ -636,7 +631,7 @@ pub(crate) fn float(st: &State, ui: &Document, m: &Mounted, layer: NodeId) -> Op
 
 /// Places a node- or caret-anchored card beside its anchor (layout is up
 /// to date); hides it while the anchor is not drawn.
-pub fn fit(cx: &mut Cx<'_>, _node: &Node, m: &mut Mounted) {
+pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let el = m.el;
 	let Some(o) = m.get::<Ov>() else { return };
 	let (Some(card), Some(body)) = (o.card, o.body) else {
@@ -692,12 +687,20 @@ pub fn fit(cx: &mut Cx<'_>, _node: &Node, m: &mut Mounted) {
 	}
 	let target = match anchor {
 		Anchor::Node { id, side } => cx.st.nodes.get(id).map(|m| (m.el, *side, false)),
-		Anchor::Caret(id) => cx
-			.st
-			.nodes
-			.get(id)
-			.and_then(|m| m.caret)
-			.map(|n| (n, Side::Below, true)),
+		Anchor::Caret(id) => {
+			// Keep the composer's controls visible when suggestions fit above
+			// the caret, including on the centered welcome screen.
+			let side = if Props(node.props()).str("role") == Some("omp.autocomplete") {
+				Side::Above
+			} else {
+				Side::Below
+			};
+			cx.st
+				.nodes
+				.get(id)
+				.and_then(|m| m.caret)
+				.map(|n| (n, side, true))
+		},
 		_ => unreachable!("only positional anchors reach placement"),
 	}
 	.filter(|&(target, ..)| ui.contains(target) && ui.is_attached(target) && ui.rendered(target));
@@ -719,7 +722,7 @@ pub fn fit(cx: &mut Cx<'_>, _node: &Node, m: &mut Mounted) {
 		BoxAnchor::Node(node)
 	};
 	ui.observe_layer_anchor(card, |doc, node, p| {
-		doc.toggle_class(node, "above", p.side == Side::Above)
+		doc.toggle_class(node, "above", p.side == Side::Above);
 	});
 	ui.set_layer_anchor_sizing(
 		card,

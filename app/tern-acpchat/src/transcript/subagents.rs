@@ -140,6 +140,10 @@ pub struct Stream {
 #[derive(Debug)]
 enum Part {
 	Call(usize),
+	Plan {
+		key:     String,
+		entries: Vec<acp::PlanEntry>,
+	},
 	Said(Range<usize>),
 	Thought {
 		text:    Range<usize>,
@@ -151,6 +155,28 @@ enum Part {
 }
 
 impl Stream {
+	/// A child owns its plan ids. Replace the checklist where it first
+	/// appeared, invalidating only this conversation's cached nodes.
+	pub(super) fn plan(&mut self, id: Option<&str>, entries: Vec<acp::PlanEntry>, now: u64) {
+		let key = id.map_or_else(|| "plan".to_owned(), |id| format!("{id}/plan"));
+		let at = self
+			.parts
+			.iter()
+			.position(|part| matches!(part, Part::Plan { key: old, .. } if *old == key));
+		match (at, entries.is_empty()) {
+			(Some(i), true) => {
+				self.parts.remove(i);
+			},
+			(Some(i), false) => self.parts[i] = Part::Plan { key, entries },
+			(None, false) => {
+				self.end_thought(now);
+				self.parts.push(Part::Plan { key, entries });
+			},
+			(None, true) => return,
+		}
+		self.rev += 1;
+	}
+
 	pub(super) fn call(&mut self, index: usize, now: u64) {
 		self.end_thought(now);
 		self.parts.push(Part::Call(index));
@@ -258,6 +284,8 @@ pub enum ChildPart<'a> {
 	},
 	/// A call, including any nested subagent task.
 	Call(&'a Tool),
+	/// This child's checklist, with its own fold key.
+	Plan { key: &'a str, entries: &'a [acp::PlanEntry] },
 }
 
 /// A task with its own transcript, borrowed by the tray and child view.
@@ -476,6 +504,7 @@ impl<'a> Observed<'a> {
 		parts.iter().filter_map(move |part| {
 			Some(match part {
 				Part::Call(i) => ChildPart::Call(self.parent.tool(&self.tool.children[*i])?),
+				Part::Plan { key, entries } => ChildPart::Plan { key, entries },
 				Part::Said(range) => ChildPart::Reply(self.tool.said.get(range.clone())?),
 				Part::Thought { text, started, took } => ChildPart::Thought {
 					text:    self.tool.thought.get(text.clone())?,
@@ -503,6 +532,7 @@ impl<'a> Observed<'a> {
 		let Log::Local(log) = self.log else {
 			return match self.parts().next_back() {
 				Some(ChildPart::Call(tool)) => tool.title.as_str(),
+				Some(ChildPart::Plan { entries, .. }) => in_progress(entries).unwrap_or(self.prompt),
 				Some(
 					ChildPart::Reply(text) | ChildPart::Prompt(text) | ChildPart::Thought { text, .. },
 				) => text,

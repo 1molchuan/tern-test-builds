@@ -215,6 +215,7 @@ fn a_claude_task_is_a_subagent_to_open_and_put_away() {
 		.parts()
 		.map(|part| match part {
 			ChildPart::Call(call) => call.id.clone(),
+			ChildPart::Plan { key, .. } => key.to_owned(),
 			ChildPart::Reply(text) | ChildPart::Prompt(text) | ChildPart::Thought { text, .. } => {
 				text.to_owned()
 			},
@@ -1252,6 +1253,7 @@ fn plan_updates_keep_one_card_per_id_and_removal_hides_it() {
 	assert_eq!(card.props()["collapsed"], false, "open while the turn runs");
 	assert!(find(card, "md").is_some());
 	let list = at(&nodes, "main.p1/plan").expect("the items plan");
+	assert_eq!(list.props()["role"], "omp.tool.todo");
 	assert_eq!(list.props()["target"], "0/1");
 	assert!(find(list, "checklist").is_some());
 
@@ -1264,12 +1266,12 @@ fn plan_updates_keep_one_card_per_id_and_removal_hides_it() {
 	t.end_turn(End::Response(json!({"stopReason": "end_turn"})), 2_000);
 	let nodes = render(&t);
 	let list = at(&nodes, "main.p1/plan").expect("the items plan");
-	assert_eq!(list.props()["collapsed"], true, "folded once the turn ended");
-	t.toggle("p1/plan", false);
-	assert_eq!(t.fold("p1/plan"), Some(false));
+	assert_eq!(list.props()["collapsed"], false, "a checklist stays open like omp's");
+	t.toggle("p1/plan", true);
+	assert_eq!(t.fold("p1/plan"), Some(true));
 	let nodes = render(&t);
 	let list = at(&nodes, "main.p1/plan").expect("the items plan");
-	assert_eq!(list.props()["collapsed"], false, "the user's fold wins");
+	assert_eq!(list.props()["collapsed"], true, "the user's fold wins");
 
 	// A replayed plan lands in a done turn.
 	let mut t = Transcript::new();

@@ -109,7 +109,7 @@ impl App {
 			Event::Update(note) => {
 				self.call_settled(&note);
 				if self.side_update(&note)
-					|| self.title_update(&note)
+					|| self.errand_update(&note)
 					|| self.read_aside(&note)
 					|| self.leaving_update(&note)
 					|| self.gave_up(&note.session_id)
@@ -161,6 +161,7 @@ impl App {
 						&self.launch.agent.id,
 						&self.transcript.session.config,
 					);
+					self.keep_choice();
 				}
 				if effect == transcript::Effect::Commands {
 					self.draft.completion.commands_changed();
@@ -711,7 +712,7 @@ impl App {
 		ui.raw(osc::IDLE);
 		self.refresh_agy(false);
 		if std::mem::take(&mut self.sign_in.restart) {
-			return self.restart_signed_in();
+			return self.restart_agent();
 		}
 		self.drain_queue(ui);
 	}
@@ -754,7 +755,7 @@ impl App {
 		self.agent.quota = super::Quota::default();
 		self.drop_reading();
 		self.sides_gone();
-		self.titles_gone();
+		self.errands_gone();
 		self.session.doomed = None;
 		self.session.leaving.restarted();
 		self.requests.clear(&mut self.overlays);
