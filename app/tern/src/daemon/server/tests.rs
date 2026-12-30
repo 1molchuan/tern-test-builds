@@ -7533,6 +7533,86 @@ fn automatic_sleep_waits_for_background_jobs_after_the_turn() {
 	);
 }
 
+/// Commands and subagents a chat shows on the tray, or only counts, keep it
+/// awake as its job lines do, until they end.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn automatic_sleep_waits_for_background_work_on_the_tray() {
+	let dir = tempfile::tempdir().unwrap();
+	let (wakeup, mut daemon, _window, _) = sleepy_daemon(dir.path(), "exit 0");
+	let pane = daemon.panes.get_mut(&7).unwrap();
+	pane.term.screen_mut().feed(b"\x1b]7501;state=done\x07");
+	answer(7, pane);
+	let job = idle_job(&mut daemon);
+	let mut seq = 1;
+	let mut feed = |daemon: &mut Daemon, ops: serde_json::Value| {
+		seq += 1;
+		let frame = serde_json::json!({"sf": "s1", "s": seq, "ops": ops});
+		let pane = daemon.panes.get_mut(&7).unwrap();
+		pane
+			.term
+			.screen_mut()
+			.feed(format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+		answer(7, pane);
+	};
+	let card = |item: &str| {
+		serde_json::json!([
+			["add", "tray", "dock", null, {"id": "tray", "k": "col", "p": {"role": "omp.tray"}, "c": [
+				{"id": "card", "k": "col", "p": {
+					"role": "omp.tray.card", "item": item, "ref": "it", "status": "running",
+				}},
+			]}],
+		])
+	};
+
+	for item in ["agent", "job"] {
+		feed(&mut daemon, card(item));
+		assert!(daemon.can_sleep(7), "an explicit Hibernate pane is still allowed");
+		for (status, sleeps) in [
+			("running", false),
+			("queued", false),
+			("failed", true),
+			("stopped", true),
+			("done", true),
+		] {
+			feed(&mut daemon, serde_json::json!([["set", "card", {"status": status}]]));
+			assert_eq!(daemon.sleep_candidate(7, false).is_ok(), sleeps, "{item} {status}");
+		}
+		feed(&mut daemon, serde_json::json!([["del", "tray"]]));
+	}
+
+	feed(
+		&mut daemon,
+		serde_json::json!([
+			["add", "hud", "dock", null, {"id": "hud", "k": "row", "p": {"role": "omp.hud"}, "c": [
+				{"id": "seg", "k": "row", "p": {"role": "omp.hud.seg", "key": "agents"}, "c": [
+					{"id": "count", "k": "text", "p": {"text": "1"}},
+				]},
+			]}],
+		]),
+	);
+	assert!(daemon.sleep_candidate(7, false).is_err(), "a counted subagent works");
+	feed(&mut daemon, serde_json::json!([["set", "count", {"text": "0"}]]));
+	assert!(daemon.sleep_candidate(7, false).is_ok(), "no subagent works");
+
+	idle_job(&mut daemon);
+	feed(&mut daemon, card("job"));
+	daemon.scan_idle_with(daemon.defaults.hibernate.clone());
+	settle_sleep(&mut daemon, &wakeup);
+	assert!(
+		daemon.panes[&7].sleep.is_awake() && job.alive(),
+		"the running command keeps the pane awake"
+	);
+	feed(&mut daemon, serde_json::json!([["set", "card", {"status": "done"}]]));
+	idle_job(&mut daemon);
+	daemon.scan_idle_with(daemon.defaults.hibernate.clone());
+	settle_sleep(&mut daemon, &wakeup);
+	assert!(
+		daemon.panes[&7].is_hibernated() && !job.alive(),
+		"the pane can sleep when the command ends"
+	);
+}
+
 /// A program put to sleep while it works is heard working again once it
 /// woke.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
