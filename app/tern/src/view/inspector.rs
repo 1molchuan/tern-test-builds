@@ -240,7 +240,7 @@ impl Verb {
 		let Some(tray) = &data.tray else { return false };
 		match self {
 			Self::Hub => return tray.hub,
-			Self::Tape => return !tray.readonly,
+			Self::Tape => return tray.tape,
 			Self::Finished => return data.done.is_some(),
 			Self::Open
 				if data

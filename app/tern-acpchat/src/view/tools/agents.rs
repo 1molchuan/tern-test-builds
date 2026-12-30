@@ -393,7 +393,7 @@ pub(crate) fn step<'a>(tool: &'a Tool, cwd: &Path) -> (Cow<'a, str>, String) {
 }
 
 /// How a step went, as its row says it (`state`).
-pub(in crate::view) const fn step_state(status: ToolStatus) -> &'static str {
+pub(crate) const fn step_state(status: ToolStatus) -> &'static str {
 	match status {
 		ToolStatus::Pending | ToolStatus::Running => "run",
 		ToolStatus::Done => "ok",

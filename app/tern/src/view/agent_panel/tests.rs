@@ -2253,6 +2253,57 @@ fn archiving_a_child_the_user_keeps_open_leaves_its_tab() {
 }
 
 #[test]
+fn the_work_tape_opens_the_nested_agents_own_chat_and_shows_its_steps() {
+	let mut r = task_rig();
+	let (task, pane, _) = r.make_running("Review", "review");
+	let there = By { home: host_of(pane), me: Some(&task.chat) };
+	let nested = api::start(&mut r.app.session, there, Start {
+		agent: "claude".into(),
+		title: Some("Review".into()),
+		prompt: "review the login flow".into(),
+		..Start::default()
+	})
+	.unwrap();
+	let child = task_pane(&r.app.session, &nested.chat);
+	add_chat(&mut r.app.session, child, true);
+	feed_frame(
+		&mut r.app.session,
+		child,
+		json!([
+			["add", "check", "main", null, {"id":"check", "k":"tool", "p":{
+				"name":"read", "title":"Read", "target":"login.rs", "at":1_700_000_001_000_u64,
+				"status":"done", "took":1000
+			}}]
+		]),
+	);
+	feed_frame(
+		&mut r.app.session,
+		r.main,
+		json!([
+			["add", "sheet", "layer", null, {"id":"sheet","k":"overlay",
+				"p":{"role":"omp.overlay.tape","size":"full","modal":true}, "c":[
+					{"id":"tape","k":"col","p":{"role":"omp.tape","now":1_700_000_003_000_u64}}
+				]}]
+		]),
+	);
+	redraw(&mut r.app);
+	let labels = r.app.ui.query_all(".sf-tape-label").unwrap();
+	assert_eq!(labels.len(), 2);
+	assert_eq!(r.app.ui.query_all(".sf-tape-origin .ico").unwrap().len(), 2);
+	press(&mut r.app, Key::Down);
+	redraw(&mut r.app);
+	let steps = r.app.ui.query_all(".sf-tape-call").unwrap();
+	assert!(
+		steps
+			.iter()
+			.any(|&el| text_of(&r.app, el).contains("login.rs"))
+	);
+	click(&mut r.app, ".sf-tape-open");
+	redraw(&mut r.app);
+	assert_eq!(r.app.session.focus_id(), Some(child));
+}
+
+#[test]
 fn an_agent_shows_in_the_tray_of_the_chat_that_started_it_until_it_is_put_away() {
 	let mut r = task_rig();
 	let (task, pane, worker) = r.make_running("Tidy up", "tidy up");

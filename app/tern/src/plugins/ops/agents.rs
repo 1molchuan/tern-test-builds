@@ -221,12 +221,17 @@ pub(crate) fn took_place_of(pane: &Pane) -> Vec<String> {
 		.collect()
 }
 
-/// [`transcript`], unless a subagent's conversation or a session still loading
-/// stands in its place.
-pub(crate) fn own_transcript(pane: &Pane) -> Option<Vec<Turn>> {
+/// The pane's chat, unless a subagent's conversation or a session still
+/// loading stands in its place.
+pub(crate) fn own_chat(pane: &Pane) -> Option<&Surface> {
 	let surface = chat(pane)?;
 	let own = standing(pane).is_none_or(|says| says["own"] != false);
-	(own && tern_surface::View::viewing(surface).is_none()).then(|| transcript(pane))
+	(own && tern_surface::View::viewing(surface).is_none()).then_some(surface)
+}
+
+/// [`transcript`] while the pane shows its own chat.
+pub(crate) fn own_transcript(pane: &Pane) -> Option<Vec<Turn>> {
+	own_chat(pane).map(|_| transcript(pane))
 }
 
 /// One turn of a chat: a prompt and all that came of it. Prompts that joined

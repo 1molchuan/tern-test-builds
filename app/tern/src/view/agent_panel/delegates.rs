@@ -11,6 +11,7 @@ use stencil_ui::NodeId;
 use tern_surface::{
 	Asker, ExcerptAct,
 	fleet::Status,
+	tape,
 	tray::{Delegate, DelegateAct, Switch},
 };
 
@@ -20,9 +21,12 @@ use super::{
 	state::{SubtaskState, TaskOps, failure_note},
 	usage,
 };
+#[cfg(native)]
+use crate::session::orchestration::api;
 use crate::{
 	agent_snapshot as read,
 	attention::{self, Asking},
+	plugins::ops::agents,
 	program::Program,
 	session::{
 		Pane, Session, hosts,
@@ -32,8 +36,6 @@ use crate::{
 		},
 	},
 };
-#[cfg(native)]
-use crate::{plugins::ops::agents, session::orchestration::api};
 
 /// Both directions of the chat links drawn in the dock.
 #[derive(Default, PartialEq)]
@@ -114,6 +116,8 @@ struct Wait {
 /// What an agent's chat tells of it, at a version of its screen.
 struct Told {
 	version: u64,
+	/// Read lazily, only for a caller showing its Work Tape.
+	steps:   Option<Rc<[tape::Step]>>,
 	about:   About,
 	reply:   String,
 	/// What it asks its user.
@@ -420,6 +424,16 @@ fn cards(
 	found: &[Delegated<'_>],
 	now: f64,
 ) -> Vec<Delegate> {
+	let showing_tape = session
+		.pane(chat)
+		.and_then(agents::chat)
+		.is_some_and(|surface| {
+			let doc = surface.doc();
+			doc.get("layer").is_some_and(|layer| {
+				doc.children(layer)
+					.any(|overlay| read::role(overlay) == "omp.overlay.tape")
+			})
+		});
 	let mut above: Vec<&str> = Vec::new();
 	found
 		.iter()
@@ -429,6 +443,11 @@ fn cards(
 			above.push(&d.task.title);
 			if let Some(pane) = d.pane {
 				look(session, panel, told, pane, &d.task.agent, now);
+				if showing_tape && let Some(info) = told.get_mut(&pane.id) {
+					info.steps.get_or_insert_with(|| {
+						agents::own_chat(pane).map_or_default(|surface| tape::steps(surface.doc()))
+					});
+				}
 			}
 			let told = d.pane.and_then(|p| told.get(&p.id));
 			Delegate { under, ..card(session, chat, d, told) }
@@ -475,7 +494,7 @@ fn look(
 	} else {
 		kept
 	};
-	told.insert(pane.id, Told { version, about, reply, asking, switch });
+	told.insert(pane.id, Told { version, steps: None, about, reply, asking, switch });
 }
 
 #[cfg(native)]
@@ -577,6 +596,9 @@ fn card(session: &Session, chat: u64, d: &Delegated<'_>, told: Option<&Told>) ->
 		doing,
 		asks: task.state == State::AwaitingApproval,
 		since: begun.filter(|_| !over),
+		created_ms: task.created_ms,
+		ended_ms: task.ended_ms,
+		steps: told.and_then(|t| t.steps.clone()).unwrap_or_default(),
 		took: begun
 			.zip(task.ended_ms)
 			.filter(|_| over)

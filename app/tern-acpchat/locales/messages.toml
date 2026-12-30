@@ -17108,6 +17108,11 @@ vi = "Fork cuộc trò chuyện này sang khung mới"
 zh-Hans = "在新窗格中创建此对话的分支"
 zh-Hant = "在新窗格中建立此對話的分支"
 
+[commands.hub]
+en = "Show subagents and background jobs on the Work Tape"
+zh-Hans = "在工作磁带上查看子代理和后台任务"
+zh-Hant = "在工作磁帶上查看子代理和背景工作"
+
 [commands.agents]
 en = "Show the subagents"
 ar = "عرض الوكلاء الفرعيين"

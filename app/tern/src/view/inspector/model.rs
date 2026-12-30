@@ -59,14 +59,13 @@ pub(super) struct Snapshot {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Tray {
 	/// Its node: the `id` every tray action goes to.
-	pub node:     String,
-	/// Nothing may be changed through it but by what its cards' own menus
-	/// offer, when it sends those.
-	pub readonly: bool,
+	pub node: String,
+	/// A `fleet.tape` action opens the Work Tape.
+	pub tape: bool,
 	/// An `agents.open` action on it opens omp's agent hub.
-	pub hub:      bool,
+	pub hub:  bool,
 	/// The `ref` its closer look shows, while one is open.
-	pub peek:     Option<String>,
+	pub peek: Option<String>,
 }
 
 /// One subagent.
@@ -238,12 +237,17 @@ pub(super) fn read_with_clocks(
 	let peek_ref = peek
 		.and_then(|p| str_of(p, "ref"))
 		.filter(|r| !r.is_empty());
-	let tray = tray_node.map(|t| Tray {
-		node:     t.id().to_owned(),
-		readonly: flag(t, "readonly"),
-		hub:      flag(t, "hub"),
-		peek:     peek_ref.or_else(|| str_of(t, "peek")).map(str::to_owned),
-	});
+	let tray = tray_node
+		.map(|t| Tray {
+			node: t.id().to_owned(),
+			tape: !flag(t, "readonly") || flag(t, "tape"),
+			hub:  flag(t, "hub"),
+			peek: peek_ref.or_else(|| str_of(t, "peek")).map(str::to_owned),
+		})
+		.or_else(|| {
+			let dock = doc.get("dock").filter(|d| flag(d, "tape"))?;
+			Some(Tray { node: dock.id().to_owned(), tape: true, ..Tray::default() })
+		});
 	let readonly = tray_node.is_some_and(|t| flag(t, "readonly") && !flag(t, "menus"));
 	let mut cards = HashMap::default();
 	let mut group = None;

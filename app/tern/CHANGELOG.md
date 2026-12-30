@@ -41,6 +41,7 @@ versions (`src/changelog.rs`).
 - Claude Code and Codex chats need neither Node.js nor Bun: a machine without them gets Tern's own copy of Bun with the first chat
 - **Fork and rewind anywhere**: right-click or long-press a message, in omp's chat too, to copy, edit, retry, rewind to or fork from it
 - **Subagent cards**: subagents show above the composer with their current step, result, tokens and time; open one to read it, or stop it from its card
+- `/hub` opens the Work Tape in every agent chat. Open a built-in subagent’s thread or jump to a delegated agent’s chat from its track.
 - **Plan reader**: agents' plans open with contents, comments, editing and a choice of model; `/plan-review` brings the last one back
 - **Shell commands**: `!cmd` in an agent chat runs a command and shares its output with the agent; `!!cmd` keeps it to you
 - Agents write formulas as typeset math instead of plain text: Tern tells each one that its chat draws Markdown and LaTeX, not a terminal (Settings › Agents › ACP chats › Ask agents for Markdown and LaTeX)

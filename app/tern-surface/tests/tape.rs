@@ -10,6 +10,42 @@ use tern_surface::Output;
 
 use crate::support::Pane;
 
+#[test]
+fn hosted_tracks_follow_changes_and_open_the_chat_even_when_an_approval_waits() {
+	use tern_surface::tray::{Delegate, DelegateAct};
+
+	let mut p = pane();
+	let mut agent = Delegate {
+		id: "review".into(),
+		name: "UxDialogs".into(),
+		agent: "Codex".into(),
+		created_ms: 50_000,
+		open: true,
+		asks: true,
+		..Delegate::default()
+	};
+	p.view
+		.set_delegates(&p.app.ui, &Rc::from([agent.clone()]), 120_000.0);
+	p.sync();
+	assert_eq!(p.app.ui.query_all(".sf-tape-lane").unwrap().len(), 4);
+	assert_eq!(p.app.ui.query_all(".sf-tape-origin .ico").unwrap().len(), 1);
+	for _ in 0..3 {
+		key(&mut p, Key::Down);
+	}
+	agent.doing = "Waiting".into();
+	p.view
+		.set_delegates(&p.app.ui, &Rc::from([agent]), 121_000.0);
+	p.sync();
+	assert_eq!(text(&p, ".sf-tape-insp-title"), "Waiting");
+	assert_eq!(key(&mut p, Key::Enter), vec![
+		Output::Delegate { id: "review".into(), act: DelegateAct::Open, at: None },
+		Output::Event(act("fleet.tape", "off")),
+	]);
+	p.view.set_delegates(&p.app.ui, &Rc::default(), 122_000.0);
+	p.sync();
+	assert_eq!(key(&mut p, Key::Enter)[0], Output::Event(act("tray.thread", "UxDialogs")));
+}
+
 /// Two minutes of fleet: `UxDialogs` editing since 0:40, `UxCharts` failing at
 /// 1:00 on `cpu.rs:652` after editing until then, a running job.
 fn pane() -> Pane {

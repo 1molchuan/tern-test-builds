@@ -3,6 +3,49 @@
 use super::*;
 use crate::{model::AsideState, overlay::Report};
 
+#[test]
+fn hub_opens_during_a_turn_and_shows_the_selected_subagent_in_place() {
+	let mut chat = claude(false);
+	chat.submit("review", Delivery::Interrupt);
+	chat.submit("/hub", Delivery::FollowUp);
+	assert!(chat.app.overlays.contains("tape"));
+	assert!(chat.app.prompts.queue.is_empty());
+	chat.tells(
+		"s1",
+		json!({
+			"sessionUpdate": "tool_call", "toolCallId": "one", "status": "in_progress",
+			"title": "Task", "kind": "think", "_meta": {"claudeCode": {"toolName": "Task"}},
+			"rawInput": {"description": "Review", "prompt": "go", "subagent_type": "Explore"}
+		}),
+	);
+	chat.tells(
+		"s1",
+		json!({
+			"sessionUpdate": "tool_call", "toolCallId": "search", "status": "in_progress",
+			"title": "Grep", "kind": "search", "rawInput": {"pattern": "parse"},
+			"_meta": {"claudeCode": {"toolName": "Grep", "parentToolUseId": "one"}}
+		}),
+	);
+	chat.app.feed_panels();
+	let overlay = chat.app.overlays.nodes().pop().unwrap();
+	let lane = &overlay.child_nodes()[0].child_nodes()[0];
+	assert_eq!(lane.child_nodes()[0].props()["tool"], "grep");
+	chat.act("layer.tape.tracks", "tray.thread", lane.props()["ref"].clone());
+	assert_eq!(chat.app.screen.child.as_ref().unwrap().0, "one");
+	assert!(!chat.app.overlays.contains("tape"));
+	chat.app.key(&mut chat.ui, &chord("escape"));
+	assert!(chat.app.screen.child.is_none());
+}
+
+#[test]
+fn a_tray_of_hosted_chats_alone_can_open_and_close_the_work_tape() {
+	let mut chat = Chat::agy();
+	chat.act("dock", "fleet.tape", json!("on"));
+	assert!(chat.app.overlays.contains("tape"));
+	chat.act("layer.tape.tracks", "fleet.tape", json!("off"));
+	assert!(!chat.app.overlays.modal());
+}
+
 /// Claude's adapter, able to fork and delete.
 fn claude(delete: bool) -> Chat {
 	let mut session = json!({"fork": {}, "close": {}, "list": {}});

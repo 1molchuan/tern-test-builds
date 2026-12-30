@@ -172,8 +172,10 @@ pub(super) fn node(cx: &Tray<'_>) -> Node<Msg> {
 		.role("omp.tray")
 		.prop("quiet", quiet)
 		.prop("hub", true)
+		.prop("tape", true)
 		.prop("readonly", true)
 		.prop("menus", true)
+		.on_action("fleet.tape", Msg::Dock(Action::Tape))
 		.on_action("agents.open", Msg::Dock(Action::Agents));
 	for (name, what) in Act::HOST {
 		tray = tray.on_action_with(name, move |a| {
@@ -189,7 +191,7 @@ pub(super) fn node(cx: &Tray<'_>) -> Node<Msg> {
 }
 
 /// The host's word for a status, and its tone.
-const fn state(status: ToolStatus) -> (&'static str, &'static str) {
+pub(crate) const fn state(status: ToolStatus) -> (&'static str, &'static str) {
 	match status {
 		ToolStatus::Running => ("running", "accent"),
 		ToolStatus::Pending => ("queued", "muted"),

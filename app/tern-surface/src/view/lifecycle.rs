@@ -602,6 +602,7 @@ impl View {
 		if whole {
 			changed |= sync_caption(&mut cx);
 			let mut decos = crate::tray::sync(&mut cx, tray_keys);
+			changed |= crate::tape::sync(&mut cx);
 			crate::agents::sync(&mut cx);
 			decos |= sync_brand(&mut cx);
 			decos |= sync_attach(&mut cx);
@@ -1023,6 +1024,9 @@ impl View {
 			due(t);
 		}
 		if let Some(t) = crate::tray::tick(ui, st, now) {
+			due(t);
+		}
+		if !hibernated && let Some(t) = crate::tape::tick(ui, st, now) {
 			due(t);
 		}
 		next
