@@ -32,7 +32,7 @@
 
 验证：Mac 全工作区 clippy，Windows、Linux、网页版编译检查（C 代码用替代编译器跳过），格式、lint、文档测试通过。16844 个测试，16 个失败：12 个是已知的本机环境失败；3 个（`delegate_defaults` 2 个、`a_task_starts_with…`）读到了本机真实的模型列表，换空配置目录后通过；1 个（`a_wrapper_leaving_its_output_open…`）是不稳定的计时测试，首轮通过，单独重跑 6 次失败 1 次，上游没改过那个 crate。用无界面模式截图看了 omp 提问（浅色、深色、滑动卡片）和我们的分标签问答，显示正常。没有连真实的新旧版本主机试过后量子加密，也没有在 Intel Mac、Windows 或手机上试过。
 
-注意：`feat/sidebar-project-hover` 和 `feat/agent-hub` 还没合入这次的 `main`；前者未提交的改动与上游改到同 5 个文件（`omp-phone.css`、`tern-surface/tests/view.rs`、`CHANGELOG.md`、`locales/cli.toml`、`docs/src/guide/agents.md`），合入时要留意。
+同日随后把 `feat/sidebar-project-hover` 和 `feat/agent-hub` 合入 `main`：与上游改到的相同文件都自动合并，两条分支之间只有 2 处各加一行的冲突，双方都保留。`feat/gull` 按要求暂不合并。
 
 ### 2026-12-29 08:00 合并上游到 `5dfe810df`（3 个提交）
 

@@ -1,4 +1,6 @@
-//! omp's Work Tape (`omp.tape`, host feature `tray`): the fleet over time.
+//! Work Tape (`omp.tape`, host feature `tray`): the fleet over time.
+//! Both omp and ACP chats supply their built-in agents. The host appends
+//! delegated chats, whose threads open through [`Output::Delegate`].
 //!
 //! omp opens it on `fleet.tape=on` (the tray's Tape button, `/hub`) as the one
 //! child of a full-size modal overlay (`omp.overlay.tape`), and draws it in
@@ -63,7 +65,7 @@
 //! the sheet), and the host gives it back from wherever else it went
 //! ([`hold`]).
 //!
-//! What it sends, all on the `omp.tape` node: ↵ on a lane (or a double
+//! What it sends the program on the `omp.tape` node: ↵ on its lane (or a double
 //! click on its name, or Open thread) `tray.thread=<ref>` then
 //! `fleet.tape=off`; Esc and Back `fleet.tape=off`; the door of an agent or
 //! job target likewise `tray.thread=<value>` then `fleet.tape=off`, while a
@@ -89,8 +91,8 @@
 //!   `i.sf-tape-fold`…, `i.sf-tape-edge`, `i.sf-tape-cur`) and the lanes, then
 //!   `div.sf-tape-none`;
 //! - a lane: `div.sf-tape-lane[role=option][data-status][data-kind]
-//!   [aria-selected]` holding `div.sf-tape-label` (`div.sf-tape-name`,
-//!   `div.sf-tape-meta`) and `div.sf-tape-track` > `div.sf-tape-strip` of
+//!   [aria-selected]` holding `div.sf-tape-label` (status, name, delegated
+//!   agent's icon and meta) and `div.sf-tape-track` > `div.sf-tape-strip` of
 //!   `div.sf-tape-span[data-state][data-cat][.open][.at][.narrow][.tiny]` (its
 //!   breakdown's `i.sf-tape-cmdtick[data-state][.alt]` among its glyph and
 //!   label);
@@ -113,10 +115,12 @@
 //! pan restyles the strips alone.
 
 mod axis;
+mod hosted;
 mod overview;
 
 use std::borrow::Cow;
 
+pub use hosted::{Step, steps};
 use serde_json::json;
 use stencil_i18n::tr;
 use stencil_term::{Document, Kind, Node};
@@ -421,23 +425,31 @@ fn running(cmds: &[Cmd], at: f64, now: f64) -> Option<usize> {
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Lane {
 	/// Its ref: what `tray.thread` names.
-	r#ref:  String,
+	r#ref:    String,
 	/// Its name.
-	name:   String,
+	name:     String,
 	/// A background job (else an agent).
-	job:    bool,
+	job:      bool,
 	/// Its state.
-	status: Status,
+	status:   Status,
+	/// Present only on lanes the window contributed.
+	delegate: Option<hosted::Origin>,
+	/// The program accepts `tray.retry` for a failure.
+	retry:    bool,
+	/// The agent's lifetime, including time before and after its calls.
+	lifetime: Option<(f64, Option<f64>)>,
 	/// Its one-line facts (`6m 08s · $0.34`), when omp sends them.
-	meta:   Option<String>,
+	meta:     Option<String>,
 	/// Its spans, oldest first.
-	spans:  Vec<Span>,
+	spans:    Vec<Span>,
 }
 
 impl Lane {
-	/// Its first span's start and its last one's end, on an axis ending at
-	/// `now`; `None` without spans.
+	/// The agent's lifetime, falling back to the extent of its spans.
 	fn extent(&self, now: f64) -> Option<(f64, f64)> {
+		if let Some((start, end)) = self.lifetime {
+			return Some((start, end.unwrap_or(now).max(start)));
+		}
 		let first = self.spans.iter().map(|s| s.t0).reduce(f64::min)?;
 		let last = self.spans.iter().map(|s| s.end(now)).reduce(f64::max)?;
 		Some((first, last))
@@ -500,13 +512,18 @@ impl Mix {
 enum Door {
 	/// The host opens this path or URL ([`Output::Open`]).
 	Open(String),
-	/// omp unfolds this item's thread (`tray.thread`), closing the Tape.
+	/// The program unfolds this item's thread (`tray.thread`).
 	Thread(String),
+	/// Tern opens the conversation of this task.
+	Chat(String),
 }
 
 /// The door of `span` in `lane`: its target, else the lane's own thread.
 fn door(lane: &Lane, span: Option<&Span>) -> Door {
 	let Some(t) = span.and_then(|s| s.target.as_ref()) else {
+		if let Some(origin) = &lane.delegate {
+			return Door::Chat(origin.id.clone());
+		}
 		return Door::Thread(lane.r#ref.clone());
 	};
 	match t.kind {
@@ -603,6 +620,9 @@ fn read(doc: &Document, node: &Node) -> (f64, f64, Option<bool>, Vec<Lane>) {
 			r#ref,
 			job: lp.str("kind") == Some("job"),
 			status: Status::parse(lp.str("status").unwrap_or_default()),
+			delegate: None,
+			retry: p.bool("retry").unwrap_or(true),
+			lifetime: lp.num("t0").map(|start| (start, lp.num("t1"))),
 			meta: lp.str("meta").filter(|m| !m.is_empty()).map(str::to_owned),
 			spans,
 		});
@@ -664,22 +684,23 @@ impl Fits {
 /// A drawn lane.
 struct Row {
 	/// Its ref.
-	r#ref: String,
+	r#ref:  String,
 	/// Its row.
-	el:    NodeId,
-	/// Its name column's glyph, name and meta.
-	glyph: NodeId,
-	name:  NodeId,
-	meta:  NodeId,
+	el:     NodeId,
+	/// Its name column's glyph, name, delegate mark and meta.
+	glyph:  NodeId,
+	name:   NodeId,
+	origin: NodeId,
+	meta:   NodeId,
 	/// The strip in its track the window moves, and its `left` and `width`
 	/// as drawn (percent).
-	strip: NodeId,
-	place: (f32, f32),
-	spans: Vec<SpanEl>,
+	strip:  NodeId,
+	place:  (f32, f32),
+	spans:  Vec<SpanEl>,
 	/// The lane it shows and whether it is selected.
-	shown: Option<(Lane, bool)>,
+	shown:  Option<(Lane, bool)>,
 	/// Its meta as drawn.
-	facts: String,
+	facts:  String,
 }
 
 /// A drawn step of the list.
@@ -821,31 +842,35 @@ enum Part {
 #[derive(Default)]
 pub struct Tape {
 	/// The root element.
-	root:   Option<NodeId>,
-	dom:    Option<Dom>,
+	root:       Option<NodeId>,
+	dom:        Option<Dom>,
 	/// The axis and lanes as last read.
-	axis:   Axis,
-	lanes:  Vec<Lane>,
+	axis:       Axis,
+	lanes:      Vec<Lane>,
+	/// The host's agents move independently of the program's surface.
+	hosted_rev: u64,
+	/// Document time at the last advance of a live chat's axis.
+	updated:    Option<f64>,
 	/// The selected lane's ref.
-	sel:    Option<String>,
+	sel:        Option<String>,
 	/// The cursor's time; `None` follows the live edge.
-	cursor: Option<f64>,
+	cursor:     Option<f64>,
 	/// The `follow` prop as last read.
-	follow: Option<bool>,
+	follow:     Option<bool>,
 	/// What the tracks show, and its window as last drawn.
-	view:   View,
-	win:    (f64, f64),
+	view:       View,
+	win:        (f64, f64),
 	/// The virtual length spans are placed against ([`REF_SPREAD`]).
-	uref:   f64,
+	uref:       f64,
 	/// A press under way.
-	drag:   Option<Drag>,
-	rows:   Vec<Row>,
-	marks:  Marks,
-	log:    Log,
+	drag:       Option<Drag>,
+	rows:       Vec<Row>,
+	marks:      Marks,
+	log:        Log,
 	/// The axis' width as last laid out (px); 0 before.
-	width:  f32,
+	width:      f32,
 	/// The keyboard came to it once it was laid out.
-	keyed:  bool,
+	keyed:      bool,
 }
 
 impl Tape {
@@ -932,8 +957,25 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	// Fits its spans to their widths after each draw and as it resizes.
 	m.fit = Some(FitWhen { box_size: true, resize: true, ..FitWhen::default() });
 	cx.st.chrome.tape = Some(id);
-	let (start, now, follow, lanes) = read(cx.doc(), node);
+	let (mut start, mut now, follow, mut lanes) = read(cx.doc(), node);
+	let hosted = &cx.st.chrome.hosted;
+	if !hosted.list.is_empty() {
+		now = now.max(cx.ui.now + hosted.skew);
+		if lanes.is_empty() {
+			start = now;
+		}
+		for agent in hosted.list.iter() {
+			let lane = hosted::lane(agent, now);
+			if let Some((first, last)) = lane.extent(now) {
+				start = start.min(first);
+				now = now.max(last);
+			}
+			lanes.push(lane);
+		}
+	}
 	let t = m.state::<Tape>();
+	t.hosted_rev = hosted.rev;
+	t.updated = (!hosted.list.is_empty() || Props(node.props()).flag("live")).then_some(cx.ui.now);
 	t.axis = Axis::new(start, now, &lanes);
 	t.lanes = lanes;
 	// omp asking to follow (again) brings the cursor to the live edge.
@@ -947,6 +989,39 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 		t.cursor = t.axis.cursor_at(c);
 	}
 	draw(cx.ui, t);
+}
+
+/// A delegate may have changed while the parent sent no new frame.
+pub(crate) fn sync(cx: &mut Cx<'_>) -> bool {
+	let Some(id) = cx.st.chrome.tape.clone() else {
+		return false;
+	};
+	let rev = cx.st.chrome.hosted.rev;
+	if tape_mut(cx.st, &id).is_none_or(|t| t.hosted_rev == rev) {
+		return false;
+	}
+	let Some(node) = cx.doc().get(&id).filter(|n| is_tape(n)) else {
+		return false;
+	};
+	let Some((key, mut m)) = cx.st.nodes.remove_entry(&id) else {
+		return false;
+	};
+	render(cx, node, &mut m, Pass::REDRAW);
+	cx.st.nodes.insert(key, m);
+	true
+}
+
+/// Advance the live edge during a quiet stretch between calls.
+pub(crate) fn tick(ui: &mut UiDocument, st: &mut State, now: f64) -> Option<f64> {
+	let id = st.chrome.tape.clone()?;
+	let t = tape_mut(st, &id)?;
+	let at = t.updated?;
+	if now - at >= 1000.0 {
+		t.axis = Axis::new(t.axis.start, t.axis.now + (now - at), &t.lanes);
+		t.updated = Some(now);
+		draw(ui, t);
+	}
+	t.updated.map(|at| at + 1000.0)
 }
 
 /// After a draw, laid out: takes the keyboard once it shows, and draws
@@ -1677,7 +1752,6 @@ fn keydown(st: &mut State, ui: &mut UiDocument, id: &str, ev: &mut Event) {
 /// Does what control `what` of the Tape `id` does.
 fn press(st: &mut State, ui: &mut UiDocument, id: &str, what: Press, ev: &Event) {
 	let Some(t) = tape_mut(st, id) else { return };
-	let lane = t.lane().cloned();
 	let act =
 		|name: &str, value: String| json!({"ev": "action", "id": id, "act": name, "value": value});
 	let close = act("fleet.tape", "off".to_owned());
@@ -1707,24 +1781,32 @@ fn press(st: &mut State, ui: &mut UiDocument, id: &str, what: Press, ev: &Event)
 				draw(ui, t);
 			}
 		},
-		Press::Thread => {
-			if let Some(l) = lane {
-				out.extend([act("tray.thread", l.r#ref), close]);
+		Press::Thread | Press::Door => {
+			let Some(lane) = t.lane() else { return };
+			if lane.delegate.as_ref().is_some_and(|d| !d.open) {
+				return;
 			}
-		},
-		Press::Door => {
-			let Some(l) = lane else { return };
-			match door(&l, t.moment()) {
+			let span = if what == Press::Door {
+				t.moment()
+			} else {
+				None
+			};
+			match door(lane, span) {
 				Door::Open(target) => {
 					st.out.push(Output::Open { target, mods: ev.mods });
 					st.dirty = true;
+				},
+				Door::Chat(id) => {
+					st.out
+						.push(Output::Delegate { id, act: crate::tray::DelegateAct::Open, at: None });
+					out.push(close);
 				},
 				Door::Thread(r) => out.extend([act("tray.thread", r), close]),
 			}
 		},
 		Press::Retry => {
-			if let Some(l) = lane {
-				out.push(act("tray.retry", l.r#ref));
+			if let Some(l) = t.lane().filter(|l| l.retry) {
+				out.push(act("tray.retry", l.r#ref.clone()));
 			}
 		},
 	}
@@ -2023,11 +2105,14 @@ fn draw_rows(ui: &mut UiDocument, t: &mut Tape, sel: Option<usize>, at: f64, pla
 			ui.set_attr(row.el, "data-status", lane.status.name());
 			ui.set_attr(row.el, "data-kind", if lane.job { "job" } else { "agent" });
 			ui.set_attr(row.el, "aria-selected", if on { "true" } else { "false" });
-			ui.set_attr(
-				row.el,
-				"aria-label",
-				tr!("tape.lane_label", name = lane.name.as_str(), status = lane.status.word()),
-			);
+			let mut label =
+				tr!("tape.lane_label", name = lane.name.as_str(), status = lane.status.word());
+			if let Some(origin) = &lane.delegate {
+				label.push_str(", ");
+				label.push_str(&origin.agent);
+			}
+			ui.set_attr(row.el, "aria-label", label);
+			chips::set_icon(ui, row.origin, lane.delegate.as_ref().map(|d| d.icon));
 			fleet::shape(ui, row.glyph, lane.status);
 			set(ui, row.name, &lane.name);
 			ui.set_attr(row.name, "title", lane.name.clone());
@@ -2188,10 +2273,10 @@ fn new_row(ui: &mut UiDocument, r: &str) -> Row {
 	ui.set_attr(el, "role", "option");
 	ui.set_attr(el, "data-ref", r.to_owned());
 	let lbl = add(ui, el, Tag::Div, "sf-tape-label");
-	let head = add(ui, lbl, Tag::Div, "sf-tape-name");
-	let glyph = fleet::glyph(ui, head, Status::Running);
+	let glyph = fleet::glyph(ui, lbl, Status::Running);
 	ui.add_class(glyph, "sf-tape-glyph");
-	let name = add(ui, head, Tag::Span, "sf-tape-nm");
+	let name = add(ui, lbl, Tag::Span, "sf-tape-nm");
+	let origin = add(ui, lbl, Tag::Span, "sf-tape-origin");
 	let meta = add(ui, lbl, Tag::Div, "sf-tape-meta");
 	let track = add(ui, el, Tag::Div, "sf-tape-track");
 	let strip = add(ui, track, Tag::Div, "sf-tape-strip");
@@ -2200,6 +2285,7 @@ fn new_row(ui: &mut UiDocument, r: &str) -> Row {
 		el,
 		glyph,
 		name,
+		origin,
 		meta,
 		strip,
 		place: (f32::NAN, f32::NAN),
@@ -2384,9 +2470,10 @@ fn draw_insp(ui: &mut UiDocument, t: &mut Tape) {
 		}
 		return;
 	};
-	for el in [i.title, i.meta, i.open] {
+	for el in [i.title, i.meta] {
 		ui.toggle_class(el, "sf-hidden", false);
 	}
+	ui.toggle_class(i.open, "sf-hidden", lane.delegate.as_ref().is_some_and(|d| !d.open));
 	// The lane's own way in, named for what it opens.
 	if let Some(&lbl) = ui.children(i.open).first() {
 		set(
@@ -2540,7 +2627,7 @@ fn door_of(lane: &str, tg: &Target) -> bool {
 
 /// Shows Retry (Re-run for a job) while `lane` failed.
 fn draw_retry(ui: &mut UiDocument, i: &Insp, lane: &Lane) {
-	let failed = lane.status == Status::Failed;
+	let failed = lane.retry && lane.status == Status::Failed;
 	ui.toggle_class(i.retry, "sf-hidden", !failed);
 	if failed {
 		let what = if lane.job {

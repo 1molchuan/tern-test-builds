@@ -871,6 +871,7 @@ struct Sent {
 	done_rows: Vec<(NodeId, String)>,
 	quiet:     bool,
 	readonly:  bool,
+	tape:      bool,
 	menus:     bool,
 	batch:     bool,
 	hidden:    bool,
@@ -975,6 +976,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 			done_rows,
 			quiet: p.flag("quiet"),
 			readonly,
+			tape: p.flag("tape"),
 			menus,
 			batch: p.flag("batch") && !readonly,
 			hidden: p.flag("hidden"),
@@ -996,6 +998,7 @@ fn show(cx: &mut Cx<'_>, m: &mut Mounted, sent: Sent, first: bool) {
 		done_rows,
 		mut quiet,
 		readonly,
+		tape,
 		menus,
 		batch,
 		mut hidden,
@@ -1062,7 +1065,7 @@ fn show(cx: &mut Cx<'_>, m: &mut Mounted, sent: Sent, first: bool) {
 	arrange(ui, t, strip);
 	if let Some(d) = &t.dom {
 		ui.toggle_class(d.root, "phone", phone);
-		ui.toggle_class(d.tape, "sf-hidden", t.readonly);
+		ui.toggle_class(d.tape, "sf-hidden", t.readonly && !tape);
 	}
 	// The closer look the program sent: its card is the selection, and the
 	// panel opens when there is room for it.
@@ -2575,7 +2578,10 @@ fn send(st: &mut State, id: &str, asks: Vec<Ask>) {
 			},
 			Ask::Peek(r) => json!({"ev": "action", "id": id, "act": "tray.peek", "value": r}),
 			Ask::Open(r) => json!({"ev": "action", "id": id, "act": "tray.open", "value": r}),
-			Ask::Tape => json!({"ev": "action", "id": id, "act": "fleet.tape", "value": "on"}),
+			Ask::Tape => {
+				let target = if id == hosted::STAND_IN { "dock" } else { id };
+				json!({"ev": "action", "id": target, "act": "fleet.tape", "value": "on"})
+			},
 		};
 		st.event(ev);
 	}

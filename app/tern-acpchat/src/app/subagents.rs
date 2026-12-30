@@ -103,15 +103,7 @@ impl App {
 	pub(super) fn tray_jobs(&self, terminal: TerminalLookup<'_>) -> Vec<Job<'_>> {
 		self
 			.transcript
-			.jobs()
-			.filter(|job| job.backgrounded() || job.detached())
-			.map(|job| (job, None))
-			.chain(
-				self
-					.transcript
-					.failed_jobs()
-					.map(|(job, took)| (job, Some(took))),
-			)
+			.tray_jobs()
 			.map(|(job, took)| Job {
 				call: &job.id,
 				name: job.command_name().into(),

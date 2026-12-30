@@ -24,6 +24,7 @@
 	}
 
 	.sf-tape {
+		container: sf-tape / inline-size;
 		--tape-lbl: 176px;
 		/* the overview's outside of the window */
 		--tape-dim: light-dark(rgb(255 255 255 / 62%), rgb(0 0 0 / 46%));
@@ -436,31 +437,36 @@
 		background: var(--row-cur);
 	}
 	.sf-tape-label {
-		display: flex;
-		flex-direction: column;
-		gap: 1px;
+		display: grid;
+		grid-template-columns: 12px minmax(0, 1fr);
+		align-items: center;
+		gap: 1px 4px;
 		min-width: 0;
 		padding: 0 14px 0 10px;
+		> .sf-tape-glyph {
+			justify-self: center;
+		}
 	}
-	.sf-tape-name {
-		display: flex;
-		align-items: center;
-		gap: 6px;
+	.sf-tape-nm {
 		min-width: 0;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
 		color: var(--t1);
 		font: 550 13px/16px var(--sans);
-		> .sf-tape-glyph {
-			flex: none;
-		}
-		> .sf-tape-nm {
-			min-width: 0;
-			overflow: hidden;
-			white-space: nowrap;
-			text-overflow: ellipsis;
+	}
+	.sf-tape-origin {
+		display: grid;
+		place-items: center;
+		color: var(--t2);
+		.ico,
+		.logo {
+			width: 12px;
+			height: 12px;
 		}
 	}
 	.sf-tape-meta {
-		padding-left: 14px;
+		min-width: 0;
 		color: var(--t3);
 		font: 400 11.5px/14px var(--sans);
 		white-space: nowrap;
@@ -825,7 +831,7 @@
 		color: var(--t2);
 	}
 	.sf-tape-insp-title {
-		margin: 2px 0 0;
+		margin: 0;
 		color: var(--t1);
 		font: 550 15px/20px var(--sans);
 		letter-spacing: -0.01em;
@@ -1008,6 +1014,59 @@
 		gap: 3px;
 		> span:last-child {
 			margin-left: 2px;
+		}
+	}
+
+	/* Keep the selected track's steps and its thread action usable together
+	   when there isn't room for a side-by-side inspector. */
+	@container sf-tape (width < 600px) {
+		.sf-tape-orow,
+		.sf-tape-axis,
+		.sf-tape-body {
+			--tape-lbl: 148px;
+		}
+		.sf-tape-legend {
+			column-gap: 8px;
+		}
+		.sf-tape-body {
+			max-height: 28%;
+		}
+		.sf-tape-lower {
+			flex-direction: column;
+			min-height: min(286px, 43%);
+		}
+		.sf-tape-log {
+			flex: 1 1 0;
+			padding: 10px 12px 0;
+		}
+		.sf-tape-calls {
+			padding: 0 0 8px;
+		}
+		.sf-tape-insp {
+			flex: 2 1 0;
+			width: 100%;
+			box-shadow: 0 -1px 0 var(--l1);
+		}
+		.sf-tape-insp-body {
+			gap: 6px;
+			> .sf-tape-eyebrow:not(:first-child) {
+				display: none;
+			}
+		}
+		.sf-tape-stats {
+			margin-top: 0;
+		}
+		.sf-tape-acts {
+			flex-wrap: wrap;
+			padding: 8px 20px;
+			> button {
+				height: 44px;
+				justify-content: center;
+				max-width: 100%;
+			}
+		}
+		.sf-tape-keys {
+			display: none;
 		}
 	}
 

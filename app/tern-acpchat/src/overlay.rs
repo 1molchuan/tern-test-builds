@@ -304,6 +304,8 @@ pub enum Feed {
 	Session(Box<crate::overlays::info::Data>),
 	/// The running commands and subagents changed.
 	Jobs(Vec<crate::overlays::jobs::Job>),
+	/// The Work Tape's lanes changed.
+	Tape(crate::overlays::tape::Tape),
 }
 
 /// One floating panel in the `layer` region, or a question docked over the

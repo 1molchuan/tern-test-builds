@@ -46,6 +46,7 @@ mod overlays {
 	pub mod roster;
 	pub mod secret;
 	pub mod settings;
+	pub mod tape;
 	pub mod traffic;
 	pub mod usage;
 }

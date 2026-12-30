@@ -144,6 +144,8 @@ pub enum Action {
 	Draw(PathBuf, Value),
 	/// Open the subagent roster.
 	Agents,
+	/// Show the Work Tape.
+	Tape,
 	/// Show the next pair of running commands.
 	NextJobs,
 	/// Open the transcript of this launch call.

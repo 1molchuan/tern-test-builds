@@ -300,12 +300,12 @@ pub(super) fn panel(doc: &mut Document, root: NodeId, s: &mut State) {
 					}
 				}
 			</div>
-			if tray.is_some_and(|t| t.hub || !t.readonly) {
+			if tray.is_some_and(|t| t.hub || t.tape) {
 				<footer class="ai-foot">
 					if tray.is_some_and(|t| t.hub) {
 						<button class="ai-hub" disabled={(!enabled).then_some(true)} on:click={Action::Run(Verb::Hub, String::new())}><i:list-tree/>{tr!("stage.inspector.all_agents")}</button>
 					}
-					if tray.is_some_and(|t| !t.readonly) {
+					if tray.is_some_and(|t| t.tape) {
 						<button class="ai-tape" disabled={(!enabled).then_some(true)} on:click={Action::Run(Verb::Tape, String::new())}><i:activity/>{tr!("stage.inspector.tape")}</button>
 					}
 				</footer>

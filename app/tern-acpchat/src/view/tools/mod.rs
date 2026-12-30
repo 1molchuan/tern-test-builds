@@ -680,7 +680,7 @@ fn path_input(tool: &Tool) -> Option<&str> {
 }
 
 /// The file the call is about: its first location, else its path input.
-fn path_of(tool: &Tool) -> Option<PathBuf> {
+pub(crate) fn path_of(tool: &Tool) -> Option<PathBuf> {
 	tool
 		.locations
 		.first()

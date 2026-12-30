@@ -17,6 +17,15 @@ impl Transcript {
 		self.with_tool(call, |tool| tool.term.get_or_insert_default().stopped = true);
 	}
 
+	/// The commands on the tray and Work Tape, with elapsed time for failures.
+	pub(crate) fn tray_jobs(&self) -> impl Iterator<Item = (&Tool, Option<u64>)> {
+		self
+			.jobs()
+			.filter(|job| job.backgrounded() || job.detached())
+			.map(|job| (job, None))
+			.chain(self.failed_jobs().map(|(job, took)| (job, Some(took))))
+	}
+
 	/// The background commands that failed, until they are put away, and how
 	/// long each ran (ms). One that went well only leaves its receipt.
 	pub fn failed_jobs(&self) -> impl Iterator<Item = (&Tool, u64)> {

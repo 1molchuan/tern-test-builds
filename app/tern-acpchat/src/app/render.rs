@@ -285,7 +285,10 @@ impl App {
 		if !modal && let Some(node) = self.draft.completion.node(INPUT_ID) {
 			layer.push(node);
 		}
-		let mut dock = tern_sdk::ui::Node::from(dock);
+		// A tray of delegated chats alone has no program tray node.
+		let mut dock = tern_sdk::ui::Node::from(dock)
+			.prop("tape", true)
+			.on_action("fleet.tape", Msg::Dock(dock::Action::Tape));
 		let session = |id: &acp::SessionId| format!("{}:{}", self.launch.agent.id, id.0);
 		let was: Vec<String> = self.session.was.0.iter().map(session).collect();
 		let own = child.is_none() && self.session.opening.is_none();

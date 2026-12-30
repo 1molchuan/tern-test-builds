@@ -58,7 +58,7 @@ fn icon(name: &str) -> &'static str {
 		"thinking" | "memory" => "brain",
 		"rename" => "pencil",
 		"agent" => "user",
-		"agents" | "tasks" | "fleet" => "users",
+		"agents" | "hub" | "tasks" | "fleet" => "users",
 		"sessions" | "resume" | "history" => "history",
 		"new" => "plus",
 		"clear" => "eraser",

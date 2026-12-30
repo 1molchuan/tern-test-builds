@@ -32,7 +32,7 @@ use crate::{
 };
 
 /// The id of the tray the view makes itself: no document has such a node.
-const STAND_IN: &str = "tern.tray";
+pub(super) const STAND_IN: &str = "tern.tray";
 /// What a hosted card's `ref` starts with, its [`Delegate::id`] after it.
 const REF: &str = "tern:";
 /// What the menus' actions on one start with (`delegate.<verb>=<id>`).
@@ -42,45 +42,51 @@ const ACT: &str = "delegate.";
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Delegate {
 	/// Its id, which [`Output::Delegate`] names.
-	pub id:      String,
+	pub id:         String,
 	/// Its name.
-	pub name:    String,
+	pub name:       String,
 	/// Its agent's display name.
-	pub agent:   String,
+	pub agent:      String,
 	/// Its agent's mark.
-	pub icon:    Icon,
+	pub icon:       Icon,
 	/// The machine it runs on, when that is not the chat's.
-	pub machine: Option<String>,
+	pub machine:    Option<String>,
 	/// Who started it, when that is another of these rather than the chat.
-	pub under:   Option<String>,
+	pub under:      Option<String>,
 	/// Where it stands.
-	pub status:  Status,
+	pub status:     Status,
 	/// It works, but out of reach.
-	pub waiting: bool,
+	pub waiting:    bool,
 	/// What it does now, or why it failed.
-	pub doing:   String,
+	pub doing:      String,
 	/// It waits for the user.
-	pub asks:    bool,
+	pub asks:       bool,
 	/// When its turn began, in Unix milliseconds.
-	pub since:   Option<u64>,
+	pub since:      Option<u64>,
+	/// When its task began, across turns, in Unix milliseconds.
+	pub created_ms: u64,
+	/// When its task ended, in Unix milliseconds.
+	pub ended_ms:   Option<u64>,
+	/// Timed tool calls from its chat, collected while the Work Tape shows.
+	pub steps:      Rc<[crate::tape::Step]>,
 	/// How long its turn took (ms), once over.
-	pub took:    Option<u64>,
+	pub took:       Option<u64>,
 	/// Its model.
-	pub model:   String,
+	pub model:      String,
 	/// Its tokens, cost and share of the context, ready to show.
-	pub usage:   String,
+	pub usage:      String,
 	/// Its chat can be shown.
-	pub open:    bool,
+	pub open:       bool,
 	/// It takes messages.
-	pub message: bool,
+	pub message:    bool,
 	/// Its turn can be stopped.
-	pub stop:    bool,
+	pub stop:       bool,
 	/// It can be put away.
-	pub archive: bool,
+	pub archive:    bool,
 	/// How its model can be changed.
-	pub switch:  Switch,
+	pub switch:     Switch,
 	/// A model chosen now is used from its next turn.
-	pub later:   bool,
+	pub later:      bool,
 }
 
 /// How an agent's model can be changed.
@@ -130,15 +136,15 @@ pub enum DelegateAct {
 /// What the view keeps of its host's agents.
 #[derive(Default)]
 pub(crate) struct Hosted {
-	list:   Rc<[Delegate]>,
+	pub(crate) list: Rc<[Delegate]>,
 	/// Moves with [`Self::list`].
-	rev:    u64,
+	pub(crate) rev:  u64,
 	/// Unix time less document time (ms).
-	skew:   f64,
+	pub(crate) skew: f64,
 	/// The clocks that run, by timer key, with their elements.
-	clocks: Vec<(String, NodeId)>,
+	clocks:          Vec<(String, NodeId)>,
 	/// The status row the view made for its own tray's dots.
-	head:   Option<NodeId>,
+	head:            Option<NodeId>,
 }
 
 impl View {

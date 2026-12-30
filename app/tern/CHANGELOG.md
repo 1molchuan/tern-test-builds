@@ -48,6 +48,7 @@ versions (`src/changelog.rs`).
 - **Fork and rewind anywhere**: right-click or long-press a message, in omp's chat too, to copy, edit, retry, rewind to or fork from it
 - **Subagent cards**: subagents show above the composer with their current step, result, tokens and time; open one to read it, or stop it from its card
 - In agent and subagent chats, click the current task above the composer to see the full checklist, as in omp.
+- `/hub` opens the Work Tape in every agent chat. Open a built-in subagent’s thread or jump to a delegated agent’s chat from its track.
 - **Plan reader**: agents' plans open with contents, comments, editing and a choice of model; `/plan-review` brings the last one back
 - **Shell commands**: `!cmd` in an agent chat runs a command and shares its output with the agent; `!!cmd` keeps it to you
 - Tern tells agents how to format Markdown, LaTeX formulas and SVG figures for chat (Settings › Agents › ACP chats › Ask agents for Markdown and LaTeX)

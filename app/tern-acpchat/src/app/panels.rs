@@ -22,6 +22,7 @@ use crate::{
 	overlays::{
 		context, info,
 		jobs::{self, Job, Jobs, Stop},
+		tape::{self, Tape},
 		usage,
 	},
 	report::{self, Breakdown},
@@ -238,6 +239,13 @@ impl App {
 		self.overlays.open(Jobs::new(self.job_rows()));
 	}
 
+	/// `/hub`, including when only the host knows of any agents.
+	pub(super) fn open_tape(&mut self) {
+		self
+			.overlays
+			.open(Tape::new(&self.transcript, &self.launch.cwd));
+	}
+
 	/// Gives the open panels what changed.
 	pub(super) fn feed_panels(&mut self) {
 		if self.overlays.contains(usage::KEY) {
@@ -257,6 +265,10 @@ impl App {
 		if self.overlays.contains(jobs::KEY) {
 			let jobs = self.job_rows();
 			self.overlays.feed(jobs::KEY, Feed::Jobs(jobs));
+		}
+		if self.overlays.contains(tape::KEY) {
+			let tape = Tape::new(&self.transcript, &self.launch.cwd);
+			self.overlays.feed(tape::KEY, Feed::Tape(tape));
 		}
 	}
 

@@ -557,6 +557,7 @@ impl App {
 	fn dock(&mut self, ui: &mut Ui, action: dock::Action) {
 		match action {
 			dock::Action::Agents => self.open_roster(),
+			dock::Action::Tape => self.open_tape(),
 			dock::Action::NextJobs => self.transcript.next_jobs(),
 			dock::Action::View(id) => self.view_child(&id),
 			dock::Action::Task(id) => self.reveal(ui, &id),

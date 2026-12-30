@@ -52,6 +52,7 @@ const COMMANDS: &[(&str, &str)] = &[
 	("precise", "commands.precise"),
 	("plan-review", "commands.plan_review"),
 	("agents", "commands.agents"),
+	("hub", "commands.hub"),
 	("jobs", "commands.jobs"),
 	("context", "commands.context"),
 	("usage", "commands.usage"),
@@ -264,6 +265,7 @@ impl App {
 				},
 			},
 			"agents" => self.open_roster(),
+			"hub" => self.open_tape(),
 			"changelog" if self.has_news() => self.ask_news(),
 			"logout" if self.agent.can_logout() => {
 				let note = (self.launch.agent.id == CLAUDE).then(|| {
