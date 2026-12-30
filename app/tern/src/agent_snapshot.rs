@@ -877,7 +877,8 @@ pub fn tray_at_work(doc: &Document) -> Option<(&Node, HashSet<&str>)> {
 	Some((tray, names))
 }
 
-fn chat_subagent_count(doc: &Document) -> usize {
+/// How many of a chat's own subagents its dock says are at work.
+pub(crate) fn chat_subagent_count(doc: &Document) -> usize {
 	let Some(dock) = doc.get("dock") else {
 		return 0;
 	};

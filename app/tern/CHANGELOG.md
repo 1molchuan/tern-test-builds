@@ -131,6 +131,7 @@ versions (`src/changelog.rs`).
 - Picking another session while one was still opening could show a blank chat or jump back
 - Restarting an agent that failed to start lost the session it was opening
 - Reopened agent chats showed as working until their first turn, and lost their session's title
+- Idle chats went to sleep while a background command or subagent still ran, which stopped it
 - Agent chats that woke from sleep or were opened again went back to the agent's default model and thinking level
 - Stopping an agent with `tern agents` could start leaving its chat instead of ending its turn
 - The shortcuts sheet left out what some shortcuts do

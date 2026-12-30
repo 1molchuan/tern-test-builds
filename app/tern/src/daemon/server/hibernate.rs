@@ -26,6 +26,7 @@ use stencil_term::{
 
 use super::{persist::Launch, *};
 use crate::{
+	agent_snapshot::chat_subagent_count,
 	attention::AttentionState,
 	daemon::wire::SurfaceSearchHit,
 	session::{
@@ -886,8 +887,10 @@ fn screen_has_acp_session(screen: &Screen, expected: &str) -> bool {
 	screen_user_var(screen, ACP_SESSION_VAR).and_then(state::acp_session) == Some(expected)
 }
 
-/// Whether the live dock reports work that outlasts the foreground turn.
-fn has_background_jobs(surface: &Surface) -> bool {
+/// Whether the live dock reports work that outlasts the foreground turn:
+/// commands or subagents, as cards on the tray or, where the host shows none,
+/// as job lines and the count of agents.
+fn has_background_work(surface: &Surface) -> bool {
 	if surface.state() != SurfaceState::Live {
 		return false;
 	}
@@ -899,17 +902,23 @@ fn has_background_jobs(surface: &Surface) -> bool {
 		return false;
 	};
 	doc.children(dock)
-		.filter(|node| node.role() == Some("omp.hud.jobs"))
-		.flat_map(|jobs| doc.children(jobs))
-		.any(|row| {
-			// A producer may omit status: the job-lines protocol only lists active
-			// work.
-			row.role() == Some("omp.hud.job")
-				&& matches!(
-					row.prop("status").and_then(serde_json::Value::as_str),
-					None | Some("queued" | "running")
-				)
+		.filter_map(|list| match list.role()? {
+			"omp.hud.jobs" => Some((list, "omp.hud.job")),
+			"omp.tray" => Some((list, "omp.tray.card")),
+			_ => None,
 		})
+		.any(|(list, item)| {
+			doc.children(list).any(|node| {
+				// A producer may omit status: the job-lines protocol only lists
+				// active work.
+				node.role() == Some(item)
+					&& matches!(
+						node.prop("status").and_then(serde_json::Value::as_str),
+						None | Some("queued" | "running")
+					)
+			})
+		})
+		|| chat_subagent_count(doc) > 0
 }
 
 /// Positive proof that `pid` is still the original shell executable (not
@@ -1228,8 +1237,8 @@ impl Daemon {
 			.map(|&(_, reason)| reason)
 			.or_else(|| {
 				inline
-					.is_some_and(has_background_jobs)
-					.then_some("it runs background jobs")
+					.is_some_and(has_background_work)
+					.then_some("it runs background work")
 			})
 	}
 
