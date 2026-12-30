@@ -315,6 +315,9 @@ indexmap = { version = "2.14.2", features = ["serde"] }
 # `js`: `Timestamp::now` and the system time zone through the JS runtime on
 # wasm32-unknown-unknown (inert on other targets).
 jiff = { version = "0.2.38", features = ["js"] }
+# stencil-acp: changes one setting of an agent's settings.json and leaves its
+# comments and the rest as written.
+jsonc-parser = { version = "0.35.0", default-features = false, features = ["cst", "serde_json"] }
 # stencil-platform (Android): the camera permission through the activity and
 # the certificate verifier's context (android-activity's and
 # rustls-platform-verifier's version).
@@ -738,6 +741,9 @@ toml = "1.1.8"
 # defaults of toml's parsing crates; runtime toml leaves them off.
 toml_datetime = "1.1.2"
 toml_parser = "1.1.5"
+# stencil-acp: changes one setting of an agent's config.toml and leaves the rest
+# as written (proc-macro-crate's version).
+toml_edit = "0.25.17"
 winnow = "1.0.4"
 # stencil-text and stencil-svg: UAX #9 bidirectional levels for right-to-left
 # and mixed paragraphs.

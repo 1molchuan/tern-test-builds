@@ -12,6 +12,10 @@ agent-client-protocol-schema.workspace = true
 flume.workspace = true
 # `traffic::Message::at`: when a recorded message went by.
 jiff.workspace = true
+# `config`: changes one setting of an agent's JSON or TOML file and leaves the
+# rest as written.
+jsonc-parser.workspace = true
+toml_edit.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -1047,3 +1047,13 @@ ur = "{package} انسٹال ہو رہا ہے"
 vi = "Đang cài đặt {package}"
 zh-Hans = "正在安装 {package}"
 zh-Hant = "正在安裝 {package}"
+
+[config.malformed]
+en = "{path} can't be read: {error}"
+zh-Hans = "无法读取 {path}：{error}"
+zh-Hant = "無法讀取 {path}：{error}"
+
+[config.no_section]
+en = "{path} has no room for {key}: a setting above it is not a section"
+zh-Hans = "{path} 中放不下 {key}：它的上级不是一组设置"
+zh-Hant = "{path} 中放不下 {key}：它的上層不是一組設定"

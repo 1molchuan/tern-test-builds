@@ -27,14 +27,16 @@
 //! `TERN_ACP_LOG=/path` also appends it to that file.
 //!
 //! The rest finds agents ([`catalog`], [`registry`]), installs their
-//! adapters ([`install`]), builds their commands ([`launch`]), reads their
-//! release notes ([`news`]) and knows what their models cost and can do
-//! ([`models`]).
+//! adapters ([`install`]), builds their
+//! commands ([`launch`]), reads and changes their configuration
+//! ([`config`]), reads their release notes ([`news`]) and knows what
+//! their models cost and can do ([`models`]).
 
 use std::path::PathBuf;
 
 pub mod catalog;
 pub mod client;
+pub mod config;
 pub mod ext;
 pub mod host;
 mod i18n;
