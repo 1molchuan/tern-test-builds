@@ -185,10 +185,10 @@ impl App {
 		Some(session.clone())
 	}
 
-	/// Whether `session` is a side question's copy, or the one the chat's
-	/// name is asked in: neither may act.
+	/// Whether `session` is a side question's copy, or one a question of the
+	/// chat's own is asked in: neither may act.
 	pub(super) fn is_side(&self, session: &acp::SessionId) -> bool {
-		self.side.open.iter().any(|(_, s)| s == session) || self.titles.asked_in(session)
+		self.side.open.iter().any(|(_, s)| s == session) || self.errands.asked_in(session)
 	}
 
 	/// Takes the updates of a side question's copy: what it says goes to the

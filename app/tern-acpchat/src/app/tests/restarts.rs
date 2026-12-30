@@ -6,6 +6,7 @@ use super::*;
 use crate::{
 	BranchFrom, Start,
 	carry::{Said, Speaker},
+	ledger::Choice,
 	overlay::Effect,
 };
 
@@ -280,4 +281,157 @@ fn an_option_answered_after_an_undo_changes_nothing() {
 	chat.app.event(&mut chat.ui, answer);
 	assert_eq!(chat.app.session.id, Some(acp::SessionId::new("s1")));
 	assert!(chat.app.transcript.session.config.is_empty(), "s1 shows s2's options");
+}
+
+/// A model and a thinking level option at `model` and `level`.
+fn runs_on(model: &str, level: &str) -> Value {
+	json!({"configOptions": [agy_models(model), agy_levels(level, &["low", "high"])]})
+}
+
+const fn is_set(p: &Pending) -> bool {
+	matches!(p, Pending::SetConfig { .. })
+}
+
+/// What the chat asked the agent to set, once it asked `count` times.
+fn set(chat: &Chat, count: usize) -> Vec<(Value, Value)> {
+	let is_set = |m: &&Value| m["method"] == "session/set_config_option";
+	let sent = chat.wire_until(|sent| sent.iter().filter(is_set).count() >= count);
+	sent
+		.iter()
+		.filter(is_set)
+		.map(|m| (m["params"]["configId"].clone(), m["params"]["value"].clone()))
+		.collect()
+}
+
+/// A chat a sleeping pane wakes into, `launched` with more: session `s1`,
+/// left on `model` and `level`, loads on Gemini Neon at high.
+fn woken(model: &str, level: &str, launched: impl FnOnce(&mut Launch)) -> Chat {
+	let mut chat = Chat::opening();
+	let choice =
+		Choice { model: Some(model.into()), effort: Some(level.into()), ..Choice::default() };
+	chat
+		.app
+		.session
+		.ledger
+		.choose("s1", choice)
+		.expect("written");
+	chat.app.launch.start = Start::Resume("s1".into());
+	launched(&mut chat.app.launch);
+	chat.initialize(open_code());
+	chat.reply(is_load, Ok(runs_on("gemini-4-neon", "high")));
+	chat
+}
+
+#[test]
+fn a_session_opened_again_goes_on_with_the_model_it_was_left_on() {
+	// What the user picks is kept once the agent agreed to all of it.
+	let mut chat = Chat::with(open_code());
+	chat.app.transcript.session.config =
+		serde_json::from_value(runs_on("gemini-4-neon", "high")["configOptions"].clone())
+			.expect("options");
+	chat.app.apply_model("gemini-4-carbon");
+	assert_eq!(chat.app.session.ledger.choice("s1"), None);
+	chat.reply(is_set, Ok(runs_on("gemini-4-carbon", "low")));
+	let kept = chat.app.session.ledger.choice("s1").expect("kept");
+	assert_eq!(
+		(kept.model.as_deref(), kept.named.as_deref(), kept.effort.as_deref()),
+		(Some("gemini-4-carbon"), Some("Gemini Carbon"), Some("low"))
+	);
+
+	// The first prompt waits for both.
+	let mut chat =
+		woken("gemini-4-carbon", "low", |launch| launch.prompt = Some("go on".to_owned()));
+	chat.reply(is_set, Ok(runs_on("gemini-4-carbon", "high")));
+	assert_eq!(chat.queued(), ["go on"]);
+	chat.reply(is_set, Ok(runs_on("gemini-4-carbon", "low")));
+	assert_eq!(chat.first_prompt().matches("go on").count(), 1);
+	assert_eq!(set(&chat, 2), [
+		(json!("model"), json!("gemini-4-carbon")),
+		(json!("thought_level"), json!("low")),
+	]);
+}
+
+#[test]
+fn a_session_opened_again_is_set_to_nothing_it_need_not_be() {
+	let quiet = |chat: &Chat| !chat.app.requests.in_flight(is_set);
+	assert!(quiet(&woken("gemini-4-neon", "high", |_| {})), "it runs on that already");
+	assert!(quiet(&woken("default", "high", |_| {})), "the agent knows what it ran on");
+	assert!(quiet(&woken("gone", "gone", |_| {})), "the agent offers neither any more");
+	let model = |launch: &mut Launch| launch.model = Some("orchestrator-neon".to_owned());
+	let chat = woken("gemini-4-carbon", "low", model);
+	assert_eq!(set(&chat, 1), [(json!("model"), json!("orchestrator-neon"))]);
+}
+
+#[test]
+fn a_forked_session_goes_on_with_the_model_of_the_one_it_copies() {
+	let mut chat = Chat::with(open_code());
+	let choice = Choice { model: Some("gemini-4-carbon".into()), ..Choice::default() };
+	chat
+		.app
+		.session
+		.ledger
+		.choose("s1", choice)
+		.expect("written");
+	chat.app.fork_session(acp::SessionId::new("s1"), None);
+	chat.reply(|p| matches!(p, Pending::Fork), Ok(json!({"sessionId": "s2"})));
+	chat.reply(is_load, Ok(runs_on("gemini-4-neon", "high")));
+	assert_eq!(set(&chat, 1), [(json!("model"), json!("gemini-4-carbon"))]);
+}
+
+#[test]
+fn restart_starts_the_agent_anew_in_its_session_but_not_over_a_turn() {
+	let mut chat = Chat::with(open_code());
+	chat.submit("A", Delivery::Interrupt);
+	chat.app.local(&mut chat.ui, "restart", "");
+	assert!(chat.app.agent.client.is_some() && chat.app.prompts.turn.is_some(), "the turn goes on");
+	chat.answer(Some("A"), Ok(ended()));
+	chat.restarts(|chat| {
+		chat.app.local(&mut chat.ui, "restart", "");
+	});
+	let is_load = |m: &Value| m["method"] == "session/load";
+	let sent = chat.wire_until(|sent| sent.iter().any(is_load));
+	let load = sent
+		.iter()
+		.find(|m| is_load(m))
+		.expect("the session reopens");
+	assert_eq!(load["params"]["sessionId"], "s1");
+}
+
+#[test]
+fn a_model_listed_under_another_id_when_its_session_opens_again_is_found_by_its_name() {
+	// Claude Code lists Haiku as `claude-haiku-5-5` in a new session and as
+	// `haiku` in one it loads.
+	let listed = |current: &str| {
+		json!({"configOptions": [{
+			"id": "model", "name": "Model", "category": "model", "type": "select",
+			"currentValue": current, "options": [
+				{"value": "claude-fable-5-2[1m]", "name": "Fable 5.2"},
+				{"value": "haiku", "name": "Haiku 5.5"}],
+		}]})
+	};
+	let left_on = |id: &str, name: Option<&str>| {
+		let mut chat = Chat::opening();
+		let choice =
+			Choice { model: Some(id.to_owned()), named: name.map(str::to_owned), effort: None };
+		chat
+			.app
+			.session
+			.ledger
+			.choose("s1", choice)
+			.expect("written");
+		chat.app.launch.start = Start::Resume("s1".into());
+		chat.initialize(open_code());
+		chat.reply(is_load, Ok(listed("claude-fable-5-2[1m]")));
+		chat
+	};
+	let chat = left_on("claude-haiku-5-5", Some("Haiku 5.5"));
+	assert_eq!(set(&chat, 1), [(json!("model"), json!("haiku"))]);
+	// Without a name, or with one the session lists no more, nothing is set.
+	for name in [None, Some("Haiku 4")] {
+		let chat = left_on("claude-haiku-5-5", name);
+		assert!(!chat.app.requests.in_flight(is_set), "{name:?}");
+	}
+	// The id is what counts while the session lists it.
+	let chat = left_on("haiku", Some("Fable 5.2"));
+	assert_eq!(set(&chat, 1), [(json!("model"), json!("haiku"))]);
 }

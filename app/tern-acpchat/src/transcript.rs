@@ -1132,22 +1132,6 @@ impl Transcript {
 		self.live_plans().find_map(in_progress)
 	}
 
-	/// The plan last followed, the live turn's or an earlier one's, while
-	/// something of it is left to do.
-	pub fn open_plan(&self) -> Option<&[acp::PlanEntry]> {
-		let latest = self.live_plans().next().or_else(|| {
-			self.items.iter().rev().find_map(|item| match &item.entry {
-				Entry::Turn(turn) => plans_of(turn).next(),
-				_ => None,
-			})
-		});
-		latest.filter(|entries| {
-			entries
-				.iter()
-				.any(|entry| entry.status != acp::PlanEntryStatus::Completed)
-		})
-	}
-
 	/// The live turn's plans, the latest first: of each segment its `plan`
 	/// checklists, then its shown `plan_update` checklists.
 	fn live_plans(&self) -> impl Iterator<Item = &[acp::PlanEntry]> {
@@ -1334,6 +1318,26 @@ impl Transcript {
 		self.live = Some(index);
 	}
 
+	/// The chat itself asks the agent for a turn (`Own::label`): a live turn
+	/// without a card of the user's, labelled `label`, which its prompt's
+	/// answer ends as it does a turn of the user's.
+	pub fn own_turn(&mut self, label: String, now: u64) {
+		self.end_agent_turn(now);
+		if self.live.is_some() {
+			self.end_turn(End::Interrupted, now);
+		}
+		self.compacted = None;
+		self.taken = None;
+		self.submission = None;
+		self.asked = now;
+		self.measuring = None;
+		self.cost_at_start = self.cost_so_far();
+		let mut turn = Turn::new(TurnStatus::Live, now);
+		turn.source = Some(label);
+		turn.own = true;
+		self.live = Some(self.push(Entry::Turn(Box::new(turn))));
+	}
+
 	/// What the session cost before the turn about to start; `None` when it
 	/// has turns from before whose cost nobody told, as after a load.
 	fn cost_so_far(&self) -> Option<f64> {
@@ -1385,6 +1389,7 @@ impl Transcript {
 		};
 		let ended = turn.started + turn.took?;
 		if turn.source.is_none()
+			|| turn.own
 			|| turn.status != TurnStatus::Done
 			|| now.saturating_sub(ended) > REJOIN
 		{
@@ -1639,6 +1644,23 @@ impl Transcript {
 			},
 			acp::SessionUpdate::AgentThoughtChunk(chunk) => {
 				self.sub_chunk(&parent, chunk.content, true, now);
+			},
+			acp::SessionUpdate::Plan(plan) => {
+				if let Some(stream) = self.stream_mut(&parent) {
+					stream.plan(None, plan.entries, now);
+				}
+			},
+			acp::SessionUpdate::PlanUpdate(update) => {
+				if let acp::PlanUpdateContent::Items(plan) = update.plan
+					&& let Some(stream) = self.stream_mut(&parent)
+				{
+					stream.plan(Some(&plan.plan_id.0), plan.entries, now);
+				}
+			},
+			acp::SessionUpdate::PlanRemoved(removed) => {
+				if let Some(stream) = self.stream_mut(&parent) {
+					stream.plan(Some(&removed.plan_id.0), Vec::new(), now);
+				}
 			},
 			acp::SessionUpdate::ConfigOptionUpdate(update) => {
 				let model = crate::config::select_of(
@@ -2210,23 +2232,6 @@ impl Transcript {
 				item.rev += 1;
 			}
 		}
-	}
-
-	/// Alt+Shift+T: folds or unfolds the newest turn's to-do list; `false`
-	/// without one.
-	pub fn toggle_todos(&mut self) -> bool {
-		let Some(id) = self.items.iter().rev().find_map(|item| match &item.entry {
-			Entry::Turn(turn) if turn.blocks.iter().any(|b| matches!(b, Block::Plan(_))) => {
-				Some(item.id)
-			},
-			_ => None,
-		}) else {
-			return false;
-		};
-		let key = format!("plan-{id}");
-		let collapsed = self.fold(&key).unwrap_or(false);
-		self.toggle(&key, !collapsed);
-		true
 	}
 
 	/// The text of the newest turn that has any (`/copy`).

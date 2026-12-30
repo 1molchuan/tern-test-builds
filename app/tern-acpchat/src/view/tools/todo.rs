@@ -1,8 +1,8 @@
 //! `todo` (`TodoWrite`, Claude's `Task*` tools when they arrive as calls,
 //! Cursor's `cursor/update_todos`) and the turn's [`plan`] block (ACP `plan`
 //! updates, high-priority entries marked); both are omp's todo node: `Todo`
-//! · `done/total`, an open `full` checklist, no preview. A plan the agent
-//! keeps by id (`plan_update`) is a [`plan_doc`] card.
+//! · `done/total`, an open `full` checklist, no preview. Item plans sent
+//! by id (`plan_update`) share that same checklist.
 
 use serde_json::Value;
 use stencil_acp::{acp, ext};
@@ -10,8 +10,9 @@ use tern_sdk::ui::{self, ChecklistItem, ItemStatus, Node, Phase, Span};
 
 use super::{Action, Card, Clamp, Cx, input, input_value, note_text, output_text, tool_response};
 use crate::{
-	model::{PlanBody, PlanDoc, Tool, ToolStatus},
+	model::{Block, Entry, PlanBody, PlanDoc, Tool, ToolStatus, todo_name},
 	msg::Msg,
+	transcript::{ChildPart, Folds, Log, Observed, Transcript},
 };
 
 /// omp's todo (`todo.ts`): `Todo` · the operations while the call runs
@@ -23,12 +24,8 @@ pub(super) fn todo(tool: &Tool, _cx: &Cx<'_>) -> Card {
 	let mut card = Card::new(stencil_i18n::tr!("view_tools_todo.todo").into_owned(), "text");
 	card.preview = Some(Clamp::None);
 	card.open = true;
-	let given = tool.given.as_deref().unwrap_or("TodoWrite");
-	let items = match given {
-		"TaskList" => task_list(tool),
-		"TaskCreate" | "TaskUpdate" | "TaskGet" => None,
-		_ => todos(tool),
-	};
+	let given = operation(tool);
+	let items = tool_items(tool, given);
 	let settled = tool.status.settled();
 	card.target = Some(ops(tool, given, items.as_ref().map_or_default(Vec::len)));
 	if let Some(change) = tool_response(tool)
@@ -42,10 +39,7 @@ pub(super) fn todo(tool: &Tool, _cx: &Cx<'_>) -> Card {
 	match items {
 		Some(items) if !items.is_empty() => {
 			if settled {
-				let done = items
-					.iter()
-					.filter(|i| i.status == Some(ItemStatus::Done))
-					.count();
+				let done = items.iter().filter(|i| finished(i)).count();
 				card.target = Some(format!("{done}/{}", items.len()));
 			}
 			card.body.push(checklist(items));
@@ -61,6 +55,21 @@ pub(super) fn todo(tool: &Tool, _cx: &Cx<'_>) -> Card {
 		_ => {},
 	}
 	card
+}
+
+fn operation(tool: &Tool) -> &'static str {
+	let name = tool.given.as_deref().unwrap_or(&tool.title);
+	todo_name(&name.to_ascii_lowercase()).unwrap_or("TodoWrite")
+}
+
+/// A whole list, including an explicit clear. Single-task operations have
+/// their own cards but don't replace a list.
+fn tool_items(tool: &Tool, given: &str) -> Option<Vec<ChecklistItem>> {
+	match given {
+		"TaskList" => task_list(tool),
+		"TodoWrite" => todos(tool),
+		_ => None,
+	}
 }
 
 /// omp's call target: what the call does to the list.
@@ -97,9 +106,12 @@ fn ops(tool: &Tool, given: &str, items: usize) -> String {
 }
 
 /// `TodoWrite`'s `todos` (`{content, status, activeForm}`; the active one
-/// reads as its `activeForm`, like the plan Claude sends).
+/// reads as its `activeForm`, like the plan Claude sends), or the steps in
+/// an `update_plan` call.
 fn todos(tool: &Tool) -> Option<Vec<ChecklistItem>> {
-	let todos = input_value(tool, "todos")?.as_array()?;
+	let todos = input_value(tool, "todos")
+		.or_else(|| input_value(tool, "plan"))?
+		.as_array()?;
 	Some(
 		todos
 			.iter()
@@ -109,7 +121,8 @@ fn todos(tool: &Tool) -> Option<Vec<ChecklistItem>> {
 				let text = (status == ItemStatus::Active)
 					.then(|| t.get("activeForm").and_then(Value::as_str))
 					.flatten()
-					.or_else(|| t.get("content").and_then(Value::as_str))?;
+					.or_else(|| t.get("content").and_then(Value::as_str))
+					.or_else(|| t.get("step").and_then(Value::as_str))?;
 				Some(item(i, text, status))
 			})
 			.collect(),
@@ -120,33 +133,41 @@ fn todos(tool: &Tool) -> Option<Vec<ChecklistItem>> {
 /// blockedBy}]}`, else the result's `#<id> [<status>] <subject> (<owner>)
 /// [blocked by #a, #b]` lines (`No tasks found`: empty).
 fn task_list(tool: &Tool) -> Option<Vec<ChecklistItem>> {
-	if let Some(tasks) = tool_response(tool)
-		.and_then(|r| r.get("tasks"))
-		.and_then(Value::as_array)
-	{
+	let structured = |result: &Value| {
+		let tasks = result.get("tasks").unwrap_or(result).as_array()?;
 		let field = |t: &Value, key: &str| t.get(key).and_then(Value::as_str).map(str::to_owned);
-		return Some(tasks_items(
-			tasks
-				.iter()
-				.filter_map(|t| {
-					let blockers = t.get("blockedBy").and_then(Value::as_array);
-					Some(Task {
-						id:      field(t, "id").unwrap_or_default(),
-						subject: field(t, "subject")?,
-						status:  task_status(t.get("status").and_then(Value::as_str)),
-						owner:   field(t, "owner").filter(|o| !o.is_empty()),
-						blocked: blockers
-							.into_iter()
-							.flatten()
-							.filter_map(Value::as_str)
-							.map(str::to_owned)
-							.collect(),
-					})
+		let list: Vec<_> = tasks
+			.iter()
+			.filter_map(|t| {
+				let blockers = t.get("blockedBy").and_then(Value::as_array);
+				Some(Task {
+					id:      field(t, "id").unwrap_or_default(),
+					subject: field(t, "subject")?,
+					status:  task_status(t.get("status").and_then(Value::as_str)),
+					owner:   field(t, "owner").filter(|o| !o.is_empty()),
+					blocked: blockers
+						.into_iter()
+						.flatten()
+						.filter_map(Value::as_str)
+						.map(str::to_owned)
+						.collect(),
 				})
-				.collect(),
-		));
+			})
+			.collect();
+		(tasks.is_empty() || !list.is_empty()).then(|| tasks_items(list))
+	};
+	if let Some(items) = tool_response(tool)
+		.and_then(structured)
+		.or_else(|| tool.raw_output.as_ref().and_then(structured))
+	{
+		return Some(items);
 	}
 	let text = output_text(tool)?;
+	if let Ok(value) = serde_json::from_str(&text)
+		&& let Some(items) = structured(&value)
+	{
+		return Some(items);
+	}
 	let tasks: Vec<Task> = text
 		.lines()
 		.filter_map(|line| {
@@ -227,23 +248,27 @@ fn block<S: AsRef<str>>(it: &mut ChecklistItem, blockers: &[S]) {
 /// A todo or task status as a checklist state.
 fn task_status(status: Option<&str>) -> ItemStatus {
 	match status {
-		Some("completed") => ItemStatus::Done,
-		Some("in_progress") => ItemStatus::Active,
-		Some("cancelled" | "deleted") => ItemStatus::Dropped,
+		Some("completed" | "done") => ItemStatus::Done,
+		Some("in_progress" | "inProgress" | "active") => ItemStatus::Active,
+		Some("blocked") => ItemStatus::Blocked,
+		Some("cancelled" | "canceled" | "deleted" | "skipped") => ItemStatus::Dropped,
 		_ => ItemStatus::Pending,
 	}
 }
 
-/// The plan block of the turn at entry id `entry`: a `todo` tool node keyed
-/// `plan-<entry>`. `live`: the turn is still running.
-pub fn plan(entries: &[acp::PlanEntry], entry: u64, live: bool, fold: Option<bool>) -> Node<Msg> {
-	let key = format!("plan-{entry}");
+/// The HUD counts dropped tasks as finished.
+const fn finished(item: &ChecklistItem) -> bool {
+	matches!(item.status, Some(ItemStatus::Done | ItemStatus::Dropped))
+}
+
+/// The checklist of a turn or an item plan kept by id.
+pub fn plan(entries: &[acp::PlanEntry], key: String, live: bool, folds: &Folds) -> Node<Msg> {
 	let items = plan_items(entries);
 	let done = entries
 		.iter()
 		.filter(|e| e.status == acp::PlanEntryStatus::Completed)
 		.count();
-	let finished = !live || done == entries.len();
+	let running = live && !items.iter().all(finished);
 	let toggle_key = key.clone();
 	ui::tool("todo")
 		.key(key)
@@ -251,10 +276,10 @@ pub fn plan(entries: &[acp::PlanEntry], entry: u64, live: bool, fold: Option<boo
 		.title(stencil_i18n::tr!("view_tools_todo.todo").into_owned())
 		.target(format!("{done}/{}", entries.len()))
 		.target_kind("text")
-		.status(if finished { "done" } else { "running" })
+		.status(if running { "running" } else { "done" })
 		.frame("card")
 		.collapsible(!items.is_empty())
-		.collapsed(fold.unwrap_or(false))
+		.collapsed(folds.get(&toggle_key).unwrap_or(false))
 		.prop("preview", "none")
 		.on_toggle(move |collapsed| {
 			Msg::Transcript(Action::Toggle { key: toggle_key.clone(), collapsed })
@@ -263,42 +288,115 @@ pub fn plan(entries: &[acp::PlanEntry], entry: u64, live: bool, fold: Option<boo
 		.into()
 }
 
-/// The live plan over the composer (omp's HUD todo): the step under way and
-/// how many are done, the whole list on a click.
-pub fn hud(entries: &[acp::PlanEntry]) -> Node<Msg> {
-	ui::checklist()
-		.key("todo")
-		.role("omp.hud.todo")
-		.mode("hud")
-		.phases(vec![Phase {
-			id:        "plan".into(),
-			title:     Some(
-				stencil_i18n::tr!("view_tools_todo.todo")
-					.into_owned()
-					.into(),
-			),
-			items:     plan_items(entries),
-			collapsed: None,
-		}])
-		.into()
+/// The list and the fold key of its card, shared by the HUD and shortcut.
+struct List {
+	key:   String,
+	items: Vec<ChecklistItem>,
 }
 
-/// A plan document (`plan_update`): omp's plan card keyed by its fold key
-/// `<planId>/plan`, `Plan` · `done/total` for entries, the file's name for a
-/// file; open while the turn is live (`live`), folded after, unless the
-/// user toggled it (`fold`). Its body: entries as the checklist (high
-/// priority marked), Markdown as Markdown, a file's text as Markdown, else
-/// its URI as a link.
-pub fn plan_doc(doc: &PlanDoc, live: bool, fold: Option<bool>) -> Node<Msg> {
+impl List {
+	fn tool(tool: &Tool) -> Option<Self> {
+		if tool.name != "todo" || matches!(tool.status, ToolStatus::Error | ToolStatus::Cancelled) {
+			return None;
+		}
+		let items = tool_items(tool, operation(tool))?;
+		Some(Self { key: tool.id.clone(), items })
+	}
+
+	fn plan(key: String, entries: &[acp::PlanEntry]) -> Self {
+		Self { key, items: plan_items(entries) }
+	}
+}
+
+/// Choose the list before testing for unfinished items so completing it
+/// never revives an older one. Each child has its own lists.
+fn latest(transcript: &Transcript, child: Option<Observed<'_>>) -> Option<List> {
+	let log = match child {
+		Some(agent) => match agent.log {
+			Log::Local(log) => log,
+			Log::Native(_) => {
+				return agent.parts().rev().find_map(|part| match part {
+					ChildPart::Call(tool) => List::tool(tool),
+					ChildPart::Plan { key, entries } => Some(List::plan(key.to_owned(), entries)),
+					_ => None,
+				});
+			},
+		},
+		None => transcript,
+	};
+	log.items().iter().rev().find_map(|item| {
+		let Entry::Turn(turn) = &item.entry else {
+			return None;
+		};
+		turn.blocks.iter().rev().find_map(|block| match block {
+			Block::Plan(entries) => Some(List::plan(format!("plan-{}", item.id), entries)),
+			Block::PlanDoc(PlanDoc { id, body: PlanBody::Items(entries), removed: false }) => {
+				Some(List::plan(format!("{id}/plan"), entries))
+			},
+			Block::Tool(tool) => List::tool(tool),
+			_ => None,
+		})
+	})
+}
+
+/// Alt+Shift+T folds the card that supplies the composer's checklist.
+pub fn toggle(transcript: &mut Transcript, call: Option<&str>) -> bool {
+	let list = match call {
+		Some(id) => transcript
+			.observed()
+			.find(|a| a.tool.id == id)
+			.and_then(|child| latest(transcript, Some(child))),
+		None => latest(transcript, None),
+	};
+	let Some(List { key, .. }) = list.filter(|list| !list.items.is_empty()) else {
+		return false;
+	};
+	if let Some(call) = call {
+		let Some(log) = transcript.observed_mut(call) else {
+			return false;
+		};
+		let folded = match log {
+			Log::Local(t) => t.fold(&key),
+			Log::Native(stream) => stream.folds.get(&key),
+		};
+		log.toggle(&key, !folded.unwrap_or(false));
+	} else {
+		transcript.toggle(&key, !transcript.fold(&key).unwrap_or(false));
+	}
+	true
+}
+
+/// The step under way and how many are done, the whole list on a click.
+pub fn hud(transcript: &Transcript, child: Option<Observed<'_>>) -> Option<Node<Msg>> {
+	let List { items, .. } = latest(transcript, child)?;
+	if items.iter().all(finished) {
+		return None;
+	}
+	Some(
+		ui::checklist()
+			.key("todo")
+			.role("omp.hud.todo")
+			.mode("hud")
+			.phases(vec![Phase {
+				id: "plan".into(),
+				title: Some(
+					stencil_i18n::tr!("view_tools_todo.todo")
+						.into_owned()
+						.into(),
+				),
+				items,
+				collapsed: None,
+			}])
+			.into(),
+	)
+}
+
+/// Item plans use the todo card. Markdown and files use the plan card,
+/// folded after the turn unless the user chose otherwise.
+pub fn plan_doc(doc: &PlanDoc, live: bool, folds: &Folds) -> Node<Msg> {
 	let key = format!("{}/plan", doc.id);
 	let (target, body): (Option<String>, Node<Msg>) = match &doc.body {
-		PlanBody::Items(entries) => {
-			let done = entries
-				.iter()
-				.filter(|e| e.status == acp::PlanEntryStatus::Completed)
-				.count();
-			(Some(format!("{done}/{}", entries.len())), checklist(plan_items(entries)))
-		},
+		PlanBody::Items(entries) => return plan(entries, key, live, folds),
 		PlanBody::Markdown(text) => (None, ui::md(text.trim()).key("body").stream(live).into()),
 		PlanBody::File { uri, text } => {
 			let name = uri
@@ -324,7 +422,7 @@ pub fn plan_doc(doc: &PlanDoc, live: bool, fold: Option<bool>) -> Node<Msg> {
 		.status(if live { "running" } else { "done" })
 		.frame("card")
 		.collapsible(true)
-		.collapsed(fold.unwrap_or(!live))
+		.collapsed(folds.get(&toggle_key).unwrap_or(!live))
 		.prop("preview", "none")
 		.on_toggle(move |collapsed| {
 			Msg::Transcript(Action::Toggle { key: toggle_key.clone(), collapsed })
@@ -594,6 +692,24 @@ mod tests {
 				Some(vec![("Read parser", "done"), ("Add test", "active"), ("Ship", "blocked")]),
 			),
 			("task update", vec![update], "toolu_TU", "done #2", None),
+			(
+				"task list as JSON text",
+				vec![json!({"sessionUpdate":"tool_call", "toolCallId":"list", "name":"task_list",
+					"title":"List tasks", "status":"completed",
+					"rawOutput":json!({"tasks":[{"id":"1", "subject":"Read parser", "status":"in_progress"}]}).to_string()})],
+				"list",
+				"0/1",
+				Some(vec![("Read parser", "active")]),
+			),
+			(
+				"update plan as a tool call",
+				vec![json!({"sessionUpdate":"tool_call", "toolCallId":"steps", "name":"update_plan",
+					"title":"Update plan", "status":"completed", "rawInput":{"plan":[
+						{"step":"Read parser","status":"completed"}, {"step":"Add test","status":"in_progress"}]}})],
+				"steps",
+				"1/2",
+				Some(vec![("Read parser", "done"), ("Add test", "active")]),
+			),
 		] {
 			let mut t = live();
 			apply(&mut t, &updates);

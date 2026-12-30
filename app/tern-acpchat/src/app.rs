@@ -65,7 +65,9 @@ mod commands;
 mod compacts;
 mod diagnostics;
 mod editor;
+mod errand;
 mod events;
+mod goals;
 mod guard;
 mod input;
 mod jobs;
@@ -75,6 +77,7 @@ mod news;
 mod notes;
 mod panels;
 mod plans;
+mod precise;
 mod prompts;
 mod quota;
 mod render;
@@ -98,6 +101,16 @@ use panels::Panels;
 use prompts::Steer;
 use requests::{Request, Requests};
 use session::Place;
+
+/// How a switch that is `on` or off reads beside its command.
+fn picker_toggle(on: bool) -> String {
+	let key = if on {
+		"overlays_picker.on"
+	} else {
+		"overlays_picker.off"
+	};
+	stencil_i18n::tr!(key).into_owned()
+}
 use side::Side;
 
 /// The composer's `editor` node id (dock → the composer's column → the
@@ -333,8 +346,14 @@ struct App {
 	panels:       Panels,
 	/// The side questions out.
 	side:         Side,
+	/// The questions of the chat's own out, each in a session of its own.
+	errands:      errand::Errands,
 	/// The session's name, asked of the agent.
 	titles:       titles::Titles,
+	/// Precise mode: replies looked at for work left undone.
+	precise:      precise::Precise,
+	/// The interview a guided goal comes of.
+	goals:        goals::Goals,
 	/// The files the agent edited, followed for what is wrong with them.
 	diagnostics:  Diagnostics,
 	/// The user's own shell commands.
@@ -541,6 +560,13 @@ struct ClaudeCycle {
 	background: bool,
 	/// Each result can have a trailing idle, even past the next output.
 	owed_idles: usize,
+	/// How many of them placeholder results owe that came during the
+	/// background turn that runs. With no others owed, an idle ends the turn:
+	/// no model call followed to do it.
+	stand_ins:  usize,
+	/// The context was compacted, and its new size not told yet. That is no
+	/// output: Claude's adapter compacts an idle session on its own.
+	compacted:  bool,
 }
 
 /// The program status (OSC 7501): what was last reported and what it
@@ -769,7 +795,10 @@ impl App {
 			news: News::new(&launch.tern_version),
 			panels: Panels::default(),
 			side: Side::default(),
+			errands: errand::Errands::default(),
 			titles: titles::Titles::default(),
+			precise: precise::Precise::open(&launch.state_dir, &launch.agent.id),
+			goals: goals::Goals::default(),
 			shell: shell::Shell::default(),
 			secrets: crate::secrets::Secrets::open(&launch.state_dir, launch.secrets.clone()),
 			held: std::collections::VecDeque::new(),

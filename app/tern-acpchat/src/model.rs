@@ -513,9 +513,13 @@ pub struct Turn {
 	/// The agent's token accounting (`PromptResponse._meta.quota`): cached
 	/// tokens and the per-model split for the usage footer's tooltip.
 	pub quota:       Option<stencil_acp::ext::Quota>,
-	/// What started an agent-initiated turn ("Background", "Goal"); `None`
-	/// for a turn answering a prompt.
+	/// What started a turn with no card of the user's: an agent-initiated
+	/// one ("Background", "Goal"), or what the chat asked for itself
+	/// ([`Self::own`]); `None` for a turn answering a prompt of the user's.
 	pub source:      Option<String>,
+	/// The chat, not the agent, started it: it answers a prompt of the
+	/// chat's own.
+	pub own:         bool,
 	/// The agent's per-turn status line (fast-agent's
 	/// `_meta["openhands.dev/metrics"].status_line`), shown in the footer.
 	pub status_line: Option<String>,
@@ -542,6 +546,7 @@ impl Turn {
 			error: None,
 			quota: None,
 			source: None,
+			own: false,
 			status_line: None,
 			message: None,
 		}
@@ -1076,6 +1081,11 @@ pub fn tool_name(tool: &Tool) -> Cow<'static, str> {
 		return Cow::Borrowed("task");
 	}
 	Cow::Borrowed(match tool.kind {
+		acp::ToolKind::Think | acp::ToolKind::Other
+			if todo_name(&tool.title.to_ascii_lowercase()).is_some() =>
+		{
+			"todo"
+		},
 		_ if tool.title == "Run invoke_subagent" => "task",
 		acp::ToolKind::Think if tool.title == "Compact conversation" => "compaction",
 		acp::ToolKind::Edit if adds_one_file(tool) => "write",
@@ -1112,8 +1122,7 @@ fn alias(given: &str, tool: &Tool) -> &'static str {
 		"find" | "fuzzy_file_search" => "find",
 		"websearch" | "web_search" | "google_web_search" | "search_web" => "web_search",
 		"task" | "agent" | "invoke_subagent" | "subagent" => "task",
-		"todowrite" | "todo" | "taskcreate" | "taskupdate" | "tasklist" | "taskget"
-		| "updatetodos" => "todo",
+		_ if todo_name(given).is_some() => "todo",
 		"exitplanmode" | "enterplanmode" | "createplan" => "plan_mode",
 		"askuserquestion" | "ask_user_question" | "question" | "ask" => "ask",
 		// OpenCode's code mode.
@@ -1132,6 +1141,20 @@ fn alias(given: &str, tool: &Tool) -> &'static str {
 		"generateimage" | "generate_image" | "image_generation" | "imagegeneration" => "image",
 		_ => "tool",
 	}
+}
+
+/// The operation behind a todo card. Some ACP agents only send the tool's
+/// title, and others use snake case for the same calls.
+pub fn todo_name(lower: &str) -> Option<&'static str> {
+	Some(match lower {
+		"todowrite" | "todo_write" | "write_todos" | "todo" | "updatetodos" | "update_todos"
+		| "update_plan" => "TodoWrite",
+		"taskcreate" | "task_create" => "TaskCreate",
+		"taskupdate" | "task_update" => "TaskUpdate",
+		"tasklist" | "task_list" => "TaskList",
+		"taskget" | "task_get" => "TaskGet",
+		_ => return None,
+	})
 }
 
 /// A read- or search-kind call without a telling name (Codex's non-terminal

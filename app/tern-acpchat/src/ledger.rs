@@ -1,9 +1,11 @@
-//! When the turns Tern ran happened and what they used, for sessions opened
-//! again: an agent replays what was said, not when or at what cost.
+//! When the turns Tern ran happened, what they used and the model the session
+//! was left on, for sessions opened again: an agent replays what was said,
+//! not when or at what cost, and may come back on its default model.
 //!
 //! `<state dir>/turns/<agent>/<session hash>.jsonl` holds one [`Record`] a
 //! line, keyed by the id of the turn's last message, which agents replay
-//! unchanged. Nothing that was said is kept. A file keeps its newest
+//! unchanged, and a [`Choice`] whenever one is kept, the last of which
+//! counts. Nothing that was said is kept. A file keeps its newest
 //! [`FILE_MAX`] bytes, an agent its [`SESSIONS`] sessions used last.
 
 use std::{
@@ -53,6 +55,28 @@ pub struct Record {
 	pub cost:    Option<Cost>,
 }
 
+/// What a session runs on.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+	/// Its model's id.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub model:  Option<String>,
+	/// What the agent calls that model: it may list the same one under
+	/// another id when the session is opened again (Claude Code's `haiku`
+	/// for `claude-haiku-5-5`).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub named:  Option<String>,
+	/// Its thinking level's.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub effort: Option<String>,
+}
+
+/// A [`Choice`]'s line, told from a [`Record`]'s by its key.
+#[derive(Serialize, Deserialize)]
+struct Chose {
+	chose: Choice,
+}
+
 /// The records of one agent's sessions.
 #[derive(Debug)]
 pub struct Ledger {
@@ -87,11 +111,23 @@ impl Ledger {
 			serde_json::to_writer(&mut lines, record)?;
 			lines.push(b'\n');
 		}
+		self.write(session, &lines)
+	}
+
+	/// Keeps `choice` as what `session` runs on.
+	pub fn choose(&self, session: &str, choice: Choice) -> Result<(), Error> {
+		let mut line = serde_json::to_vec(&Chose { chose: choice })?;
+		line.push(b'\n');
+		self.write(session, &line)
+	}
+
+	/// Adds `lines` to `session`'s file.
+	fn write(&self, session: &str, lines: &[u8]) -> Result<(), Error> {
 		// Other chats add, trim and prune here too.
 		let _lock = store::lock(&self.dir)?;
 		let path = self.path(session);
 		self
-			.append(&path, &lines)
+			.append(&path, lines)
 			.map_err(|source| Error::Io { path, source })
 	}
 
@@ -121,18 +157,30 @@ impl Ledger {
 		Ok(())
 	}
 
+	/// `session`'s file; empty when it has none.
+	fn text(&self, session: &str) -> String {
+		fs::read_to_string(self.path(session)).unwrap_or_else(|err| {
+			if err.kind() != io::ErrorKind::NotFound {
+				tracing::warn!(%err, "reading a session's turn records failed");
+			}
+			String::new()
+		})
+	}
+
+	/// What `session` was left on, when known.
+	pub fn choice(&self, session: &str) -> Option<Choice> {
+		self
+			.text(session)
+			.lines()
+			.rev()
+			.find_map(|line| serde_json::from_str::<Chose>(line).ok())
+			.map(|line| line.chose)
+	}
+
 	/// `session`'s records by message id; none when it has no file.
 	pub fn read(&self, session: &str) -> HashMap<String, Record> {
-		let text = match fs::read_to_string(self.path(session)) {
-			Ok(text) => text,
-			Err(err) => {
-				if err.kind() != io::ErrorKind::NotFound {
-					tracing::warn!(%err, "reading a session's turn records failed");
-				}
-				return HashMap::new();
-			},
-		};
-		text
+		self
+			.text(session)
 			.lines()
 			.filter_map(|line| serde_json::from_str::<Record>(line).ok())
 			.map(|record| (record.id.clone(), record))
@@ -222,6 +270,19 @@ mod tests {
 		ledger.add("long", &turns).expect("written");
 		let kept = ledger.read("long");
 		assert!(kept.contains_key("m19999") && !kept.contains_key("m0"));
+	}
+
+	#[test]
+	fn the_last_choice_counts_beside_the_turns() {
+		let dir = tempfile::tempdir().expect("a temp dir");
+		let ledger = Ledger::new(dir.path(), "claude");
+		let on = |model: &str| Choice { model: Some(model.to_owned()), ..Choice::default() };
+		assert_eq!(ledger.choice("s"), None);
+		ledger.choose("s", on("opus")).expect("written");
+		ledger.choose("s", on("sonnet")).expect("written");
+		ledger.add("s", &[record("m")]).expect("written");
+		assert_eq!(ledger.choice("s"), Some(on("sonnet")));
+		assert_eq!(ledger.read("s").len(), 1);
 	}
 
 	/// Runs `act` for two chats of the same agent at the same moment.

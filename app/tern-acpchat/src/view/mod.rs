@@ -217,6 +217,9 @@ impl Main {
 			nodes.push(match part {
 				ChildPart::Prompt(text) => assignment(&format!("prompt:{i}"), text),
 				ChildPart::Call(call) => tools::node(call, &tools),
+				ChildPart::Plan { key, entries } => {
+					tools::plan(entries, key.to_owned(), running, &stream.folds)
+				},
 				ChildPart::Reply(text) => reply(i).child(ui::md(text).key("text")).into(),
 				ChildPart::Thought { text, started, took } => {
 					let live = running && parts.peek().is_none();
@@ -573,7 +576,7 @@ mod tests {
 	use serde_json::{Value, json};
 	use stencil_acp::acp;
 
-	use super::{Context, Hidden, Main, Msg, Node};
+	use super::{Context, Hidden, Main, Msg, Node, tools};
 	use crate::{
 		agy::{Step, Update},
 		model::ToolStatus,
@@ -686,6 +689,48 @@ mod tests {
 
 	fn child_view(t: &Transcript, cache: &mut Main) -> Node<Msg> {
 		cache.child_nodes(t.observed().next().unwrap(), &context())
+	}
+
+	#[test]
+	fn child_task_lists_update_in_place_and_fold_independently_of_the_parent() {
+		let mut t = Transcript::new();
+		t.submit("Review", 0, 1_000);
+		let plan = |text: &str, status: &str| {
+			serde_json::from_value(json!({
+				"sessionUpdate":"plan_update", "plan":{"type":"items", "planId":"plan",
+					"entries":[{"content":text, "status":status, "priority":"medium"}]}
+			}))
+			.unwrap()
+		};
+		t.apply(plan("Parent", "pending"), 1_100, &mut |_, _| None);
+		let spawn =
+			json!({"sessionUpdate":"subagent_update", "sessionId":"worker", "title":"Worker"});
+		t.apply(serde_json::from_value(spawn).unwrap(), 1_200, &mut |_, _| None);
+		let mut main = Main::child(t.observed().next().unwrap());
+		let hud = |t: &Transcript| tools::todo::hud(t, t.observed().next());
+		assert!(hud(&t).is_none(), "a child never shows its parent's plan");
+		t.apply_thread("worker", plan("Child", "in_progress"), 1_300, &mut |_, _| None);
+		let task = |n: Node<Msg>| n.props()["phases"][0]["items"][0]["text"].clone();
+		assert_eq!(task(hud(&t).unwrap()), "Child");
+		assert_eq!(task(tools::todo::hud(&t, None).unwrap()), "Parent");
+		let card = |main: &mut Main, t: &Transcript| {
+			let root = child_view(t, main);
+			let [card] = root.child_nodes() else {
+				panic!("expected one checklist")
+			};
+			assert_eq!(card.props()["role"], "omp.tool.todo");
+			card.clone()
+		};
+		assert_eq!(card(&mut main, &t).props()["target"], "0/1");
+		assert!(tools::todo::toggle(&mut t, Some("worker")));
+		assert_eq!(card(&mut main, &t).props()["collapsed"], true);
+		assert_eq!(t.fold("plan/plan"), None);
+		t.apply_thread("worker", plan("Child", "completed"), 1_400, &mut |_, _| None);
+		assert_eq!(card(&mut main, &t).props()["target"], "1/1");
+		assert!(hud(&t).is_none());
+		let remove = json!({"sessionUpdate":"plan_removed", "planId":"plan"});
+		t.apply_thread("worker", serde_json::from_value(remove).unwrap(), 1_500, &mut |_, _| None);
+		assert!(tools::testkit::all(&child_view(&t, &mut main), "checklist").is_empty());
 	}
 
 	fn report(index: u64, text: &str) -> Step {

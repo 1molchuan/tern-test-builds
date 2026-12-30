@@ -72,6 +72,18 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
+	/* An agent exposes a single settings page. Its heading already names it. */
+	.sf-layer .sf-prefs[data-role='acp.settings'] {
+		&.sf-window > .pf {
+			--sf-pf-w: min(560px, calc(100% - 48px));
+		}
+		.pf.sheet .pf-nav .pf-groups {
+			display: none;
+		}
+		.pf.sheet:not(.ph) .pf-nav {
+			padding-bottom: 12px;
+		}
+	}
 }
 @keyframes sfPfDim {
 	from {

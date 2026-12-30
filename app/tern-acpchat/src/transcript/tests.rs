@@ -11,7 +11,7 @@ use super::{Effect, End, ForkPoint, Limits, Rewind, Transcript};
 use crate::{
 	model::{Block, CompactionStatus, Entry, Tone, ToolStatus, TurnStatus, User},
 	msg::Msg,
-	view::{Context, Main, transcript::tool_node},
+	view::{Context, Main, tools::todo, transcript::tool_node},
 };
 
 mod claude;
@@ -1272,9 +1272,9 @@ fn compaction_updates_patch_one_block_and_turn_end_cancels_a_running_one() {
 }
 
 #[test]
-fn ctrl_o_opens_every_fold_until_pressed_again_and_ctrl_t_folds_the_to_do_list() {
+fn ctrl_o_opens_every_fold_until_pressed_again_and_alt_shift_t_folds_the_to_do_list() {
 	let mut t = Transcript::new();
-	assert!(!t.toggle_todos(), "no to-do list yet");
+	assert!(!todo::toggle(&mut t, None), "no to-do list yet");
 	t.submit("go", 0, 1_000);
 	let compaction = |fields: Value| {
 		let mut u = json!({"sessionUpdate": "compaction_update", "compactionId": "c1"});
@@ -1320,9 +1320,9 @@ fn ctrl_o_opens_every_fold_until_pressed_again_and_ctrl_t_folds_the_to_do_list()
 	assert_eq!(collapsed(&t), json!(true));
 
 	let todos = format!("plan-{}", t.items()[1].id);
-	assert!(t.toggle_todos());
+	assert!(todo::toggle(&mut t, None));
 	assert_eq!(t.fold(&todos), Some(true));
-	assert!(t.toggle_todos());
+	assert!(todo::toggle(&mut t, None));
 	assert_eq!(t.fold(&todos), Some(false));
 }
 
@@ -1952,11 +1952,14 @@ fn unfinished_todos_outlast_the_turn_until_done() {
 	t.submit("go", 0, 1_000);
 	apply(&mut t, plan("in_progress"), 1_100);
 	t.end_turn(End::Response(json!({"stopReason": "end_turn"})), 1_200);
-	assert!(t.open_plan().is_some());
+	assert!(todo::hud(&t, None).is_some());
 	t.submit("go on", 0, 1_300);
-	assert!(t.open_plan().is_some(), "a new turn keeps it until it has its own");
+	assert!(todo::hud(&t, None).is_some(), "a new turn keeps it until it has its own");
 	apply(&mut t, plan("completed"), 1_400);
-	assert!(t.open_plan().is_none());
+	assert!(todo::hud(&t, None).is_none());
+	apply(&mut t, json!({"sessionUpdate": "plan", "entries": []}), 1_500);
+	assert!(todo::hud(&t, None).is_none());
+	assert_eq!(with_role_in(&render(&t), "omp.tool.todo").len(), 1, "only the earlier turn");
 }
 
 #[test]

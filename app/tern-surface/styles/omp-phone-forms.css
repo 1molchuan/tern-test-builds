@@ -252,7 +252,10 @@
 						box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.04);
 					}
 					.knob {
-						left: 22px;
+						transform: translateX(20px);
+					}
+					&:active .knob {
+						transform: translateX(20px) scaleX(1.22);
 					}
 				}
 			}

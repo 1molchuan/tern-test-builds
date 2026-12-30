@@ -54,6 +54,9 @@ enum Pick {
 	Agent(Target),
 	/// Puts a prompt sent before in the composer.
 	Prompt(String),
+	/// Has this model look at replies in precise mode; `None`: the agent's
+	/// cheapest.
+	Judge(Option<String>),
 	/// The row that's already current: closes (the model switcher sets a
 	/// level its slider moved to).
 	Nothing,
@@ -422,6 +425,7 @@ impl Picker {
 			}),
 			Pick::Agent(target) => Step::Finish(Effect::Switch(target)),
 			Pick::Prompt(text) => Step::Finish(Effect::Draft(text)),
+			Pick::Judge(model) => Step::Finish(Effect::Judge(model)),
 			Pick::Nothing => self.keep_level(),
 		}
 	}

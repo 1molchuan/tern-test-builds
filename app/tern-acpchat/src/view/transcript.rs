@@ -19,8 +19,9 @@ use super::{Action, Context, attachment, compact, dock, duration, grouped, money
 use crate::{
 	composer::{Folded, image_label, image_labels},
 	model::{
-		Attachment, Block, CardAction, Compaction, CompactionStatus, Divider, Entry, Notice, Receipt,
-		Retry, SetupState, Tokens, Tone, Tool, ToolStatus, Try, Turn, TurnStatus, User,
+		Attachment, Block, CardAction, Compaction, CompactionStatus, Divider, Entry, Notice,
+		PlanBody, Receipt, Retry, SetupState, Tokens, Tone, Tool, ToolStatus, Try, Turn, TurnStatus,
+		User,
 	},
 	msg::Msg,
 	transcript::{Item, Transcript, local_path},
@@ -504,13 +505,18 @@ fn turn(
 		menu:   menu.map(|index| (index, entry)),
 	};
 	if let Some(source) = &turn.source {
+		let started = if turn.own {
+			stencil_i18n::tr!("view_transcript.started_by_tern")
+		} else {
+			stencil_i18n::tr!("view_transcript.started_by_the_agent")
+		};
 		out.blocks.push(
 			ui::row()
 				.key(format!("{key}-source"))
 				.role("omp.turn.source")
 				.gap("xs")
 				.align("center")
-				.title(stencil_i18n::tr!("view_transcript.started_by_the_agent").into_owned())
+				.title(started.into_owned())
 				.child(ui::icon("info").key("icon"))
 				.child(ui::text(Span::new(source.as_str()).style("muted")).key("label"))
 				.into(),
@@ -578,11 +584,15 @@ fn turn(
 			Block::Attachment(a) => out.part(at, attachment(a, block_key)),
 			Block::Tool(tool) => out.block(tools::node(tool, &tcx)),
 			Block::Plan(entries) => {
-				out.block(tools::plan(entries, entry, live, transcript.fold(&format!("plan-{entry}"))));
+				if !entries.is_empty() {
+					out.block(tools::plan(entries, format!("plan-{entry}"), live, tcx.folds));
+				}
 			},
 			Block::PlanDoc(doc) if doc.removed => {},
+			Block::PlanDoc(doc) if matches!(&doc.body, PlanBody::Items(items) if items.is_empty()) => {
+			},
 			Block::PlanDoc(doc) => {
-				out.block(tools::plan_doc(doc, live, transcript.fold(&format!("{}/plan", doc.id))));
+				out.block(tools::plan_doc(doc, live, tcx.folds));
 			},
 			Block::Notice(n) => out.block(notice(n, &format!("{key}-n{at}"))),
 			Block::Compaction(c) => out.block(compaction(transcript, c, cx)),

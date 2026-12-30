@@ -478,7 +478,7 @@ impl App {
 	pub(super) fn stop_agent(&mut self) {
 		self.agent.quota = super::Quota::default();
 		self.delete_sides();
-		self.delete_title_session();
+		self.delete_errand_sessions();
 		let Some(mut client) = self.agent.client.take() else {
 			return;
 		};

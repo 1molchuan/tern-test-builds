@@ -29037,3 +29037,8 @@ zh-Hant = "儲存庫正在合併、重定基底或有未解決的衝突，請先
 en = "git knows no commit called {base}."
 zh-Hans = "Git 中没有名为 {base} 的提交。"
 zh-Hant = "Git 中沒有名為 {base} 的提交。"
+
+[cli.acp_open.no_window]
+en = "no Tern window shows this pane"
+zh-Hans = "没有 Tern 窗口在显示这个面板"
+zh-Hant = "沒有 Tern 視窗在顯示這個面板"

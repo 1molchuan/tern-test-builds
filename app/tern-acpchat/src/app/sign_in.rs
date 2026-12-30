@@ -96,7 +96,7 @@ impl App {
 			if self.prompts.turn.is_some() {
 				self.sign_in.restart = true;
 			} else {
-				self.restart_signed_in();
+				self.restart_agent();
 			}
 			return;
 		}
@@ -114,16 +114,17 @@ impl App {
 		self.drain_queue(ui);
 	}
 
-	/// `OpenCode` signs in through a process of its own, and the running one
-	/// goes on with the accounts and models it started with: it starts anew
-	/// and the session reopens, then the refused prompt and the queue go.
-	pub(super) fn restart_signed_in(&mut self) {
+	/// The agent starts anew and the session reopens, then the refused prompt
+	/// and the queue go: `OpenCode` signs in through a process of its own, and
+	/// the running one goes on with the accounts and models it started with;
+	/// `/restart` has any agent read its settings, skills and tools again.
+	pub(super) fn restart_agent(&mut self) {
 		let Some(client) = self.agent.client.take() else {
 			return;
 		};
 		let wanted = self.wanted();
 		self.sides_gone();
-		self.titles_gone();
+		self.errands_gone();
 		self.requests.clear(&mut self.overlays);
 		client.shutdown();
 		self.recover();

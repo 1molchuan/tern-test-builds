@@ -28,6 +28,7 @@ use crate::{
 		help::Help,
 		picker::Picker,
 		roster::{self, Roster},
+		settings,
 		traffic::Traffic,
 	},
 	view,
@@ -39,6 +40,7 @@ const COMMANDS: &[(&str, &str)] = &[
 	("model", "commands.model"),
 	("effort", "commands.effort"),
 	("mode", "commands.mode"),
+	("settings", "commands.settings"),
 	("config", "commands.config"),
 	("sessions", "commands.sessions"),
 	("new", "commands.new"),
@@ -46,6 +48,8 @@ const COMMANDS: &[(&str, &str)] = &[
 	("rewind", "commands.rewind"),
 	("retry", "commands.retry"),
 	("btw", "commands.btw"),
+	("guided-goal", "commands.guided_goal"),
+	("precise", "commands.precise"),
 	("plan-review", "commands.plan_review"),
 	("agents", "commands.agents"),
 	("jobs", "commands.jobs"),
@@ -62,6 +66,8 @@ const COMMANDS: &[(&str, &str)] = &[
 	("remove-dir", "commands.remove_dir"),
 	("delete", "commands.delete"),
 	("log", "commands.log"),
+	("git", "commands.git"),
+	("restart", "commands.restart"),
 	("changelog", "commands.changelog"),
 	("login", "commands.login"),
 	("logout", "commands.logout"),
@@ -142,6 +148,17 @@ impl App {
 			"effort" => self.apply_effort(arg),
 			"mode" if arg.is_empty() => self.open_mode(),
 			"mode" => self.apply_mode(arg),
+			"setting" if self.agent_has(name) => return false,
+			"settings" | "setting" => {
+				if let Some(page) = settings::Settings::new(&self.launch, self.setting_rows()) {
+					self.overlays.open(page);
+				} else {
+					self.hint(stencil_i18n::tr!(
+						"app_commands.has_no_settings_to_change",
+						agent = self.name()
+					));
+				}
+			},
 			"config" => {
 				if self.transcript.session.config.is_empty() {
 					self.hint(stencil_i18n::tr!(
@@ -183,6 +200,10 @@ impl App {
 			},
 			"plan-review" => self.review_plan(),
 			"btw" => self.ask_aside(arg),
+			"guided-goal" => self.guided_goal(ui, arg),
+			"precise" => self.precise_command(ui, arg),
+			"git" => self.open_git(arg),
+			"restart" => self.restart_command(),
 			"rename" => self.rename_command(arg),
 			"context" => self.open_context(),
 			"usage" => self.open_usage(),
@@ -282,9 +303,18 @@ impl App {
 			&acp::SessionConfigOptionCategory::ThoughtLevel,
 		)
 		.is_some();
+		let goals = self.has_goals();
+		let git = self.launch.open_git.is_some();
+		let files = settings::offers_files(&self.launch);
 		COMMANDS
 			.iter()
 			.filter(|(name, _)| match *name {
+				"settings" => {
+					files
+						|| !self.transcript.session.config.is_empty()
+						|| self.active_mode().is_some()
+						|| self.active_model().is_some()
+				},
 				"sessions" => list,
 				"fork" => fork,
 				"logout" => logout,
@@ -293,12 +323,21 @@ impl App {
 				"delete" => delete,
 				"btw" => side,
 				"effort" => effort,
+				"guided-goal" => goals,
+				"git" => git,
 				"dirs" => dirs,
 				"secrets" => self.secrets.guards(),
 				"add-dir" | "remove-dir" => dirs && !self.agent_has(name),
 				_ => true,
 			})
-			.map(|(n, d)| ((*n).to_owned(), stencil_i18n::tr!(d).into_owned()))
+			.map(|&(name, detail)| {
+				let detail = if name == "settings" && !files {
+					"commands.config"
+				} else {
+					detail
+				};
+				(name.to_owned(), stencil_i18n::tr!(detail).into_owned())
+			})
 			.collect()
 	}
 
@@ -309,7 +348,7 @@ impl App {
 	}
 
 	/// Whether the agent has a command `name` of its own.
-	fn agent_has(&self, name: &str) -> bool {
+	pub(super) fn agent_has(&self, name: &str) -> bool {
 		let commands = &self.transcript.session.commands;
 		commands.iter().any(|c| c.name == name)
 	}
@@ -353,23 +392,40 @@ impl App {
 			.collect()
 	}
 
-	/// Local and agent commands, for completion, with what the model, mode and
-	/// thinking level are now.
+	/// Local and agent commands with their current values for completion.
 	pub(super) fn all_commands(&self) -> Vec<Command> {
 		let config = &self.transcript.session.config;
 		let set = |category| select_of(config, &category).and_then(|(_, s)| current_name(s));
+		let on_off = |on: bool| super::picker_toggle(on);
 		let value = |name: &str| match name {
-			"model" => self.active_model(),
-			"mode" => self.active_mode(),
-			"effort" | "thinking" => set(acp::SessionConfigOptionCategory::ThoughtLevel),
-			"agent" => Some(self.name()),
+			"model" => self.active_model().map(str::to_owned),
+			"mode" => self.active_mode().map(str::to_owned),
+			"effort" | "thinking" => {
+				set(acp::SessionConfigOptionCategory::ThoughtLevel).map(str::to_owned)
+			},
+			"agent" => Some(self.name().to_owned()),
+			"precise" => Some(on_off(self.precise.on())),
+			"context" => self
+				.transcript
+				.session
+				.usage
+				.as_ref()
+				.filter(|usage| !self.transcript.session.outdated && usage.size > 0)
+				.map(|usage| format!("{} / {}", view::compact(usage.used), view::compact(usage.size))),
 			_ => None,
 		};
 		let mut commands = self.local_commands();
+		let ours = commands.len();
 		commands.extend(self.agent_commands());
 		commands
 			.into_iter()
-			.map(|(name, detail)| Command { value: value(&name).map(str::to_owned), name, detail })
+			.enumerate()
+			.map(|(at, (name, detail))| Command {
+				// The agent's own of the same name says nothing of the chat's.
+				value: (at < ours).then(|| value(&name)).flatten(),
+				name,
+				detail,
+			})
 			.collect()
 	}
 
@@ -554,6 +610,76 @@ impl App {
 		if self.prompts.turn.is_none() && !self.opening_session() {
 			self.session.doomed = self.session.id.clone();
 			self.new_session();
+		}
+	}
+
+	/// `/restart`: the agent starts anew, reading its settings, skills and
+	/// tools again, and the session reopens. Not while a turn runs: it would
+	/// be lost.
+	fn restart_command(&mut self) {
+		if self.prompts.turn.is_some() {
+			self.hint(stencil_i18n::tr!("app_rewind.stop_the_turn_first"));
+		} else if self.agent.install.is_some() {
+			self.hint(stencil_i18n::tr!("app_commands.still_setting_up", agent = self.name()));
+		} else if self.agent.client.is_some() {
+			self.restart_agent();
+		} else {
+			self.restart();
+		}
+	}
+
+	/// `/git [FOLDER]`: Tern's Git view on the repository holding `folder`,
+	/// the chat's own without one. A folder in no repository opens nothing:
+	/// the view would only say so.
+	fn open_git(&mut self, folder: &str) {
+		let Some(open) = self.launch.open_git.clone() else {
+			self.hint(stencil_i18n::tr!("app_commands.git_needs_a_tern_pane"));
+			return;
+		};
+		let dir = if folder.is_empty() {
+			self.launch.cwd.clone()
+		} else {
+			match self.folder(folder) {
+				Some(dir) => dir,
+				None => return self.no_folder("/git", folder),
+			}
+		};
+		if !dir.ancestors().any(|dir| dir.join(".git").exists()) {
+			let path = dir.display().to_string();
+			self.hint(stencil_i18n::tr!("app_commands.no_repository", path = path));
+			return;
+		}
+		self.open_path(open, dir, "app_commands.no_git_view");
+	}
+
+	/// The settings page uses the same choices as the composer's menus,
+	/// including agents still reporting separate model and mode lists.
+	pub(super) fn setting_rows(&self) -> Vec<tern_sdk::ui::PrefsRow> {
+		settings::session_rows(
+			&self.transcript.session.config,
+			self.active_model(),
+			self.active_mode(),
+		)
+	}
+
+	/// Pick from the current list, which can change while the page is open.
+	pub(super) fn pick_setting(&mut self, id: &str) {
+		match id {
+			"model" => self.open_model(),
+			"mode" => self.open_mode(),
+			_ => {
+				if let Some(id) = id.strip_prefix("option:")
+					&& let Some(option) = self
+						.transcript
+						.session
+						.config
+						.iter()
+						.find(|o| &*o.id.0 == id)
+					&& let Some(picker) = Picker::values(option)
+				{
+					self.overlays.open(picker);
+				}
+			},
 		}
 	}
 

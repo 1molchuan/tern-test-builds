@@ -55,6 +55,7 @@ fn a_sessions_first_prompt_tells_the_model_what_the_chat_draws_and_no_other_does
 		panic!("the note, then the prompt");
 	};
 	assert!(note.starts_with(crate::model::OURS) && note.contains("LaTeX"), "{note}");
+	assert!(note.contains("```svg"), "{note}");
 	assert_eq!(text, "the residue theorem?");
 	done(&mut chat, "the residue theorem?");
 	send(&mut chat, "and Cauchy's?");

@@ -229,7 +229,8 @@ the agent's own commands follow Tern's. If both have one of the same name,
 | `/model [NAME]` | Choose the model |
 | `/effort [LEVEL]` | Change the thinking level |
 | `/mode [NAME]` | Choose the mode, such as plan mode |
-| `/config` | Change the agent's other settings |
+| `/settings` | Change session options or edit a built-in agent's configuration files in Tern. After saving, use `/restart` if the agent needs to reload the file |
+| `/config` | Pick an option for the current session |
 | `/sessions` | Open an earlier session |
 | `/new` | Start a new session |
 | `/fork` | Copy this chat into a new pane |

@@ -9,6 +9,8 @@ use crate::{
 	config::{choices, current, current_name, select_of},
 	msg::Msg,
 	osc,
+	overlay::Feed,
+	overlays::settings,
 	transcript::now_ms,
 	view::{self, Context, dock},
 };
@@ -113,6 +115,11 @@ impl App {
 			self.transcript.saw_subagent(call);
 		}
 		self.show_pictures(ui);
+		if self.overlays.contains(settings::KEY) {
+			self
+				.overlays
+				.feed(settings::KEY, Feed::Settings(self.setting_rows()));
+		}
 		let child = self
 			.screen
 			.child
@@ -223,7 +230,7 @@ impl App {
 			placeholder(self.transcript.session.title.as_deref(), self.launch.agent.name.as_str())
 		};
 		let ghost = if modal {
-			String::new()
+			""
 		} else {
 			self.draft.completion.ghost(&self.draft.composer)
 		};
@@ -265,7 +272,7 @@ impl App {
 					.filter(|_| !self.transcript.session.outdated)
 					.map(|u| (u.used, u.size)),
 				cost: self.transcript.session.cost.as_ref(),
-				ghost: &ghost,
+				ghost,
 				folded: child.is_none() && self.overlays.folded(),
 				shell,
 				facts: &self.launch.prefs.bar,

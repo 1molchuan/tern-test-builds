@@ -512,12 +512,8 @@ pub fn dismiss(st: &mut State, ui: &mut Document) -> bool {
 	!open.is_empty()
 }
 
-/// Bounds an open HUD popover by its pane.
-///
-/// Bounds an open HUD popover by the pane: it opens up from the pill and
-/// ends [`POP_MARGIN`] under the top of the layer region (which covers the
-/// pane), so a long list scrolls inside it instead of running off the pane
-/// (`--sf-ck-room`, which its CSS `max-height` reads).
+/// The popover grows up and left from the pill's right edge. Bound both
+/// dimensions by the pane so a narrow chat can still show every task.
 pub fn fit(cx: &mut Cx<'_>, _node: &Node, m: &mut Mounted) {
 	let ui = &mut *cx.ui;
 	let Some(pop) = open_pop(ui, m) else {
@@ -527,13 +523,13 @@ pub fn fit(cx: &mut Cx<'_>, _node: &Node, m: &mut Mounted) {
 	if layer.h <= 0.0 || pop_r.h <= 0.0 {
 		return;
 	}
-	let room = (cx.st.css(pop_r.y + pop_r.h - layer.y) - POP_MARGIN)
-		.floor()
-		.max(0.0);
-	ui.style(pop).var("--sf-ck-room", Length::Px(room));
+	let room = |px| (cx.st.css(px) - POP_MARGIN).floor().max(0.0);
+	ui.style(pop)
+		.set(P::MaxWidth, room(pop_r.x + pop_r.w - layer.x))
+		.var("--sf-ck-room", Length::Px(room(pop_r.y + pop_r.h - layer.y)));
 }
 
-/// The least gap between a HUD popover and the pane's top (CSS px).
+/// The least gap to the pane's top and left edges (CSS px).
 const POP_MARGIN: f32 = 8.0;
 
 /// Draws the `full` list into `parent`.

@@ -180,6 +180,7 @@
 				.sf-t-mark,
 				mark {
 					background: none;
+					box-shadow: none;
 					color: var(--accent-ink);
 				}
 			}

@@ -17435,6 +17435,7 @@ fn a_code_fold_row_hosts_its_folds_card_over_the_nodes_own() {
 #[test]
 fn a_hud_todo_popover_stays_in_the_pane_and_closes_from_outside() {
 	let mut pane = Pane::new();
+	pane.app.ui.set_viewport(320.0, 480.0, 1.0);
 	// The dock sits 200px down the pane (the layer region covers it from 0).
 	pane.app.ui.set_style(pane.host, "height:200px".to_owned());
 	let items: Vec<Value> = (0..40)
@@ -17457,7 +17458,7 @@ fn a_hud_todo_popover_stays_in_the_pane_and_closes_from_outside() {
 	let (p, b) = (pane.app.ui.rect(pop).raw(), pane.app.ui.rect(pill).raw());
 	// A list taller than the room over the pill scrolls inside the popover,
 	// which ends under the pane's top and never reaches the pill.
-	assert!(p.y >= 7.5, "the popover stays in the pane: {p:?}");
+	assert!(p.y >= 7.5 && p.x >= 7.5, "the popover stays in the pane: {p:?}");
 	assert!(p.y + p.h <= b.y, "it opens over its pill: {p:?} {b:?}");
 	pane.events();
 	// A press inside it keeps it; a press elsewhere closes it, as its pill
@@ -21111,6 +21112,27 @@ fn prefs_children_go_where_their_slot_says_over_their_omp_role() {
 			&& ui.attr(nid, "data-sec").and_then(|v| v.text()).as_deref() == Some("sz")
 	});
 	assert!(!untargeted, "a section without rows or previews is skipped");
+}
+
+#[test]
+fn prefs_keeps_the_search_field_when_switching_between_window_and_phone() {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id":"pf", "k":"prefs", "p":{"page":"settings"}, "c":[
+		{"id":"query", "k":"input", "p":{"text":"model", "slot":"search"}}
+	]})]);
+	for phone in [true, false] {
+		pane.phone = phone;
+		pane.sync();
+		let query = pane.el("query").unwrap();
+		let ui = &pane.app.ui;
+		assert_eq!(ui.closest(query, ".pf.ph").is_some(), phone);
+		assert!(
+			ui.closest(query, ".pf-search.has-field .pf-field")
+				.is_some()
+		);
+		assert!(ui.is_attached(query));
+		assert!(ui.text_content(query).contains("model"));
+	}
 }
 
 #[test]

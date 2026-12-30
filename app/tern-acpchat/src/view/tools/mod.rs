@@ -34,7 +34,7 @@ mod search;
 mod shell;
 #[cfg(test)]
 pub(crate) mod testkit;
-pub(super) mod todo;
+pub mod todo;
 mod web;
 
 use std::{

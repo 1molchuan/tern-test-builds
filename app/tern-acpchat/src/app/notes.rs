@@ -20,7 +20,10 @@ const DRAWS: &str = "Your replies are shown in Tern's chat, not in a plain termi
                      Markdown (headings, lists, tables, fenced code with syntax highlighting, \
                      Mermaid diagrams in ```mermaid fences) and typesets LaTeX math. Write \
                      formulas as LaTeX, `$…$` inline and `$$…$$` on lines of their own, not as \
-                     plain text or in code blocks.";
+                     plain text or in code blocks. Tern renders SVG figures, including inline UI \
+                     mockups, only in Markdown fences. For each figure, put ```svg on its own \
+                     line, then one complete <svg>...</svg> document with a viewBox, then ``` on \
+                     its own line. Keep captions outside the fence.";
 
 /// `text` as a block the agent reads and no transcript shows.
 pub(super) fn for_the_model(text: String) -> acp::ContentBlock {

@@ -40,12 +40,17 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- **Guided goals in agent chats**: `/guided-goal` has Claude Code, Codex, OpenCode or Antigravity ask you what the goal is and how to check it, then work on it in its own goal mode.
+- **Precise mode in agent chats**: `/precise` has a small model check each reply for work left undone and the agent finish it, up to three times; `/precise model` picks the model.
+- Agent chats take `/restart` to start the agent anew in the same session and `/git` to open the Git view.
+- In agent chats, `/settings` lets you change session options and open the built-in agents’ configuration files in Tern’s editor.
 - Claude Code and Codex chats need neither Node.js nor Bun: a machine without them gets Tern's own copy of Bun with the first chat
 - **Fork and rewind anywhere**: right-click or long-press a message, in omp's chat too, to copy, edit, retry, rewind to or fork from it
 - **Subagent cards**: subagents show above the composer with their current step, result, tokens and time; open one to read it, or stop it from its card
+- In agent and subagent chats, click the current task above the composer to see the full checklist, as in omp.
 - **Plan reader**: agents' plans open with contents, comments, editing and a choice of model; `/plan-review` brings the last one back
 - **Shell commands**: `!cmd` in an agent chat runs a command and shares its output with the agent; `!!cmd` keeps it to you
-- Agents write formulas as typeset math instead of plain text: Tern tells each one that its chat draws Markdown and LaTeX, not a terminal (Settings › Agents › ACP chats › Ask agents for Markdown and LaTeX)
+- Tern tells agents how to format Markdown, LaTeX formulas and SVG figures for chat (Settings › Agents › ACP chats › Ask agents for Markdown and LaTeX)
 - **Chat names**: an agent chat that has no name gets one from its agent, and a new one once the conversation has moved on; `/rename` names it yourself (Settings › Agents › ACP chats › Name chats automatically)
 - **Pasted secrets**: a key or token pasted into any agent's chat is asked about first; the model gets a name such as `$GITHUB_TOKEN`, its commands the value, and `/secrets` lists those you keep
 - **Side questions**: `/btw` asks an agent something without adding it to the conversation
@@ -82,6 +87,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- In Claude Code, Codex and other agent chats, `/` highlights matching command prefixes, searches descriptions and shows current settings beside commands.
 - Enter and Send queue messages while an agent works. Ctrl+Enter steers the current turn. Task cards, `tern agents send` and MCP offer both options.
 - Needs-you cards, notifications and the Lock Screen offer Allow only when they show the whole request; open a longer one on its card to read it first.
 - Notifications and the Notification Center say what an agent is doing and how it finished, and count a sign-in as a sign-in, not a question
@@ -124,9 +130,11 @@ versions (`src/changelog.rs`).
 - Picking another session while one was still opening could show a blank chat or jump back
 - Restarting an agent that failed to start lost the session it was opening
 - Reopened agent chats showed as working until their first turn, and lost their session's title
+- Agent chats that woke from sleep or were opened again went back to the agent's default model and thinking level
 - Stopping an agent with `tern agents` could start leaving its chat instead of ending its turn
 - The shortcuts sheet left out what some shortcuts do
 - Answering a second question in the same turn could freeze the chat with the question still open
+- Claude Code chats showed as working forever, holding back queued messages, after Claude compacted an idle chat's context
 - Agent chats kept pasted pictures at the start of the message even when you pasted them between words
 - Codex chats could leave Persistent out of the thinking menu on models that offer it
 - Codex, Claude Code and Antigravity chats showed inaccurate logos

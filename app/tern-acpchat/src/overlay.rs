@@ -36,6 +36,8 @@ pub enum Action {
 	Select(String),
 	/// A list or picker row was activated (its item id).
 	Activate(String),
+	/// A settings row and the value chosen on its control.
+	Setting(String, Value),
 	/// A button or picker action, by name.
 	Act(String),
 	/// The picker's level slider was released on a step (its id).
@@ -127,6 +129,13 @@ pub enum Effect {
 	Open(Box<dyn Overlay>),
 	/// Open the model switcher.
 	PickModel,
+	/// Open the picker for a session setting.
+	PickSetting(String),
+	/// Edit one of the current agent's configuration files in Tern.
+	EditSettings(PathBuf),
+	/// Have this model look at replies in precise mode; `None`: the agent's
+	/// cheapest.
+	Judge(Option<String>),
 	/// Delete a stored session (`session/delete`).
 	DeleteSession(acp::SessionId),
 	/// Name a stored session `title`, at the agent when it can, else in
@@ -255,6 +264,8 @@ pub enum Step {
 
 /// Data an overlay waits for, from the app.
 pub enum Feed {
+	/// The agent's current session options.
+	Settings(Vec<ui::PrefsRow>),
 	/// A page of `session/list`.
 	Sessions {
 		/// The sessions.
