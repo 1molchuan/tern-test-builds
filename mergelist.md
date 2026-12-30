@@ -12,6 +12,28 @@
 
 ## 记录
 
+### 2026-12-30 08:00 合并上游到 `8f0e950ff`（110 个提交，含 Tern 1.0.7）
+
+15 个冲突文件，另有 1 处不报冲突的功能冲突和 1 个上游自带的 bug。随下一个版本发布。
+
+| 冲突/分歧 | 处理 | 吸收的上游内容 |
+| --- | --- | --- |
+| Bash 命令的步骤视图（`tern-surface` 的 `kinds/shell.rs`） | 保留我们从命令文本读出步骤的功能（所有 agent 可用）。上游新的按需绘制只认程序自己发来的步骤，直接合并后，超过 32 行的命令滚到后面只剩纯文字；改为两种来源共用一份行数据，并加回归测试 | 长命令按需绘制，展开、滚动和悬停不再卡顿 |
+| 停靠在输入框上方的提问（`omp-panels.css`） | 我们的分标签问答、预览、隐藏后留一行、审批滚动框全部保留 | omp 的提问也改为停靠在输入框上方，不再是对话末尾的彩色卡片 |
+| 标签页字段（`session/tab.rs`、`attach.rs`、`closed.rs`、`handoff.rs`、`arrangement.rs`、`daemon/script.rs`） | 两边字段都留：我们的 `kept`（用户打开的子聊天标签）和上游的 `files_width` | 每个标签页记住自己的 Files 宽度；整个标签页移到另一窗口时完整保留，`kept` 也不再丢 |
+| HTTP 客户端（`lib/acp/src/registry.rs`） | 保留我们可设超时的 `http_agent_within`，底层改用上游统一的配置 | 后量子密钥交换（X25519MLKEM768） |
+| 连接与 QUIC 补丁（`lib/net/src/conn.rs`、`vendor/noq-proto.patch`） | 两边补丁都留，重新生成 `.patch`，打到官方 1.4.0 源码上与 `vendor/` 逐文件一致 | 握手阶段不限速 |
+| JSON 脚本连接（`daemon/server/client.rs`）、`view/prefs/hosts.rs` 与 `lib/ui` 的导入 | 字段类型用上游的，导入取两边所需 | omp 的浏览器工具发到它所在的窗口 |
+| `CHANGELOG.md` | `Unreleased` 为我们的 78 条加上游未发布的 20 条，`1.0.7` 及以下用上游原文 | 1.0.7 说明 |
+
+上游的 bug，我们自己修了：后量子加密让握手的第一个消息从一个数据报变成两个，主机拒绝连接（例如不支持所请求的协议）时不再通知对方，拨号方要干等到超时。纯上游代码在本机必现（3/3），合并前的 `main` 没有。修在 `vendor/noq-proto`：服务端在反放大限额内直接回复关闭。上游修复后可去掉。
+
+行为变化：自托管云的 API key 要在设置 › Hosts 重新填一次；空闲休眠默认时间改为 1 小时（原来隐藏 15 分钟、可见 45 分钟）。协议级别跟随上游到 104，和我们自己的级别没有撞号。
+
+验证：Mac 全工作区 clippy，Windows、Linux、网页版编译检查（C 代码用替代编译器跳过），格式、lint、文档测试通过。16844 个测试，16 个失败：12 个是已知的本机环境失败；3 个（`delegate_defaults` 2 个、`a_task_starts_with…`）读到了本机真实的模型列表，换空配置目录后通过；1 个（`a_wrapper_leaving_its_output_open…`）是不稳定的计时测试，首轮通过，单独重跑 6 次失败 1 次，上游没改过那个 crate。用无界面模式截图看了 omp 提问（浅色、深色、滑动卡片）和我们的分标签问答，显示正常。没有连真实的新旧版本主机试过后量子加密，也没有在 Intel Mac、Windows 或手机上试过。
+
+注意：`feat/sidebar-project-hover` 和 `feat/agent-hub` 还没合入这次的 `main`；前者未提交的改动与上游改到同 5 个文件（`omp-phone.css`、`tern-surface/tests/view.rs`、`CHANGELOG.md`、`locales/cli.toml`、`docs/src/guide/agents.md`），合入时要留意。
+
 ### 2026-12-29 08:00 合并上游到 `5dfe810df`（3 个提交）
 
 没有冲突，也没有两边重复的功能：只动了 `app/tern-player`（网页上播放 `.ompcast` 录像的播放器）和 CI 说明，我们没改过这些文件。随下一个版本发布。

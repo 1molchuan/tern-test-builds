@@ -35,6 +35,8 @@ versions (`src/changelog.rs`).
 - **Your own distribution**: a Tern built with your own source and signing key updates from there and installs itself on remote hosts, asking before it replaces another Tern.
 - Window plugins can launch an agent on a connected host and link it to a parent task with `cx.agents:start`.
 - Agents' status lights have a color per state, which you can change in Settings › Agents › Status lights
+- **Post-quantum encryption**: once both devices are updated, recorded remote sessions stay unreadable to future quantum computers; `tern remote doctor` shows if a host has it
+- With Background profiling on, Settings › Advanced › Digest endpoint sends a summary of where Tern spends its time to a URL of yours every 12 hours
 
 #### omp & agent chats
 
@@ -74,6 +76,10 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- The API key of a self-hosted cloud needs entering once more in Settings › Hosts: Tern now keeps it for that server alone, so a plugin or an edited settings file cannot send it elsewhere
+- Each tab remembers its own Files pane width
+- Relayout on close also evens out the blocks left behind when one is parked or moved to another tab, session or window
+
 #### omp & agent chats
 
 - Enter and Send queue messages while an agent works. Ctrl+Enter steers the current turn. Task cards, `tern agents send` and MCP offer both options.
@@ -81,7 +87,22 @@ versions (`src/changelog.rs`).
 - Notifications and the Notification Center say what an agent is doing and how it finished, and count a sign-in as a sign-in, not a question
 - Ctrl+T shows or hides thinking in agent chats, as in omp; the to-do list moved to Alt+Shift+T
 
+#### Carly
+
+- Her voice follows your preferences in `USER.md`, talks about one task at a time, and passes on your yes or no instead of answering for you
+
 ### Fixed
+
+- Reconnecting or waking panes whose programs bring many stylesheets could freeze the window when a lot was open
+- A window could freeze for seconds when very many animated labels or indicators showed in one place
+- Chats and surfaces that give an element `display: contents` or `inline` could freeze the window or miss updates inside it
+- With MSAA on in Settings › Advanced › Rendering, windows could freeze for several seconds as they opened, above all after an update
+- Turning on MSAA or changing its level in Settings › Advanced › Rendering could freeze Tern for several seconds when it draws with OpenGL
+- On Linux and Windows, Tern could freeze when its window changed size while a slow graphics driver was still showing a frame
+- Opening the first browser block could freeze Tern on Linux for several seconds on a busy machine
+- Closing or switching away from a video or audio file could freeze the window
+- A plugin reading its saved values while the disk was slow to answer could freeze the window
+- A plugin that loads its modules inside a handler could freeze the window while the disk was slow to answer
 
 #### Windows
 
@@ -110,11 +131,66 @@ versions (`src/changelog.rs`).
 - Codex chats could leave Persistent out of the thinking menu on models that offer it
 - Codex, Claude Code and Antigravity chats showed inaccurate logos
 - Pasting a screenshot into an agent chat no longer froze the chat until the image finished uploading; the chip shows at once and its thumbnail follows
+- omp's questions rise out of the composer like approvals and secret prompts, instead of a tinted card at the end of the chat (needs the latest omp)
+- Opening, expanding, scrolling and moving the pointer over a long Bash command, such as an inline script, no longer stutters
+- Switching to or away from Tern's window, or starting a performance report, stuttered with a long chat open
+- Very long chats with thousands of thoughts no longer stutter with every new message
 
 #### Remote
 
 - Images in remote chats and notebooks could stay as placeholders until another file loaded
 - Pasting an image or uploading a file to a remote host no longer held up other actions until the transfer finished
+
+## 1.0.7
+
+### Changed
+
+- Plain-text `tern capture --scrollback` uses less memory on long terminal histories without embedded surfaces
+
+### Fixed
+
+- Files show their code again with the minimap on
+- List pull requests, List issues and List Actions runs open from a pane on a remote host, once Tern is updated there too
+- Terminal file hover previews now recognize scripts without extensions from their shebang, just like the editor
+- `ls` aliased to `eza -al` shows the listing table instead of pieces of rows as files
+- Hibernating a pane with long scrollback or opening the Clear confirmation on a phone could spike memory usage
+
+#### omp & agent chats
+
+- A chat started as `omp "PROMPT"` no longer gets its first prompt again when it wakes, reopens after a restart, or is forked
+- Hibernated omp panes timed out on wake with "The program did not resume" in fish
+- Hibernation no longer stops a chat when the pane switched to a shell Tern cannot resume it through
+- Running `/fork` from an omp chat in Bash could leave the new pane blank when ble.sh attached from `.bashrc`
+- The browser tool could list or open browser blocks in the first Tern window instead of the window containing the omp pane
+- A streaming SVG diagram with many unmatched closing tags could make the chat freeze
+- Viewing many SVG figures could leave Tern using more memory even after you closed the chat
+- Long provider lists in omp's `/model` dropdown now scroll so every provider is reachable
+- The cursor no longer flickers when it rests on the outer edge of a chat's scrollbar
+
+#### Tabs
+
+- Dragging the side tabs' edge stuttered with long chats open
+- Closing the last window now remembers its position for the next launch
+
+#### Plugins
+
+- Plugin-defined command lenses now work in `tern plugin test` and after `plugins load` in headless Tern
+
+#### Remote
+
+- **Hibernate idle panes** could show the host's old setting after reconnecting
+
+#### macOS
+
+- Icons, SVGs and Mermaid diagrams were blank on Macs with Intel HD Graphics 530
+
+#### Windows
+
+- Windows could reopen across two displays with different scaling after a restart or update
+
+#### iOS & Android
+
+- Plugin panels made for the sidebar never showed on phones; they're now in the drawer, under the sessions
 
 ## 1.0.6
 

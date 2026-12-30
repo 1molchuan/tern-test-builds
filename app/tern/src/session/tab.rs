@@ -74,35 +74,37 @@ pub fn rename_shared_tab(
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tab {
 	/// Stable id.
-	pub id:      u64,
+	pub id:          u64,
 	/// The [`Space`] it belongs to.
-	pub space:   u64,
+	pub space:       u64,
 	/// The name the user gave it.
-	pub name:    Option<String>,
+	pub name:        Option<String>,
 	/// The color the user labeled it with (the tab menu's swatches).
-	pub color:   Option<TabColor>,
+	pub color:       Option<TabColor>,
 	/// The resource ceilings its panes start under (the tab menu's
 	/// sliders): each runs in the tab's sandbox ([`crate::limits`]).
-	pub limits:  Limits,
+	pub limits:      Limits,
 	/// The split tree.
-	pub root:    Node,
+	pub root:        Node,
 	/// The focused pane.
-	pub focus:   u64,
+	pub focus:       u64,
 	/// The focused pane (or a focused `PiP`'s owner) fills the tab.
-	pub zoomed:  bool,
+	pub zoomed:      bool,
 	/// Blocks floating over the tree, each bound to a leaf
 	/// ([`crate::layout::Pip`], `session::pip`).
-	pub pips:    Vec<crate::layout::Pip>,
+	pub pips:        Vec<crate::layout::Pip>,
 	/// The blocks lying on its Workplane's plane, each with what hangs off
 	/// it ([`crate::layout::Sheet`], `session::workplane`); empty unless
 	/// the tab's one leaf is a Workplane.
-	pub sheets:  Vec<crate::layout::Sheet>,
+	pub sheets:      Vec<crate::layout::Sheet>,
 	/// The block shown over the whole tab for a look, in no split
 	/// (`session::glimpse`).
-	pub glimpse: Option<Glimpse>,
+	pub glimpse:     Option<Glimpse>,
 	/// The user opened it, a child chat's own tab ([`Session::child_tab`]):
 	/// the strip keeps it until they close it.
-	pub kept:    bool,
+	pub kept:        bool,
+	/// The Files pane width chosen for this tab, otherwise the window's default.
+	pub files_width: Option<u16>,
 }
 
 impl Tab {
@@ -122,6 +124,7 @@ impl Tab {
 			sheets: Vec::new(),
 			glimpse: None,
 			kept: false,
+			files_width: None,
 		}
 	}
 
@@ -286,6 +289,25 @@ impl Session {
 			.clone()
 			.find(|&i| !self.unlisted(&self.tabs[i]))
 			.or_else(|| neighbors.next())
+	}
+
+	/// The active tab's Files width before it is fit to the viewport.
+	pub(crate) fn files_width(&self) -> u16 {
+		self
+			.tab()
+			.and_then(|tab| tab.files_width)
+			.unwrap_or(self.window_chrome.files.width)
+	}
+
+	/// Resizing Files leaves the window default and every other tab alone.
+	pub(crate) fn set_files_width(&mut self, width: u16) {
+		let width = crate::settings::clamp_files_width(width);
+		if let Some(tab) = self.tab_mut()
+			&& tab.files_width != Some(width)
+		{
+			tab.files_width = Some(width);
+			self.touch();
+		}
 	}
 
 	/// Tab `id`, in whichever space it belongs to.

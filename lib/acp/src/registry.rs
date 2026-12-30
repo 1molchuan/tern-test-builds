@@ -10,7 +10,6 @@ use std::{
 };
 
 use serde::Deserialize;
-use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 use crate::{Dirs, catalog::BUILTINS};
 
@@ -154,15 +153,10 @@ pub(crate) fn http_agent(user_agent: &str) -> ureq::Agent {
 	http_agent_within(user_agent, Duration::from_secs(30))
 }
 
-/// An HTTP agent whose requests are done within `timeout`: rustls with the
-/// platform's trust store, connecting within 10 s.
+/// An HTTP agent whose requests are done within `timeout`: connecting
+/// within 10 s.
 pub(crate) fn http_agent_within(user_agent: &str, timeout: Duration) -> ureq::Agent {
-	let tls = TlsConfig::builder()
-		.provider(TlsProvider::Rustls)
-		.root_certs(RootCerts::PlatformVerifier)
-		.build();
-	let config = ureq::Agent::config_builder()
-		.tls_config(tls)
+	let config = stencil_thread::ureq::config()
 		.timeout_global(Some(timeout))
 		.timeout_connect(Some(Duration::from_secs(10)))
 		.user_agent(user_agent)

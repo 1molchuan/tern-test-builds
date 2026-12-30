@@ -73,7 +73,7 @@ pub(super) struct Conn {
 	/// A JSON script ([`json`]): it says only hello and its ops, so it hears
 	/// only its welcome and their answers, through [`Self::frame`] (forks
 	/// through [`json::fork_answer`]).
-	pub(super) json:          bool,
+	pub(super) json:          Option<JsonScript>,
 	/// True only for a direct native local client (`Hello.native`, local
 	/// `Window`/`Cli`, never a web relay or remote host).
 	pub(super) native:        bool,
@@ -83,6 +83,13 @@ pub(super) struct Conn {
 	/// native local client ([`Request::SessionEnv`]); `None` when none was
 	/// reported or for non-native clients.
 	pub(super) session_env:   Option<Vec<(String, String)>>,
+}
+
+/// The routing context of a JSON script on the daemon socket.
+#[derive(Clone, Copy)]
+pub(super) struct JsonScript {
+	/// The pane that launched the peer, if identified from its process tree.
+	pub(super) pane: Option<u64>,
 }
 
 /// A connection's window key: which it shows, its id block and the
@@ -499,7 +506,7 @@ impl Client {
 				kind: ClientKind::Window,
 				since: 0,
 				pid,
-				json: false,
+				json: None,
 				native: false,
 				orchestration: 0,
 				session_env: None,
@@ -531,7 +538,9 @@ impl Client {
 	/// A window that speaks per-pane parsed-byte credit
 	/// ([`wire::CREDIT_LEVEL`]).
 	pub(super) const fn metered(&self) -> bool {
-		self.conn.version >= wire::CREDIT_LEVEL && self.conn.kind.is_window() && !self.conn.json
+		self.conn.version >= wire::CREDIT_LEVEL
+			&& self.conn.kind.is_window()
+			&& self.conn.json.is_none()
 	}
 
 	/// Whether pane `pane`'s replies reach it (when it shows the pane).
@@ -689,7 +698,7 @@ impl Client {
 	/// `reply` as a frame for it: protobuf, or for a JSON script the
 	/// replies it reads (`None` for the rest).
 	pub(super) fn frame(&self, reply: &Reply) -> Option<Bytes> {
-		if !self.conn.json {
+		if self.conn.json.is_none() {
 			return framed(reply);
 		}
 		wire::frame(&json::encode(reply)?)

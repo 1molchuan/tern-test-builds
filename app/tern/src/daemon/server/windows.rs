@@ -219,11 +219,9 @@ pub(super) fn pick_window(
 /// The window a browser op of window key `window`'s script goes to among
 /// `clients`: `pinned` (the window its block lives in) while it is
 /// connected, else `focused`, else the one that said hello last among the
-/// windows of that key, else among any key's (a JSON script, omp's
-/// `browser` tool, always says the first window's key, which may be closed
-/// or not the one showing its pane); only local windows that run browser
-/// ops ([`Request::Browsers`]: not a browser tab of `tern web serve`, which
-/// drives none).
+/// windows of that key, else among any key's. Only local windows that run
+/// browser ops qualify ([`Request::Browsers`]: not a browser tab of
+/// `tern web serve`, which drives none).
 ///
 /// With no such window on this machine, a client on another machine that
 /// runs them ([`ClientKind::Remote`], [`wire::REMOTE_BROWSERS_LEVEL`]) and
@@ -881,6 +879,26 @@ impl Daemon {
 			.iter()
 			.find(|(_, layout)| pane_ids(layout).contains(&pane))
 			.map_or(own, |(key, _)| key.clone())
+	}
+
+	/// The pane that launched a JSON script, found from its socket peer
+	/// rather than the focused window or a window key saved at launch.
+	pub(super) fn browser_script_pane(&self, mut pid: u32) -> Option<u64> {
+		let daemon = std::process::id();
+		for _ in 0..32 {
+			if pid <= 1 || pid == daemon {
+				break;
+			}
+			if let Some((&pane, _)) = self
+				.panes
+				.iter()
+				.find(|(_, p)| p.exited.is_none() && p.term.child_pid() == Some(pid))
+			{
+				return Some(pane);
+			}
+			pid = process::parent(pid)?;
+		}
+		None
 	}
 
 	/// The window key of client `id` (empty when it is gone).

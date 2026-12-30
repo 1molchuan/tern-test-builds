@@ -597,6 +597,9 @@ pub struct PluginState {
 	/// here).
 	#[cfg(desktop)]
 	local:               Option<plugin::Local>,
+	/// The plugin lens routes shared by panes running in this process.
+	#[cfg(desktop)]
+	lenses:              tern_plugins::lens::HostLenses,
 	/// What the timers of those host halves read: real time, or in an
 	/// ephemeral (headless) session its virtual time, which its frames move
 	/// ([`Self::tick_plugin_clock`]).
@@ -843,21 +846,23 @@ impl Session {
 			agents: crate::agents::Agents::default(),
 			checkout_epoch: 0,
 			plugin: PluginState {
-				ui_models:             Default::default(),
-				cap_answers:           Vec::new(),
-				message_answers:       Vec::new(),
-				events:                Vec::new(),
-				focus:                 None,
-				zoomed:                Vec::new(),
-				version:               0,
-				icons:                 Vec::new(),
-				pending_views:         Vec::new(),
-				pending_canvas:        Vec::new(),
-				locale:                stencil_i18n::active_locale(),
+				ui_models:              Default::default(),
+				cap_answers:            Vec::new(),
+				message_answers:        Vec::new(),
+				events:                 Vec::new(),
+				focus:                  None,
+				zoomed:                 Vec::new(),
+				version:                0,
+				icons:                  Vec::new(),
+				pending_views:          Vec::new(),
+				pending_canvas:         Vec::new(),
+				locale:                 stencil_i18n::active_locale(),
 				#[cfg(desktop)]
-				local:                 None,
+				local:                  None,
 				#[cfg(desktop)]
-				clock:                 if ephemeral {
+				lenses:                 Default::default(),
+				#[cfg(desktop)]
+				clock:                  if ephemeral {
 					Clock::manual()
 				} else {
 					Clock::default()
@@ -2371,18 +2376,10 @@ impl Session {
 			return;
 		}
 		self.hand_over_pips(at, id, pip::OVER_CLOSED);
-		let limit = usize::from(self.settings.relayout_on_close);
-		let stage = self.stage_size;
-		let min = self.room();
+		let previous = self.tabs[at].root.cycle(id, -1);
+		self.tabs[at].root.remove(id);
+		self.relayout_left(at);
 		let tab = &mut self.tabs[at];
-		let previous = tab.root.cycle(id, -1);
-		tab.root.remove(id);
-		if limit > 0 && stage.w > 1.0 {
-			let left = tab.root.count();
-			if left > 1 && left < limit {
-				tab.root.relayout(stage, min);
-			}
-		}
 		if tab.focus == id {
 			tab.focus = previous.unwrap_or(id);
 			tab.zoomed = false;
@@ -2606,6 +2603,20 @@ impl Session {
 	fn room(&self) -> stencil_math::Size {
 		let zoom = f32::from(self.settings.ui_size()) / f32::from(DEFAULT_FONT);
 		ROOM * zoom
+	}
+
+	/// Evens out tab `at`'s blocks ([`Node::relayout`]) once one left its
+	/// split tree while others remain, as [`Settings::relayout_on_close`]
+	/// says: a block parked, moved out or floated goes as one closed does.
+	fn relayout_left(&mut self, at: usize) {
+		let limit = usize::from(self.settings.relayout_on_close);
+		let stage = self.stage_size;
+		let min = self.room();
+		let tab = &mut self.tabs[at];
+		let left = tab.root.count();
+		if limit > 0 && stage.w > 1.0 && left > 1 && left < limit {
+			tab.root.relayout(stage, min);
+		}
 	}
 
 	/// Where automatic placement puts a new pane in leaf `focus`'s tab,
@@ -3904,6 +3915,7 @@ impl Session {
 		if focus_leaves {
 			tab.focus = previous.unwrap_or(pane);
 		}
+		self.relayout_left(at);
 		carried
 	}
 
@@ -4538,12 +4550,16 @@ impl Session {
 	}
 
 	/// Lets the background profiler follow
-	/// [`crate::settings::Settings::background_profiling`] (a headless
+	/// [`crate::settings::Settings::background_profiling`] and
+	/// [`crate::settings::Settings::profile_digest_url`] (a headless
 	/// session's settings never reach it).
 	fn apply_background_profiling(&self) {
 		#[cfg(desktop)]
 		if !self.ephemeral {
-			crate::background_profile::apply(self.settings.background_profiling);
+			crate::background_profile::apply(
+				self.settings.background_profiling,
+				&self.settings.profile_digest_url,
+			);
 		}
 	}
 
