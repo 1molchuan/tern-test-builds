@@ -106,6 +106,7 @@ versions (`src/changelog.rs`).
 - Stopping an agent with `tern agents` could start leaving its chat instead of ending its turn
 - The shortcuts sheet left out what some shortcuts do
 - Answering a second question in the same turn could freeze the chat with the question still open
+- Claude Code chats showed as working forever, holding back queued messages, after Claude compacted an idle chat's context
 - Agent chats kept pasted pictures at the start of the message even when you pasted them between words
 - Codex chats could leave Persistent out of the thinking menu on models that offer it
 - Codex, Claude Code and Antigravity chats showed inaccurate logos

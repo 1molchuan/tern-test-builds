@@ -502,6 +502,9 @@ impl App {
 				}
 				if let Some((session, message)) = claude::SdkMessage::parse(params) {
 					if self.session.id.as_ref().is_some_and(|id| &*id.0 == session) {
+						if matches!(message, claude::SdkMessage::Compacted { .. }) {
+							self.prompts.claude.compacted = true;
+						}
 						self.transcript.claude(message, now);
 					} else {
 						tracing::debug!(session, "a Claude message of another session; dropped");
@@ -615,8 +618,8 @@ impl App {
 
 	/// Follows Claude Code's cycles. One that no prompt started is a turn from
 	/// its first output ([`App::claude_output`]) to its result, or to an idle
-	/// that no result explains when the result never comes. Prompts' turns end
-	/// with their answers instead.
+	/// that no result but its own placeholders explains when the result never
+	/// comes. Prompts' turns end with their answers instead.
 	fn claude_message(&mut self, ui: &mut Ui, message: &ext::ClaudeMessage) {
 		let own = self.prompts.turn.as_ref().is_some_and(|t| t.agent);
 		let cycle = &mut self.prompts.claude;
@@ -624,12 +627,16 @@ impl App {
 			ext::ClaudeMessage::Init => {
 				cycle.begun = self.prompts.turn.is_none();
 				cycle.background = own;
+				cycle.compacted = false;
 			},
 			ext::ClaudeMessage::Running => cycle.owed_idles = 0,
 			ext::ClaudeMessage::Idle => {
-				if cycle.owed_idles > 0 {
+				let stand_ins = if own { cycle.stand_ins } else { 0 };
+				if cycle.owed_idles > stand_ins {
 					cycle.owed_idles -= 1;
 				} else {
+					// Several placeholders can share one idle.
+					cycle.owed_idles = 0;
 					cycle.begun = false;
 					cycle.background = false;
 					if own {
@@ -640,6 +647,9 @@ impl App {
 			ext::ClaudeMessage::Placeholder => {
 				cycle.begun = false;
 				cycle.owed_idles += 1;
+				if own {
+					cycle.stand_ins += 1;
+				}
 			},
 			ext::ClaudeMessage::Result { reason, cost } => {
 				cycle.begun = false;
@@ -667,6 +677,12 @@ impl App {
 	/// Opens a turn at the first output of a cycle Claude Code started itself,
 	/// before `note` lands in it.
 	fn claude_output(&mut self, ui: &mut Ui, note: &acp::SessionNotification) {
+		if self.session.id.as_ref() == Some(&note.session_id)
+			&& matches!(note.update, acp::SessionUpdate::UsageUpdate(_))
+			&& std::mem::take(&mut self.prompts.claude.compacted)
+		{
+			return;
+		}
 		if self.prompts.claude.begun
 			&& self.prompts.turn.is_none()
 			&& !self.opening_session()
@@ -680,6 +696,7 @@ impl App {
 			) {
 			self.prompts.claude.begun = false;
 			self.prompts.claude.background = true;
+			self.prompts.claude.stand_ins = 0;
 			self.start_agent_turn(ui, "background_notification");
 		}
 	}

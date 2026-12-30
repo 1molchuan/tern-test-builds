@@ -1976,6 +1976,59 @@ fn an_idle_ends_claudes_own_turn_only_when_no_result_explains_it() {
 }
 
 #[test]
+fn an_idle_ends_claudes_own_turn_that_only_placeholders_answered() {
+	let mut chat = Chat::with(json!({"protocolVersion": 1}));
+
+	// The idle of an earlier result comes first and is not this turn's.
+	chat.claude_init();
+	chat.stream("first");
+	chat.claude_result(1, 0.10);
+	chat.claude_init();
+	chat.stream("a note no model call answers");
+	chat.submit("next", Delivery::FollowUp);
+	chat.claude_result(0, 0.10);
+	chat.claude_state("idle");
+	assert_eq!(chat.running(), Some(true));
+	chat.claude_state("idle");
+	assert_eq!(chat.prompted(1), ["next"], "the queue goes on");
+	assert_eq!(chat.running(), Some(false));
+}
+
+/// The adapter compacts an idle session on its own before its prompt cache
+/// expires; the messages are in the order Claude Code sent them.
+#[test]
+fn a_compaction_claude_started_while_idle_opens_no_turn() {
+	let mut chat = Chat::with(json!({"protocolVersion": 1}));
+	let compaction = |status: &str| json!({"sessionUpdate": "compaction_update", "compactionId": "c1", "status": status});
+	chat.claude_state("running");
+	chat.update_in("s1", compaction("in_progress"));
+	chat.update_in("s1", compaction("completed"));
+	chat.claude_init();
+	chat.claude_message(
+		"s1",
+		json!({"type": "system", "subtype": "compact_boundary",
+			"compact_metadata": {"trigger": "manual", "pre_tokens": 17_565, "post_tokens": 2_893}}),
+	);
+	chat.usage(None);
+	assert_eq!(chat.running(), None, "the context's new size is no output");
+	chat.claude_message(
+		"s1",
+		json!({"type": "result", "subtype": "success", "is_error": false, "num_turns": 0,
+			"total_cost_usd": 0.01}),
+	);
+	chat.claude_state("idle");
+	assert_eq!(chat.running(), None);
+
+	// What Claude does on its own after it still shows.
+	chat.claude_state("running");
+	chat.claude_init();
+	chat.usage(None);
+	assert_eq!(chat.running(), Some(true));
+	chat.claude_result(1, 0.02);
+	assert_eq!(chat.running(), None);
+}
+
+#[test]
 fn stopping_claudes_own_turn_settles_it_before_its_result() {
 	let mut chat = Chat::with(json!({"protocolVersion": 1}));
 	chat.claude_init();

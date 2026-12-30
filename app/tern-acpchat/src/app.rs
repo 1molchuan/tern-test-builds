@@ -541,6 +541,13 @@ struct ClaudeCycle {
 	background: bool,
 	/// Each result can have a trailing idle, even past the next output.
 	owed_idles: usize,
+	/// How many of them placeholder results owe that came during the
+	/// background turn that runs. With no others owed, an idle ends the turn:
+	/// no model call followed to do it.
+	stand_ins:  usize,
+	/// The context was compacted, and its new size not told yet. That is no
+	/// output: Claude's adapter compacts an idle session on its own.
+	compacted:  bool,
 }
 
 /// The program status (OSC 7501): what was last reported and what it
