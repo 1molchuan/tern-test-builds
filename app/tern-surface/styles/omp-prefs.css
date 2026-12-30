@@ -72,8 +72,8 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	/* An agent exposes a single settings page. Its heading already names it. */
-	.sf-layer .sf-prefs[data-role='acp.settings'] {
+	/* a single page needs no navigation: its heading names it */
+	.sf-layer .sf-prefs.single {
 		&.sf-window > .pf {
 			--sf-pf-w: min(560px, calc(100% - 48px));
 		}

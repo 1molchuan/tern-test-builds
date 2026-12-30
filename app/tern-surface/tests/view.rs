@@ -21115,6 +21115,27 @@ fn prefs_children_go_where_their_slot_says_over_their_omp_role() {
 }
 
 #[test]
+fn prefs_draws_untitled_sections_and_no_navigation_for_a_single_page() {
+	let page = |pages: Value| {
+		json!({"id":"pf", "k":"prefs", "p":{"page":"a", "pages":pages, "sections":[
+			{"id":"s", "rows":[{"id":"r", "label":"Reply language", "control":{"k":"switch", "on":true}}]}
+		]}})
+	};
+	for (pages, single) in [
+		(json!([{"id":"a", "label":"General"}, {"id":"b", "label":"Git"}]), false),
+		(json!([{"id":"a", "label":"General"}]), true),
+	] {
+		let mut pane = Pane::new();
+		pane.main(&[page(pages)]);
+		let el = pane.el("pf").unwrap();
+		let ui = &pane.app.ui;
+		assert_eq!(ui.has_class(el, "single"), single);
+		assert!(ui.text_content(el).contains("Reply language"));
+		assert!(ui.query_all(".pf-sec-t").unwrap().is_empty(), "no room is kept for a title");
+	}
+}
+
+#[test]
 fn prefs_keeps_the_search_field_when_switching_between_window_and_phone() {
 	let mut pane = Pane::new();
 	pane.main(&[json!({"id":"pf", "k":"prefs", "p":{"page":"settings"}, "c":[

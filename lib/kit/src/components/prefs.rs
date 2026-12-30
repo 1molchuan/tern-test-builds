@@ -2893,10 +2893,12 @@ pub type Footnote = fn(bool) -> Cow<'static, str>;
 pub fn section_frame(ui: &mut Document, title: &str) -> NodeId {
 	let section = ui.create(Tag::Section);
 	ui.add_class(section, "pf-sec");
-	let heading = ui.create(Tag::H2);
-	ui.add_class(heading, "pf-sec-t");
-	ui.append_text(heading, title);
-	ui.append(section, heading);
+	if !title.is_empty() {
+		let heading = ui.create(Tag::H2);
+		ui.add_class(heading, "pf-sec-t");
+		ui.append_text(heading, title);
+		ui.append(section, heading);
+	}
 	section
 }
 

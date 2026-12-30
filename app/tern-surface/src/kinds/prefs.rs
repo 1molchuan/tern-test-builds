@@ -8,7 +8,8 @@
 //! ([`crate::View::aside`]), or, with [`crate::Env::settings_window`], a
 //! window centered over the pane on a dim backdrop (`.sf-prefs.sf-window`,
 //! a click on the backdrop closes it) whose pages are a labeled column when
-//! it has room (`.pf.sheet.wide`), as Tern's own Settings. On a phone it is a
+//! it has room (`.pf.sheet.wide`), as Tern's own Settings; a single page
+//! (`.sf-prefs.single`) has none. On a phone it is a
 //! full-width sheet instead, its editors pushed pages ([`super::forms_phone`]).
 //!
 //! The kit page ([`stencil_kit::prefs`]) is generic over an app that owns
@@ -68,7 +69,7 @@ use stencil_ui::{
 };
 use tern_icons::Icon;
 
-use super::{chips::append_icon, editor::utf16_to_byte, forms_phone};
+use super::{chips::append_icon, editor::utf16_to_byte, forms_phone, mention};
 use crate::{
 	icons,
 	props::Props,
@@ -82,8 +83,11 @@ const RAIL_BELOW: f32 = 760.0;
 const WIDE_BELOW: f32 = 712.0;
 /// Most options a choice shows as segments (`style: "auto"`).
 const SEG_MAX_OPTIONS: usize = 4;
-/// Most label characters, all options together, a segmented choice takes.
-const SEG_MAX_CHARS: usize = 28;
+/// Most columns the labels of a segmented choice take, all options together
+/// (a CJK character two).
+const SEG_MAX_COLUMNS: usize = 28;
+/// [`SEG_MAX_COLUMNS`] on a phone, whose row also holds Reset.
+const SEG_MAX_COLUMNS_PHONE: usize = 20;
 /// omp's role of the preview placed after its status-line section.
 const ROLE_STATUS: &str = "omp.prefs.preview.status";
 /// The section omp's status preview follows.
@@ -346,8 +350,8 @@ fn build(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 		cx.env
 			.surfaces
 			.app()
-			.and_then(icons::named)
-			.unwrap_or(Icon::Sliders)
+			.and_then(mention::agent)
+			.map_or(Icon::Sliders, |(_, icon)| icon)
 	} else {
 		Icon::PiMark
 	};
@@ -419,6 +423,7 @@ fn patch(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, slotted: &[String]) {
 	let query = typed.trim().to_owned();
 	let pages = p.get("pages").cloned().unwrap_or(Value::Null);
 	let ui = &mut *cx.ui;
+	ui.toggle_class(m.el, "single", pages.as_array().is_some_and(|pages| pages.len() == 1));
 	let pf = m.state::<Pf>();
 	let (Some(root), Some(title), Some(qel), Some(doc)) = (pf.root, pf.title, pf.query, pf.doc)
 	else {
@@ -911,7 +916,7 @@ fn fill_section(
 		pf.sections.insert(id.to_owned(), el);
 	}
 	let rows = p.arr("rows");
-	if let (false, Some(&card)) = (rows.is_empty(), ui.children(el).get(1)) {
+	if let (false, Some(card)) = (rows.is_empty(), find_class(ui, el, "pf-rows")) {
 		let rows = rows
 			.iter()
 			.filter_map(|row| Some((row.get("id")?.as_str()?.to_owned(), row)));
@@ -1007,7 +1012,7 @@ fn draw_row(
 		match kind {
 			"switch" => switch(ui, slot, c.flag("on"), label),
 			"choice" => {
-				choice(ui, slot, c, edit.then_some(editing), label);
+				choice(ui, slot, c, edit.then_some(editing), label, phone);
 				if was_open && let Some(menu) = find_class(ui, slot, "pf-menu") {
 					ui.add_class(menu, "still");
 					if let Some(at) = menu_scroll {
@@ -1134,21 +1139,33 @@ fn options(c: Props<'_>) -> Vec<Opt<'_>> {
 
 /// Whether a choice draws as segments: `style` says so, or (`auto`) it has
 /// few options with short labels.
-fn segmented(style: Option<&str>, labels: &[&str]) -> bool {
+fn segmented(style: Option<&str>, labels: &[&str], phone: bool) -> bool {
+	let room = if phone {
+		SEG_MAX_COLUMNS_PHONE
+	} else {
+		SEG_MAX_COLUMNS
+	};
 	match style {
 		Some("segmented") => true,
 		Some("menu") => false,
 		_ => {
 			labels.len() >= 2
 				&& labels.len() <= SEG_MAX_OPTIONS
-				&& labels.iter().map(|l| l.chars().count()).sum::<usize>() <= SEG_MAX_CHARS
+				&& labels.iter().map(|l| xutf::width_str(l)).sum::<usize>() <= room
 		},
 	}
 }
 
 /// A choice: `.pf-seg` segments, or a popup button with its menu open
 /// while the program edits the row.
-fn choice(ui: &mut UiDoc, slot: NodeId, c: Props<'_>, editing: Option<&Value>, label: &str) {
+fn choice(
+	ui: &mut UiDoc,
+	slot: NodeId,
+	c: Props<'_>,
+	editing: Option<&Value>,
+	label: &str,
+	phone: bool,
+) {
 	let value = c.str("value").unwrap_or_default();
 	let opts = options(c);
 	let labels: Vec<&str> = opts.iter().map(|o| o.label).collect();
@@ -1160,7 +1177,7 @@ fn choice(ui: &mut UiDoc, slot: NodeId, c: Props<'_>, editing: Option<&Value>, l
 			label,
 			value,
 			options: &opts,
-			segmented: segmented(c.str("style"), &labels),
+			segmented: segmented(c.str("style"), &labels, phone),
 			highlight,
 			tabular: c.flag("mono"),
 		},
@@ -1830,12 +1847,25 @@ mod tests {
 
 	#[test]
 	fn auto_choices_segment_only_when_few_and_short() {
-		assert!(segmented(None, &["Unicode", "Nerd", "ASCII"]));
-		assert!(!segmented(Some("auto"), &["a", "b", "c", "d", "e"]), "five options take a menu");
-		assert!(!segmented(None, &["dark-celestial", "light-celestial"]), "long labels take a menu");
-		assert!(!segmented(None, &["only"]), "a single option is no choice");
-		assert!(segmented(Some("segmented"), &["a", "b", "c", "d", "e"]));
-		assert!(!segmented(Some("menu"), &["on", "off"]));
+		assert!(segmented(None, &["Unicode", "Nerd", "ASCII"], false));
+		assert!(
+			!segmented(Some("auto"), &["a", "b", "c", "d", "e"], false),
+			"five options take a menu"
+		);
+		assert!(
+			!segmented(None, &["dark-celestial", "light-celestial"], false),
+			"long labels take a menu"
+		);
+		assert!(segmented(None, &["默认", "低", "中", "高"], false));
+		assert!(
+			!segmented(None, &["默认", "只读", "工作区可写", "完全访问权限"], false),
+			"wide characters"
+		);
+		let sandbox = ["默认", "只读", "工作区可写", "完全访问"];
+		assert!(segmented(None, &sandbox, false) && !segmented(None, &sandbox, true));
+		assert!(!segmented(None, &["only"], false), "a single option is no choice");
+		assert!(segmented(Some("segmented"), &["a", "b", "c", "d", "e"], false));
+		assert!(!segmented(Some("menu"), &["on", "off"], false));
 	}
 
 	#[test]
