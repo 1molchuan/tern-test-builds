@@ -153,9 +153,14 @@
 # is signed with the hardened runtime and a secure timestamp, and with
 # $APPLE_API_KEY_PATH, $APPLE_API_KEY_ID and $APPLE_API_ISSUER_ID (an App
 # Store Connect API key) notarized and stapled; the disk image is signed,
-# notarized and stapled likewise. Without an identity the bundle is ad-hoc
-# signed: it runs, but Gatekeeper and the keychain know it by its hash
-# alone, so each build is a stranger to the last.
+# notarized and stapled likewise. $MACOS_SIGN_P12 may also hold a self-signed
+# code signing certificate of one's own: Gatekeeper trusts it no more than
+# none and Apple notarizes nothing it signed, but macOS privacy and the
+# keychain know each build by the certificate, so what was granted to one
+# holds for the next (and Tern's updater then takes only builds it signed).
+# Without an identity the bundle is ad-hoc signed: it runs, but Gatekeeper,
+# macOS privacy and the keychain know it by its hash alone, so each build is
+# a stranger to the last.
 #
 # Android signing: with $TERN_ANDROID_KEYSTORE and its password in
 # $TERN_ANDROID_KEYSTORE_PASSWORD (Tern's release key, tools/android/build.sh)
@@ -589,8 +594,8 @@ if [[ $step == compile ]]; then
 	exit
 fi
 
-# Signs with rcodesign, as the Developer ID identity when one is set (else
-# ad hoc); arguments go to `rcodesign sign`.
+# Signs with rcodesign, as the identity when one is set (else ad hoc);
+# arguments go to `rcodesign sign`.
 sign_macos() {
 	local identity=()
 	if [[ -n ${MACOS_SIGN_P12:-} ]]; then
@@ -598,6 +603,16 @@ sign_macos() {
 		identity=(--p12-file "$MACOS_SIGN_P12" --p12-password-file "$stage/p12-password")
 	fi
 	"$rcodesign" sign ${identity[@]+"${identity[@]}"} "$@" >&2
+}
+
+# Whether $MACOS_SIGN_P12 holds a self-signed certificate, which rcodesign
+# refuses to sign with --for-notarization. One openssl cannot read is taken
+# for a Developer ID.
+self_signed() {
+	local names
+	names=$(openssl pkcs12 -in "$MACOS_SIGN_P12" -passin env:MACOS_SIGN_P12_PASSWORD -clcerts -nokeys 2>/dev/null |
+		openssl x509 -noout -subject -issuer 2>/dev/null) || return
+	[[ $(sed -n 's/^subject= *//p' <<<"$names") == "$(sed -n 's/^issuer= *//p' <<<"$names")" ]]
 }
 
 # Notarizes and staples $1 (the bundle or the disk image) when an API key is
@@ -693,10 +708,14 @@ macos-*)
 	# signed first, each with the bundle's flags and entitlements: rcodesign
 	# scopes those to the main executable, and signing the bundle then keeps
 	# a nested bundle's own.
+	notarizable=(--for-notarization)
+	if [[ -n ${MACOS_SIGN_P12:-} ]] && self_signed; then
+		notarizable=()
+	fi
 	for target in "$app"/Contents/Helpers/*.app "$app"; do
 		[[ -d $target ]] || continue
 		if [[ -n ${MACOS_SIGN_P12:-} ]]; then
-			sign_macos --code-signature-flags runtime --for-notarization \
+			sign_macos --code-signature-flags runtime ${notarizable[@]+"${notarizable[@]}"} \
 				--entitlements-xml-file "$entitlements" "$target"
 		else
 			sign_macos --entitlements-xml-file "$entitlements" "$target"

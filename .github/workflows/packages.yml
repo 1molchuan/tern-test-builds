@@ -9,8 +9,12 @@ name: Packages
 # The repository's variables TERN_DIST_ORIGIN (the Pages address) and
 # TERN_DIST_KEY (the public key, base64 of its SPKI DER) are built into the
 # packages. Its secrets: TERN_SIGNING_KEY (the RSA private key, PEM),
-# ANDROID_KEYSTORE (PKCS #12, base64) and ANDROID_KEYSTORE_PASSWORD. The macOS
-# apps are ad-hoc signed and the Windows programs not at all.
+# ANDROID_KEYSTORE (PKCS #12, base64) and ANDROID_KEYSTORE_PASSWORD, and
+# MACOS_CERTIFICATE_P12 (a self-signed code signing certificate and its key,
+# PKCS #12, base64) and MACOS_CERTIFICATE_PASSWORD. The macOS apps are signed
+# with that certificate, not notarized: macOS keeps the permissions granted to
+# one build for the next as long as the certificate stays the same. The
+# Windows programs are not signed at all.
 on:
    workflow_dispatch:
       inputs:
@@ -240,6 +244,14 @@ jobs:
               : "${ANDROID_KEYSTORE:?an update installs only over the same key}"
               (umask 077 && base64 --decode <<<"$ANDROID_KEYSTORE" >"$RUNNER_TEMP/android.p12")
               echo "TERN_ANDROID_KEYSTORE=$RUNNER_TEMP/android.p12" >>"$GITHUB_ENV"
+         - name: Write the macOS signing certificate
+           if: startsWith(matrix.target, 'macos-')
+           env:
+              MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+           run: |
+              : "${MACOS_CERTIFICATE_P12:?an installed Tern updates only to builds of the same certificate}"
+              (umask 077 && base64 --decode <<<"$MACOS_CERTIFICATE_P12" >"$RUNNER_TEMP/identity.p12")
+              echo "MACOS_SIGN_P12=$RUNNER_TEMP/identity.p12" >>"$GITHUB_ENV"
          - name: Take what was compiled elsewhere
            if: contains(fromJSON(needs.plan.outputs.payloads), matrix.target)
            env:
@@ -256,6 +268,7 @@ jobs:
          - name: Build and package
            env:
               TERN_ANDROID_KEYSTORE_PASSWORD: ${{ startsWith(matrix.target, 'android-') && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+              MACOS_SIGN_P12_PASSWORD: ${{ startsWith(matrix.target, 'macos-') && secrets.MACOS_CERTIFICATE_PASSWORD || '' }}
            run: |
               . "$RUNNER_TEMP/hold.sh"
               payload=payload/Tern-$VERSION-$TARGET-payload.tar.gz
@@ -268,9 +281,9 @@ jobs:
                  tools/build/package-tern-setup.sh "dist/Tern-$VERSION-$TARGET.zip" "$VERSION" "${TARGET#windows-}" dist
               fi
               ls -la dist
-         - name: Remove the signing key
+         - name: Remove the signing keys
            if: always()
-           run: rm -f "$RUNNER_TEMP/android.p12"
+           run: rm -f "$RUNNER_TEMP"/{android,identity}.p12
          # It starts, and says it is this build.
          - name: Run it
            if: matrix.target == 'linux-x86_64'
