@@ -54,7 +54,7 @@ use crate::{
 	layout::{self, Axis, Corner, Dir, Node, Pip, Place, Removed, Sheet, Side, Tile, sheet},
 	limits::{Limits, TabLimits},
 	session::{
-		DEFAULT_SPACE, Park,
+		DEFAULT_SPACE, Pane, Park,
 		attach::{SavedPane, SavedSpace, SavedTab, Structure},
 		file::{SavedFile, opening_mode},
 		notebook::NotebookBlock,
@@ -1882,10 +1882,7 @@ impl Script {
 	) -> io::Result<Vec<u64>> {
 		use open::Place as P;
 		let rendered = settings.files.markdown_rendered;
-		let s = &self.structure;
-		let anchor = near
-			.filter(|&p| s.tab_of(p).is_some())
-			.or_else(|| s.shown_tab_of(s.space).map(|at| s.tabs[at].focus));
+		let anchor = self.structure.open_anchor(near);
 		let mut blocks = Vec::with_capacity(files.len());
 		let mut last: Option<u64> = None;
 		for target in files {
@@ -2010,6 +2007,43 @@ impl Script {
 		Ok(blocks)
 	}
 
+	/// Focuses a Git block for the checkout holding `dir`, preferring the
+	/// tab of `near`. With none open, creates one beside `near`, or in a
+	/// tab of its own when there is no tab to split.
+	///
+	/// # Errors
+	/// When `dir` is outside a checkout or the daemon does not answer.
+	pub fn open_git(&mut self, dir: &Path, near: Option<u64>) -> io::Result<u64> {
+		let root = crate::gitinfo::canonical_root(dir).ok_or_else(|| {
+			invalid(stencil_i18n::tr!(
+				"git.mod.value_is_not_inside_a_git",
+				value = stencil_i18n::Arg::display(&dir.display())
+			))
+		})?;
+		self.commit(&[], |script| {
+			// Look again on each retry: another opener may have won the split.
+			let s = &script.structure;
+			let anchor = s.open_anchor(near);
+			let preferred = anchor.and_then(|p| s.tab_of(p));
+			let existing = s
+				.panes
+				.iter()
+				.filter(|p| p.git.as_ref().is_some_and(|git| git.shows(&root)))
+				.filter_map(|p| Some((p.id, s.tab_of(p.id)?)))
+				.min_by_key(|&(_, tab)| Some(tab) != preferred);
+			let id = if let Some((id, _)) = existing {
+				id
+			} else {
+				let id = script.id();
+				let pane = Pane::git_checkout(id, root.clone());
+				script.place_pane(SavedPane::of(&pane, id), open::Place::Default, anchor, None);
+				id
+			};
+			script.structure.focus(id);
+			Ok(id)
+		})
+	}
+
 	/// Opens database `db` (`tern db`) in a SQLite block as `place` says,
 	/// beside block `near` (else the focused block of the tab shown); it
 	/// takes focus and its startup runs in the window once the database
@@ -2032,10 +2066,7 @@ impl Script {
 			db.startup.clone(),
 		)?;
 		self.commit(&[], |script| {
-			let s = &script.structure;
-			let anchor = near
-				.filter(|&p| s.tab_of(p).is_some())
-				.or_else(|| s.shown_tab_of(s.space).map(|at| s.tabs[at].focus));
+			let anchor = script.structure.open_anchor(near);
 			let (id, _) = script.place_database(block.clone(), place, anchor, None);
 			script.structure.focus(id);
 			Ok(id)
@@ -3403,6 +3434,14 @@ impl Structure {
 		self
 			.tab_of(pane)
 			.map_or(pane, |at| self.tabs[at].leaf_of(pane))
+	}
+
+	/// Open beside the asking block when it is in a tab, else beside
+	/// the focused block of the tab shown.
+	fn open_anchor(&self, near: Option<u64>) -> Option<u64> {
+		near
+			.filter(|&p| self.tab_of(p).is_some())
+			.or_else(|| self.shown_tab_of(self.space).map(|at| self.tabs[at].focus))
 	}
 
 	/// The file block of a tab showing the file at `path`, preferring
