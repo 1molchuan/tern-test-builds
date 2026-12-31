@@ -11,6 +11,8 @@
 //! the link says nothing: the link records it as [`Service::default`], no
 //! version, older than every build that says.
 
+use tern_plugins::version;
+
 use crate::dist::{CONFIG, Config, compare_versions};
 
 /// What a host's Tern service is, as it said when the link logged in.
@@ -204,37 +206,15 @@ pub fn older(theirs: &str, ours: &str) -> bool {
 /// releases, so of two pre-releases of one version it tells the older
 /// (`-orch.2` before `-orch.10`).
 pub(super) fn older_in(config: Config<'_>, theirs: &str, ours: &str) -> bool {
-	let (Some((a, a_pre)), Some((b, b_pre))) = (parse(theirs), parse(ours)) else {
-		return false;
-	};
-	let len = a.len().max(b.len());
-	let part = |v: &[u64], i: usize| v.get(i).copied().unwrap_or(0);
-	for i in 0..len {
-		match part(&a, i).cmp(&part(&b, i)) {
-			std::cmp::Ordering::Less => return true,
-			std::cmp::Ordering::Greater => return false,
-			std::cmp::Ordering::Equal => {},
-		}
+	if version::older(theirs, ours) {
+		return true;
 	}
-	if config.custom() && a_pre && b_pre {
-		return compare_versions(theirs.trim(), ours.trim()).is_lt();
-	}
-	a_pre && !b_pre
-}
-
-/// A version's numeric parts and whether it is a pre-release.
-fn parse(version: &str) -> Option<(Vec<u64>, bool)> {
-	let version = version.trim();
-	let version = version.split('+').next().unwrap_or(version);
-	let (core, pre) = match version.split_once('-') {
-		Some((core, _)) => (core, true),
-		None => (version, false),
-	};
-	let parts = core
-		.split('.')
-		.map(|p| p.parse().ok())
-		.collect::<Option<Vec<u64>>>()?;
-	Some((parts, pre))
+	// Two pre-releases, neither older than the other: of one version.
+	config.custom()
+		&& version::pre_release(theirs)
+		&& version::pre_release(ours)
+		&& !version::older(ours, theirs)
+		&& compare_versions(theirs.trim(), ours.trim()).is_lt()
 }
 
 #[cfg(test)]

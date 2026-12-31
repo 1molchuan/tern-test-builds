@@ -369,6 +369,31 @@ fn a_message_written_in_place_of_an_answer_skips_the_question() {
 }
 
 #[test]
+fn a_question_over_the_composer_is_put_aside_by_its_own_hide_alone() {
+	fn find<'a>(nodes: &'a [Node<Msg>], is: &dyn Fn(&Node<Msg>) -> bool) -> Option<&'a Node<Msg>> {
+		nodes.iter().find_map(|node| {
+			if is(node) {
+				Some(node)
+			} else {
+				find(node.child_nodes(), is)
+			}
+		})
+	}
+	let mut chat = Chat::agy();
+	chat.submit("go", Delivery::Interrupt);
+	chat.asks_a_question(91);
+	let dock = chat.dock();
+	let said = |node: &Node<Msg>, key: &str| node.props().get(key).cloned().unwrap_or_default();
+	let dialog =
+		find(&dock, &|node| said(node, "role") == "omp.dock.dialog").expect("the question's dialog");
+	// The view would collapse it to a bar of its own, the question still
+	// holding the keys: Hide leaves the line that gives them to the composer.
+	assert_eq!(said(dialog, "collapses"), false);
+	let hide = find(dialog.child_nodes(), &|node| said(node, "actions")["click"] == "hide");
+	assert!(hide.is_some(), "the form offers Hide");
+}
+
+#[test]
 fn successive_questions_in_one_turn_return_focus_to_the_composer() {
 	let mut chat = Chat::with(json!({"protocolVersion": 1}));
 	chat.submit("go", Delivery::Interrupt);

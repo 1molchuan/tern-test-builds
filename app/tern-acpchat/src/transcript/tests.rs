@@ -1683,6 +1683,52 @@ fn a_finished_turns_footer_copies_and_tells_rate_cache_and_first_output() {
 }
 
 #[test]
+fn where_claude_says_it_compacts_marks_the_window_and_leaves_its_size() {
+	let mut t = Transcript::new();
+	// The window's size and the share of it at which it compacts.
+	let mut gauge = |meta: Value| {
+		let mut u = json!({"sessionUpdate": "usage_update", "used": 120_000, "size": 1_000_000});
+		if !meta.is_null() {
+			u["_meta"] = meta;
+		}
+		let u = serde_json::from_value(u).expect("valid update");
+		t.apply(u, 1_000, &mut |_, _| None);
+		let size = t.session.usage.as_ref().expect("the usage").size;
+		(size, t.session.compacts.and_then(|compacts| compacts.share(size)))
+	};
+	let auto = |auto: Value| json!({"claudeCode": {"autoCompact": auto}});
+	let at = auto(json!({"enabled": true, "threshold": 400_000}));
+	assert_eq!(gauge(at.clone()), (1_000_000, Some(0.4)));
+	assert_eq!(
+		gauge(auto(json!({"enabled": true, "threshold": 2_000_000}))),
+		(1_000_000, None),
+		"past the window it is never reached"
+	);
+	// What says nothing of it leaves the mark where it was.
+	for silent in [
+		Value::Null,
+		json!({"_claude/model": "claude-opus-5-6"}),
+		json!({"claudeCode": null}),
+		auto(json!({"threshold": 400_000})),
+		auto(json!({"enabled": "true", "threshold": 400_000})),
+		auto(json!({"enabled": true})),
+		auto(json!({"enabled": true, "threshold": 0})),
+		auto(json!({"enabled": true, "threshold": -1})),
+		auto(json!({"enabled": true, "threshold": "400000"})),
+		auto(json!(400_000)),
+	] {
+		gauge(at.clone());
+		assert_eq!(gauge(silent.clone()), (1_000_000, Some(0.4)), "{silent}");
+	}
+	gauge(at);
+	assert_eq!(
+		gauge(auto(json!({"enabled": false, "threshold": 400_000}))),
+		(1_000_000, None),
+		"turned off, it compacts nowhere"
+	);
+}
+
+#[test]
 fn a_rate_limit_stays_until_another_replaces_it() {
 	let mut t = Transcript::new();
 	let usage = |t: &mut Transcript, meta: Option<Value>| {

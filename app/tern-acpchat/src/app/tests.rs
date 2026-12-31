@@ -1631,7 +1631,7 @@ impl Chat {
 			mentions:    &[],
 			typed:       &[],
 		};
-		dock::nodes(&cx, None)
+		dock::nodes(&cx, self.app.overlays.dialog(DIALOG_ID))
 	}
 
 	/// Why its composer says it can take no prompt.

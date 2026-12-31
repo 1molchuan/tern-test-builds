@@ -530,6 +530,58 @@ mod tests {
 	};
 
 	#[test]
+	fn late_chat_identifies_a_shell_but_not_a_command_terminal() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		let lua = mlua::Lua::new();
+		let plugin = Caller::Plugin("test".into());
+		agent_lua(
+			&lua,
+			&mut app,
+			&plugin,
+			"
+			shell = assert(cx.layout:new_tab())
+			tui = assert(cx.layout:new_tab({command='omp', agent=false}))
+			assert(#cx.agents:list() == 0)
+		",
+		);
+		for name in ["shell", "tui"] {
+			let id = lua.globals().get::<u64>(name).unwrap();
+			fixture(&mut app.session, id);
+		}
+		agent_lua(
+			&lua,
+			&mut app,
+			&plugin,
+			"
+			local agents = cx.agents:list()
+			assert(#agents == 1 and agents[1].pane == shell)
+			assert(cx.session:pane(shell).kind == 'agent')
+			assert(cx.session:pane(tui).kind == 'terminal')
+			assert(not pcall(function() cx.agents:ask(tui, 'hello') end))
+		",
+		);
+	}
+
+	#[test]
+	fn command_terminals_are_neither_listed_nor_prompted() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		agent_lua(
+			&mlua::Lua::new(),
+			&mut app,
+			&Caller::Plugin("test".into()),
+			"
+			local agent = assert(cx.layout:new_tab({command='custom-agent'}))
+			local tui = assert(cx.layout:split(agent, 'right', {command='htop', agent=false}))
+			local agents = cx.agents:list()
+			assert(#agents == 1 and agents[1].pane == agent)
+			assert(cx.session:pane(agent).kind == 'agent')
+			assert(cx.session:pane(tui).kind == 'terminal')
+			assert(not pcall(function() cx.agents:ask(tui, 'hello') end))
+			",
+		);
+	}
+
+	#[test]
 	fn agents_scope_never_includes_shells() {
 		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
 		let first = app
@@ -756,6 +808,85 @@ mod tests {
 		feed(&mut app.session, id, format!("\x1b_tsp;f;{silent}\x1b\\").as_bytes());
 		let (now, said) = facts(&app);
 		assert!(!said && now.accepts_idle(&baseline, said));
+	}
+
+	#[test]
+	fn agent_list_reads_the_latest_reply_after_rewind_and_reorder() {
+		use stencil_term::{Config, Screen};
+
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		let id = app
+			.session
+			.new_agent(PathBuf::from("/tmp"), "omp".into(), None);
+		let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
+		let open = json!({"id": "s:1", "mode": "screen", "chat": true});
+		screen.feed(format!("\x1b_tsp;o;{open}\x1b\\").as_bytes());
+		attach(&mut app.session, id, screen);
+
+		let frame = |app: &mut Tern, seq, ops| {
+			let frame = json!({"sf": "s:1", "s": seq, "ops": ops});
+			feed(&mut app.session, id, format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+		};
+		let work: Vec<_> = (0..4096)
+			.map(|i| json!({"id": format!("work-{i}"), "k": "text", "p": {"text": "old work"}}))
+			.collect();
+		frame(
+			&mut app,
+			1,
+			json!([
+				["add", "main", "s:1", null, {"id": "main", "k": "col", "c": [
+					{"id": "first", "k": "text", "p": {"role": "omp.assistant", "text": "First"}},
+					{"id": "group", "k": "col", "c": [
+						{"id": "second", "k": "text", "p": {"chatPart": "reply", "text": "Second"}}
+					]},
+					{"id": "rewound", "k": "col", "p": {"role": "omp.assistant.rewound"}, "c": work}
+				]}],
+				["add", "outside", "s:1", null,
+					{"id": "outside", "k": "text", "p": {"chatPart": "reply", "text": "Not a turn"}}]
+			]),
+		);
+		assert_eq!(rows(&app)[0]["last_message"], "Second");
+
+		frame(&mut app, 2, json!([["move", "first", "main", null]]));
+		assert_eq!(rows(&app)[0]["last_message"], "First");
+		frame(&mut app, 3, json!([["set", "first", {"role": "omp.assistant.rewound"}]]));
+		assert_eq!(rows(&app)[0]["last_message"], "Second");
+		frame(&mut app, 4, json!([["move", "group", "outside", null]]));
+		assert!(rows(&app)[0]["last_message"].is_null());
+		frame(&mut app, 5, json!([["move", "group", "main", null]]));
+		assert_eq!(rows(&app)[0]["last_message"], "Second");
+		frame(&mut app, 6, json!([["del", "group"]]));
+		assert!(rows(&app)[0]["last_message"].is_null());
+		frame(&mut app, 7, json!([["set", "first", {"role": "omp.assistant"}]]));
+		assert_eq!(rows(&app)[0]["last_message"], "First");
+	}
+
+	#[test]
+	fn a_turn_ends_at_a_prompt_in_a_branch_that_holds_no_reply() {
+		use stencil_term::{Config, Screen};
+
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		let id = app
+			.session
+			.new_agent(PathBuf::from("/tmp"), "omp".into(), None);
+		let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
+		let open = json!({"id": "s:1", "mode": "screen", "chat": true});
+		screen.feed(format!("\x1b_tsp;o;{open}\x1b\\").as_bytes());
+		attach(&mut app.session, id, screen);
+		let frame = json!({"sf": "s:1", "s": 1, "ops": [
+			["add", "main", "s:1", null, {"id": "main", "k": "col", "c": [
+				{"id": "old", "k": "text", "p": {"chatPart": "reply", "text": "The last turn's"}},
+				{"id": "turn", "k": "col", "c": [
+					{"id": "asked", "k": "text", "p": {"chatPart": "prompt", "text": "And now?"}}
+				]}
+			]}]
+		]});
+		feed(&mut app.session, id, format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+		let pane = app.session.pane(id).expect("agent");
+		// The list shows the last thing said; a wait for the new prompt's
+		// answer has none yet, though the branch it is in is skipped there.
+		assert_eq!(last_answer(pane, false).as_deref(), Some("The last turn's"));
+		assert_eq!(last_answer(pane, true), None);
 	}
 
 	/// `props` with omp's roles said by the public props, every role gone.

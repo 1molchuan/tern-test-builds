@@ -8299,10 +8299,12 @@ dependencies = [
  "stencil-thread",
  "stencil-time",
  "stencil-vcs",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
  "ureq",
+ "url",
  "web-time",
  "xutf",
 ]
@@ -9187,6 +9189,7 @@ name = "stencil-text"
 version = "0.1.0"
 dependencies = [
  "block2",
+ "flume",
  "fontconfig-parser",
  "fontdb",
  "harfrust",

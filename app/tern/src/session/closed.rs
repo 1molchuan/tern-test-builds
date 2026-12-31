@@ -216,6 +216,7 @@ impl Session {
 			glimpse: None,
 			kept: false,
 			files_width: closed.files_width,
+			return_focus: None,
 		});
 		self
 			.plugin

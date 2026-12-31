@@ -2200,7 +2200,10 @@ fn background_tasks_stay_off_the_strip_until_opened_from_agents() {
 	open_unfolded(app);
 	assert_eq!(strip(app), [r.main, other]);
 	assert_eq!(app.session.previous_tab(), previous);
-	assert_eq!(app.session.cycled_tab(-1), app.session.tab_of(other));
+	// Next and Previous Tab go around the strip, past the child put away.
+	for step in [-1, 1] {
+		assert_eq!(app.session.cycled_tab(step), app.session.tab_of(other), "{step}");
+	}
 	click(app, &format!(".ap-child[data-ap-task='{}']", task.id));
 	assert_eq!(app.session.focus_id(), Some(child));
 	assert!(strip(app).contains(&child));
