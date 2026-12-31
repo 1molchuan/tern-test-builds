@@ -136,6 +136,8 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - A background picture repeated in every pane of a split tab; the panes now show the parts of one picture
+- Video backgrounds stuttered as they played, each time they looped, and after a still stretch in a screen recording
+- AV1 videos in WebM and MKV files stopped after playing once instead of looping
 - Moving blocks with attached decorations during a view update could freeze the window
 - Background settings were mistranslated in Simplified Chinese (后台 instead of 背景)
 - The terminal Copy shortcut now copies text selected inside full-screen Claude Code and Codex

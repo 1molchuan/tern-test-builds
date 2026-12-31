@@ -28,6 +28,7 @@ use tokio::{
 
 use super::{
 	VideoBackend, VideoFrame, VideoInfo, VideoState, materialize_path, notify_wake,
+	pace::{Pacer, ahead_of, next_cmd},
 	premul_rgba_bytes_to_bitmap,
 };
 use crate::{AvError, MediaSource, Result};
@@ -288,30 +289,37 @@ struct ActivePipes {
 	stdout: ChildStdout,
 	frame:  Vec<u8>,
 	filled: usize,
-	_audio: Option<AudioPipe>,
+	audio:  Option<AudioPipe>,
 }
 
 impl ActivePipes {
-	fn spawn(
+	/// Starts the pictures only; [`Self::start_audio`] adds the sound.
+	fn spawn(path: &Path, start_secs: f64, probed: &ProbedStream) -> Result<Self> {
+		let size = frame_bytes(&probed.info)?;
+		let (video, stdout) = Decoder::spawn(
+			ffmpeg(path, start_secs)
+				.args(["-an", "-f", "rawvideo", "-pix_fmt", "rgba"])
+				// Frames are timed by their number, so there must be this many.
+				.arg("-r")
+				.arg(probed.info.fps.to_string())
+				.arg("-"),
+		)
+		.map_err(|err| AvError::Backend(format!("failed to spawn ffmpeg video pipe: {err}")))?;
+		Ok(Self { _video: video, stdout, frame: vec![0; size], filled: 0, audio: None })
+	}
+
+	fn start_audio(
+		&mut self,
 		path: &Path,
 		start_secs: f64,
 		probed: &ProbedStream,
 		headless: bool,
-		audio_gain_bits: Arc<AtomicU32>,
+		audio_gain_bits: &Arc<AtomicU32>,
 		rate: f32,
-	) -> Result<Self> {
-		let size = frame_bytes(&probed.info)?;
-		let (video, stdout) = Decoder::spawn(
-			ffmpeg(path, start_secs).args(["-an", "-f", "rawvideo", "-pix_fmt", "rgba", "-"]),
-		)
-		.map_err(|err| AvError::Backend(format!("failed to spawn ffmpeg video pipe: {err}")))?;
-
-		let audio = if !headless && probed.info.has_audio && (rate - 1.0).abs() < 0.05 {
-			AudioPipe::spawn(path, start_secs, probed, audio_gain_bits).ok()
-		} else {
-			None
-		};
-		Ok(Self { _video: video, stdout, frame: vec![0; size], filled: 0, _audio: audio })
+	) {
+		if !headless && probed.info.has_audio && (rate - 1.0).abs() < 0.05 {
+			self.audio = AudioPipe::spawn(path, start_secs, probed, Arc::clone(audio_gain_bits)).ok();
+		}
 	}
 
 	fn next(&mut self, commands: &flume::Receiver<Cmd>) -> Option<Event> {
@@ -423,9 +431,18 @@ fn run_worker(
 	let mut looping = false;
 	let mut position_secs = 0.0f64;
 	let mut pipes: Option<ActivePipes> = None;
+	// The next pass of a looping clip, started before this one is over: a
+	// process takes longer to start than a frame lasts.
+	let mut upcoming: Option<ActivePipes> = None;
 	let mut stream_start_pts = 0.0f64;
 	let mut stream_frame_idx = 0u64;
-	let mut wall_origin = Instant::now();
+	let room = ahead_of(probed.info.width, probed.info.height, probed.info.has_audio && !headless);
+	let mut pacer: Pacer<RgbaFrame> = Pacer::new(0.0, room);
+	// The pass has no more frames than those waiting in `pacer`.
+	let mut over = false;
+	// The next frame read is the first of another pass.
+	let mut new_pass = false;
+	let mut started = Instant::now();
 	let audio_gain_bits = Arc::new(AtomicU32::new(if muted {
 		0.0f32.to_bits()
 	} else {
@@ -433,17 +450,52 @@ fn run_worker(
 	}));
 
 	let frame_dur_secs = 1.0 / f64::from(probed.info.fps.max(1.0));
-	let mut pending_cmd: Option<Cmd> = None;
+	let play_from = |start_secs: f64, rate: f32| {
+		ActivePipes::spawn(&path, start_secs, &probed).map(|mut pipes| {
+			pipes.start_audio(&path, start_secs, &probed, headless, &audio_gain_bits, rate);
+			pipes
+		})
+	};
 
 	while !stopping.is_disconnected() {
-		let event = if let Some(cmd) = pending_cmd.take() {
+		if pipes.is_some() && pacer.due().is_some_and(|due| due <= Instant::now()) {
+			if let Some(frame) = pacer.show() {
+				position_secs = frame.pts_secs;
+				publish_frame(&shared, frame, wake.as_ref());
+			}
+			continue;
+		}
+		let event = if pipes.is_none() {
+			let Ok(cmd) = cmd_rx.recv() else { break };
 			Event::Command(cmd)
+		} else if let Some(due) = pacer.due()
+			&& (over || !pacer.wants_frame())
+		{
+			// With a frame in hand there is time to start the next pass.
+			if looping
+				&& upcoming.is_none()
+				&& probed
+					.info
+					.duration_secs
+					.is_some_and(|dur| dur - pacer.decoded() < 1.0)
+				&& let Ok(next) = ActivePipes::spawn(&path, 0.0, &probed)
+			{
+				upcoming = Some(next);
+				continue;
+			}
+			match next_cmd(&cmd_rx, due) {
+				Ok(cmd) => Event::Command(cmd),
+				Err(flume::RecvTimeoutError::Timeout) => continue,
+				Err(flume::RecvTimeoutError::Disconnected) => break,
+			}
+		} else if over {
+			Event::Eof
 		} else if let Some(p) = pipes.as_mut() {
+			started = Instant::now();
 			let Some(event) = p.next(&cmd_rx) else { break };
 			event
 		} else {
-			let Ok(cmd) = cmd_rx.recv() else { break };
-			Event::Command(cmd)
+			continue;
 		};
 
 		match event {
@@ -452,20 +504,15 @@ fn run_worker(
 					if shared.lock().ended {
 						position_secs = 0.0;
 					}
-					drop(pipes.take());
-					match ActivePipes::spawn(
-						&path,
-						position_secs,
-						&probed,
-						headless,
-						Arc::clone(&audio_gain_bits),
-						rate,
-					) {
+					drop((pipes.take(), upcoming.take()));
+					match play_from(position_secs, rate) {
 						Ok(p) => {
 							pipes = Some(p);
 							stream_start_pts = position_secs;
 							stream_frame_idx = 0;
-							wall_origin = Instant::now();
+							over = false;
+							new_pass = false;
+							pacer.reset(position_secs);
 							let mut s = shared.lock();
 							s.playing = true;
 							s.ended = false;
@@ -480,7 +527,9 @@ fn run_worker(
 					}
 				},
 				Cmd::Pause => {
-					drop(pipes.take());
+					drop((pipes.take(), upcoming.take()));
+					pacer.reset(position_secs);
+					over = false;
 					shared.lock().playing = false;
 					notify_wake(wake.as_ref());
 				},
@@ -490,8 +539,10 @@ fn run_worker(
 						.duration_secs
 						.map_or_else(|| secs.max(0.0), |dur| secs.clamp(0.0, dur));
 					let was_playing = pipes.is_some();
-					drop(pipes.take());
+					drop((pipes.take(), upcoming.take()));
 					position_secs = target;
+					pacer.reset(target);
+					over = false;
 					let frame = grab_single_frame(&path, target, &probed.info, &stopping);
 					if stopping.is_disconnected() {
 						break;
@@ -504,24 +555,21 @@ fn run_worker(
 					}
 					shared.lock().ended = false;
 					if was_playing {
-						if let Ok(p) = ActivePipes::spawn(
-							&path,
-							target,
-							&probed,
-							headless,
-							Arc::clone(&audio_gain_bits),
-							rate,
-						) {
+						if let Ok(p) = play_from(target, rate) {
 							pipes = Some(p);
 							stream_start_pts = target;
 							stream_frame_idx = 0;
-							wall_origin = Instant::now();
+							over = false;
+							new_pass = false;
+							pacer.reset(position_secs);
 						} else {
 							shared.lock().playing = false;
 						}
 					}
 				},
 				Cmd::StepFrame(delta) => {
+					upcoming = None;
+					over = false;
 					if pipes.take().is_some() {
 						shared.lock().playing = false;
 					}
@@ -531,6 +579,7 @@ fn run_worker(
 						.duration_secs
 						.map_or(raw_target, |dur| raw_target.min(dur));
 					position_secs = target;
+					pacer.reset(target);
 					let frame = grab_single_frame(&path, target, &probed.info, &stopping);
 					if stopping.is_disconnected() {
 						break;
@@ -556,20 +605,16 @@ fn run_worker(
 				},
 				Cmd::SetRate(r) => {
 					rate = r;
+					pacer.set_rate(r);
 					shared.lock().rate = r;
 					if pipes.take().is_some() {
-						if let Ok(p) = ActivePipes::spawn(
-							&path,
-							position_secs,
-							&probed,
-							headless,
-							Arc::clone(&audio_gain_bits),
-							rate,
-						) {
+						if let Ok(p) = play_from(position_secs, rate) {
 							pipes = Some(p);
 							stream_start_pts = position_secs;
 							stream_frame_idx = 0;
-							wall_origin = Instant::now();
+							over = false;
+							new_pass = false;
+							pacer.reset(position_secs);
 						} else {
 							shared.lock().playing = false;
 						}
@@ -583,64 +628,54 @@ fn run_worker(
 			},
 			Event::Frame(pixels) => {
 				let pts_secs = stream_start_pts + (stream_frame_idx as f64) * frame_dur_secs;
-				let target_wall = ((pts_secs - stream_start_pts) / f64::from(rate)).max(0.0);
-				let elapsed = wall_origin.elapsed().as_secs_f64();
-				if target_wall > elapsed {
-					let wait = Duration::from_secs_f64((target_wall - elapsed).min(0.25));
-					match cmd_rx.recv_timeout(wait) {
-						Ok(early) => {
-							pending_cmd = Some(early);
-							if matches!(pending_cmd, Some(Cmd::Pause | Cmd::Seek(_) | Cmd::StepFrame(_))) {
-								continue;
-							}
-						},
-						Err(flume::RecvTimeoutError::Disconnected) => break,
-						Err(flume::RecvTimeoutError::Timeout) => {},
-					}
-				}
+				let frame =
+					RgbaFrame { width: probed.info.width, height: probed.info.height, pixels, pts_secs };
 				stream_frame_idx += 1;
-				position_secs = pts_secs;
-				publish_frame(
-					&shared,
-					RgbaFrame { width: probed.info.width, height: probed.info.height, pixels, pts_secs },
-					wake.as_ref(),
-				);
+				if std::mem::take(&mut new_pass) {
+					pacer.push_first(pts_secs, frame, None, probed.info.fps);
+				} else {
+					pacer.push(pts_secs, frame, started.elapsed());
+				}
 			},
-			Event::Eof => {
+			// A seek to the end can yield no frames. Restart from zero once, but
+			// don't respawn forever if that also yields nothing.
+			Event::Eof if looping && (stream_frame_idx != 0 || stream_start_pts > 0.0) => {
 				drop(pipes.take());
 				if stopping.is_disconnected() {
 					break;
 				}
-				// A seek to the end can yield no frames. Restart from zero
-				// once, but don't respawn forever if that also yields nothing.
-				if looping && (stream_frame_idx != 0 || stream_start_pts > 0.0) {
-					position_secs = 0.0;
-					if let Ok(p) = ActivePipes::spawn(
-						&path,
-						0.0,
-						&probed,
-						headless,
-						Arc::clone(&audio_gain_bits),
-						rate,
-					) {
-						pipes = Some(p);
-						stream_start_pts = 0.0;
-						stream_frame_idx = 0;
-						wall_origin = Instant::now();
-					} else {
-						shared.lock().playing = false;
-						notify_wake(wake.as_ref());
-					}
+				let next = if let Some(mut next) = upcoming.take() {
+					next.start_audio(&path, 0.0, &probed, headless, &audio_gain_bits, rate);
+					Ok(next)
 				} else {
-					let mut s = shared.lock();
-					s.playing = false;
-					s.ended = true;
-					if let Some(dur) = s.duration_secs {
-						s.position_secs = dur;
-					}
-					drop(s);
+					play_from(0.0, rate)
+				};
+				if let Ok(p) = next {
+					pipes = Some(p);
+					stream_start_pts = 0.0;
+					stream_frame_idx = 0;
+					over = false;
+					new_pass = true;
+				} else {
+					shared.lock().playing = false;
 					notify_wake(wake.as_ref());
 				}
+			},
+			Event::Eof if pacer.due().is_some() => over = true,
+			Event::Eof => {
+				drop((pipes.take(), upcoming.take()));
+				over = false;
+				if stopping.is_disconnected() {
+					break;
+				}
+				let mut s = shared.lock();
+				s.playing = false;
+				s.ended = true;
+				if let Some(dur) = s.duration_secs {
+					s.position_secs = dur;
+				}
+				drop(s);
+				notify_wake(wake.as_ref());
 			},
 		}
 	}
@@ -889,7 +924,7 @@ mod tests {
 			Decoder::spawn(Command::new("sh").args(["-c", "printf x; exec sleep 30"])).unwrap();
 		let mut frame = vec![0; 4];
 		block_on(stdout.read_exact(&mut frame[..1])).unwrap();
-		let mut pipes = ActivePipes { _video: child, stdout, frame, filled: 1, _audio: None };
+		let mut pipes = ActivePipes { _video: child, stdout, frame, filled: 1, audio: None };
 		let (commands, rx) = flume::unbounded();
 		let (finished, done) = flume::bounded(1);
 		let reader = Builder::new("av-test-video", Qos::User)
@@ -909,7 +944,7 @@ mod tests {
 		let (child, stdout) =
 			Decoder::spawn(Command::new("sh").args(["-c", "printf abcdef"])).unwrap();
 		let mut pipes =
-			ActivePipes { _video: child, stdout, frame: vec![0; 4], filled: 0, _audio: None };
+			ActivePipes { _video: child, stdout, frame: vec![0; 4], filled: 0, audio: None };
 		let (_commands, rx) = flume::unbounded();
 		assert!(matches!(pipes.next(&rx), Some(Event::Frame(pixels)) if &*pixels == b"abcd"));
 		assert!(matches!(pipes.next(&rx), Some(Event::Eof)));

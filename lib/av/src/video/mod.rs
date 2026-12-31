@@ -21,6 +21,7 @@
 mod apple;
 #[cfg(not(target_arch = "wasm32"))]
 mod ffmpeg_fallback;
+mod pace;
 mod portable;
 #[cfg(target_os = "windows")]
 mod windows;

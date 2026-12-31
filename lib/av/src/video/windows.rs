@@ -14,7 +14,7 @@ use std::{
 	path::{Path, PathBuf},
 	ptr,
 	sync::Arc,
-	time::{Duration, Instant},
+	time::Instant,
 };
 
 use libloading::Library;
@@ -25,6 +25,7 @@ use stencil_thread::{Builder, Qos, Wake};
 
 use super::{
 	VideoBackend, VideoFrame, VideoInfo, VideoState, materialize_path, notify_wake,
+	pace::{Pacer, ahead_of, next_cmd},
 	premul_rgba_bytes_to_bitmap,
 };
 use crate::{AvError, MediaSource, Result};
@@ -348,6 +349,17 @@ impl ComPtr {
 		(hr >= 0).then(|| ComPtr::new(buf)).flatten()
 	}
 
+	/// How long a sample lasts in seconds, if it says.
+	fn sample_duration_secs(&self) -> Option<f64> {
+		// SAFETY: slot 37 of `IMFSample` is `GetSampleDuration`.
+		let f: unsafe extern "system" fn(*mut c_void, *mut i64) -> i32 =
+			unsafe { std::mem::transmute(self.vtable_entry(37)) };
+		let mut hns = 0i64;
+		// SAFETY: `self.0` is a valid `IMFSample` and `hns` is writable.
+		let hr = unsafe { f(self.0, &raw mut hns) };
+		(hr >= 0 && hns > 0).then(|| hns as f64 / 10_000_000.0)
+	}
+
 	fn buffer_with_bytes<R>(&self, f_cb: impl FnOnce(&[u8]) -> R) -> Option<R> {
 		// SAFETY: slot 3 of `IMFMediaBuffer` is `Lock`, slot 4 is `Unlock`.
 		let lock: unsafe extern "system" fn(*mut c_void, *mut *mut u8, *mut u32, *mut u32) -> i32 =
@@ -628,20 +640,22 @@ impl VideoBackend for WindowsVideoBackend {
 
 /// Active Media Foundation reader context owned by the worker thread.
 struct MfContext {
-	reader:         ComPtr,
+	reader:          ComPtr,
 	/// Concrete zero-based stream index of the selected video stream (matched
 	/// against `actual_stream` returned by `ReadSample(ANY_STREAM)`).
-	video_stream:   u32,
+	video_stream:    u32,
 	/// Concrete zero-based stream index of the selected audio stream, if any.
-	audio_stream:   Option<u32>,
-	width:          u32,
-	height:         u32,
-	default_stride: i32,
-	info:           VideoInfo,
-	audio_sink:     Option<Box<dyn AudioSink>>,
+	audio_stream:    Option<u32>,
+	width:           u32,
+	height:          u32,
+	default_stride:  i32,
+	/// How long the last frame decoded stays, if the clip says.
+	last_frame_secs: Option<f64>,
+	info:            VideoInfo,
+	audio_sink:      Option<Box<dyn AudioSink>>,
 	/// Last: Media Foundation shuts down once the reader and the audio sink
 	/// are released.
-	_mf:            MfSession,
+	_mf:             MfSession,
 }
 
 /// Finds the concrete zero-based stream indices of the first video and first
@@ -783,7 +797,10 @@ fn setup_mf(path: &Path, headless: bool) -> Result<(MfContext, Option<RgbaFrameD
 		{
 			pcm_type.attr_set_guid(&MF_MT_MAJOR_TYPE, &MF_MEDIA_TYPE_AUDIO);
 			pcm_type.attr_set_guid(&MF_MT_SUBTYPE, &MF_AUDIO_FORMAT_FLOAT);
-			if reader.reader_set_current_media_type(audio_idx, &pcm_type) >= 0 {
+			has_audio = reader.reader_set_current_media_type(audio_idx, &pcm_type) >= 0;
+			// A silent player leaves the track unread: decoding it takes time
+			// from the pictures.
+			if has_audio && !headless {
 				reader.reader_set_stream_selection(audio_idx, true);
 				if let Some(cur_audio) = reader.reader_get_current_media_type(audio_idx) {
 					let sample_rate = cur_audio
@@ -794,7 +811,6 @@ fn setup_mf(path: &Path, headless: bool) -> Result<(MfContext, Option<RgbaFrameD
 						.unwrap_or(2)
 						.clamp(1, 8) as u16;
 					let sink = open_sink(sample_rate, channels, headless);
-					has_audio = true;
 					audio_sink = Some(sink);
 					audio_stream = Some(audio_idx);
 				}
@@ -822,6 +838,7 @@ fn setup_mf(path: &Path, headless: bool) -> Result<(MfContext, Option<RgbaFrameD
 		width,
 		height,
 		default_stride,
+		last_frame_secs: None,
 		info,
 		audio_sink,
 	};
@@ -869,7 +886,7 @@ impl MfContext {
 		}
 	}
 
-	fn decode_video_sample(&self, sample: &ComPtr, ts_hns: i64) -> Option<RgbaFrameData> {
+	fn decode_video_sample(&mut self, sample: &ComPtr, ts_hns: i64) -> Option<RgbaFrameData> {
 		let buf = sample.sample_convert_to_contiguous_buffer()?;
 		let width = self.width as usize;
 		let height = self.height as usize;
@@ -892,7 +909,9 @@ impl MfContext {
 			if src.len() < min_bytes {
 				return None;
 			}
-			let mut out = vec![0u8; row_bytes * height];
+			// Built in place: a second copy of a large frame costs as much again.
+			let mut pixels: Arc<[u8]> = std::iter::repeat_n(0u8, row_bytes * height).collect();
+			let out = Arc::get_mut(&mut pixels)?;
 			for y in 0..height {
 				let src_y = if bottom_up { height - 1 - y } else { y };
 				let start = src_y * stride;
@@ -912,10 +931,11 @@ impl MfContext {
 					d[3] = 255;
 				}
 			}
-			Some(Arc::<[u8]>::from(out))
+			Some(pixels)
 		})??;
 
 		let pts_secs = (ts_hns.max(0) as f64) / 10_000_000.0;
+		self.last_frame_secs = sample.sample_duration_secs();
 		Some(RgbaFrameData { width: self.width, height: self.height, pixels, pts_secs })
 	}
 
@@ -981,18 +1001,27 @@ fn run_worker(
 	let mut playing = false;
 	let mut volume = 1.0f32;
 	let mut muted = headless;
-	let mut rate = 1.0f32;
 	let mut looping = false;
-	let mut wall_origin = Instant::now();
-	let mut pts_origin = first_pts;
 	let mut last_pts = first_pts;
+	let room = ahead_of(ctx.width, ctx.height, ctx.audio_stream.is_some());
+	let mut pacer: Pacer<RgbaFrameData> = Pacer::new(first_pts, room);
+	// The clip has no more frames than those waiting in `pacer`.
+	let mut over = false;
 
 	while !cmd_rx.is_disconnected() {
-		let cmd = if playing {
-			cmd_rx.try_recv().ok()
-		} else {
+		let cmd = if !playing {
 			let Ok(cmd) = cmd_rx.recv() else { break };
 			Some(cmd)
+		} else if let Some(due) = pacer.due()
+			&& ((over && !looping) || !pacer.wants_frame())
+		{
+			match next_cmd(&cmd_rx, due) {
+				Ok(cmd) => Some(cmd),
+				Err(flume::RecvTimeoutError::Timeout) => None,
+				Err(flume::RecvTimeoutError::Disconnected) => break,
+			}
+		} else {
+			cmd_rx.try_recv().ok()
 		};
 
 		if let Some(cmd) = cmd {
@@ -1002,10 +1031,11 @@ fn run_worker(
 					if was_ended {
 						let _ = ctx.reader.reader_set_current_position(0);
 						last_pts = 0.0;
+						over = false;
+						pacer.reset(last_pts);
 					}
 					playing = true;
-					wall_origin = Instant::now();
-					pts_origin = last_pts;
+					pacer.restart();
 					{
 						let mut s = shared.lock();
 						s.playing = true;
@@ -1040,15 +1070,24 @@ fn run_worker(
 						notify_wake(wake.as_ref());
 					}
 					shared.lock().ended = false;
-					wall_origin = Instant::now();
-					pts_origin = last_pts;
+					over = false;
+					pacer.reset(last_pts);
 				},
 				Cmd::StepFrame(delta) => {
 					playing = false;
 					shared.lock().playing = false;
 					if delta > 0 {
 						for _ in 0..delta {
-							match ctx.read_next_video_frame() {
+							// Frames already decoded come first.
+							let frame = match pacer.step() {
+								Some(frame) => Ok(Some(frame)),
+								None => ctx.read_next_video_frame().inspect(|frame| {
+									if let Some(frame) = frame {
+										pacer.reset(frame.pts_secs);
+									}
+								}),
+							};
+							match frame {
 								Ok(Some(frame)) => {
 									last_pts = frame.pts_secs;
 									publish_frame(&shared, frame, wake.as_ref());
@@ -1065,6 +1104,8 @@ fn run_worker(
 							last_pts = frame.pts_secs;
 							publish_frame(&shared, frame, wake.as_ref());
 						}
+						over = false;
+						pacer.reset(last_pts);
 					}
 				},
 				Cmd::SetVolume(v) => {
@@ -1078,9 +1119,7 @@ fn run_worker(
 					notify_wake(wake.as_ref());
 				},
 				Cmd::SetRate(r) => {
-					pts_origin = last_pts;
-					wall_origin = Instant::now();
-					rate = r;
+					pacer.set_rate(r);
 					shared.lock().rate = r;
 					notify_wake(wake.as_ref());
 				},
@@ -1096,6 +1135,43 @@ fn run_worker(
 			continue;
 		}
 
+		if pacer.due().is_some_and(|due| due <= Instant::now()) {
+			if let Some(frame) = pacer.show() {
+				last_pts = frame.pts_secs;
+				publish_frame(&shared, frame, wake.as_ref());
+			}
+			continue;
+		}
+		if over {
+			if looping {
+				let last = ctx.last_frame_secs;
+				let _ = ctx.reader.reader_set_current_position(0);
+				if let Ok(Some(frame)) = ctx.read_next_video_frame() {
+					pacer.push_first(frame.pts_secs, frame, last, ctx.info.fps);
+					over = false;
+				} else {
+					playing = false;
+					shared.lock().playing = false;
+					notify_wake(wake.as_ref());
+				}
+			} else if pacer.due().is_none() {
+				playing = false;
+				let mut s = shared.lock();
+				s.playing = false;
+				s.ended = true;
+				if let Some(dur) = s.duration_secs {
+					s.position_secs = dur;
+				}
+				drop(s);
+				notify_wake(wake.as_ref());
+			}
+			continue;
+		}
+		if !pacer.wants_frame() {
+			continue;
+		}
+
+		let started = Instant::now();
 		let stream_query = if ctx.audio_stream.is_some() {
 			ANY_STREAM
 		} else {
@@ -1110,25 +1186,7 @@ fn run_worker(
 					// Only the video stream ending ends playback: an audio
 					// track that finishes slightly earlier must not cut off
 					// the remaining video frames.
-					if actual_stream != ctx.video_stream {
-						continue;
-					}
-					if looping {
-						let _ = ctx.reader.reader_set_current_position(0);
-						last_pts = 0.0;
-						pts_origin = 0.0;
-						wall_origin = Instant::now();
-					} else {
-						playing = false;
-						let mut s = shared.lock();
-						s.playing = false;
-						s.ended = true;
-						if let Some(dur) = s.duration_secs {
-							s.position_secs = dur;
-						}
-						drop(s);
-						notify_wake(wake.as_ref());
-					}
+					over = actual_stream == ctx.video_stream;
 					continue;
 				}
 				let Some(sample) = sample else {
@@ -1136,19 +1194,7 @@ fn run_worker(
 				};
 				if actual_stream == ctx.video_stream {
 					if let Some(frame) = ctx.decode_video_sample(&sample, ts_hns) {
-						let target_wall = ((frame.pts_secs - pts_origin) / f64::from(rate)).max(0.0);
-						let elapsed = wall_origin.elapsed().as_secs_f64();
-						if target_wall > elapsed {
-							let wait = Duration::from_secs_f64((target_wall - elapsed).min(0.25));
-							if let Ok(Cmd::Pause) = cmd_rx.recv_timeout(wait) {
-								playing = false;
-								shared.lock().playing = false;
-								notify_wake(wake.as_ref());
-								continue;
-							}
-						}
-						last_pts = frame.pts_secs;
-						publish_frame(&shared, frame, wake.as_ref());
+						pacer.push(frame.pts_secs, frame, started.elapsed());
 					}
 				} else if Some(actual_stream) == ctx.audio_stream && !muted {
 					ctx.push_audio_sample(&sample, volume);

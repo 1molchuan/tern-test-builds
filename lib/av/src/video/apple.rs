@@ -16,6 +16,7 @@ use std::{
 };
 
 use objc2::{
+	ClassType,
 	encode::{Encode, Encoding},
 	msg_send,
 	rc::{Allocated, Retained, autoreleasepool},
@@ -29,7 +30,7 @@ use objc2_core_video::{
 	CVPixelBufferUnlockBaseAddress, kCVPixelBufferIOSurfacePropertiesKey,
 	kCVPixelBufferMetalCompatibilityKey, kCVPixelBufferPixelFormatTypeKey, kCVReturnSuccess,
 };
-use objc2_foundation::{NSNumber, NSString, NSURL};
+use objc2_foundation::{NSArray, NSNumber, NSString, NSURL, NSValue};
 #[cfg(target_os = "macos")]
 use objc2_io_surface::IOSurfaceRef;
 use parking_lot::Mutex;
@@ -47,7 +48,10 @@ use stencil_color::{PremulRgba8, Rgba8};
 use stencil_image::Bitmap;
 use stencil_thread::{Builder, Qos, Wake};
 
-use super::{VideoBackend, VideoFrame, VideoInfo, VideoState, materialize_path, notify_wake};
+use super::{
+	VideoBackend, VideoFrame, VideoInfo, VideoState, materialize_path, notify_wake,
+	pace::{Pacer, next_cmd},
+};
 use crate::{AvError, MediaSource, Result};
 
 #[link(name = "AVFoundation", kind = "framework")]
@@ -80,6 +84,8 @@ const ITEM_STATUS_READY: isize = 1;
 const ITEM_STATUS_FAILED: isize = 2;
 /// `AVPlayerActionAtItemEndPause`.
 const ACTION_AT_END_PAUSE: isize = 1;
+/// `AVAssetReaderStatusReading`.
+const READER_STATUS_READING: isize = 1;
 
 /// Returns whether `AVFoundation` should be attempted for `source`.
 ///
@@ -328,7 +334,7 @@ fn run_worker(
 				.map(|left| left.min(Duration::from_millis(16)))
 		};
 		let cmd = if let Some(wait) = poll {
-			match cmd_rx.recv_timeout(wait) {
+			match next_cmd(&cmd_rx, Instant::now() + wait) {
 				Ok(cmd) => Some(cmd),
 				Err(flume::RecvTimeoutError::Timeout) => None,
 				Err(flume::RecvTimeoutError::Disconnected) => break,
@@ -830,6 +836,10 @@ struct AvReaderContext {
 	pixel_attrs: Retained<AnyObject>,
 	reader:      Option<Retained<AnyObject>>,
 	output:      Option<Retained<AnyObject>>,
+	/// Whether `reader` covers the whole clip, not only what follows a seek.
+	whole:       bool,
+	/// When the last frame leaves the screen, in seconds; 0 if unknown.
+	video_end:   f64,
 	info:        VideoInfo,
 	initial_buf: Option<Arc<HeldPixelBuffer>>,
 }
@@ -891,6 +901,11 @@ impl AvReaderContext {
 		let dur_secs = cm_seconds(asset_dur);
 		let duration_secs = (dur_secs.is_finite() && dur_secs > 0.0).then_some(dur_secs);
 
+		// The audio may run longer, or shorter, than the pictures.
+		// SAFETY: `timeRange` returns `CMTimeRange` on `AVAssetTrack`.
+		let shown: CmTimeRange = unsafe { msg_send![&*video_track, timeRange] };
+		let video_end = cm_seconds(shown.start) + cm_seconds(shown.duration);
+
 		let pixel_attrs = build_pixel_buffer_attrs()?;
 		let mut ctx = Self {
 			asset,
@@ -898,6 +913,12 @@ impl AvReaderContext {
 			pixel_attrs,
 			reader: None,
 			output: None,
+			whole: false,
+			video_end: if video_end.is_finite() {
+				video_end
+			} else {
+				0.0
+			},
 			info: VideoInfo {
 				width: natural.width.round().max(0.0) as u32,
 				height: natural.height.round().max(0.0) as u32,
@@ -965,6 +986,10 @@ impl AvReaderContext {
 		})?;
 		// SAFETY: `setAlwaysCopiesSampleData:` accepts a `BOOL`.
 		let () = unsafe { msg_send![&*output, setAlwaysCopiesSampleData: false] };
+		// For `rewind`.
+		// SAFETY: `setSupportsRandomAccess:` accepts a `BOOL`, before reading
+		// starts.
+		let () = unsafe { msg_send![&*output, setSupportsRandomAccess: true] };
 		// SAFETY: attaching `output` to `reader` before calling `startReading`.
 		let () = unsafe { msg_send![&*reader, addOutput: &*output] };
 		// SAFETY: `startReading` starts hardware decoding and returns `BOOL`.
@@ -975,18 +1000,39 @@ impl AvReaderContext {
 
 		self.reader = Some(reader);
 		self.output = Some(output);
+		self.whole = secs <= 0.0;
 		Ok(())
 	}
 
+	/// The next frame in presentation order, `None` at the end of the clip.
 	fn next_frame(&self) -> Option<HeldPixelBuffer> {
 		let output = self.output.as_ref()?;
+		loop {
+			let sample = Self::next_sample(output)?;
+			// Edits in a QuickTime movie leave samples that only mark time.
+			let Some(frame) = Self::sample_frame(&sample) else {
+				continue;
+			};
+			// A reader that can rewind also makes up a black frame for the moment
+			// the pictures end.
+			if self.video_end > 0.0 && frame.pts_secs > self.video_end - 0.001 {
+				continue;
+			}
+			return Some(frame);
+		}
+	}
+
+	fn next_sample(output: &AnyObject) -> Option<CFRetained<CMSampleBuffer>> {
 		// SAFETY: `copyNextSampleBuffer` returns an owned (+1)
 		// `CMSampleBufferRef` or null at end-of-stream.
-		let raw: *mut CMSampleBuffer = unsafe { msg_send![&**output, copyNextSampleBuffer] };
+		let raw: *mut CMSampleBuffer = unsafe { msg_send![output, copyNextSampleBuffer] };
 		let nn = NonNull::new(raw)?;
 		// SAFETY: `copyNextSampleBuffer` transfers ownership (+1 retain count) to
 		// the caller.
-		let sbuf = unsafe { CFRetained::from_raw(nn) };
+		Some(unsafe { CFRetained::from_raw(nn) })
+	}
+
+	fn sample_frame(sbuf: &CMSampleBuffer) -> Option<HeldPixelBuffer> {
 		// SAFETY: `presentation_time_stamp` and `image_buffer` are pure CoreMedia
 		// accessors on a valid `CMSampleBuffer`.
 		let pts = unsafe { sbuf.presentation_time_stamp() };
@@ -1007,6 +1053,38 @@ impl AvReaderContext {
 	fn seek(&mut self, secs: f64) -> Option<HeldPixelBuffer> {
 		self.start_from(secs).ok()?;
 		self.next_frame()
+	}
+
+	/// The first frame again, after [`Self::next_frame`] returned `None`.
+	///
+	/// Keeps the reader and its decoder: opening others takes longer than a
+	/// frame lasts, which shows each time a clip loops.
+	fn rewind(&mut self) -> Option<HeldPixelBuffer> {
+		if let (true, Some(reader), Some(output)) = (self.whole, &self.reader, &self.output) {
+			// SAFETY: `status` returns `AVAssetReaderStatus`, an `NSInteger`.
+			let status: isize = unsafe { msg_send![&**reader, status] };
+			if status == READER_STATUS_READING {
+				// SAFETY: immutable CoreMedia constants.
+				let range =
+					unsafe { CmTimeRange { start: kCMTimeZero, duration: kCMTimePositiveInfinity } };
+				// SAFETY: `valueWithCMTimeRange:` boxes the struct it is given.
+				let range: Retained<NSValue> =
+					unsafe { msg_send![NSValue::class(), valueWithCMTimeRange: range] };
+				let ranges = NSArray::from_retained_slice(&[range]);
+				// SAFETY: allowed as the output supports random access, its samples
+				// were all read and its reader is still reading.
+				let () = unsafe { msg_send![&**output, resetForReadingTimeRanges: &*ranges] };
+				if let Some(frame) = self.next_frame() {
+					return Some(frame);
+				}
+			}
+		}
+		self.seek(0.0)
+	}
+
+	/// How long the frame at `last_pts`, a pass's last, stays, if known.
+	fn last_frame_secs(&self, last_pts: f64) -> Option<f64> {
+		(self.video_end > 0.0).then_some(self.video_end - last_pts)
 	}
 
 	fn teardown(&mut self) {
@@ -1060,21 +1138,23 @@ fn run_reader_worker(
 	notify_wake(wake.as_ref());
 
 	let mut playing = false;
-	let mut rate = 1.0f32;
 	let mut looping = false;
 	let mut last_pts = first_pts;
-	let mut pts_origin = first_pts;
-	let mut wall_origin = Instant::now();
-	let mut pending_cmd: Option<Cmd> = None;
+	// The reader decodes ahead by itself.
+	let mut pacer: Pacer<HeldPixelBuffer> = Pacer::new(first_pts, 1);
 
 	while !cmd_rx.is_disconnected() {
-		let cmd = if let Some(c) = pending_cmd.take() {
-			Some(c)
-		} else if playing {
-			cmd_rx.try_recv().ok()
-		} else {
+		let cmd = if !playing {
 			let Ok(c) = cmd_rx.recv() else { break };
 			Some(c)
+		} else if let Some(due) = pacer.due() {
+			match next_cmd(&cmd_rx, due) {
+				Ok(c) => Some(c),
+				Err(flume::RecvTimeoutError::Timeout) => None,
+				Err(flume::RecvTimeoutError::Disconnected) => break,
+			}
+		} else {
+			cmd_rx.try_recv().ok()
 		};
 
 		autoreleasepool(|_| {
@@ -1089,10 +1169,10 @@ fn run_reader_worker(
 							} else {
 								last_pts = 0.0;
 							}
+							pacer.reset(last_pts);
 						}
 						playing = true;
-						pts_origin = last_pts;
-						wall_origin = Instant::now();
+						pacer.restart();
 						{
 							let mut s = shared.lock();
 							s.playing = true;
@@ -1119,8 +1199,7 @@ fn run_reader_worker(
 							notify_wake(wake.as_ref());
 						}
 						shared.lock().ended = false;
-						pts_origin = last_pts;
-						wall_origin = Instant::now();
+						pacer.reset(last_pts);
 					},
 					Cmd::StepFrame(delta) => {
 						if playing {
@@ -1130,7 +1209,7 @@ fn run_reader_worker(
 						if delta > 0 {
 							let mut stepped = None;
 							for _ in 0..delta {
-								if let Some(buf) = ctx.next_frame() {
+								if let Some(buf) = pacer.step().or_else(|| ctx.next_frame()) {
 									stepped = Some(buf);
 								} else {
 									break;
@@ -1138,6 +1217,7 @@ fn run_reader_worker(
 							}
 							if let Some(buf) = stepped {
 								last_pts = buf.pts_secs;
+								pacer.reset(last_pts);
 								shared.lock().ended = false;
 								publish_frame(&shared, buf, wake.as_ref());
 							}
@@ -1146,6 +1226,7 @@ fn run_reader_worker(
 							let target = (last_pts + step).max(0.0);
 							if let Some(buf) = ctx.seek(target) {
 								last_pts = buf.pts_secs;
+								pacer.reset(last_pts);
 								shared.lock().ended = false;
 								publish_frame(&shared, buf, wake.as_ref());
 							}
@@ -1160,9 +1241,7 @@ fn run_reader_worker(
 						notify_wake(wake.as_ref());
 					},
 					Cmd::SetRate(r) => {
-						pts_origin = last_pts;
-						wall_origin = Instant::now();
-						rate = r;
+						pacer.set_rate(r);
 						shared.lock().rate = r;
 						notify_wake(wake.as_ref());
 					},
@@ -1178,26 +1257,20 @@ fn run_reader_worker(
 				return;
 			}
 
-			if let Some(buf) = ctx.next_frame() {
-				let target_wall = ((buf.pts_secs - pts_origin) / f64::from(rate)).max(0.0);
-				let elapsed = wall_origin.elapsed().as_secs_f64();
-				if target_wall > elapsed {
-					let wait = Duration::from_secs_f64((target_wall - elapsed).min(0.25));
-					if let Ok(early) = cmd_rx.recv_timeout(wait) {
-						pending_cmd = Some(early);
-						if matches!(pending_cmd, Some(Cmd::Pause | Cmd::Seek(_) | Cmd::StepFrame(_))) {
-							return;
-						}
-					}
-				}
+			if let Some(buf) = pacer.show() {
 				last_pts = buf.pts_secs;
 				publish_frame(&shared, buf, wake.as_ref());
-			} else if looping {
-				if let Some(buf) = ctx.seek(0.0) {
-					last_pts = buf.pts_secs;
-					pts_origin = last_pts;
-					wall_origin = Instant::now();
-					publish_frame(&shared, buf, wake.as_ref());
+				return;
+			}
+
+			if let Some(buf) = ctx.next_frame() {
+				pacer.push(buf.pts_secs, buf, Duration::ZERO);
+				return;
+			}
+			if looping {
+				if let Some(first) = ctx.rewind() {
+					let last = ctx.last_frame_secs(pacer.decoded());
+					pacer.push_first(first.pts_secs, first, last, ctx.info.fps);
 				} else {
 					playing = false;
 					shared.lock().playing = false;

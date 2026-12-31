@@ -473,3 +473,127 @@ fn multi_format_video_end_to_end() {
 		assert_video_format("WebM (AV1)", &webm_av1, 64, 64, false, Some("Portable"));
 	}
 }
+
+/// Plays `path` in a loop and checks that it shows the green frames at `clip`
+/// (seconds) and no others, in order, each until the next one's time, and the
+/// last one until `end`.
+fn assert_loops(label: &str, path: &Path, clip: &[f64], end: f64) {
+	/// How late the player may show a frame without moving those after it.
+	const LAG: f64 = 0.11;
+
+	// The worker waits in its wake, so each frame is seen, at the time it is
+	// shown.
+	let player = Arc::new(std::sync::OnceLock::<VideoPlayer>::new());
+	let (tx, shown) = flume::unbounded();
+	let wake = Wake::new({
+		let player = Arc::downgrade(&player);
+		move || {
+			let at = Instant::now();
+			if let Some(player) = player.upgrade()
+				&& let Some(player) = player.get()
+				&& let Some((seq, frame)) = player.latest_frame()
+				&& let Some(bitmap) = player.copy_frame_rgba()
+			{
+				let _ = tx.send((seq, frame.pts_secs(), bitmap.pixels[32 * 64 + 32].0, at));
+			}
+		}
+	});
+	let player = player.get_or_init(|| {
+		VideoPlayer::open(MediaSource::path(path), true, Some(wake))
+			.unwrap_or_else(|err| panic!("{label}: {err}"))
+	});
+	player.set_looping(true);
+	player.play();
+
+	let mut frames: Vec<(u64, f64, Instant)> = Vec::new();
+	while frames.len() < clip.len() * 3 + 1 {
+		let (seq, pts, [r, g, b, _], at) = shown
+			.recv_timeout(Duration::from_secs(5))
+			.unwrap_or_else(|_| panic!("{label}: stopped after {frames:?}"));
+		assert!(
+			g > 150 && r < 100 && b < 120,
+			"{label}: a frame not in the clip at {pts}: {r} {g} {b}"
+		);
+		if frames.last().is_none_or(|&(last, ..)| last != seq) {
+			frames.push((seq, pts, at));
+		}
+	}
+	// The poster and the first frame played may be one frame or two.
+	if (frames[1].1 - clip[0]).abs() < 0.005 {
+		frames.remove(0);
+	}
+	for (&(_, pts, _), want) in frames.iter().zip(clip.iter().cycle()) {
+		assert!((pts - want).abs() < 0.005, "{label}: expected the frame at {want}, got {frames:?}");
+	}
+	for pair in frames.windows(2) {
+		let [(_, from, start), (_, to, next)] = pair else {
+			unreachable!()
+		};
+		let lasts = if to > from { to - from } else { end - from };
+		let took = next.duration_since(*start).as_secs_f64();
+		assert!(
+			took > lasts - LAG,
+			"{label}: the frame at {from} lasted {took:.3} s, not {lasts:.3} s"
+		);
+	}
+}
+
+/// Media Foundation and `AVFoundation` on a movie that stands still from its
+/// third frame to its fourth, as a screen recording does while nothing moves.
+#[cfg(any(target_os = "macos", windows))]
+#[test]
+fn looping_mov_keeps_its_frames_and_their_times() {
+	if !ffmpeg_available() {
+		return;
+	}
+	let tmp = TempDir::new("loop");
+	let mov = tmp.file("clip.mov");
+	run_ffmpeg(
+		&[
+			"-f",
+			"lavfi",
+			"-i",
+			"color=c=0x22CC44:s=64x64:d=0.8:r=20",
+			"-vf",
+			"select=not(between(n\\,3\\,11))",
+			"-fps_mode",
+			"vfr",
+			"-c:v",
+			"libx264",
+			"-pix_fmt",
+			"yuv420p",
+		],
+		&mov,
+	)
+	.expect("generate H.264 .mov");
+	assert_loops("MOV (H.264)", &mov, &[0.0, 0.05, 0.1, 0.6, 0.65, 0.7, 0.75], 0.8);
+}
+
+/// The backends for what the system does not decode.
+#[test]
+fn looping_webm_keeps_its_frames_and_their_times() {
+	if !ffmpeg_available() {
+		return;
+	}
+	let tmp = TempDir::new("loop-webm");
+	let clip = [0.0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35];
+	for (label, encoder) in [("WebM (VP9)", "libvpx-vp9"), ("WebM (AV1)", "libsvtav1")] {
+		let webm = tmp.file(&format!("{encoder}.webm"));
+		let made = run_ffmpeg(
+			&[
+				"-f",
+				"lavfi",
+				"-i",
+				"color=c=0x22CC44:s=64x64:d=0.4:r=20",
+				"-c:v",
+				encoder,
+				"-pix_fmt",
+				"yuv420p",
+			],
+			&webm,
+		);
+		if made.is_ok() {
+			assert_loops(label, &webm, &clip, 0.4);
+		}
+	}
+}
