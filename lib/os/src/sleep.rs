@@ -52,3 +52,14 @@ pub fn inhibit(reason: &str) -> Ready<io::Result<SleepInhibitor>> {
 pub fn assert_idle(kind: AssertionKind, reason: &NSString) -> io::Result<SleepInhibitor> {
 	imp::acquire(kind, reason).map(|guard| SleepInhibitor { _guard: guard })
 }
+
+/// Turns the machine's displays on as a key press would, and restarts their
+/// idle time. Returns at once: the displays take a moment to come up. Keeping
+/// them on takes [`assert_idle`], which turns none on.
+///
+/// # Errors
+/// IOKit refuses the declaration.
+#[cfg(target_os = "macos")]
+pub fn wake_displays(reason: &NSString) -> io::Result<()> {
+	imp::wake_displays(reason)
+}

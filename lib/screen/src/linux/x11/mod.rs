@@ -13,9 +13,13 @@
 //!
 //! A daemon started outside the graphical session (no `DISPLAY`) still
 //! reaches display `:0` with `XAUTHORITY` or `~/.Xauthority`.
+//!
+//! A host where nobody is signed in to a desktop can start one of its own on
+//! an X server without a monitor ([`desktop`]).
 
 mod capture;
 mod clipboard;
+pub mod desktop;
 mod input;
 
 use std::{
@@ -123,6 +127,30 @@ pub fn open(
 			stencil_i18n::tr!("x11.display_gone", id = &display.id),
 		));
 	};
+	share([x, X::connect(session)?], monitor, known, None, sink)
+}
+
+/// Starts capturing the virtual desktop into `sink`, starting it first when
+/// none runs ([`desktop::join`]).
+pub fn open_desktop(sink: Sink) -> Result<Box<dyn Source>, Failure> {
+	let _span = tracing::debug_span!("x11_open_desktop").entered();
+	let viewer = desktop::join()?;
+	let x = X::on(viewer.address())?;
+	let input = X::on(viewer.address())?;
+	let known = monitors(&x.conn, x.root)?;
+	let monitor = known[0].clone();
+	share([x, input], monitor, known, Some(viewer), sink)
+}
+
+/// Captures `monitor` (one of `known`) into `sink` on one connection and
+/// injects input on the other. `desktop`: the virtual one shared.
+fn share(
+	[x, input]: [X; 2],
+	monitor: Monitor,
+	known: Vec<Monitor>,
+	desktop: Option<desktop::Viewer>,
+	sink: Sink,
+) -> Result<Box<dyn Source>, Failure> {
 	let (requests, inbox) = flume::unbounded();
 	let shared = Arc::new(Shared {
 		stop: AtomicBool::new(false),
@@ -131,7 +159,7 @@ pub fn open(
 		clipboard: Mutex::new(None),
 		inbox,
 	});
-	let input = input::Input::new(X::connect(session)?, Arc::clone(&shared))?;
+	let input = input::Input::new(input, Arc::clone(&shared))?;
 	let events = capture::Capture::new(x, monitor, known, sink, Arc::clone(&shared))?;
 	Builder::new("x11-screen", Qos::User)
 		.spawn(move || events.run())
@@ -142,7 +170,7 @@ pub fn open(
 			)
 		})?;
 	tracing::debug!("x11 capture started");
-	Ok(Box::new(X11Source { input, shared, requests }))
+	Ok(Box::new(X11Source { input, shared, requests, desktop }))
 }
 
 /// The display to connect to: `session`'s `DISPLAY` when it answers, else
@@ -216,9 +244,21 @@ impl X {
 				),
 			)
 		})?;
+		Ok(Self::of(conn, screen))
+	}
+
+	/// Connects to the virtual desktop at `address`.
+	fn on(address: &desktop::Address) -> Result<Self, Failure> {
+		address
+			.connect()
+			.map(|(conn, screen)| Self::of(conn, screen))
+	}
+
+	/// `conn` and its screen `screen`.
+	fn of(conn: RustConnection, screen: usize) -> Self {
 		let root = conn.setup().roots[screen].root;
 		let local = unix_socket(&conn);
-		Ok(Self { conn, root, local })
+		Self { conn, root, local }
 	}
 }
 
@@ -249,7 +289,7 @@ struct Monitor {
 	outputs: Vec<randr::Output>,
 }
 
-/// The screen's monitors, the primary one first.
+/// The screen's monitors, the primary one first; at least one.
 fn monitors(conn: &RustConnection, root: Window) -> Result<Vec<Monitor>, Failure> {
 	let randr15 = match conn
 		.extension_information(randr::X11_EXTENSION_NAME)
@@ -468,6 +508,9 @@ struct X11Source {
 	shared:   Arc<Shared>,
 	/// Clipboard text for the event thread to own.
 	requests: flume::Sender<SetClipboard>,
+	/// The virtual desktop the monitor is of.
+	#[expect(dead_code, reason = "only held to count the viewer until it drops")]
+	desktop:  Option<desktop::Viewer>,
 }
 
 impl Source for X11Source {

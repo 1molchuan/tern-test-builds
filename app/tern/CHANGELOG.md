@@ -32,6 +32,7 @@ versions (`src/changelog.rs`).
 - **Delegation skill**: agents learn of `tern agents` from a skill Tern keeps in `~/.agents/skills` and `~/.claude/skills`; edit it and it is yours.
 - **Links to chats**: click a link an agent gives to a task to go to its chat, or to open an archived one again.
 - **Delegation defaults**: choose the model, permission mode and reasoning effort each agent starts with when another one calls it (Settings › Hosts). Unless you do, it works in its automatic mode.
+- **Virtual desktop on Linux servers**: where nobody is signed in to a desktop, a screen block's Virtual display starts one that keeps running when you close the block (needs Xvfb and a desktop such as Xfce)
 - **Your own distribution**: a Tern built with your own source and signing key updates from there and installs itself on remote hosts, asking before it replaces another Tern.
 - Window plugins can launch an agent on a connected host and link it to a parent task with `cx.agents:start`.
 - Agents' status lights have a color per state, which you can change in Settings › Agents › Status lights
@@ -424,6 +425,7 @@ versions (`src/changelog.rs`).
 #### Remote
 
 - Images in remote chats and notebooks could stay as placeholders until another file loaded
+- A Mac whose displays slept, as one without a monitor does when left alone, had no screen to share; a screen block now turns them on and keeps them on
 - Pasting an image or uploading a file to a remote host no longer held up other actions until the transfer finished
 - Disconnecting from a host also forgot it; it now stays saved until you forget it, and reconnects at launch while Reconnect to remote hosts is on
 - A pane on a remote host could stay frozen while typing in it still worked; it now reconnects and catches up

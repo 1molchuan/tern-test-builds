@@ -981,6 +981,7 @@ impl Session {
 
 	/// Opens the named display (or the main display) of the graphical session.
 	fn open_display(&mut self, id: Option<&str>) {
+		source::wake();
 		let displays = match source::displays(self.env.as_ref()) {
 			Ok(displays) => displays,
 			Err(failure) => {
@@ -993,12 +994,14 @@ impl Session {
 		let chosen = id
 			.and_then(|id| displays.iter().find(|d| d.id == id))
 			.or_else(|| displays.iter().find(|d| d.primary))
-			.or_else(|| displays.first());
+			// A virtual one is made only for who asks for it.
+			.or_else(|| displays.iter().find(|d| d.id != Display::VIRTUAL_ID));
 		let Some(display) = chosen.cloned() else {
-			self.out.emit(Event::Failed(Failure::new(
-				FailureKind::DisplayGone,
-				stencil_i18n::tr!("session.no_display"),
-			)));
+			self.out.emit(Event::Failed(if displays.is_empty() {
+				Failure::new(FailureKind::DisplayGone, stencil_i18n::tr!("session.no_display"))
+			} else {
+				Failure::new(FailureKind::Unsupported, stencil_i18n::tr!("linux.no_desktop"))
+			}));
 			return;
 		};
 		let shared = Arc::new(Shared::new(self.inbox.clone()));

@@ -36,6 +36,8 @@ stencil-thread.workspace = true
 
 # macOS hosts.
 [target.'cfg(target_os = "macos")'.dependencies]
+# Turning sleeping displays on, and keeping them on.
+stencil-os.workspace = true
 block2.workspace = true
 dispatch2.workspace = true
 objc2.workspace = true

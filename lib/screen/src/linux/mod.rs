@@ -13,7 +13,10 @@ mod x11;
 
 use std::{borrow::Cow, path::PathBuf};
 
-pub use self::wayland::hold_restores;
+pub use self::{
+	wayland::hold_restores,
+	x11::desktop::{leave as leave_virtual_desktop, resume as resume_virtual_desktop},
+};
 use crate::{
 	Display, Failure, FailureKind,
 	proto::SessionEnv,
@@ -21,14 +24,19 @@ use crate::{
 };
 
 /// What the displays of `session` are (`None`: of this process's session).
+///
+/// A host without a graphical session has the virtual desktop it can start
+/// ([`x11::desktop`]). One that runs stays listed when someone signs in after.
 pub fn displays(session: Option<&SessionEnv>) -> Result<Vec<Display>, Failure> {
 	let session = hosted(session);
 	if wayland::detect(&session) {
 		wayland::displays(&session)
 	} else if x11::detect(&session) {
-		x11::displays(&session)
+		let mut displays = x11::displays(&session)?;
+		displays.extend(x11::desktop::running());
+		Ok(displays)
 	} else {
-		Err(no_session())
+		Ok(vec![x11::desktop::offered()?])
 	}
 }
 
@@ -42,6 +50,8 @@ pub fn open(
 	let session = hosted(session);
 	if wayland::detect(&session) {
 		wayland::open(display, &session, sink)
+	} else if display.id == Display::VIRTUAL_ID {
+		x11::open_desktop(sink)
 	} else if x11::detect(&session) {
 		x11::open(display, &session, sink)
 	} else {

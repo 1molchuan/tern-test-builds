@@ -851,6 +851,17 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	if process {
 		let _ = stencil_platform::repair_login_agent(&crate::daemon::LOGIN);
 	}
+	// The virtual desktop its screen blocks showed before it became this
+	// build, or an earlier daemon left with windows open. Off the loop: what
+	// remains of one that ended may take seconds to go.
+	#[cfg(target_os = "linux")]
+	if process
+		&& let Err(error) =
+			stencil_thread::Builder::new("tern-virtual-desktop", stencil_thread::Qos::Utility)
+				.spawn(stencil_screen::resume_virtual_desktop)
+	{
+		tracing::warn!(error = %error, "cannot take over the virtual desktop");
+	}
 	#[cfg(unix)]
 	let held = match &incoming {
 		Incoming::Socket(listener) if process => transport::descriptors(&claim, listener),
@@ -978,6 +989,11 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	{
 		let retire = std::mem::take(&mut daemon.saves.retire_snapshots);
 		daemon.saves.store.save(StateUpdate::full(saved, retire));
+	}
+	// A virtual desktop is one of its programs: a stop ends it, too.
+	#[cfg(target_os = "linux")]
+	if process && matches!(end, End::Stopped(_) | End::Idle) {
+		stencil_screen::leave_virtual_desktop(matches!(end, End::Stopped(_)));
 	}
 	let signal = match end {
 		End::Stopped(signal) => signal,

@@ -88,6 +88,31 @@ vi = "Không thể khởi động luồng: {error}"
 zh-Hans = "无法启动线程：{error}"
 zh-Hant = "無法啟動執行緒：{error}"
 
+[desktop.install]
+en = "No graphical session to share: nobody is signed in to a desktop on this host. For a virtual display, install Xvfb and a desktop such as Xfce there"
+zh-Hans = "没有可共享的图形会话：此主机上没有用户登录桌面。如需使用虚拟显示器，请在该主机上安装 Xvfb 和一个桌面环境，例如 Xfce"
+zh-Hant = "沒有可共享的圖形工作階段：此主機上沒有使用者登入桌面。如需使用虛擬顯示器，請在該主機上安裝 Xvfb 和一個桌面環境，例如 Xfce"
+
+[desktop.install_with]
+en = "No graphical session to share: nobody is signed in to a desktop on this host. For a virtual display, run this there: {command}"
+zh-Hans = "没有可共享的图形会话：此主机上没有用户登录桌面。如需使用虚拟显示器，请在该主机上运行：{command}"
+zh-Hant = "沒有可共享的圖形工作階段：此主機上沒有使用者登入桌面。如需使用虛擬顯示器，請在該主機上執行：{command}"
+
+[desktop.no_number]
+en = "no free display number"
+zh-Hans = "没有空闲的显示编号"
+zh-Hant = "沒有可用的顯示編號"
+
+[desktop.quit]
+en = "The virtual display did not start: {program} quit. {log}"
+zh-Hans = "虚拟显示器未能启动：{program} 已退出。{log}"
+zh-Hant = "虛擬顯示器未能啟動：{program} 已結束。{log}"
+
+[desktop.start_failed]
+en = "The virtual display did not start: {error}"
+zh-Hans = "虚拟显示器未能启动：{error}"
+zh-Hant = "虛擬顯示器未能啟動：{error}"
+
 [linux.no_desktop]
 en = "No graphical session to share: nobody is signed in to a desktop on this host"
 ar = "لا توجد جلسة رسومية للمشاركة: لم يسجّل أحد الدخول إلى سطح المكتب على هذا المضيف"

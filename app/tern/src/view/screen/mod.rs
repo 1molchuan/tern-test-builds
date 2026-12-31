@@ -1547,8 +1547,13 @@ fn face(app: &Tern, view: &ScreenView, block: &ScreenBlock, reach: &Reach) -> Fa
 			None => d.primary,
 		})
 	});
-	let portal =
-		selected.is_some_and(|d| matches!(&*d.id, Display::PORTAL_ID | Display::VIRTUAL_ID));
+	// Only a host sharing through the portal asks for approval, for its
+	// virtual display too.
+	let portal = selected.is_some_and(|d| {
+		d.id == Display::PORTAL_ID
+			|| (d.id == Display::VIRTUAL_ID
+				&& view.displays.iter().any(|d| d.id == Display::PORTAL_ID))
+	});
 	let display =
 		selected.map_or_else(|| tr!("widgets.screen.display").into_owned(), |d| d.name.clone());
 	let mut status = name.clone();
@@ -1612,10 +1617,11 @@ fn face(app: &Tern, view: &ScreenView, block: &ScreenBlock, reach: &Reach) -> Fa
 /// The display to offer when sharing `chosen` (`None`: the main one) of the
 /// host's `displays` failed: a virtual one when the host makes them, else the
 /// main one if the shared one went away. A failed virtual one leads back to
-/// the main one.
+/// the main one, where the host has another.
 fn instead(chosen: Option<&str>, displays: &[Display], failure: FailureKind) -> Option<Instead> {
 	if chosen == Some(Display::VIRTUAL_ID) {
-		Some(Instead::Main)
+		let others = displays.is_empty() || displays.iter().any(|d| d.id != Display::VIRTUAL_ID);
+		others.then_some(Instead::Main)
 	} else if displays.iter().any(|d| d.id == Display::VIRTUAL_ID) {
 		Some(Instead::Virtual)
 	} else {
@@ -2562,6 +2568,10 @@ mod tests {
 			assert_eq!(instead(None, &makes, kind), Some(Instead::Virtual));
 			assert_eq!(instead(Some(Display::VIRTUAL_ID), &makes, kind), Some(Instead::Main));
 		}
+		// Nobody is signed in to a desktop on the host: it has no main one.
+		let only = [display(Display::VIRTUAL_ID)];
+		assert_eq!(instead(None, &only, FailureKind::Unsupported), Some(Instead::Virtual));
+		assert_eq!(instead(Some(Display::VIRTUAL_ID), &only, other), None);
 		// The host no longer lists the one that failed.
 		assert_eq!(instead(Some(Display::VIRTUAL_ID), &plain, gone), Some(Instead::Main));
 	}

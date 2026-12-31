@@ -151,6 +151,22 @@ pub fn os() -> Os {
 	}
 }
 
+/// Turns the host's displays on where a sleeping one cannot be shared (macOS).
+///
+/// Waits until one is up. A session does so before it lists them to share
+/// one; the backend keeps them on from [`open`] until its [`Source`] is
+/// dropped.
+#[cfg_attr(
+	not(target_os = "macos"),
+	expect(clippy::missing_const_for_fn, reason = "macOS asks the system")
+)]
+pub fn wake() {
+	#[cfg(target_os = "macos")]
+	if !synthetic() {
+		platform::wake();
+	}
+}
+
 /// What the host can share now (its main display first), in graphical
 /// session `session` on Linux (`None`: the one this process is in).
 ///
