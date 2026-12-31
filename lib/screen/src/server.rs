@@ -981,6 +981,7 @@ impl Session {
 
 	/// Opens the named display (or the main display) of the graphical session.
 	fn open_display(&mut self, id: Option<&str>) {
+		source::wake();
 		let displays = match source::displays(self.env.as_ref()) {
 			Ok(displays) => displays,
 			Err(failure) => {

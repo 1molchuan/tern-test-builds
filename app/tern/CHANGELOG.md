@@ -250,6 +250,7 @@ versions (`src/changelog.rs`).
 
 - Images in remote chats and notebooks could stay as placeholders until another file loaded
 - Pasting an image or uploading a file to a remote host no longer held up other actions until the transfer finished
+- A Mac whose displays slept, as one without a monitor does when left alone, had no screen to share; a screen block now turns them on and keeps them on
 
 ## 1.0.7
 

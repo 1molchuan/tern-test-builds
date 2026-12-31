@@ -8,6 +8,11 @@
 //! level ([`input`]) and reads and writes the general pasteboard
 //! ([`clipboard`]).
 //!
+//! A display that sleeps is not there to capture, a virtual one included
+//! (all a Mac without a monitor may have): [`wake`] turns the displays on
+//! before a session lists them, and the [`Source`] keeps them on while it
+//! shares one.
+//!
 //! Both halves need the person's consent: Screen Recording for capture
 //! (asked once per process, then [`FailureKind::CapturePermission`]) and
 //! Accessibility for input (asked before the first injection, then
@@ -23,7 +28,7 @@ use std::{
 		LazyLock,
 		atomic::{AtomicBool, Ordering},
 	},
-	time::Duration,
+	time::{Duration, Instant},
 };
 
 use block2::RcBlock;
@@ -32,14 +37,15 @@ use objc2::{
 	runtime::AnyObject,
 };
 use objc2_core_graphics::{
-	CGDirectDisplayID, CGDisplayBounds, CGDisplayCopyDisplayMode, CGDisplayMode, CGError,
-	CGGetActiveDisplayList, CGMainDisplayID, CGPreflightScreenCaptureAccess,
+	CGDirectDisplayID, CGDisplayBounds, CGDisplayCopyDisplayMode, CGDisplayIsAsleep, CGDisplayMode,
+	CGError, CGGetActiveDisplayList, CGMainDisplayID, CGPreflightScreenCaptureAccess,
 	CGRequestScreenCaptureAccess,
 };
 use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSError, NSString, ns_string};
 use objc2_screen_capture_kit::{
 	SCDisplay, SCShareableContent, SCStreamErrorCode, SCStreamErrorDomain,
 };
+use stencil_platform::{KeepAwake, PowerAssertion};
 
 use crate::{
 	Display, Failure, FailureKind,
@@ -49,6 +55,41 @@ use crate::{
 
 /// How long `ScreenCaptureKit` may take to answer before sharing gives up.
 const ANSWER: Duration = Duration::from_secs(10);
+
+/// How long sleeping displays may take to come up before sharing goes on
+/// without them.
+const WAKE: Duration = Duration::from_secs(5);
+
+/// How often [`wake`] looks whether they did.
+const WAKE_POLL: Duration = Duration::from_millis(50);
+
+/// Turns the displays on if they sleep, waiting until `ScreenCaptureKit`
+/// lists one (or says why it cannot, which [`displays`] then reports).
+pub fn wake() {
+	let _span = tracing::debug_span!("screen_wake").entered();
+	let slept = !awake();
+	// Displays already on get their idle time back: none goes to sleep
+	// between here and the stream's start.
+	stencil_platform::wake_displays();
+	if !slept {
+		return;
+	}
+	let until = Instant::now() + WAKE;
+	while !(awake() && shareable().map_or(true, |content| !content.displays.is_empty())) {
+		if Instant::now() >= until {
+			tracing::debug!("no display came up");
+			return;
+		}
+		std::thread::sleep(WAKE_POLL);
+	}
+}
+
+/// Whether a display is on.
+fn awake() -> bool {
+	active_displays()
+		.into_iter()
+		.any(|display| !CGDisplayIsAsleep(display))
+}
 
 /// The displays `ScreenCaptureKit` can capture, the main one first.
 ///
@@ -111,6 +152,7 @@ pub fn open(display: &Display, sink: Sink) -> Result<Box<dyn Source>, Failure> {
 		clipboard: clipboard::Clipboard::new(),
 		watch,
 		capture,
+		awake: PowerAssertion::new(KeepAwake::Display),
 	}))
 }
 
@@ -128,6 +170,10 @@ struct MacSource {
 	/// The `SCStream`.
 	#[expect(dead_code, reason = "only held to stop it on drop")]
 	capture:   capture::Capture,
+	/// Keeps the displays on: someone who only watches presses nothing that
+	/// would.
+	#[expect(dead_code, reason = "only held to release it on drop")]
+	awake:     Option<PowerAssertion>,
 }
 
 impl Source for MacSource {

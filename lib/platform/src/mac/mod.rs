@@ -58,6 +58,7 @@ mod menu;
 #[cfg(feature = "notifications")]
 mod notify;
 pub mod permission;
+pub mod power;
 #[cfg(feature = "secrets")]
 pub mod secrets;
 mod secure_input;

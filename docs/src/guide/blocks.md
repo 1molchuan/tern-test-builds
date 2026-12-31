@@ -91,6 +91,8 @@ editor and extensions.
 - **New screen block** shows the display of the machine the session runs
   on, live, and lets you control it. **Stop controlling the screen** ⌃⌥Esc
   (Ctrl+Alt+Esc) leaves it view only.
+  A Mac's sleeping displays turn on when the block opens, and stay on while
+  it shows them.
 
 The screen block's toolbar:
 
