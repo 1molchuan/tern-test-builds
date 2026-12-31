@@ -3,7 +3,10 @@
 //!
 //! A pane waits on you while its program says it is blocked (OSC 7501), or,
 //! reporting no status, sent a notification (an [`Alert::Waiting`] inbox
-//! entry) that no Return answered while the command it ran goes on. A
+//! entry) that no Return answered while the command it ran goes on, or
+//! stopped to ask for a password
+//! ([`awaits_password`](crate::session::Pane::awaits_password)), which only
+//! its pane takes. A
 //! program saying it failed ([`Alert::Failed`], an agent's turn) stays while
 //! its inbox entry does: seeing its pane, dismissing it or closing the pane
 //! ends it. Completions, failed commands ([`inbox::command_failed`], a
@@ -62,7 +65,8 @@ pub enum Group {
 	Questions,
 	/// A plan to approve.
 	Plans,
-	/// A login, token or credential (OSC 7501 `kind=auth`).
+	/// A login, token or credential (OSC 7501 `kind=auth`), or a password a
+	/// program stopped to ask for.
 	SignIns,
 	/// It waits on you without saying for what.
 	Waiting,
@@ -446,7 +450,8 @@ impl Needs {
 			// Read the non-blocking summary first so panes that aren't blocked
 			// never wait on a background parser's screen lease.
 			let blocked = pane.state() == Some(State::Blocked);
-			if (!blocked && notice.is_none()) || muted(s, pane.id) {
+			let password = !blocked && pane.awaits_password();
+			if !(blocked || password || notice.is_some()) || muted(s, pane.id) {
 				continue;
 			}
 			let record = blocked
@@ -456,12 +461,19 @@ impl Needs {
 			// What an outline's program asks is on its way: a Return or text
 			// could answer a choice nobody saw.
 			let loading = term.with_screen_summary(|s| s.outline);
-			let group = Group::of(prompt.as_ref().map(|p| p.kind), record.and_then(|r| r.blocker));
+			let blocker = if password {
+				Some(Blocker::Auth)
+			} else {
+				record.and_then(|r| r.blocker)
+			};
+			let group = Group::of(prompt.as_ref().map(|p| p.kind), blocker);
 			let title = prompt.as_ref().zip(request.as_ref());
 			let title = said(title.map(|(prompt, request)| title_of(prompt, request)))
 				.or_else(|| said(record.and_then(|r| r.msg.clone())))
 				.or_else(|| {
-					if blocked {
+					if password {
+						said(Some(tr!("cli.inbox.waiting_for_a_password").into_owned()))
+					} else if blocked {
 						said(
 							s.inbox
 								.entries()
@@ -479,10 +491,12 @@ impl Needs {
 				group,
 				alert: Alert::Waiting,
 				title,
-				reply: prompt.is_none() && !loading,
+				// A card shows what is typed in it, and a Return alone is a wrong
+				// password.
+				reply: prompt.is_none() && !loading && !password,
 				prompt,
 				request,
-				notice: notice.is_some() && !loading,
+				notice: notice.is_some() && !loading && !password,
 				at: None,
 				seq: None,
 				in_sight: sight == Some(pane.id),

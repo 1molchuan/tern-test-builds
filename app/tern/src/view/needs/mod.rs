@@ -82,7 +82,7 @@ use tern_icons::Icon;
 pub use self::card::{Act, Choice};
 use self::card::{CardNodes, Face, Primary};
 use super::{
-	Tern, banners,
+	Tern, attention, banners,
 	commands::Command,
 	inbox, menus, phone,
 	reactive::{self, Change, Phase, Reaction},
@@ -1840,9 +1840,8 @@ fn run(app: &mut Tern, shelf: Shelf, front: Key, act: Act) {
 			}
 		},
 		Act::Mute => {
-			if let Some(tab) = app.session.pane_tab(pane).map(|t| t.id) {
-				app.session.mute_tab(tab, true);
-			}
+			attention::mute(app, pane);
+			return;
 		},
 		Act::Copy(code) => app.session.out.copy(code),
 		Act::Open(url) => app.system.open_url(url),
@@ -2520,7 +2519,7 @@ mod tests {
 				assert!(is_open(&app, *pane), "{k:?} opens it");
 				assert_eq!(app.needs.stage.row, None, "on no answer");
 				assert_eq!(app.ui.focused(), Some(app.needs.stage.root));
-				let shown = command.replace('\u{202e}', "⟨U+202E⟩").replace('\n', "↵\n");
+				let shown = command.replace('\u{202e}', "<U+202E>").replace('\n', "↵\n");
 				assert!(card_text(&app, *pane).contains(&shown), "all of it: {shown}");
 				assert_eq!(labels(&app, *pane), ["Allow once", "Always allow", "Reject"]);
 				press(&mut app, k);

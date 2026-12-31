@@ -136,6 +136,23 @@ async fn a_silent_login_helper_is_given_up_on() {
 	assert!(child.try_wait().expect("asks").is_none(), "it holds the login open");
 }
 
+/// With the relay setting off a service has no relay, asks no STUN server
+/// and maps no port, and refuses a `--relay` naming one; `--relay none`
+/// stands.
+#[test]
+fn a_service_held_off_the_relay_asks_nobody_and_refuses_a_named_relay() {
+	let args = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+	for asked in [&["--user"][..], &["--user", "--relay", "none"]] {
+		let mut off = parse(&args(asked)).expect("parses");
+		assert_eq!(off.keep_off_relay(), Ok(()), "{asked:?}");
+		assert!(off.relay.relay.is_none(), "{asked:?}");
+		assert_eq!(off.punch.stun_servers, Some(Vec::new()), "{asked:?}");
+		assert!(!off.punch.portmap, "{asked:?}");
+	}
+	let mut named = parse(&args(&["--user", "--relay", "https://relay.example"])).expect("parses");
+	assert!(named.keep_off_relay().is_err());
+}
+
 #[test]
 fn arguments_parse_and_authorized_keys_are_user_mode_only() {
 	let args = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
@@ -173,6 +190,20 @@ fn arguments_parse_and_authorized_keys_are_user_mode_only() {
 	let no_stun = parse(&args(&["--no-stun"])).expect("parses").punch;
 	assert_eq!(no_stun.stun_servers, Some(Vec::new()));
 	assert!(no_stun.portmap);
+	// A list that names no server asks nobody, not the built-in ones.
+	let named = |servers: Option<&[&str]>| {
+		let servers = servers.map(|servers| servers.iter().map(|&s| s.to_owned()).collect());
+		super::super::relay::stun_servers(&crate::settings::Settings {
+			stun_servers: servers,
+			..Default::default()
+		})
+	};
+	assert_eq!(named(None), None);
+	assert_eq!(named(Some(&["not a server"])), Some(Vec::new()));
+	assert_eq!(
+		named(Some(&["oops:", "192.0.2.1:3479"])),
+		Some(vec!["192.0.2.1:3479".parse().expect("a server")])
+	);
 	let no_portmap = parse(&args(&["--no-portmap"])).expect("parses").punch;
 	assert!(no_portmap.stun_servers.is_none());
 	assert!(!no_portmap.portmap);
@@ -326,7 +357,11 @@ fn host_key_shows_the_installed_services_key_or_says_who_can() {
 	use install::Installed;
 	fn system(state_dir: Option<&'static str>) -> impl Fn(bool) -> Option<Installed> {
 		move |user| {
-			(!user).then(|| Installed { user: false, state_dir: state_dir.map(PathBuf::from) })
+			(!user).then(|| Installed {
+				user: false,
+				state_dir: state_dir.map(PathBuf::from),
+				..Installed::default()
+			})
 		}
 	}
 	// Root without a service of its own: the system service, where it was
@@ -340,14 +375,25 @@ fn host_key_shows_the_installed_services_key_or_says_who_can() {
 	// not), or a system unit running a --user service (a cloud machine's),
 	// or nothing installed: theirs.
 	let mine = |user: bool| {
-		user.then(|| Installed { user: true, state_dir: Some(PathBuf::from("/srv/me")) })
+		user.then(|| Installed {
+			user: true,
+			state_dir: Some(PathBuf::from("/srv/me")),
+			..Installed::default()
+		})
 	};
-	let both =
-		|user: bool| Some(Installed { user, state_dir: user.then(|| PathBuf::from("/srv/me")) });
+	let both = |user: bool| {
+		Some(Installed {
+			user,
+			state_dir: user.then(|| PathBuf::from("/srv/me")),
+			..Installed::default()
+		})
+	};
 	assert_eq!(key_service(false, mine), Ok((true, Some(PathBuf::from("/srv/me")))));
 	assert_eq!(key_service(true, mine), Ok((true, Some(PathBuf::from("/srv/me")))));
 	assert_eq!(key_service(true, both), Ok((true, Some(PathBuf::from("/srv/me")))));
-	let cloud = |user: bool| (!user).then_some(Installed { user: true, state_dir: None });
+	let cloud = |user: bool| {
+		(!user).then_some(Installed { user: true, state_dir: None, ..Installed::default() })
+	};
 	assert_eq!(key_service(false, cloud), Ok((true, None)));
 	assert!(key_service(true, cloud).is_err(), "root is not the user it runs as");
 	assert_eq!(key_service(false, |_| None), Ok((true, None)));
@@ -457,30 +503,6 @@ fn sound_goes_ahead_of_frames_and_shown_panes_go_ahead_of_the_others() {
 	assert_eq!(now(), background);
 }
 
-async fn reply_connections() -> (Endpoint, Endpoint, Conn, Conn) {
-	let dir = tempfile::tempdir().expect("tmp");
-	let host = NodeKey::load_or_create(dir.path(), HOST_KEYS).expect("host key");
-	let bind = SocketAddr::from(([127, 0, 0, 1], 0));
-	let config = tls::server_config(&host, &profile::tls(IDLE, true)).expect("config");
-	let endpoint = Endpoint::server(config, bind).expect("bind");
-	let client = Endpoint::client(bind).expect("client");
-	let accept = async {
-		Conn::from(
-			endpoint
-				.accept()
-				.await
-				.expect("connection")
-				.await
-				.expect("handshake"),
-		)
-	};
-	let (conn, peer) = tokio::join!(
-		accept,
-		dial(&client, host.fingerprint(), endpoint.local_addr().expect("addr")),
-	);
-	(endpoint, client, conn, peer)
-}
-
 async fn reply_control(conn: &Conn, peer: &Conn) -> (noq::SendStream, noq::RecvStream) {
 	let (mut request, recv) = peer.open_bi().await.expect("control");
 	request.write_all(b"!").await.expect("opens the stream");
@@ -492,7 +514,7 @@ async fn reply_control(conn: &Conn, peer: &Conn) -> (noq::SendStream, noq::RecvS
 /// byte budget. Only the newer one should reach the other endpoint.
 #[tokio::test(flavor = "current_thread")]
 async fn remote_screen_audio_expires_while_waiting_for_quic() {
-	let (_server, _client, conn, peer) = reply_connections().await;
+	let (conn, peer) = super::super::loopback_link().await;
 	let send = |seq| {
 		let packet = proto::AudioPacket { id: 1, epoch: 7, seq, data: &[1; 40] };
 		conn.quic().send_datagram(packet.encode()).unwrap();
@@ -510,7 +532,7 @@ async fn remote_screen_audio_expires_while_waiting_for_quic() {
 #[tokio::test]
 async fn remote_screen_audio_datagrams_bypass_streams_but_status_and_large_packets_stay_reliable() {
 	use stencil_screen::proto::Event;
-	let (_server, _client, conn, peer) = reply_connections().await;
+	let (conn, peer) = super::super::loopback_link().await;
 	let (send, _recv) = reply_control(&conn, &peer).await;
 	let encoding = proto::Encoding::pick(11, &[]);
 	let writers = Writers::new(Budget::default(), encoding, Arc::default());
@@ -600,7 +622,7 @@ async fn remote_screen_audio_datagrams_bypass_streams_but_status_and_large_packe
 
 #[tokio::test]
 async fn remote_audio_is_raw_only_on_typed_streams_while_control_stays_compressed() {
-	let (_server, _client, conn, peer) = reply_connections().await;
+	let (conn, peer) = super::super::loopback_link().await;
 	let control = Reply::Error { id: 3, error: "x".repeat(320) }.encode();
 	// Read the actual QUIC output independently of the host's header parser.
 	for version in [9, 10, proto::VERSION] {
@@ -647,7 +669,7 @@ async fn remote_audio_is_raw_only_on_typed_streams_while_control_stays_compresse
 /// path must end the attachment if the other spent its headroom first.
 #[tokio::test(flavor = "current_thread")]
 async fn control_and_pane_backlogs_share_one_remote_attachment_limit() {
-	let (_server, _client, conn, peer) = reply_connections().await;
+	let (conn, peer) = super::super::loopback_link().await;
 	let pane =
 		Reply::Output { pane: 7, bytes: Bytes::from(vec![7; 320]), seq: 0, credit: 0 }.encode();
 	let control = Reply::Error { id: 3, error: "x".repeat(320) }.encode();
@@ -689,7 +711,7 @@ async fn control_and_pane_backlogs_share_one_remote_attachment_limit() {
 async fn a_stopped_reply_lane_releases_its_backlog_for_other_streams() {
 	let mut writers = Writers::new(Budget::new(512), proto::Encoding::default(), Arc::default());
 	let stopped = async { Err(io::ErrorKind::BrokenPipe.into()) };
-	let lane = writers.spawn(stopped, Some(Route::Pane(7)), PANE_PRIORITY, None);
+	let lane = writers.spawn(stopped, PANE_PRIORITY, Some(Route::Pane(7)), None);
 	let frame = Bytes::from(vec![0; 400]);
 	lane.frames.send(frame.clone()).expect("queued before stop");
 	writers
@@ -697,7 +719,8 @@ async fn a_stopped_reply_lane_releases_its_backlog_for_other_streams() {
 		.join_next()
 		.await
 		.expect("writer")
-		.expect("stopped");
+		.expect("writer task")
+		.expect_err("the failed pane writer reports its error");
 
 	let (opening, canceled) = tokio::sync::oneshot::channel::<()>();
 	let other = writers.spawn(
@@ -705,8 +728,8 @@ async fn a_stopped_reply_lane_releases_its_backlog_for_other_streams() {
 			let _opening = opening;
 			std::future::pending().await
 		},
-		Some(Route::Pane(8)),
 		FRONT_PRIORITY,
+		Some(Route::Pane(8)),
 		None,
 	);
 	other
@@ -722,6 +745,100 @@ async fn a_stopped_reply_lane_releases_its_backlog_for_other_streams() {
 			.expect("the attachment does not leave stream opens behind")
 			.is_err()
 	);
+}
+
+#[tokio::test]
+async fn stopping_a_reply_stream_ends_the_attachment_only_for_ordered_replies() {
+	use stencil_screen::proto::Event;
+
+	let output =
+		|pane| Reply::Output { pane, seq: 1, bytes: Bytes::from_static(b"output"), credit: 0 };
+	let cases = [
+		(output(7), true),
+		(
+			Reply::History {
+				pane:       7,
+				cols:       80,
+				bytes:      Bytes::from_static(b"history"),
+				top:        0,
+				more:       false,
+				generation: 1,
+				request:    1,
+			},
+			true,
+		),
+		(Reply::Screen { id: 7, event: Event::Cursor(None) }, false),
+		(Reply::Screen { id: 7, event: Event::Audio { seq: 1, data: vec![1] } }, false),
+	];
+	for (reply, must_end) in cases {
+		let route = reply.route();
+		tokio::time::timeout(Duration::from_secs(3), async {
+			let (conn, peer) = super::super::loopback_link().await;
+			let (mut requests, _control) = peer.open_bi().await.expect("control");
+			requests.write_all(b"!").await.expect("opens control");
+			let (control, _requests) = conn.accept_bi().await.expect("server control");
+			let (from_daemon, mut daemon_tx) = tokio::io::duplex(8192);
+			let proxy = tokio::spawn(async move {
+				let mut lanes = Lanes::default();
+				lanes.greeted(wire::LATE_SNAPSHOTS, wire::ORCHESTRATION);
+				downstream(
+					&conn,
+					control,
+					from_daemon,
+					&Mutex::new(lanes),
+					Writers::new(Budget::default(), proto::Encoding::default(), Arc::default()),
+				)
+				.await
+			});
+
+			let frame = reply.encode();
+			write_frame(&mut daemon_tx, &frame)
+				.await
+				.expect("reply frame");
+			let mut stream = peer.accept_uni().await.expect("reply stream");
+			assert_eq!(read_stream_header(&mut stream).await.expect("header"), 7);
+			assert_eq!(
+				read_frame(&mut stream, wire::MAX_FRAME)
+					.await
+					.expect("reply"),
+				frame
+			);
+			stream.stop(9u32.into()).expect("stop reply stream");
+
+			if must_end {
+				let error = proxy
+					.await
+					.expect("proxy task")
+					.expect_err("ordered stream failed");
+				assert_eq!(error.kind(), io::ErrorKind::ConnectionReset);
+				// The daemon wasn't closed and had no further frame for this lane.
+				drop(daemon_tx);
+			} else {
+				write_frame(&mut daemon_tx, &frame)
+					.await
+					.expect("another media frame");
+				let sibling = output(8).encode();
+				write_frame(&mut daemon_tx, &sibling)
+					.await
+					.expect("sibling pane frame");
+				let mut pane = peer.accept_uni().await.expect("sibling stream");
+				assert_eq!(read_stream_header(&mut pane).await.expect("sibling header"), 8);
+				assert_eq!(
+					read_frame(&mut pane, wire::MAX_FRAME)
+						.await
+						.expect("sibling output"),
+					sibling
+				);
+				drop(daemon_tx);
+				proxy
+					.await
+					.expect("proxy task")
+					.expect("orderly EOF after stopping media");
+			}
+		})
+		.await
+		.unwrap_or_else(|_| panic!("attachment did not handle stopped {route:?} stream"));
+	}
 }
 
 #[test]
@@ -758,7 +875,7 @@ fn lanes_close_and_retain_pane_routes_without_touching_screens() {
 #[tokio::test(flavor = "current_thread")]
 async fn closing_panes_finish_remote_streams_while_connection_stays_open() {
 	const TEST_WAIT: Duration = Duration::from_secs(5);
-	let (_server, _client, conn, peer) = reply_connections().await;
+	let (conn, peer) = super::super::loopback_link().await;
 	let (mut req_tx, control_rx) = peer.open_bi().await.expect("control");
 	tokio::io::AsyncWriteExt::write_all(&mut req_tx, b"!")
 		.await
@@ -1320,7 +1437,7 @@ fn a_window_updates_a_users_service_over_its_link_from_the_build_index() {
 	// The acceptance says what the service is.
 	let service = client::service_of(&spec, &options).expect("the service answers");
 	assert_eq!(service.version, crate::VERSION);
-	assert_eq!(service.target, updates::target());
+	assert_eq!(service.target, crate::service::target());
 	assert!(service.updates && !service.system, "{service:?}");
 	assert!(server.updates.restart.exe.lock().is_none(), "nothing asked of it yet");
 
@@ -1342,6 +1459,14 @@ fn a_window_updates_a_users_service_over_its_link_from_the_build_index() {
 		std::thread::sleep(Duration::from_millis(20));
 	}
 	assert_eq!(server.updates.restart.exe.lock().as_deref(), Some(install.exe()));
+
+	// The old service is still running until its restart. Another client
+	// must hear the refusal rather than losing the final frame on close.
+	let second = client::update_service(&spec, &options, &Build::from(&offer), &mut |_, _| {
+		panic!("a second download started");
+	});
+	assert_eq!(second, Err(String::from("Another update of this host is under way.")));
+	assert_eq!(downloads.load(Ordering::SeqCst), 1);
 }
 
 /// The system service installs as root no build a client names: it takes

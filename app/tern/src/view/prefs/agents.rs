@@ -1,11 +1,11 @@
 //! The Agents page: Default (what agent blocks run, where they open), on
 //! desktop Agent delegation (who answers for the agents that agents start),
 //! Notifications (which agent events post a system notification while Tern
-//! is in the background, on a desktop whether an agent waiting on you comes
-//! to the middle of the window, and on a phone whether they reach it while
-//! Tern is closed and whether the Lock Screen shows what the agents do),
-//! Hibernation (when idle panes' programs sleep to free memory and how
-//! they wake);
+//! is in the background, whether a command asking for a password calls for
+//! you too, on a desktop whether an agent waiting on you comes to the middle
+//! of the window, and on a phone whether they reach it while Tern is closed
+//! and whether the Lock Screen shows what the agents do), Hibernation (when
+//! idle panes' programs sleep to free memory and how they wake);
 //! on desktop also ACP chats (typed agent CLIs open as ACP chats, Claude's
 //! thinking), a group per built-in agent (its CLI and adapter, whether it
 //! opens as one and uses its own file and terminal tools), Custom agents
@@ -20,6 +20,8 @@
 use std::cell::RefCell;
 use std::{collections::BTreeMap, rc::Rc};
 
+#[cfg(desktop)]
+use omp_voice::device::{self, AudioDevice};
 #[cfg(desktop)]
 use stencil_acp::catalog::{Agent, Launch, Source};
 use stencil_kit::{
@@ -248,6 +250,122 @@ fn default(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 	);
 }
 
+/// One scan per visit. Core Audio can block indefinitely, so even closing
+/// and reopening Settings must not start another scan while one is pending.
+#[cfg(desktop)]
+#[derive(Default)]
+pub(super) struct VoiceDevices {
+	section: Option<NodeId>,
+	labels:  [NodeId; 2],
+	scan:    Scan,
+	devices: [Vec<AudioDevice>; 2],
+}
+
+#[cfg(desktop)]
+#[derive(Default, PartialEq)]
+enum Scan {
+	#[default]
+	Idle,
+	Pending,
+	Ready,
+}
+
+#[cfg(desktop)]
+impl VoiceDevices {
+	pub(super) fn leave(&mut self) {
+		if self.scan == Scan::Ready {
+			self.scan = Scan::Idle;
+		}
+	}
+
+	fn visible(&self, doc: &Document) -> bool {
+		self
+			.section
+			.is_some_and(|s| doc.contains(s) && doc.attr(s, "hidden").is_none())
+	}
+
+	pub(super) fn search(&mut self, doc: &mut Document, prefs: kit::Prefs) {
+		if self.scan == Scan::Idle && self.visible(doc) {
+			self.start(doc, prefs, discover);
+		}
+	}
+
+	fn label(&self, index: usize, saved: &str) -> String {
+		if saved.is_empty() {
+			return stencil_i18n::tr!("prefs.agents.live_system_default").into_owned();
+		}
+		if let Some(device) = self.devices[index].iter().find(|d| d.id == saved) {
+			return device.name.clone();
+		}
+		if self.scan == Scan::Ready {
+			saved.to_owned()
+		} else {
+			stencil_i18n::tr!("prefs.disasm.checking").into_owned()
+		}
+	}
+
+	fn options(&self, index: usize, saved: &str) -> Vec<(String, String)> {
+		let devices = &self.devices[index];
+		let mut choices = Vec::with_capacity(devices.len() + 1);
+		choices.push((String::new(), self.label(index, "")));
+		choices.extend(devices.iter().map(|d| (d.id.clone(), d.name.clone())));
+		if self.scan == Scan::Ready && !choices.iter().any(|(id, _)| id == saved) {
+			choices.push((saved.to_owned(), saved.to_owned()));
+		}
+		choices
+	}
+
+	fn start(
+		&mut self,
+		doc: &mut Document,
+		prefs: kit::Prefs,
+		list: impl FnOnce() -> [Vec<AudioDevice>; 2] + Send + 'static,
+	) {
+		if self.scan != Scan::Idle {
+			return;
+		}
+		let (tx, rx) = flume::bounded(1);
+		let wake = doc.receive(prefs.root(), rx, move |doc, devices| {
+			let model = Rc::clone(super::model_cell(doc, prefs));
+			let model = &mut *model.borrow_mut();
+			let voice = &mut model.voice;
+			voice.devices = devices;
+			if !prefs.is_open(doc) || !voice.section.is_some_and(|s| doc.contains(s)) {
+				voice.scan = Scan::Idle;
+				return;
+			}
+			voice.scan = Scan::Ready;
+			// Search can reveal hidden rows without rebuilding them.
+			doc.set_text(voice.labels[0], &voice.label(0, &model.settings.live_input));
+			doc.set_text(voice.labels[1], &voice.label(1, &model.settings.live_output));
+		});
+		// Never occupy a shared worker with a potentially stuck audio driver.
+		let worker = stencil_thread::Builder::new("tern-voice-devices", stencil_thread::Qos::User)
+			.spawn(move || {
+				if tx.send(list()).is_ok() {
+					wake.wake();
+				}
+			});
+		self.scan = match worker {
+			Ok(_) => Scan::Pending,
+			Err(error) => {
+				tracing::warn!(%error, "cannot list audio devices");
+				Scan::Ready
+			},
+		};
+	}
+}
+
+#[cfg(desktop)]
+fn discover() -> [Vec<AudioDevice>; 2] {
+	[device::list_inputs(), device::list_outputs()].map(|result| {
+		result.unwrap_or_else(|error| {
+			tracing::debug!(%error, "audio devices unlisted");
+			Vec::new()
+		})
+	})
+}
+
 /// Live voice: the microphone and speaker this window hosts an omp's
 /// `/live` voice with, for an omp on another machine
 /// ([`crate::live_audio`]): this machine's devices, saved by id, the system
@@ -255,46 +373,29 @@ fn default(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 #[cfg(desktop)]
 fn live_voice(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.agents.live_voice"));
-	let options = |devices: omp_voice::VoiceResult<Vec<omp_voice::device::AudioDevice>>,
-	               saved: &str| {
-		let default = stencil_i18n::tr!("prefs.agents.live_system_default").into_owned();
-		let mut options = vec![(String::new(), default)];
-		match devices {
-			Ok(devices) => options.extend(devices.into_iter().map(|d| (d.id, d.name))),
-			Err(error) => tracing::debug!(%error, "audio devices unlisted"),
-		}
-		if !options.iter().any(|(id, _)| id == saved) {
-			options.push((saved.to_owned(), saved.to_owned()));
-		}
-		options
-	};
-	let inputs = options(omp_voice::device::list_inputs(), &model.settings.live_input);
-	let outputs = options(omp_voice::device::list_outputs(), &model.settings.live_output);
-	fn named(options: &[(String, String)]) -> Vec<(String, &str)> {
-		options
-			.iter()
-			.map(|(id, name)| (id.clone(), name.as_str()))
-			.collect()
+	model.voice.section = doc.parent(sec);
+	if prefs.query(doc).is_empty() {
+		model.voice.start(doc, prefs, discover);
 	}
-	super::databases::select(
+	model.voice.labels[0] = super::databases::select_with(
 		doc,
 		prefs,
-		model,
 		sec,
 		&stencil_i18n::tr!("prefs.agents.live_microphone"),
 		&stencil_i18n::tr!("prefs.agents.live_microphone_detail"),
-		&named(&inputs),
+		model.voice.label(0, &model.settings.live_input),
+		|m| m.voice.options(0, &m.settings.live_input),
 		|s| s.live_input.clone(),
 		|s, v| s.live_input = v,
 	);
-	super::databases::select(
+	model.voice.labels[1] = super::databases::select_with(
 		doc,
 		prefs,
-		model,
 		sec,
 		&stencil_i18n::tr!("prefs.agents.live_speaker"),
 		&stencil_i18n::tr!("prefs.agents.live_speaker_detail"),
-		&named(&outputs),
+		model.voice.label(1, &model.settings.live_output),
+		|m| m.voice.options(1, &m.settings.live_output),
 		|s| s.live_output.clone(),
 		|s, v| s.live_output = v,
 	);
@@ -412,7 +513,7 @@ fn chat(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 }
 
 /// Browsers save preferences in local storage, not on the daemon's machine.
-/// Only Wake on typing belongs to the viewer, independent of whether the
+/// Only how panes wake belongs to the viewer, independent of whether the
 /// browser's saved copy of the host switch is on.
 fn hibernation(
 	doc: &mut Document,
@@ -435,7 +536,7 @@ fn hibernation(
 	}
 	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.agents.hibernation"));
 	if viewer_only {
-		wake_on_type(doc, prefs, model, sec);
+		waking(doc, prefs, model, sec);
 		return;
 	}
 	switch(
@@ -493,7 +594,7 @@ fn hibernation(
 		|s, v| s.hibernate.min_rss_mb = u32::try_from(v).unwrap_or(0),
 		Steps::new(0, i64::from(MAX_HIBERNATE_RSS_MB), 50).unit(stencil_i18n::tr!("prefs.units.mib")),
 	);
-	wake_on_type(doc, prefs, model, sec);
+	waking(doc, prefs, model, sec);
 	switch(
 		doc,
 		prefs,
@@ -533,7 +634,8 @@ fn lights(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel) {
 	}
 }
 
-fn wake_on_type(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel, sec: NodeId) {
+/// What wakes a hibernated pane besides sending or choosing an action.
+fn waking(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel, sec: NodeId) {
 	switch(
 		doc,
 		prefs,
@@ -543,6 +645,16 @@ fn wake_on_type(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 		&stencil_i18n::tr!("prefs.agents.wake_on_type_detail"),
 		|s| s.hibernate.wake_on_type,
 		|s, v| s.hibernate.wake_on_type = v,
+	);
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.agents.wake_on_focus"),
+		&stencil_i18n::tr!("prefs.agents.wake_on_focus_detail"),
+		|s| s.hibernate.wake_on_focus,
+		|s, v| s.hibernate.wake_on_focus = v,
 	);
 }
 
@@ -568,7 +680,8 @@ fn delegation(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel)
 /// is not the active app ([`crate::view::notices`]), and outside the phone
 /// shell whether macOS shows a Dock badge, whether they play a sound while
 /// Tern is active, and whether an agent waiting on you comes to the middle
-/// of the window ([`crate::view::summon`]).
+/// of the window ([`crate::view::summon`]). Between them, whether a command
+/// asking for a password waits on you as an agent does.
 fn notifications(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.agents.notifications"));
 	switch(
@@ -603,6 +716,18 @@ fn notifications(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMod
 		|s| s.agents.notify_turn_finished,
 		|s, v| s.agents.notify_turn_finished = v,
 	);
+	if cfg!(native) {
+		switch(
+			doc,
+			prefs,
+			model,
+			sec,
+			&stencil_i18n::tr!("prefs.agents.password"),
+			&stencil_i18n::tr!("prefs.agents.password_detail"),
+			|s| s.agents.notify_password,
+			|s, v| s.agents.notify_password = v,
+		);
+	}
 	if cfg!(target_os = "macos") && !model.phone {
 		switch(
 			doc,
@@ -878,26 +1003,30 @@ fn acp_chats(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 			kit::save_with::<TernPrefsModel>(doc, prefs, At::Host);
 			true
 		});
-		let ctl = row(
-			doc,
-			prefs,
-			sec,
-			&stencil_i18n::tr!(
-				"prefs.agents.use_name_s_own_file_and_terminal",
-				name = stencil_i18n::Arg::display(&(name))
-			),
-			&stencil_i18n::tr!(
-				"prefs.agents.in_its_acp_chat_name_reads_and",
-				name = stencil_i18n::Arg::display(&name)
-			),
-		);
-		super::remote::place_key(doc, prefs, model, ctl, "agents.own_tools");
-		let own = host_agents(model).own_tools.contains(&agent.id);
-		let id = agent.id.clone();
-		own_tools_switch(doc, prefs, ctl, name, own, move |agents| {
-			toggle_agent(&mut agents.own_tools, &id);
-			Some(agents.own_tools.contains(&id))
-		});
+		// Agents that never call Tern's file and terminal tools (Pi) have no
+		// such switch: it would do nothing.
+		if agent.host_tools {
+			let ctl = row(
+				doc,
+				prefs,
+				sec,
+				&stencil_i18n::tr!(
+					"prefs.agents.use_name_s_own_file_and_terminal",
+					name = stencil_i18n::Arg::display(&(name))
+				),
+				&stencil_i18n::tr!(
+					"prefs.agents.in_its_acp_chat_name_reads_and",
+					name = stencil_i18n::Arg::display(&name)
+				),
+			);
+			super::remote::place_key(doc, prefs, model, ctl, "agents.own_tools");
+			let own = host_agents(model).own_tools.contains(&agent.id);
+			let id = agent.id.clone();
+			own_tools_switch(doc, prefs, ctl, name, own, move |agents| {
+				toggle_agent(&mut agents.own_tools, &id);
+				Some(agents.own_tools.contains(&id))
+			});
+		}
 	}
 }
 
@@ -1739,8 +1868,109 @@ fn join_args(args: &[String]) -> String {
 mod tests {
 	use super::*;
 
+	#[cfg(desktop)]
 	#[test]
-	fn a_browser_can_reenable_wake_on_typing_without_editing_the_host() {
+	fn a_slow_device_scan_survives_reopening_and_keeps_the_saved_choices() {
+		use std::time::{Duration, Instant};
+
+		use crate::{
+			session::Session,
+			settings::Settings,
+			view::{Tern, prefs},
+		};
+
+		let settings = Settings {
+			agent_command: "my-agent --interactive".into(),
+			live_input: "mic-id".into(),
+			live_output: "unplugged".into(),
+			..Settings::default()
+		};
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		let kit = app.prefs.kit;
+		let (wake, wakes) = flume::unbounded();
+		app.ui.set_work_wake(stencil_thread::Wake::Channel(wake));
+		let (release, wait) = flume::bounded(1);
+		let discover = move || {
+			wait
+				.recv_timeout(Duration::from_secs(10))
+				.expect("settings stayed responsive");
+			let mic = AudioDevice {
+				id:         "mic-id".into(),
+				name:       "Studio mic".into(),
+				is_default: false,
+			};
+			let other = AudioDevice {
+				id:         "other".into(),
+				name:       "USB mic".into(),
+				is_default: false,
+			};
+			[vec![mic, other], Vec::new()]
+		};
+		app.prefs
+			.model
+			.borrow_mut()
+			.voice
+			.start(&mut app.ui, kit, discover);
+
+		let text = |app: &Tern| app.ui.text_content(kit.target(&app.ui));
+		prefs::open(&mut app, Some(prefs::Page::Agents));
+		assert!(!text(&app).contains("mic-id"));
+		prefs::close(&mut app);
+		prefs::open(&mut app, Some(prefs::Page::Agents));
+		assert!(!text(&app).contains("unplugged"));
+		let field = app
+			.ui
+			.query_all_in(kit.target(&app.ui), "input")
+			.unwrap()
+			.into_iter()
+			.find(|&n| app.ui.input_value(n) == "my-agent --interactive")
+			.expect("custom agent command");
+		app.ui.focus(field);
+		assert_eq!(app.ui.focused(), Some(field));
+		let mic = app
+			.ui
+			.parent(app.prefs.model.borrow().voice.labels[0])
+			.unwrap();
+		release.send(()).unwrap();
+
+		let deadline = Instant::now() + Duration::from_secs(5);
+		while !text(&app).contains("Studio mic") {
+			wakes.recv_deadline(deadline).expect("device list arrived");
+			app.ui.drain_work();
+		}
+		assert!(app.ui.contains(field));
+		assert_eq!(app.ui.focused(), Some(field));
+		assert!(text(&app).contains("unplugged"));
+		assert_eq!(app.session.settings.live_input, "mic-id");
+		assert_eq!(app.session.settings.live_output, "unplugged");
+		app.ui.click(mic);
+		app.drain_deferred();
+		assert!(menus::is_open(&app));
+		assert!(app.ui.text_content(app.ui.root()).contains("USB mic"));
+	}
+
+	#[cfg(desktop)]
+	#[test]
+	fn only_a_search_showing_live_voice_requests_devices() {
+		use crate::{
+			session::Session,
+			settings::Settings,
+			view::{Tern, prefs},
+		};
+
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		prefs::open(&mut app, Some(prefs::Page::General));
+		let kit = app.prefs.kit;
+		kit::set_query(&mut app.ui, kit, "unrelated-query-123");
+		stencil_window::update(&mut app, 0.0);
+		assert!(app.prefs.model.borrow().voice.scan == Scan::Idle);
+		kit::set_query(&mut app.ui, kit, &stencil_i18n::tr!("prefs.agents.live_microphone"));
+		stencil_window::update(&mut app, 0.0);
+		assert!(app.prefs.model.borrow().voice.scan != Scan::Idle);
+	}
+
+	#[test]
+	fn a_browser_can_change_how_panes_wake_without_editing_the_host() {
 		use crate::{session::Session, settings::Settings, view::Tern};
 
 		for enabled in [false, true] {
@@ -1756,13 +1986,16 @@ mod tests {
 			}
 			let page = prefs.target(&app.ui);
 			let rows = app.ui.query_all_in(page, ".pf-row").unwrap();
-			let [row] = rows.as_slice() else {
-				panic!("expected only the viewer setting")
+			let [typing, focus] = rows.as_slice() else {
+				panic!("expected only the viewer settings")
 			};
-			let toggle = app.ui.query_all_in(*row, "[role=switch]").unwrap()[0];
-			app.ui.click(toggle);
-			app.drain_deferred();
+			for row in [typing, focus] {
+				let toggle = app.ui.query_all_in(*row, "[role=switch]").unwrap()[0];
+				app.ui.click(toggle);
+				app.drain_deferred();
+			}
 			assert!(app.session.settings.hibernate.wake_on_type);
+			assert!(app.session.settings.hibernate.wake_on_focus);
 			assert_eq!(app.session.settings.hibernate.enabled, enabled);
 		}
 	}

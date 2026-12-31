@@ -96,7 +96,7 @@ mod tests {
 		app.ui.set_viewport(1280.0, 800.0, 1.0);
 		app.render();
 		let click = stencil_ui::Modifiers::default();
-		super::super::follow_link(&mut app, second, &format!("tern://chat/{chat}"), click, true);
+		super::super::open_url(&mut app, second, &format!("tern://chat/{chat}"), click);
 		assert_eq!(app.session.focus_id(), Some(first));
 		app.session.focus(second);
 		for nobody in ["tern://chat/zzzz", "tern://chat/"] {

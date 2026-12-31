@@ -16,7 +16,7 @@ use stencil_acp::{
 use stencil_hash::HashMap;
 use stencil_thread::{Builder, Qos};
 
-use super::{App, requests::Pending};
+use super::{App, requests::Pending, session::By};
 use crate::{
 	config::{choices, select_of, toggles},
 	overlay::{self, Feed, ModelChoice},
@@ -343,6 +343,6 @@ impl App {
 			Some(option) => ModelChoice::Config(option, acp::SessionConfigValueId::new(next.as_str())),
 			None => ModelChoice::Legacy(next),
 		};
-		self.switch_model(model, None);
+		self.switch_model(model, None, By::User);
 	}
 }

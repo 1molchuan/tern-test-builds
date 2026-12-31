@@ -94,6 +94,7 @@ pub fn close_now(app: &mut Tern, id: u64) {
 		return;
 	}
 	app.session.close_pane(id);
+	predict::prune_recent_edits(app);
 	app.render();
 }
 
@@ -347,6 +348,9 @@ pub(super) fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 				if let Some(d) = app.files.doc_mut(doc) {
 					d.saving = Some(app.ui.now);
 					d.savers.push_back(None);
+					if d.file.is_note() {
+						d.save_as_sent(to.clone());
+					}
 				}
 				let host = app
 					.session
@@ -359,7 +363,9 @@ pub(super) fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 					.pane(block)
 					.and_then(Pane::file)
 					.map(|b| b.file.clone());
-				if let Some(from) = from
+				// A note stays one until its hub has written the file
+				// ([`note_became_file`]): the save may fail.
+				if let Some(from) = from.filter(|from| !from.is_note())
 					&& follow(app, &from, &file)
 				{
 					app.render();

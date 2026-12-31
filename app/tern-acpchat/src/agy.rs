@@ -421,7 +421,8 @@ fn link_deliveries(root: &Path, parent: &str, session: &str, steps: &mut [Step])
 /// One bounded batch of the full log (`transcript.jsonl` beside it cuts long
 /// arguments and results short). Keep the cursor before a partial final line
 /// until agy appends its newline, including when a UTF-8 character is split
-/// across writes.
+/// across writes. A line longer than a batch is skipped whole, so the steps
+/// after it still arrive.
 fn tail(root: &Path, session: &str, offset: &mut u64, steps: &mut Vec<Step>) -> io::Result<bool> {
 	let path = directory(root.to_owned(), &["brain", session, ".system_generated", "logs"])?
 		.join("transcript_full.jsonl");
@@ -444,10 +445,31 @@ fn tail(root: &Path, session: &str, offset: &mut u64, steps: &mut Vec<Step>) -> 
 			return Ok(false);
 		}
 		if !line.ends_with(b"\n") {
-			if *offset != start {
-				return Ok(true);
+			// A final line still being written keeps the cursor before it until
+			// its newline arrives.
+			let unfinished: io::Result<bool> = if *offset == start {
+				Err(io::ErrorKind::UnexpectedEof.into())
+			} else {
+				Ok(true)
+			};
+			if n < 8 << 20 {
+				return unfinished;
 			}
-			return Err(io::ErrorKind::UnexpectedEof.into());
+			// Longer than a batch: skip it whole rather than wait on it forever.
+			let mut skipped = n as u64;
+			loop {
+				line.clear();
+				let m = reader.by_ref().take(8 << 20).read_until(b'\n', &mut line)?;
+				if m == 0 {
+					return unfinished;
+				}
+				skipped += m as u64;
+				if line.ends_with(b"\n") {
+					break;
+				}
+			}
+			*offset += skipped;
+			continue;
 		}
 		steps.push(serde_json::from_slice(&line)?);
 		*offset += n as u64;
@@ -708,6 +730,23 @@ mod tests {
 		}
 		let input = transcript.tool("agy:2").unwrap().raw_input.clone();
 		assert_eq!(input, Some(serde_json::json!({"CommandLine": command})));
+	}
+
+	#[test]
+	fn a_line_longer_than_one_batch_is_skipped_and_the_next_step_still_parses() {
+		let tmp = tempfile::tempdir().unwrap();
+		let root = tmp.path();
+		let (_db, _, log) = fixture(root);
+		let long = format!("{{\"content\":\"{}\"}}\n", "x".repeat(9 << 20));
+		fs::write(&log, format!("{long}{LINE}")).unwrap();
+		let mut offset = 0;
+		let mut steps = Vec::new();
+		tail(root, CHILD, &mut offset, &mut steps).expect("skipping the long line");
+		assert!(steps.is_empty(), "the overlong line is not a step");
+		assert_eq!(offset, long.len() as u64);
+		tail(root, CHILD, &mut offset, &mut steps).expect("the step after it");
+		assert_eq!(steps.len(), 1);
+		assert_eq!(offset, fs::metadata(&log).unwrap().len());
 	}
 
 	#[test]

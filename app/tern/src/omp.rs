@@ -16,9 +16,10 @@ pub const SYSTEM_NOTE: &str =
 	"You are running inside Tern, a terminal multiplexer. The `tern` command controls it from your \
 	 shell: `tern --help` lists its commands, `tern COMMAND --help` explains one (`tern ls` lists \
 	 sessions, tabs and blocks; `tern split BLOCK right -- COMMAND` opens a block beside one; \
-	 `tern open FILE` shows a file in a block; `tern run`, `tern send` and `tern capture` type \
-	 into and read other blocks). `tern docs search QUERY` searches Tern's documentation and `tern \
-	 docs PAGE` prints a page of it.";
+	 `tern open FILE` shows a file in a block; `tern review --base main` opens a branch review \
+	 against a base in its own tab; `tern run`, `tern send` and `tern capture` type into and read \
+	 other blocks). `tern docs search QUERY` searches Tern's documentation and `tern docs PAGE` \
+	 prints a page of it.";
 
 /// Environment variable naming omp's configuration overlays: a path list,
 /// later files winning. omp does not start when one is missing.

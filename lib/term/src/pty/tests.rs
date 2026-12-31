@@ -641,6 +641,34 @@ fn a_program_whose_directory_is_gone_starts_at_home() {
 	assert!(wait_for_text(&mut term, &expected, Duration::from_secs(10)), "{}", screen_text(&term));
 }
 
+#[test]
+fn a_program_whose_directory_cannot_be_entered_starts_at_home() {
+	use std::os::unix::fs::PermissionsExt as _;
+
+	if stencil_os::user::is_elevated() {
+		return; // Root enters any directory.
+	}
+	let home = PathBuf::from(std::env::var("HOME").expect("HOME"));
+	let home = home.canonicalize().unwrap_or(home);
+	let locked = std::env::temp_dir().join(format!("stencil-pty-locked-{}", std::process::id()));
+	let _ = std::fs::remove_dir(&locked);
+	std::fs::create_dir(&locked).expect("a fixture directory");
+	std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+	let script = "printf 'PWD[%s]\\n' \"$(pwd -P)\"";
+	let started = Terminal::spawn_command(
+		"/bin/sh",
+		&["-c", script],
+		&locked,
+		200,
+		5,
+		stencil_thread::Wake::Noop,
+	);
+	std::fs::remove_dir(&locked).expect("the fixture removed");
+	let mut term = started.expect("spawn");
+	let expected = format!("PWD[{}]", home.display());
+	assert!(wait_for_text(&mut term, &expected, Duration::from_secs(10)), "{}", screen_text(&term));
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn a_program_inherits_no_descriptor_when_linux_close_range_is_limited() {
@@ -1059,6 +1087,29 @@ fn paste_announces_an_event_in_mode_5522() {
 	assert!(
 		!screen_text(&term).contains("hi there!"),
 		"the pasted text was sent instead of the event: {}",
+		screen_text(&term)
+	);
+}
+
+/// A program may never read a paste it was told of: the next one is an
+/// event all the same, mode 2004 on or not.
+#[test]
+fn a_paste_after_an_unread_one_is_still_an_event() {
+	// Wide enough that neither event wraps.
+	let mut term = echo_back("printf '\\033[?2004h\\033[?5522h';", 1000);
+	assert!(wait_until(&mut term, Duration::from_secs(10), |term| term.screen().paste_events()));
+	term.paste("", vec![("image/png".into(), vec![0x89, b'P'])]);
+	term.paste("hi there!", Vec::new());
+	assert!(
+		wait_until(&mut term, Duration::from_secs(10), |term| {
+			screen_text(term).matches("status=DONE").count() == 2
+		}),
+		"{}",
+		screen_text(&term)
+	);
+	assert!(
+		!screen_text(&term).contains("[200~"),
+		"the later paste was bracketed: {}",
 		screen_text(&term)
 	);
 }
@@ -2011,12 +2062,18 @@ fn a_preset_reports_the_shell_state_and_tern_draws_its_look() {
 	}));
 	let (row, _) = live_bar(&term).unwrap();
 	term.write(b"\n");
+	// The empty Enter shows a predicted bar on the next row, with the state of
+	// the prompt before, until the shell starts the prompt itself.
 	let kept = wait_until(&mut term, Duration::from_secs(10), |term| {
-		live_bar(term).is_some_and(|(next, _)| next > row)
+		term.screen().prompt_bar_up() && live_bar(term).is_some_and(|(next, _)| next > row)
 	});
 	assert!(kept, "{}", drawn_text(&term));
 	let state = live_state(&term).unwrap();
-	assert_eq!((state.status, state.duration_ms), (1, None), "{state:?}");
+	assert_eq!(
+		(state.status, state.duration_ms),
+		(1, None),
+		"an empty line keeps the status and has no duration: {state:?}"
+	);
 	// The vi mode, while the prompt is up.
 	term.write(b"bindkey -v\n");
 	assert!(wait_until(&mut term, Duration::from_secs(10), |term| {
@@ -2732,6 +2789,52 @@ fn shell_integration_executes_resume_file_verbatim_and_removes_it() {
 	}
 	assert_eq!(got, "|$(echo PWNED)|a; echo PWNED\n", "the resume command ran");
 	assert!(!resume_file.exists(), "one-time resume file must be removed after reading");
+	let _ = std::fs::remove_dir_all(&fixture);
+}
+
+/// A dropped ssh connection leaves the remote full-screen program's
+/// alternate screen on; the shell's native prompt, blank columns on its own,
+/// must still show.
+#[test]
+fn the_native_prompt_returns_after_a_program_dies_on_the_alternate_screen() {
+	if !Path::new("/bin/bash").exists() {
+		return;
+	}
+	let fixture = std::env::temp_dir().join(format!("stencil-npp-alt-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&fixture);
+	std::fs::create_dir_all(&fixture).expect("fixture");
+	// Ubuntu's bash prints a sudo hint above the first prompt without it.
+	std::fs::write(fixture.join(".hushlogin"), "").expect("fixture");
+	let base = [
+		("HOME".to_owned(), fixture.to_string_lossy().into_owned()),
+		("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+		("BASH_SILENCE_DEPRECATION_WARNING".to_owned(), "1".to_owned()),
+	];
+	let mut term = Terminal::spawn_with(
+		SpawnOptions {
+			program:           "/bin/bash",
+			args:              &[],
+			launcher:          &[],
+			cwd:               &fixture,
+			cols:              100,
+			rows:              24,
+			config:            Config::default(),
+			shell_integration: ShellIntegration::NativePrompt(crate::PromptStyle::Lean),
+			base_env:          Some(&base),
+			env:               &[],
+			resume:            false,
+		},
+		stencil_thread::Wake::Noop,
+	)
+	.expect("spawn bash");
+	settle(&mut term, |_| true).unwrap();
+	term.write(
+		b"sh -c 'printf \"\\033[?1049h\\033[Hremote\\r\\nclient_loop: send disconnect: Broken pipe\\r\\n\"; exit 255'\n",
+	);
+	let ended = |term: &Terminal| term.screen().last_exit_status() == 255;
+	settle(&mut term, ended).unwrap();
+	term.write(b"echo still''here\n");
+	settle(&mut term, |term| screen_text(term).contains("stillhere")).unwrap();
 	let _ = std::fs::remove_dir_all(&fixture);
 }
 

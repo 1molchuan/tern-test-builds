@@ -48,6 +48,14 @@
 //! from before they updated over the link take `tern remote update` on the
 //! host.
 //!
+//! The relay is optional
+//! ([`Settings::relay`](crate::settings::Settings::relay)): off, neither a
+//! client nor a user's own service contacts it, public STUN servers or the
+//! router, and hosts are reached over a network both are on. A change applies
+//! to what runs: a user's service starts again in place (and is refused, as at
+//! any start, if it was given a `--relay` URL), and a client's relay link
+//! stops.
+//!
 //! When a connection fails, `tern remote doctor [user@]HOST` on the client
 //! and `tern remote doctor --host` on the host ([`doctor`]) test each layer
 //! below on its own and say which one fails and how to fix it.
@@ -343,7 +351,14 @@ const HOST_KEYS: stencil_net::KeyFiles = stencil_net::KeyFiles {
 	cert_name: "tern",
 };
 
+/// Where the macOS system remote service and its login helper write their
+/// rotating logs: launchd starts system daemons without `HOME`.
+#[cfg(all(unix, desktop))]
+pub const MACOS_SYSTEM_LOG_DIR: &str = "/Library/Logs/Tern";
+
 pub use service::{Blocked, Service, Upgrade};
+#[cfg(native)]
+pub(crate) use spec::remove_replaced;
 pub use spec::{
 	DEFAULT_PORT, EndpointId, HostSpec, ParseError, SavedHost, add_host, escape_user, forget_host,
 	hosts, last_shown, move_host, picked_window, remove_host, rename_host, saved_name,
@@ -414,6 +429,47 @@ mod setup;
 // Connections the host makes for a client, over the link.
 #[cfg(native)]
 mod tunnel;
+
+/// Whether losing a reply stream can leave the terminal mirrors in sync.
+#[cfg(native)]
+const fn media_route(route: super::wire::Route) -> bool {
+	matches!(route, super::wire::Route::Screen(_) | super::wire::Route::Audio(_))
+}
+
+/// A connected host and client for reply-stream tests.
+#[cfg(all(test, desktop))]
+async fn loopback_link() -> (stencil_net::Conn, stencil_net::Conn) {
+	use std::{net::SocketAddr, sync::Arc, time::Duration};
+
+	use noq::Endpoint;
+	use stencil_net::{Conn, NodeKey, tls};
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let host = NodeKey::load_or_create(dir.path(), HOST_KEYS).expect("host key");
+	let bind = SocketAddr::from(([127, 0, 0, 1], 0));
+	let options = profile::tls(Duration::from_secs(5), true);
+	let server =
+		Endpoint::server(tls::server_config(&host, &options).expect("config"), bind).expect("bind");
+	let client = Endpoint::client(bind).expect("client");
+	let config = tls::client_config(vec![host.fingerprint().to_owned()], Arc::default(), &options)
+		.expect("client config");
+	let connect = client
+		.connect_with(config, server.local_addr().expect("addr"), "tern")
+		.expect("connect");
+	let (host, peer) = tokio::join!(
+		async {
+			server
+				.accept()
+				.await
+				.expect("connection")
+				.await
+				.expect("handshake")
+		},
+		connect,
+	);
+	(Conn::from(host), Conn::from(peer.expect("handshake")))
+}
+
 /// `known_hosts` in Tern's config directory: the host keys it pins.
 #[cfg(native)]
 pub fn known_hosts_path() -> Option<std::path::PathBuf> {
@@ -450,9 +506,17 @@ pub use origin::outside::{ForwardedPort, LocalPage, forwardable};
 pub use pages::PageProxy;
 #[cfg(native)]
 pub use rekey::{rekey, rekey_settings};
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub use relay::Switch as RelaySwitch;
+#[cfg(desktop)]
+pub(crate) use relay::cloud_gate;
+#[cfg(native)]
+pub(crate) use relay::settings_changed;
+#[cfg(native)]
+pub use relay::use_stun_servers;
 #[cfg(native)]
 #[doc(hidden)]
-pub use relay::use_relay;
+pub use relay::{use_relay, use_settings};
 #[cfg(desktop)]
 pub use setup::{Existing, Setup, SetupDone, SetupEvent, SetupOptions, SetupStep};
 #[cfg(desktop)]

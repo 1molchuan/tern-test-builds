@@ -24,6 +24,7 @@
 //! [span.sf-effort, span.pk-lv-name, span.pk-lv-note]], div.pk-toggles]`.
 
 use serde_json::{Value, json};
+use stencil_i18n::tr;
 use stencil_ui::{
 	Document, Event, EventKind, NodeId, PointerButton, Tag,
 	css::{Length, Property as P},
@@ -373,7 +374,7 @@ pub fn draw(ui: &mut Document, lv: &mut Level, p: Option<Props<'_>>) {
 	// The two directions are alternatives, not a chord (←→, not ←+→).
 	let title = match reason {
 		Some(r) if !r.is_empty() => r,
-		Some(_) => format!("{label} is unavailable"),
+		Some(_) => tr!("picker.unavailable", label = label),
 		None => {
 			let keys: String = p
 				.arr("keys")

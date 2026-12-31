@@ -6,8 +6,12 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use serde_json::Value;
 use stencil_acp::{Client, RpcError, acp, ext::cursor};
 
-use super::{errand::What, params, session::Place};
-use crate::{osc, overlay::Stack};
+use super::{
+	errand::What,
+	params,
+	session::{Effort, Place},
+};
+use crate::{osc, overlay::Stack, picks::Pick};
 
 /// What an option was before a change the agent has not agreed to yet.
 #[derive(Clone, Debug)]
@@ -16,6 +20,8 @@ pub(super) struct Was {
 	pub(super) id:     acp::SessionConfigId,
 	/// Its value.
 	pub(super) value:  acp::SessionConfigOptionValue,
+	/// The one asked for, which it shows meanwhile.
+	pub(super) asked:  acp::SessionConfigOptionValue,
 	/// What the user had chosen in the chat (`Session::chosen`).
 	pub(super) chosen: Option<String>,
 }
@@ -26,9 +32,9 @@ pub(super) enum Pending {
 	/// `initialize`.
 	Initialize,
 	/// `session/new`, retaining this many transcript entries for a rewind;
-	/// with the place it stands in for a session the agent can't reopen,
-	/// where the chat moves once it opens.
-	New(usize, Option<Place>),
+	/// with a [`Renewal`] when it stands in for a session the agent can't
+	/// reopen.
+	New(usize, Option<Renewal>),
 	/// `session/load` of this session.
 	Load(acp::SessionId),
 	/// `session/resume` of this session.
@@ -55,10 +61,16 @@ pub(super) enum Pending {
 	/// `session/set_config_option`; once it is answered, thought level
 	/// `effort` (the model switcher's, after its model).
 	SetConfig {
-		/// The thought level's value to set next.
-		effort: Option<acp::SessionConfigValueId>,
+		/// The session it is set in: the chat may be in another by the time it
+		/// is answered.
+		session: acp::SessionId,
+		/// The thought level to set next.
+		effort:  Option<Effort>,
 		/// What the option goes back to when the agent refuses.
-		before: Option<Was>,
+		before:  Option<Was>,
+		/// The model or thought level the user picked with it, which new
+		/// chats start on once the agent agrees.
+		picked:  Option<Pick>,
 	},
 	/// `_session/steering` of the steer out (`Prompts::steering`).
 	Steer,
@@ -96,6 +108,9 @@ pub(super) enum Pending {
 	Report,
 	/// `session/fork` for the side question of this entry.
 	Side(u64),
+	/// `session/set_config_option` of the side question's copy, for a setting
+	/// the chat has otherwise.
+	SideSetting(u64),
 	/// The side question's copy set to change nothing.
 	SideMode(u64),
 	/// `session/prompt` with the side question.
@@ -123,8 +138,11 @@ pub(super) enum Pending {
 	SetLegacyModel {
 		/// The model.
 		model:  String,
-		/// The thought level's value to set next.
-		effort: Option<acp::SessionConfigValueId>,
+		/// The thought level to set next.
+		effort: Option<Effort>,
+		/// The model again when the user picked it, as in
+		/// [`Self::SetConfig`].
+		picked: Option<Pick>,
 	},
 }
 
@@ -141,6 +159,31 @@ impl Pending {
 				| Self::Newest
 		)
 	}
+
+	/// Whether it is for a question asked aside, the user's or one of the
+	/// chat's own.
+	pub(super) const fn aside(&self) -> bool {
+		matches!(
+			self,
+			Self::Side(_)
+				| Self::SideSetting(_)
+				| Self::SideMode(_)
+				| Self::SidePrompt(_)
+				| Self::ErrandNew(_)
+				| Self::ErrandStep { .. }
+				| Self::ErrandPrompt(_)
+		)
+	}
+}
+
+/// A new session standing in for one the agent can't reopen.
+#[derive(Clone, Debug)]
+pub(super) struct Renewal {
+	/// Where the chat moves once it opens.
+	pub(super) place: Place,
+	/// The folder the old session belongs to, when the agent reopens it only
+	/// there; `None` when the agent can't reopen sessions at all.
+	pub(super) home:  Option<String>,
 }
 
 /// An outstanding request, kept whole so a sign-in can send it again.
@@ -170,7 +213,7 @@ pub(super) enum Waiting {
 
 impl Waiting {
 	/// The JSON-RPC id it answers.
-	const fn id(&self) -> &Value {
+	pub(super) const fn id(&self) -> &Value {
 		match self {
 			Self::Permission(id, _)
 			| Self::Ask(id, ..)
@@ -395,19 +438,23 @@ impl Requests {
 			.collect()
 	}
 
-	/// The agent refused a change of `was`'s option: the next one that is still
-	/// out goes back there too, should it fail. `was` again when none is.
-	pub(super) fn hand_back(&mut self, was: Was) -> Option<Was> {
+	/// The agent refused a change of `was`'s option in `session`: the next one
+	/// that is still out goes back there too, should it fail. `was` again when
+	/// none is.
+	pub(super) fn hand_back(&mut self, session: &acp::SessionId, was: Was) -> Option<Was> {
 		let changes = self.pending.iter_mut();
 		let later = changes.filter_map(|(id, request)| match &mut request.what {
-			Pending::SetConfig { before: Some(before), .. } if before.id == was.id => {
+			Pending::SetConfig { session: of, before: Some(before), .. }
+				if of == session && before.id == was.id =>
+			{
 				Some((*id, before))
 			},
 			_ => None,
 		});
 		match later.min_by_key(|(id, _)| *id) {
 			Some((_, before)) => {
-				*before = was;
+				before.value = was.value;
+				before.chosen = was.chosen;
 				None
 			},
 			None => Some(was),

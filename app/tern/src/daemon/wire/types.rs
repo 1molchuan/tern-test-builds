@@ -998,6 +998,8 @@ pub struct Spawn {
 	/// The pane id (the window allocates it from its id block).
 	pub pane:      u64,
 	/// Working directory.
+	///
+	/// With [`Self::folder_of`], this is `"~"` for older daemons.
 	pub cwd:       String,
 	/// The program; empty for the daemon's machine's shell (its Shell
 	/// setting, else `$SHELL` as the daemon sees it, run with the login
@@ -1031,4 +1033,6 @@ pub struct Spawn {
 	/// ran when [`Request::Kill`] closed it, or runs now; `None`, or a block
 	/// the daemon no longer keeps: the program afresh.
 	pub reopens:   Option<u64>,
+	/// The target host's local Session id whose saved Start folder to use.
+	pub folder_of: Option<u64>,
 }

@@ -39,17 +39,20 @@ use crate::{
 #[derive(Default)]
 pub struct OpsState {
 	/// The rename field showing.
-	field:             Option<Field>,
+	field: Option<Field>,
 	/// The body's scroll listener that keeps the field over its row.
-	attached:          bool,
+	attached: bool,
 	/// Paths copied from the tree (⌘C), pasted by ⌘V.
-	copied:            Option<(hosts::HostId, Vec<PathBuf>)>,
+	copied: Option<(hosts::HostId, Vec<PathBuf>)>,
 	/// A remote trash in flight: its host and items (a "no trash" failure
 	/// offers a permanent delete).
-	trashing:          Option<(hosts::HostId, Vec<PathBuf>)>,
-	/// ⌘V waits for the pasteboard: the window's next sync reads it and
-	/// calls [`paste_clipboard`].
-	pub paste_pending: bool,
+	trashing: Option<(hosts::HostId, Vec<PathBuf>)>,
+	/// Destination held while the window reads the pasteboard for
+	/// [`paste_clipboard`].
+	pub paste_pending: Option<FileRef>,
+	/// Files waiting for the browser, ordered across download actions.
+	#[cfg(wasm)]
+	pub(in crate::view) downloads: crate::view::web_download::Queue,
 }
 
 impl OpsState {
@@ -197,11 +200,23 @@ pub fn undo(app: &mut Tern, redo: bool) {
 	}
 }
 
-/// The selected folder, else the selected file's folder, else the root:
-/// the folder's row (none for the root) and path.
-fn target_dir(app: &Tern) -> Option<(Option<usize>, PathBuf)> {
+/// Auto-reveal or a pending rename may select a row while a menu is open.
+#[derive(Clone, Copy)]
+pub(super) enum Destination {
+	/// The displayed root, regardless of the selection.
+	Root,
+	/// The selected folder or file's parent, falling back to the root.
+	Cursor,
+}
+
+/// The destination folder's row (none for the root) and path.
+fn target_dir(app: &Tern, dest: Destination) -> Option<(Option<usize>, PathBuf)> {
 	let root = app.session.files.root()?;
-	let Some(i) = input::cursor(app) else {
+	let cursor = match dest {
+		Destination::Root => None,
+		Destination::Cursor => input::cursor(app),
+	};
+	let Some(i) = cursor else {
 		return Some((None, root.key.path.clone()));
 	};
 	let (_, path, dir) = super::row_path(app, i)?;
@@ -221,9 +236,9 @@ fn target_dir(app: &Tern) -> Option<(Option<usize>, PathBuf)> {
 
 /// ⌘N / ⇧⌘N: a phantom entry named `untitled` / `untitled folder` in
 /// rename mode where it will sort.
-pub fn new_entry(app: &mut Tern, dir: bool) {
+pub(super) fn new_entry(app: &mut Tern, dir: bool, dest: Destination) {
 	commit_open(app);
-	let Some((folder, parent)) = target_dir(app) else {
+	let Some((folder, parent)) = target_dir(app, dest) else {
 		return;
 	};
 	if let Some(f) = folder {
@@ -767,9 +782,9 @@ fn confirm_delete(app: &mut Tern, host: hosts::HostId, items: Vec<PathBuf>, why:
 			"files_carly.files_ops.delete_what_permanently",
 			what = stencil_i18n::Arg::display(&what)
 		))
-		.dismiss(phone_sheet::Dismiss::Cancel)
-		.at(phone_sheet::Detent::Medium)
-		.class("fb-confirm");
+		.confirm()
+		.class("fb-confirm")
+		.skins(&[super::FILES]);
 		phone_sheet::open(app, spec, move |app: &mut Tern, parts| {
 			let ui = &mut app.ui;
 			let body = if why == Why::NoTrash {
@@ -789,7 +804,7 @@ fn confirm_delete(app: &mut Tern, host: hosts::HostId, items: Vec<PathBuf>, why:
 				}
 			}
 			let group =
-				phone_sheet::group(ui, parts.page, &stencil_i18n::tr!("files_carly.files_ops.delete"));
+				phone_sheet::group(ui, parts.foot, &stencil_i18n::tr!("files_carly.files_ops.delete"));
 			phone_sheet::Row::new(stencil_i18n::tr!(
 				"files_carly.files_ops.delete_what",
 				what = stencil_i18n::Arg::display(&what)
@@ -905,21 +920,29 @@ fn join_paths(paths: &[PathBuf]) -> String {
 }
 
 /// ⌘V: asks for the pasteboard; [`paste_clipboard`] pastes it.
-pub const fn paste(app: &mut Tern) {
-	app.tree.ops.paste_pending = true;
+pub(super) fn paste(app: &mut Tern, dest: Destination) {
+	let Some((_, path)) = target_dir(app, dest) else {
+		return;
+	};
+	if let Some(root) = app.session.files.root() {
+		app.tree.ops.paste_pending = Some(FileRef { host: root.key.host, path });
+	}
 }
 
-/// Pastes into the selected folder (or the selected file's folder).
+/// Pastes into the folder chosen before the clipboard read.
 ///
 /// The tree's cut rows move, its copied rows copy (when the pasteboard still
 /// holds them), else the pasteboard's files (Finder) copy in on a local root.
-pub fn paste_clipboard(app: &mut Tern, data: ClipboardData) {
-	let Some((_, into)) = target_dir(app) else {
+pub fn paste_clipboard(app: &mut Tern, dest: FileRef, data: ClipboardData) {
+	let FileRef { host, path: into } = dest;
+	if app
+		.session
+		.files
+		.root()
+		.is_none_or(|root| root.key.host != host)
+	{
 		return;
-	};
-	let Some(host) = app.session.files.root().map(|r| r.key.host) else {
-		return;
-	};
+	}
 	let ours = |paths: &[PathBuf]| data.files.is_empty() || data.files == paths;
 	if let Some((h, items)) = app.session.files.cut.clone()
 		&& h == host
@@ -1071,7 +1094,7 @@ pub fn insert_paths(app: &mut Tern) {
 /// ⇧⏎: `cd` into the folder (or the file's folder) in the focused terminal
 /// block when it waits at its prompt.
 pub fn cd_here(app: &mut Tern) {
-	let Some((_, dir)) = target_dir(app) else {
+	let Some((_, dir)) = target_dir(app, Destination::Cursor) else {
 		return;
 	};
 	let Some(id) = terminal(app) else {
@@ -1102,7 +1125,7 @@ pub fn cd_here(app: &mut Tern) {
 
 /// ⌘T: a new tab in the folder (or the file's folder).
 pub fn new_tab_here(app: &mut Tern) {
-	let Some((_, dir)) = target_dir(app) else {
+	let Some((_, dir)) = target_dir(app, Destination::Cursor) else {
 		return;
 	};
 	app.session.new_tab_in(dir);
@@ -1111,7 +1134,7 @@ pub fn new_tab_here(app: &mut Tern) {
 
 /// Split here: a shell block beside the focused one in the folder.
 pub fn split_here(app: &mut Tern) {
-	let Some((_, dir)) = target_dir(app) else {
+	let Some((_, dir)) = target_dir(app, Destination::Cursor) else {
 		return;
 	};
 	app.session.split_in(crate::layout::Axis::Row, dir);
@@ -1159,10 +1182,27 @@ pub fn upload_files(app: &mut Tern, at_cursor: bool) {
 	}
 }
 
+/// Whether the tree has a selection the current platform can download.
+#[cfg(any(desktop, wasm))]
+pub fn can_download(app: &Tern) -> bool {
+	#[cfg(desktop)]
+	{
+		download_selection(app).is_some()
+	}
+	#[cfg(wasm)]
+	{
+		if super::super::phone::on(app) {
+			super::phone::download_selection(app).is_some()
+		} else {
+			web_download_rows(app).is_some()
+		}
+	}
+}
+
 /// The selected rows of a remote tree (else the cursor row), as Download
 /// takes them; `None` on this machine's tree or with nothing selected.
 #[cfg(desktop)]
-pub fn download_selection(app: &Tern) -> Option<(hosts::HostId, Vec<crate::daemon::open::Remote>)> {
+fn download_selection(app: &Tern) -> Option<(hosts::HostId, Vec<crate::daemon::open::Remote>)> {
 	let root = app.session.files.root()?;
 	if hosts::on_this_machine(root.key.host) {
 		return None;
@@ -1194,6 +1234,60 @@ pub fn download(app: &mut Tern) {
 	}
 }
 
+/// Whether the browser can save a tree row listed as `kind`: a file or a
+/// link to one, never a folder, socket or device.
+#[cfg(wasm)]
+pub(super) const fn web_downloadable(kind: stencil_files::listing::Kind) -> bool {
+	use stencil_files::listing::Kind;
+	matches!(kind, Kind::File | Kind::SymlinkFile)
+}
+
+/// The rows Download takes on the web: the whole selection, only when every
+/// row of it is a file.
+#[cfg(wasm)]
+fn web_download_rows(app: &Tern) -> Option<Vec<usize>> {
+	let root = app.session.files.root()?;
+	let (tree, flat, _) = root.shown();
+	let mut rows = filetree::top_most(root);
+	if rows.is_empty() {
+		rows.push(input::cursor(app)?);
+	}
+	rows
+		.iter()
+		.all(|&i| {
+			flat
+				.get(i)
+				.is_some_and(|row| web_downloadable(tree.kind(row.tail)))
+		})
+		.then_some(rows)
+}
+
+/// Gives the selected files to the browser's Downloads flow.
+#[cfg(wasm)]
+pub fn download(app: &mut Tern) {
+	let files = if super::super::phone::on(app) {
+		let Some((root, picked)) = super::phone::download_selection(app) else {
+			app.system.beep();
+			return;
+		};
+		picked
+			.iter()
+			.map(|rel| FileRef { host: root.key.host, path: root.abs(rel) })
+			.collect()
+	} else {
+		let Some(rows) = web_download_rows(app) else {
+			app.system.beep();
+			return;
+		};
+		rows
+			.into_iter()
+			.filter_map(|i| super::row_path(app, i))
+			.map(|(host, path, _)| FileRef { host, path })
+			.collect()
+	};
+	crate::view::web_download::enqueue(app, files);
+}
+
 /// Space: a file glimpses (focus stays) and Space again on it closes the
 /// glimpse (Quick Look); a folder toggles.
 pub fn toggle_glimpse(app: &mut Tern, row: usize) {
@@ -1205,19 +1299,17 @@ pub fn toggle_glimpse(app: &mut Tern, row: usize) {
 		return;
 	}
 	let file = FileRef { host, path };
-	let shown = app
-		.session
-		.glimpse()
-		.and_then(|g| app.session.pane(g.pane))
-		.and_then(|p| p.file())
-		.is_some_and(|b| b.file == file);
+	// The glimpse names the file its row links to.
+	let shown = file::glimpsed(app).is_some_and(|shown| {
+		shown.host == file.host
+			&& (shown.path == file.path || shown.path == file::resolve(app, &file))
+	});
 	if shown {
 		crate::view::glimpse::escape(app);
+		super::focus_rows(app);
 	} else {
-		crate::view::glimpse::set_invoker(app, app.tree.root);
-		file::open(app, file::Open::new(file, file::Where::Glimpse));
+		super::activate(app, row, file::Where::Glimpse, false);
 	}
-	super::focus_rows(app);
 }
 
 #[cfg(test)]

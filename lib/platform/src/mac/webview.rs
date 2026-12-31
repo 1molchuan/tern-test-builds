@@ -76,8 +76,8 @@ use objc2::{
 	sel,
 };
 use objc2_app_kit::{
-	NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSImage, NSModalResponse,
-	NSModalResponseOK, NSResponder, NSView,
+	NSApplication, NSDragOperation, NSDraggingInfo, NSEvent, NSEventModifierFlags, NSEventType,
+	NSImage, NSModalResponse, NSModalResponseOK, NSResponder, NSView,
 };
 use objc2_core_foundation::CGPoint;
 use objc2_foundation::{
@@ -219,6 +219,34 @@ impl Target {
 		}
 	}
 
+	/// AppKit can make the page first responder before delivering mouseDown.
+	/// Only a press over this view distinguishes a click from a focus request.
+	pub(super) fn focused(&self, page: &NSView, focused: bool) {
+		let pressed = focused
+			&& NSEvent::pressedMouseButtons() != 0
+			&& NSApplication::sharedApplication(page.mtm())
+				.currentEvent()
+				.is_some_and(|e| {
+					matches!(
+						e.r#type(),
+						NSEventType::LeftMouseDown
+							| NSEventType::RightMouseDown
+							| NSEventType::OtherMouseDown
+					) && page
+						.window()
+						.is_some_and(|w| w.windowNumber() == e.windowNumber())
+						&& page.mouse_inRect(
+							page.convertPoint_fromView(e.locationInWindow(), None),
+							page.bounds(),
+						)
+				});
+		self.report(if pressed {
+			WebViewEvent::PointerFocus
+		} else {
+			WebViewEvent::Focus(focused)
+		});
+	}
+
 	/// Reports a failed navigation (not one another replaced).
 	fn failed(&self, error: &NSError) {
 		let dropped =
@@ -283,15 +311,52 @@ define_class!(
 	#[ivars = Target]
 	pub struct WebView;
 
-	// SAFETY: the method signatures match `NSResponder`'s.
+	// SAFETY: the signatures match WKWebView's drag policy hook,
+	// `NSDraggingDestination` and `NSResponder`.
 	impl WebView {
+		// WebKit's hover reply describes an earlier pointer position. Enable
+		// its own load action instead of taking the drop out from under it:
+		// WebKit tries page handlers and editing before loading a web URL.
+		#[unsafe(method(_web_dragDestinationActionForDraggingInfo:))]
+		fn drag_actions(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> usize {
+			// WKDragDestinationActionLoad from WKDragDestinationAction.h.
+			const LOAD: usize = 1 << 2;
+			// SAFETY: WebKit calls this selector to get its NSUInteger action mask.
+			let actions: usize = unsafe { msg_send![super(self), _web_dragDestinationActionForDraggingInfo: info] };
+			if self.ivars().view().is_some_and(|view| {
+				view.drag_updated(info, true).intersects(NSDragOperation::Copy | NSDragOperation::Link)
+			}) {
+				actions | LOAD
+			} else {
+				actions
+			}
+		}
+
+		#[unsafe(method(draggingExited:))]
+		fn dragging_exited(&self, info: Option<&ProtocolObject<dyn NSDraggingInfo>>) {
+			if let Some(view) = self.ivars().view() {
+				view.drag_left();
+			}
+			// SAFETY: forwarding the same selector to WKWebView.
+			let () = unsafe { msg_send![super(self), draggingExited: info] };
+		}
+
+		#[unsafe(method(performDragOperation:))]
+		fn perform_drag_operation(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
+			if let Some(view) = self.ivars().view() {
+				view.drag_left();
+			}
+			// SAFETY: forwarding the same selector to WKWebView.
+			unsafe { msg_send![super(self), performDragOperation: info] }
+		}
+
 		#[unsafe(method(becomeFirstResponder))]
 		fn become_first_responder(&self) -> bool {
 			// SAFETY: forwarding the same selector to WKWebView.
 			let became: bool = unsafe { msg_send![super(self), becomeFirstResponder] };
 			if became {
 				super::webext::activated(self.ivars().id);
-				self.ivars().report(WebViewEvent::Focus(true));
+				self.ivars().focused(self, true);
 			}
 			became
 		}
@@ -301,7 +366,7 @@ define_class!(
 			// SAFETY: forwarding the same selector to WKWebView.
 			let resigned: bool = unsafe { msg_send![super(self), resignFirstResponder] };
 			if resigned {
-				self.ivars().report(WebViewEvent::Focus(false));
+				self.ivars().focused(self, false);
 			}
 			resigned
 		}

@@ -21,7 +21,7 @@ use super::{
 	now,
 	shared::{Axes, Shared, Touch},
 	wayland,
-	web::WebViews,
+	web::{WebViews, engine::WheelStep},
 	x11,
 };
 #[cfg(feature = "tray")]
@@ -566,7 +566,16 @@ impl Win {
 
 	/// The corner radius of the window in points.
 	pub const fn radius(&self) -> f64 {
-		native!(&self.native, part => part.radius(self))
+		match self.edge_radius() {
+			Some(radius) => radius,
+			None => 0.0,
+		}
+	}
+
+	/// The corner radius of the edge the app draws around the window
+	/// ([`Host::edge_radius`]).
+	pub const fn edge_radius(&self) -> Option<f64> {
+		native!(&self.native, part => part.edge_radius(self))
 	}
 
 	/// Sets what the window shows behind its content.
@@ -873,6 +882,17 @@ impl Win {
 	/// Rings the system bell.
 	pub fn beep(&self) {
 		native!(&self.native, part => part.beep());
+	}
+
+	/// Whether the display server supports runtime window icon updates.
+	pub fn supports_icon(&self) -> bool {
+		native!(&self.native, part => part.supports_icon())
+	}
+
+	/// Updates the window's icon to `png` (`None` restores the default bundled
+	/// app icon).
+	pub fn set_icon(&self, png: Option<&'static [u8]>) {
+		native!(&self.native, part => part.set_icon(png));
 	}
 
 	/// Shows the window, raising and focusing it when `activate`.
@@ -1311,8 +1331,7 @@ impl Win {
 			Some((text, begin, end)) => {
 				self.composing.set(true);
 				text.clone_into(&mut self.preedit.borrow_mut());
-				let clamp = |v: i32| usize::try_from(v).ok().map(|v| v.min(text.len()));
-				let cursor = clamp(begin).zip(clamp(end));
+				let cursor = preedit_cursor(&text, begin, end);
 				self.dispatch(Event::Preedit { text, cursor });
 			},
 			None => self.end_composition(),
@@ -1520,15 +1539,10 @@ impl Win {
 	}
 
 	/// The end of a pointer frame over a page: the page takes the scroll it
-	/// carried (wheel notches as the app would scroll them) when it takes
-	/// the wheel, else the app.
+	/// carried ([`page_scroll`]) when it takes the wheel, else the app.
 	pub fn web_pointer_frame(&self, axes: Axes) {
-		let (dx, dy) = if axes.wheel {
-			(notches(axes.steps.0, axes.dx) * NOTCH, notches(axes.steps.1, axes.dy) * NOTCH)
-		} else {
-			(axes.dx, axes.dy)
-		};
-		if !self.webviews.scroll(self, dx, dy) {
+		let (dx, dy, step) = page_scroll(axes);
+		if !self.webviews.scroll(self, dx, dy, step) {
 			self.pointer_frame(axes);
 		}
 	}
@@ -1722,6 +1736,13 @@ pub fn outward(rect: &DRect, scale: f64) -> Option<[i32; 4]> {
 	])
 }
 
+/// Negative offsets hide the preedit cursor; otherwise both ends are byte
+/// offsets into the text, including for a backwards selection.
+fn preedit_cursor(text: &str, begin: i32, end: i32) -> Option<(usize, usize)> {
+	let offset = |v| usize::try_from(v).ok().map(|v| text.floor_char_boundary(v));
+	Some((offset(begin)?, offset(end)?))
+}
+
 /// Wheel notches of a scroll axis: its high-resolution steps (120 per
 /// notch), else its value in the server's units (10 per notch).
 fn notches(steps: i32, value: f64) -> f64 {
@@ -1729,6 +1750,21 @@ fn notches(steps: i32, value: f64) -> f64 {
 		value / 10.0
 	} else {
 		f64::from(steps) / 120.0
+	}
+}
+
+/// The scroll of a pointer frame over a page, in points: a wheel's notches,
+/// as far as the app would scroll them, for the engine to animate; any other
+/// source's travel as it came, a gesture the page follows directly.
+fn page_scroll(axes: Axes) -> (f64, f64, WheelStep) {
+	if axes.wheel {
+		(
+			notches(axes.steps.0, axes.dx) * NOTCH,
+			notches(axes.steps.1, axes.dy) * NOTCH,
+			WheelStep::Notch,
+		)
+	} else {
+		(axes.dx, axes.dy, WheelStep::Gesture)
 	}
 }
 
@@ -1750,6 +1786,15 @@ mod tests {
 	use super::*;
 
 	#[test]
+	fn preedit_cursor_respects_character_boundaries_and_hidden_offsets() {
+		let text = "にほん";
+		assert_eq!(preedit_cursor(text, 1, 5), Some((0, 3)));
+		assert_eq!(preedit_cursor(text, 12, 6), Some((text.len(), 6)));
+		assert_eq!(preedit_cursor(text, -1, 3), None);
+		assert_eq!(preedit_cursor(text, 3, -1), None);
+	}
+
+	#[test]
 	fn high_resolution_wheel_steps_scroll_their_fraction_of_a_notch() {
 		// A free-spinning or high-resolution wheel (G502, MX Master) sends
 		// many small `axis_value120` steps: eight 15-step events travel one
@@ -1759,6 +1804,17 @@ mod tests {
 		assert!((notches(-240, -20.0) + 2.0).abs() < 1e-9);
 		// No steps in the frame (an axis value alone): 10 a notch.
 		assert!((notches(0, 10.0) - 1.0).abs() < 1e-9);
+	}
+
+	#[test]
+	fn pages_get_wheels_as_notches_and_touchpads_as_gestures() {
+		let wheel = Axes { dy: 10.0, steps: (0, 120), wheel: true, ..Axes::default() };
+		assert_eq!(page_scroll(wheel), (0.0, NOTCH, WheelStep::Notch));
+		let finger = Axes { dx: -1.5, dy: 3.25, finger: true, ..Axes::default() };
+		assert_eq!(page_scroll(finger), (-1.5, 3.25, WheelStep::Gesture));
+		// A knob or X11 touchpad: neither a wheel nor a finger.
+		let continuous = Axes { dy: 3.25, ..Axes::default() };
+		assert_eq!(page_scroll(continuous), (0.0, 3.25, WheelStep::Gesture));
 	}
 
 	#[test]

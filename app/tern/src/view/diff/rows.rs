@@ -255,6 +255,12 @@ impl Rows {
 		}
 	}
 
+	/// Whether every unchanged line around the hunks shows; `None` for a diff
+	/// that has none to reveal.
+	pub fn unfolded(&self) -> Option<bool> {
+		(!self.regions.is_empty()).then(|| !self.reveal.hides(&self.regions))
+	}
+
 	/// Digits of the largest line number shown (at least 3; the sides'
 	/// lengths while unchanged lines can be revealed).
 	pub fn digits(&self) -> usize {
@@ -642,7 +648,8 @@ fn ctx_code(
 	}
 }
 
-/// A `@@` hunk header, whose action names the actual source row.
+/// A `@@` hunk header, whose action names the actual source row. It recedes
+/// (`.joined`) once no line next to its hunk is folded away.
 fn hunk_row(ui: &mut Document, b: &Rows, node: NodeId, row: usize, hunk: usize, pick: bool) {
 	let Some(doc) = b.doc() else {
 		return;
@@ -665,8 +672,9 @@ fn hunk_row(ui: &mut Document, b: &Rows, node: NodeId, row: usize, hunk: usize, 
 		value = h.new_start,
 		value3 = h.new_start + h.new_lines.saturating_sub(1)
 	);
+	let joined = b.reveal.joins(&b.regions, hunk);
 	ui!(patch ui, node =>
-		<div class="hk">
+		<div class="hk" class:joined={joined}>
 		<span class="kd-w">
 			<span class="kd-hh">{range}</span>
 			<span class="kd-hx">{context}</span>
@@ -845,8 +853,11 @@ fn code(
 			.filter(|(_, r)| r.start <= a)
 			.map_or("", |(t, _)| t.class());
 		let marked = mark.is_some_and(|(ma, mz)| a >= ma && z <= mz && ma < mz);
+		// The mark's tokens share one box: its ends alone are round.
+		let first = marked && mark.is_some_and(|(ma, _)| a == ma);
+		let last = marked && mark.is_some_and(|(_, mz)| z == mz);
 		let hit = hits.iter().any(|&(ha, hz)| a >= ha && z <= hz);
-		(a, &text[a..z], class, marked, hit)
+		(a, &text[a..z], class, marked, first, last, hit)
 	});
 	let mut run = NodeId::default();
 	ui!(patch ui, cell =>
@@ -855,8 +866,8 @@ fn code(
 				if plain {
 					{&text[span]}
 				} else {
-					for (a, piece, class, marked, hit) in pieces, key = a {
-						<span class={class} class:mk={marked} class:fh={hit}>{piece}</span>
+					for (a, piece, class, marked, first, last, hit) in pieces, key = a {
+						<span class={class} class:mk={marked} class:mk-first={first} class:mk-last={last} class:fh={hit}>{piece}</span>
 					}
 				}
 			</span>

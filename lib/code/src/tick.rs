@@ -36,7 +36,13 @@ impl CodeView {
 			self.restart_tracker(doc);
 		}
 		self.carets.window = window;
+		let mut dropped = false;
+		if !window && self.has_ghost() {
+			self.drop_ghost_quiet();
+			dropped = true;
+		}
 		let mut relayout = self.fit(ui, doc, now);
+		relayout |= dropped;
 		let changed = self.rows.seen != Some(doc.version);
 		if changed {
 			self.follow(doc);
@@ -76,11 +82,13 @@ impl CodeView {
 		let measured = self.font.metrics.is_some();
 		// A place asked before the first layout lands first; a reveal asked
 		// after it (a key typed meanwhile) then keeps the caret in view.
+		let due = self.scroll.reveal_due;
 		let place = self.scroll.place_due.filter(|_| measured);
 		if let Some((at, y)) = place {
 			self.place(ui, doc, at, y);
+			self.scroll.reveal_due = due;
 		}
-		let reveal = self.scroll.reveal_due.filter(|_| measured);
+		let reveal = due.filter(|_| measured && self.boxed());
 		if let Some(center) = reveal {
 			let head = self.sels.primary().head;
 			self.reveal(ui, doc, head, center);
@@ -92,7 +100,7 @@ impl CodeView {
 			// Col 9`) follow.
 			let root = self.nodes.root;
 			ui.after_for(root, 0.0, move |doc| {
-				doc.emit(root, CodeAction::SelectionChanged);
+				doc.emit(root, CodeAction::SelectionSynced);
 			});
 		}
 		self.step_wheel(ui, doc, now);

@@ -8,7 +8,6 @@
 
 use stencil_acp::{
 	acp,
-	catalog::MessageCut,
 	ext::{self, legacy},
 };
 use stencil_encoding::base64::{self, Engine as _};
@@ -35,6 +34,8 @@ pub(super) enum Origin {
 	Rewound(Box<Rewinding>),
 	/// Another pane's, branched off.
 	Branched,
+	/// A new one, told what was said in this session of another pane.
+	Told(acp::SessionId),
 }
 
 /// A rewind waiting for its session to open.
@@ -272,9 +273,7 @@ impl App {
 	}
 
 	/// Goes on from the conversation's first `keep` entries, sending `again`
-	/// there; `false` when the chat stays as it is. Prefer a native cut: a
-	/// whole-session fork would leak later turns into the edited
-	/// conversation, so otherwise start fresh with the prefix.
+	/// there; `false` when the chat stays as it is.
 	fn go_back(&mut self, keep: usize, again: Option<Queued>) -> bool {
 		let busy = if self.prompts.turn.is_some() {
 			Some(stencil_i18n::tr!("app_rewind.stop_the_turn_first"))
@@ -307,29 +306,26 @@ impl App {
 			again,
 			edited: None,
 		});
-		match self.transcript.rewind_point(keep, self.cuts()) {
+		match self.rewind_to(keep) {
 			Rewind::Start => self.new_session(),
 			Rewind::WithContext(keep) => self.new_session_with_prefix(keep),
-			Rewind::At(cut) => self.fork_session(id, Some(&cut)),
+			Rewind::At(fork) => self.fork_session(id, Some(&fork)),
 		}
 		self.session.origin = Some(Origin::Rewound(rewinding));
 		true
 	}
 
-	/// How the agent cuts a copy of the session, when the copy can also be
-	/// shown. Antigravity advertises only the plain fork: its version says
-	/// whether it cuts one ([`ext::message_cut`]).
-	pub(super) fn cuts(&self) -> Option<MessageCut> {
-		let antigravity = || {
-			let cuts = self.agent.init.as_ref().is_some_and(ext::message_cut);
-			cuts.then_some(MessageCut::Air)
-		};
-		self
-			.launch
-			.agent
-			.message_cut()
-			.or_else(antigravity)
-			.filter(|_| self.agent.can_fork() && self.agent.caps().is_some_and(|c| c.load_session))
+	/// How to get to where the conversation's first `keep` entries end.
+	/// Prefer a copy the agent cuts right there: it keeps all the agent knew
+	/// then. A whole-session fork would leak later turns into the edited
+	/// conversation, so otherwise start fresh, the next prompt bringing what
+	/// the chat knows of the earlier ones.
+	pub(super) fn rewind_to(&self, keep: usize) -> Rewind {
+		// The copy has to be shown, too.
+		let forks = self.agent.can_fork() && self.agent.caps().is_some_and(|c| c.load_session);
+		let own = self.launch.agent.launch.cut();
+		let cut = own.or_else(|| self.agent.init.as_ref().and_then(ext::cut));
+		self.transcript.rewind_point(keep, forks, cut)
 	}
 
 	/// The agent refused the cut copy a rewind asked for: a fresh session
@@ -349,9 +345,7 @@ impl App {
 	pub(super) fn rewound_afresh(&mut self, rewinding: Rewinding) {
 		let title = rewinding.left.session.title.clone();
 		let kept = if rewinding.keep == 0 || self.transcript.prompts_from(0) == rewinding.turns {
-			let kept = Kept::Whole(self.transcript.set_aside());
-			self.transcript.push(Entry::Welcome);
-			kept
+			Kept::Whole(self.transcript.start_over())
 		} else {
 			Kept::Tail(rewinding.keep, self.transcript.split(rewinding.keep))
 		};
@@ -418,6 +412,7 @@ impl App {
 		let Some(Undo { left, kept, edited, owed }) = self.session.undo.take() else {
 			return;
 		};
+		self.stop_asides();
 		self.forget_settings();
 		self.restore_shell(owed);
 		match kept {
@@ -478,12 +473,14 @@ impl App {
 		let from = if whole {
 			BranchFrom::Whole
 		} else {
-			match self.transcript.rewind_point(keep, self.cuts()) {
+			match self.rewind_to(keep) {
 				Rewind::Start => BranchFrom::Said(Vec::new()),
-				Rewind::At(cut) => BranchFrom::Cut(cut),
+				Rewind::At(fork) => BranchFrom::Cut(fork),
 				Rewind::WithContext(keep) => BranchFrom::Said(self.transcript.said_until(keep)),
 			}
 		};
+		// The branch starts on it.
+		self.keep_choice();
 		let request = ForkRequest {
 			session:  &session.0,
 			add_dirs: &self.launch.add_dirs,

@@ -38,7 +38,7 @@ use crate::{
 	daemon::client::Client,
 	plugins::ops::agents::{self, SendState, Turn},
 	session::{
-		Pane, Session, Tab,
+		LaunchRole, Pane, Session, Tab,
 		hosts::{self, HostId, HostState, LOCAL},
 		shell_events::SessionHandle,
 		webdata,
@@ -1537,7 +1537,8 @@ impl Session {
 			space
 		});
 		let command = self.task_command(at, task);
-		let id = self.add_block_on(at, task.cwd.clone(), Some(command), None);
+		let id =
+			self.add_pane_on(space, task.cwd.clone(), Some(command), LaunchRole::Auto, None, None);
 		if let Some(pane) = self.pane_mut(id) {
 			let parent = Some(task.parent.0.clone());
 			pane.agent.thread = Some(Thread {
@@ -1644,7 +1645,7 @@ impl Session {
 		{
 			return Act::Unstarted(error);
 		}
-		if !self.connected(at) || (pane.error.is_some() && pane.term.is_none()) {
+		if !self.connected(at) || (pane.error.is_some() && pane.term.is_none() && !pane.is_gone()) {
 			// Its machine is gone, or just back and its screen on the way.
 			let act = away(run);
 			run.sure = !self.connected(at);
@@ -2237,16 +2238,25 @@ impl Session {
 
 impl Session {
 	/// Where a task `pane`'s chat starts on `node` works: its own directory,
-	/// or on another machine that of the agent or shell used there last.
+	/// or on another machine that of the agent or shell used there last. With
+	/// none to inherit, the start folder of that one's session, or of the
+	/// session the task opens in.
 	pub(super) fn task_dir(&self, pane: &Pane, node: HostId) -> std::path::PathBuf {
-		if hosts::host_of(pane.id) == node {
-			return self.inherited_dir(pane);
+		let used = if hosts::host_of(pane.id) == node {
+			Some(pane)
+		} else {
+			self
+				.panes
+				.iter()
+				.filter(|p| hosts::host_of(p.id) == node && p.body.is_program())
+				.max_by_key(|p| self.focus_recency(p.id))
+		};
+		if let Some(dir) = used.and_then(Self::inherited_dir) {
+			return dir.to_owned();
 		}
-		self
-			.panes
-			.iter()
-			.filter(|p| hosts::host_of(p.id) == node && p.body.is_program())
-			.max_by_key(|p| self.focus_recency(p.id))
+		used
+			.and_then(|p| self.pane_space(p.id))
+			.or_else(|| self.last_space_on(node))
 			.map_or_else(
 				|| {
 					if node == LOCAL {
@@ -2255,7 +2265,7 @@ impl Session {
 						hosts::remote_home()
 					}
 				},
-				|p| self.inherited_dir(p),
+				|space| self.start_folder(space),
 			)
 	}
 

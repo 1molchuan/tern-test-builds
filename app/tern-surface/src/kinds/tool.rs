@@ -816,7 +816,7 @@ fn props(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 	} else {
 		text::plain(&title)
 	};
-	let label = [verb, text::plain(&target), status_word(status).to_owned()]
+	let label = [verb, text::plain(&target), status_word(status).into_owned()]
 		.into_iter()
 		.filter(|t| !t.is_empty())
 		.collect::<Vec<_>>()
@@ -1105,14 +1105,14 @@ fn ask_panel(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, on: bool, confirm: &
 }
 
 /// The status as read aloud.
-const fn status_word(status: &str) -> &'static str {
+fn status_word(status: &str) -> std::borrow::Cow<'static, str> {
 	match status.as_bytes() {
-		b"running" => "running",
-		b"error" => "failed",
-		b"cancelled" => "canceled",
-		b"pending" => "pending",
-		b"ask" => "waiting for approval",
-		_ => "done",
+		b"running" => tr!("tool.status_running"),
+		b"error" => tr!("tool.status_failed"),
+		b"cancelled" => tr!("tool.status_canceled"),
+		b"pending" => tr!("tool.status_pending"),
+		b"ask" => tr!("tool.status_waiting_approval"),
+		_ => tr!("tool.status_done"),
 	}
 }
 
@@ -1252,8 +1252,10 @@ fn path_href(raw: &str, explicit: Option<&str>, meta: &[Value]) -> String {
 	if let Some(position) = suffix.strip_prefix(':') {
 		href.push_str("#L");
 		let mut parts = position.splitn(2, ':');
+		// Of several places read (`:5-16,90`, `:19,59`), the first.
 		let line = parts.next().unwrap_or_default();
-		if let Some((start, end)) = line.split_once('-').or_else(|| line.split_once(',')) {
+		let line = line.split_once(',').map_or(line, |(first, _)| first);
+		if let Some((start, end)) = line.split_once('-') {
 			href.push_str(start);
 			href.push_str("-L");
 			href.push_str(end);

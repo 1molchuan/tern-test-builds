@@ -212,6 +212,7 @@
 			display: flex;
 			flex-direction: column;
 			gap: 8px;
+			max-height: calc(100% - var(--ph-top));
 			padding: 0 10px calc(var(--tn-home) + 4px);
 			animation: taRise 0.5s spring(500ms, 0);
 		}
@@ -223,10 +224,17 @@
 			backdrop-filter: var(--modal-filter);
 			box-shadow: var(--pop-shadow);
 		}
+		/* a long question scrolls over its action */
 		.ta-cf-card {
+			display: flex;
+			flex-direction: column;
+			min-height: 0;
 			overflow: hidden;
 		}
 		.ta-cf-head {
+			min-height: 0;
+			overflow-y: auto;
+			overflow-wrap: anywhere;
 			display: flex;
 			flex-direction: column;
 			gap: 6px;
@@ -247,6 +255,7 @@
 		}
 		.ta-cf-act,
 		.ta-cf-cancel {
+			flex: none;
 			display: flex;
 			align-items: center;
 			justify-content: center;
@@ -278,6 +287,13 @@
 				padding: 0;
 				zoom: 1;
 			}
+		}
+		/* a lost host's text ends above the recover bar, so its last lines can
+	   be read: the bar's 112px and the 4px under it. The id outranks the
+	   chat's and the find bar's own padding (phone-layout.css,
+	   term-overlay-layout.css) */
+		:is(#panel, .pe-frame) .tn-pane.ta-exited.kept > .tn-body {
+			padding-bottom: calc(var(--tn-home) + 116px);
 		}
 		.ta-exit-line {
 			position: absolute;

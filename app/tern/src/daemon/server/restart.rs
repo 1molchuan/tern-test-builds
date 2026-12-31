@@ -572,7 +572,7 @@ mod tests {
 		*,
 	};
 	#[cfg(unix)]
-	use crate::daemon::wire::{Handoff, PaneState, State};
+	use crate::daemon::wire::{Handoff, PaneState, Showing, State};
 	use crate::daemon::{
 		identity::{Hop, Identity, Method},
 		wire::{self, Request},
@@ -1231,6 +1231,7 @@ mod tests {
 			Request::Spawn(wire::Spawn {
 				pane:      5,
 				cwd:       dir.path().to_string_lossy().into_owned(),
+				folder_of: None,
 				program:   String::from("/bin/cat"),
 				args:      Vec::new(),
 				cols:      80,
@@ -1311,7 +1312,8 @@ mod tests {
 			hibernate_snapshot: None,
 			hibernate_draft: None,
 		};
-		let layout = r#"{"panes":[{"id":7},{"id":9}],"space":1}"#;
+		let layout = r#"{"panes":[{"id":7},{"id":9}],"space":1,"reveal":9}"#;
+		let left = Showing { space: 2, active: Some(22), recent: Vec::new() };
 		let state = State {
 			next_block: 0,
 			layouts:    [(String::new(), String::from(layout))].into(),
@@ -1319,6 +1321,9 @@ mod tests {
 			surfaces:   None,
 			// Pane 7's program did not come over (its master is gone).
 			panes:      vec![pane(7)],
+			showing:    [(Identity::local().actor(), left.clone())]
+				.into_iter()
+				.collect(),
 		};
 		daemon.take_over(Handoff {
 			state,
@@ -1334,5 +1339,11 @@ mod tests {
 			serde_json::from_str(&daemon.windows.layouts[""]).expect("JSON");
 		assert_eq!(kept["panes"], serde_json::json!([{ "id": 9 }]), "its leaf goes");
 		assert_eq!(kept["space"], 1, "the rest stays");
+		assert!(kept.get("reveal").is_none(), "an older build's focus is not asked again");
+		assert_eq!(
+			daemon.windows.showing.get(&Identity::local().actor()),
+			Some(&left),
+			"a phone's place comes over"
+		);
 	}
 }

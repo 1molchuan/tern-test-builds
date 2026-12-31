@@ -56,7 +56,7 @@ pub use client::{Client, Event};
 pub use host::{HostTools, ShellCommand, ShellLimits};
 pub use rpc::{RpcError, SpawnError};
 
-/// Where Tern keeps agents and what it caches about them.
+/// Where the app keeps agents and what it caches about them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Dirs {
 	/// Installed adapters, one directory per agent id.
@@ -64,16 +64,4 @@ pub struct Dirs {
 	/// The registry and its icons, the agents' release notes, and the model
 	/// directory.
 	pub cache:  PathBuf,
-}
-
-impl Dirs {
-	/// `state_dir("Tern")/agents` and `cache_dir("Tern")/acp`; `None` without
-	/// a home directory.
-	pub fn current() -> Option<Self> {
-		let env = stencil_os::user::Env::current();
-		Some(Self {
-			agents: env.state_dir("Tern")?.join("agents"),
-			cache:  env.cache_dir("Tern")?.join("acp"),
-		})
-	}
 }

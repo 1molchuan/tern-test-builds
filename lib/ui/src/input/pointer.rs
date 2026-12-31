@@ -10,13 +10,16 @@ use super::{
 	Press, aim,
 	autoscroll::ARM,
 	dispatch::{dispatch, element_of},
-	field, focus, host_text, resizer, scrollbar, select, set_chain, touch,
+	field, focus, handles, host_text, resizer, scrollbar, select, set_chain, touch,
 };
 use crate::{
 	Document, NodeId, SelectionHandles, Tag,
 	css::{Keyword, Property},
 	gfx::Vec2,
 };
+
+/// Completion of a custom mouse drag, given the release hit inside its owner.
+pub(super) type MouseRelease = Box<dyn FnOnce(&mut Document, NodeId)>;
 
 /// Details of one pointer event.
 #[derive(Clone, Copy, Debug)]
@@ -132,14 +135,13 @@ pub(super) fn down(doc: &mut Document, hit: Option<NodeId>, mut p: PointerInput)
 		doc.input.pointer = Some(p.pos);
 		hover(doc, hit, &p)
 	};
-	// An earlier press of this button whose release never came (a native
-	// loop or another window took it) ends canceled before this one starts.
-	let lost = doc
-		.input
-		.press
-		.is_some_and(|press| press.pointer.id == p.pointer.id && press.button == p.button);
-	if lost {
-		ran |= cancel(doc, p.pointer.id);
+	// Cancel a release lost to another window or a native loop. A tracked
+	// release also ends if a different press replaces it in this lane.
+	if let Some(old) = doc.input.press.filter(|press| {
+		doc.input.mouse_release.is_some()
+			|| (press.pointer.id == p.pointer.id && press.button == p.button)
+	}) {
+		ran |= cancel(doc, old.pointer.id);
 	}
 	let target = hit.unwrap_or_else(|| doc.root());
 	doc.input.press = Some(Press {
@@ -149,6 +151,7 @@ pub(super) fn down(doc: &mut Document, hit: Option<NodeId>, mut p: PointerInput)
 		} else {
 			PressFocus::Normal
 		},
+		hosted: touch::host_owned(doc, target, p.pos),
 		capture: target,
 		explicit: false,
 		lost: false,
@@ -197,8 +200,18 @@ pub(super) fn down(doc: &mut Document, hit: Option<NodeId>, mut p: PointerInput)
 	{
 		press.claimed = true;
 	}
-	if primary && !down.is_prevented() && doc.contains(target) {
+	if primary && !down.is_prevented() && doc.input.mouse_release.is_none() && doc.contains(target) {
 		ran |= default_down(doc, &down, &p);
+	}
+	if p.button == PointerButton::Auxiliary {
+		if !down.is_prevented() && doc.contains(target) {
+			doc.start_middle_scroll(target, [false; 2]);
+		}
+		// The scroll keeps the button: the pressed element sees no release.
+		if doc.middle_scrolling() {
+			cancel(doc, p.pointer.id);
+			ran = true;
+		}
 	}
 	if !touch {
 		update_cursor(doc, p.pos);
@@ -294,7 +307,7 @@ fn press_focus(doc: &Document, target: NodeId) -> PressFocus {
 /// ancestor (or blur) unless a handler kept focus ([`Event::keep_focus`]),
 /// then place the caret in a focused field or start a document selection (or
 /// clear it). A finger's caret stays where it is in a field the host's text
-/// interaction edits ([`Document::host_interacts`]); its double tap on
+/// interaction edited before the press ([`Press::hosted`]); its double tap on
 /// selectable text selects the word there where selections show handles.
 fn default_down(doc: &mut Document, down: &Event, p: &PointerInput) -> bool {
 	let target = down.target;
@@ -328,17 +341,21 @@ fn default_down(doc: &mut Document, down: &Event, p: &PointerInput) -> bool {
 		None
 	} else if field::is_field(doc, target) && doc.focused() == Some(target) {
 		select::set_selection(doc, None);
-		if finger && touch::host_owned(doc, target, p.pos) {
+		if finger && doc.input.press.is_some_and(|press| press.hosted) {
 			None
 		} else {
-			field::pointer_down(doc, target, p.pos, p.clicks, p.mods.shift)
+			let drag = field::pointer_down(doc, target, p.pos, p.clicks, p.mods.shift);
+			if finger {
+				handles::arm_field(doc, target);
+			}
+			drag
 		}
 	} else if !finger && select::can_start(doc, target) {
 		select::pointer_down(doc, target, p.pos, p.clicks, p.mods.shift)
 	} else if finger
 		&& p.clicks == 2
 		&& doc.host.caps.selection_handles != SelectionHandles::None
-		&& touch::host_frame(doc, p.pos).is_none()
+		&& touch::host_frame(doc, target, p.pos).is_none()
 		&& select::over_text(doc, target, p.pos)
 	{
 		select::pointer_down(doc, target, p.pos, 2, false)
@@ -423,7 +440,11 @@ pub(super) fn moved(doc: &mut Document, mut hit: Option<NodeId>, mut p: PointerI
 	if !moved.is_prevented() {
 		match doc.input.drag {
 			Some(Drag::Field { unit, origin }) => {
-				field::drag(doc, unit, origin, p.pos);
+				if let Some(node) = field::drag(doc, unit, origin, p.pos)
+					&& doc.direct(p.pointer)
+				{
+					handles::arm_field(doc, node);
+				}
 			},
 			Some(Drag::Text { unit, origin }) => {
 				if let Some(hit) = hit {
@@ -488,11 +509,22 @@ pub(super) fn up(doc: &mut Document, hit: Option<NodeId>, mut p: PointerInput) -
 		.press
 		.filter(|press| press.button == p.button && press.pointer.id == p.pointer.id);
 	let target = capture.or(hit).unwrap_or_else(|| doc.root());
-	if press.is_some() {
+	if let Some(press) = press {
 		doc.input.press = None;
 		doc.input.drag = None;
-	}
-	if let Some(press) = press {
+		if let Some(release) = doc.input.mouse_release.take() {
+			// A layer may open under the pointer, so a click's jitter must not
+			// choose from it.
+			if p.pos.distance(press.origin) > doc.host.tuning.touch_slop
+				&& let Some(hit) = hit
+				&& doc.inclusive_ancestors(hit).any(|n| n == press.capture)
+			{
+				release(doc, hit);
+				crate::component::deliver_actions(doc);
+			}
+			update_cursor(doc, p.pos);
+			return true;
+		}
 		p.pointer.activating = press.pointer.activating;
 	}
 	let primary = p.button == PointerButton::Primary;
@@ -535,6 +567,7 @@ pub(super) fn cancel(doc: &mut Document, id: u32) -> bool {
 		return false;
 	};
 	doc.input.press = None;
+	doc.input.mouse_release = None;
 	if let Some(Drag::Thumb { .. }) = doc.input.drag.take() {
 		scrollbar::hold(doc, None);
 	}
@@ -643,9 +676,9 @@ pub(super) fn raw(doc: &mut Document, kind: EventKind, target: NodeId, p: Pointe
 	};
 	// A raw contact has implicit capture of its own. Its handlers cannot
 	// capture, deny the click of, or start a drag from an unrelated press.
-	let saved = (doc.input.press.take(), doc.input.drag.take());
+	let saved = (doc.input.press.take(), doc.input.drag.take(), doc.input.mouse_release.take());
 	let ran = dispatch(doc, &mut event(kind, target, &p));
-	(doc.input.press, doc.input.drag) = saved;
+	(doc.input.press, doc.input.drag, doc.input.mouse_release) = saved;
 	ran
 }
 
@@ -781,6 +814,27 @@ pub(super) fn update_cursor(doc: &mut Document, pos: Vec2) {
 }
 
 impl Document {
+	/// Hands the held primary or secondary mouse press to a new layer.
+	/// Cancels its old target and replaces its release and click with `choose`
+	/// only if the pointer releases inside `owner`, farther than
+	/// [`crate::InputTuning::touch_slop`] from the press point.
+	pub fn track_mouse_release(
+		&mut self,
+		owner: NodeId,
+		choose: impl FnOnce(&mut Document, NodeId) + 'static,
+	) {
+		let Some(press) = self.input.press.filter(|p| {
+			p.pointer.kind == PointerType::Mouse
+				&& matches!(p.button, PointerButton::Primary | PointerButton::Secondary)
+		}) else {
+			return;
+		};
+		cancel(self, press.pointer.id);
+		self.input.press =
+			Some(Press { capture: owner, explicit: true, no_click: true, lost: false, ..press });
+		self.input.mouse_release = Some(Box::new(choose));
+	}
+
 	/// Routes pointer moves and the release to `node` until the button is
 	/// released, and takes the cursor from it (DOM `setPointerCapture`).
 	/// Without it, the press target captures implicitly. No-op when no button

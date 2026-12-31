@@ -10,9 +10,9 @@ use stencil_acp::{
 
 use super::{
 	App, COPILOT, Ui, compacts,
-	requests::{Cancel, Pending, Request, Was, withdrawn_error},
+	requests::{Cancel, Pending, Request, withdrawn_error},
 	rewind::Origin,
-	session::is_child,
+	session::Preset,
 	sign_in::{AuthNeed, auth_need, merge_methods},
 };
 use crate::{
@@ -20,6 +20,7 @@ use crate::{
 	osc,
 	overlay::Feed,
 	overlays::{auth, picker},
+	picks::Picks,
 	sessions::{Index, marks::Change},
 	transcript::End,
 	view::dock::{Delivery, Queued, reset_time},
@@ -51,7 +52,8 @@ impl App {
 			Ok(value) => value,
 			Err(err) => return self.refused(ui, request, err),
 		};
-		// Gemini, Qwen and Antigravity answer with the legacy `models` state.
+		// Gemini, Qwen, OpenCode and Antigravity answer with the legacy `models`
+		// state.
 		if matches!(
 			request.what,
 			Pending::New(..) | Pending::Load(_) | Pending::Resume(_) | Pending::Fork
@@ -123,6 +125,7 @@ impl App {
 				match serde_json::from_value::<acp::NewSessionResponse>(result) {
 					Ok(r) => {
 						if self.session.id.is_some() {
+							self.stop_asides();
 							// Only replace the old conversation once the agent accepts
 							// the switch. A rejected /new leaves it usable.
 							// A cancelled turn's answer may arrive after session/new.
@@ -139,27 +142,21 @@ impl App {
 							self.news.forget();
 							self.set_shell_aside();
 							match self.session.origin.take() {
-								Some(Origin::Rewound(rewinding)) => self.rewound_afresh(*rewinding),
+								Some(Origin::Rewound(rewinding)) => {
+									if let Some(open) = &self.session.id {
+										self.go_on_as(open, &r.session_id);
+									}
+									self.rewound_afresh(*rewinding);
+								},
 								_ => self.transcript.start_session(keep),
 							}
 						}
 						let cwd = self.launch.cwd.clone();
 						self.session.leaving.created(&r.session_id, cwd);
-						if let Some(place) = renewal {
-							self.renewed(&r.session_id, place);
+						if let Some(renewal) = renewal {
+							self.renewed(&r.session_id, renewal);
 						}
-						let agent = &self.launch.agent;
-						let default = if agent.id == "agy"
-							&& agent.source == Source::BuiltIn
-							&& (self.session.started || self.launch.model.is_none())
-						{
-							std::env::home_dir()
-								.filter(|home| home.is_absolute())
-								.and_then(|home| crate::agy::default_model(&home))
-						} else {
-							None
-						};
-						self.adopt(ui, r.session_id, r.modes, r.config_options, default.as_deref());
+						self.session_opened(ui, r.session_id, r.modes, r.config_options, self.picks());
 						// The turn a sign-in waited for went with the old session.
 						if self.prompts.turn.is_none() && std::mem::take(&mut self.sign_in.restart) {
 							self.restart_agent();
@@ -172,7 +169,7 @@ impl App {
 				}
 			},
 			Pending::Load(id) => match serde_json::from_value::<acp::LoadSessionResponse>(result) {
-				Ok(r) => self.adopt(ui, id, r.modes, r.config_options, None),
+				Ok(r) => self.session_opened(ui, id, r.modes, r.config_options, Picks::default()),
 				Err(err) => self.reopen_failed(ui, &id, |app| app.malformed(request.method, &err)),
 			},
 			Pending::Resume(id) => {
@@ -188,7 +185,7 @@ impl App {
 								agent = self.name()
 							),
 						);
-						self.adopt(ui, id, r.modes, r.config_options, None);
+						self.session_opened(ui, id, r.modes, r.config_options, Picks::default());
 					},
 					Err(err) => self.reopen_failed(ui, &id, |app| app.malformed(request.method, &err)),
 				}
@@ -196,10 +193,14 @@ impl App {
 			Pending::Fork => match serde_json::from_value::<acp::ForkSessionResponse>(result) {
 				Ok(r) => {
 					let source = request.params.get("sessionId").and_then(Value::as_str);
-					if let Some(source) = source
-						&& let Err(err) = self.session.ledger.copy(source, &r.session_id.0)
-					{
-						tracing::warn!(%err, "copying the turns' times, usage and model failed");
+					if let Some(source) = source.map(acp::SessionId::new) {
+						if let Err(err) = self.session.ledger.copy(&source.0, &r.session_id.0) {
+							tracing::warn!(%err, "copying the turns' times, usage and model failed");
+						}
+						// The open chat can be on another choice than the kept one.
+						if self.session.id.as_ref() == Some(&source) {
+							self.go_on_as(&source, &r.session_id);
+						}
 					}
 					if self.agent.caps().is_some_and(|c| c.load_session) {
 						let origin = self.session.origin.take();
@@ -207,23 +208,33 @@ impl App {
 						self.session.origin = origin;
 					} else {
 						self.transcript.forget_rewind_context();
-						self.adopt(ui, r.session_id, r.modes, r.config_options, None);
+						self.session_opened(
+							ui,
+							r.session_id,
+							r.modes,
+							r.config_options,
+							Picks::default(),
+						);
 					}
 				},
 				Err(err) => self.malformed("session/fork", &err),
 			},
 			Pending::Newest => match serde_json::from_value::<acp::ListSessionsResponse>(result) {
 				Ok(r) => {
-					let children_only = !r.sessions.is_empty();
+					let listed = !r.sessions.is_empty();
 					let left = self.left();
 					let newest = r
 						.sessions
 						.into_iter()
-						.filter(|session| !is_child(session) && !left.contains(&*session.session_id.0))
+						.filter(|s| !ext::child_session(s) && !left.contains(&*s.session_id.0))
 						.max_by(|a, b| a.updated_at.cmp(&b.updated_at));
 					match (newest, r.next_cursor) {
 						(Some(newest), _) => self.reopen(newest.session_id),
-						(None, Some(next)) if children_only => self.list(Some(next), Pending::Newest),
+						// Only side questions' copies and subagents so far: the chats
+						// come later.
+						(None, Some(next)) if listed && !next.is_empty() => {
+							self.list(Some(next), Pending::Newest);
+						},
 						(None, _) => self.new_session(),
 					}
 				},
@@ -233,15 +244,24 @@ impl App {
 				},
 			},
 			Pending::Sessions => match serde_json::from_value::<acp::ListSessionsResponse>(result) {
-				Ok(mut r) => {
+				Ok(r) => {
+					let mut list = r.sessions;
+					let listed = !list.is_empty();
 					let left = self.left();
-					r.sessions.retain(|s| !left.contains(&*s.session_id.0));
+					list.retain(|s| !left.contains(&*s.session_id.0));
 					if request.params.get("cursor").is_none_or(Value::is_null) {
-						self.list_awaited(&mut r.sessions);
+						self.list_awaited(&mut list);
 					}
-					self
-						.overlays
-						.feed(picker::SESSIONS, Feed::Sessions { list: r.sessions, next: r.next_cursor });
+					match r.next_cursor {
+						// A page of side questions' copies alone leaves no row to
+						// scroll past, so the picker would never ask for the next.
+						Some(next) if listed && list.is_empty() && !next.is_empty() => {
+							self.list(Some(next), Pending::Sessions);
+						},
+						next => self
+							.overlays
+							.feed(picker::SESSIONS, Feed::Sessions { list, next }),
+					}
 				},
 				Err(err) => self
 					.overlays
@@ -273,30 +293,18 @@ impl App {
 				if let Some(modes) = &mut self.session.modes {
 					modes.current_mode_id = mode;
 				}
+				self.pay_options();
 				self.drain_queue(ui);
 			},
-			Pending::SetConfig { .. } if self.set_aside(&request.params) => self.option_set(),
 			// A prompt held for the model goes once its thinking level, sent
 			// now, is answered too.
-			Pending::SetConfig { effort, .. } => {
-				self.option_set();
-				if let Ok(r) = serde_json::from_value::<acp::SetSessionConfigOptionResponse>(result) {
-					self.transcript.session.config = r.config_options;
-					crate::delegate_options::update_config(
-						&self.launch.state_dir,
-						&self.launch.agent.id,
-						&self.transcript.session.config,
-					);
-				}
-				if let Some(effort) = effort {
-					self.apply_effort(&effort.0);
-				}
-				self.pay_options();
-				self.keep_choice();
-				self.drain_queue(ui);
+			Pending::SetConfig { session, effort, before, picked } => {
+				self.option_answered(ui, &session, effort, before, picked, result);
 			},
 			Pending::Steer => self.steered(ui, SteerOutcome::parse(&result)),
 			Pending::Delete(id) => {
+				// A late answer mustn't bring back what it ran on.
+				self.forget(|p| matches!(p, Pending::SetConfig { session, .. } if *session == id));
 				if let Err(err) = self.session.ledger.remove(&id.0) {
 					tracing::warn!(%err, "removing a session's turn records failed");
 				}
@@ -345,6 +353,10 @@ impl App {
 					}),
 				),
 			},
+			Pending::SideSetting(note) => {
+				let set = serde_json::from_value::<acp::SetSessionConfigOptionResponse>(result);
+				self.side_set(note, set.map(|r| r.config_options).ok());
+			},
 			Pending::SideMode(note) => self.side_ask(note),
 			Pending::SidePrompt(note) => self.side_settled(note, Ok(result)),
 			Pending::SideDelete(note) => self.side_deleted(note, true),
@@ -356,11 +368,13 @@ impl App {
 			// Closing stopped what ran; the session itself stays open here.
 			Pending::Halt => self.reattach(),
 			Pending::Reattach => {
-				if !self.set_aside(&request.params)
-					&& let Ok(r) = serde_json::from_value::<acp::ResumeSessionResponse>(result)
+				if let Ok(r) = serde_json::from_value::<acp::ResumeSessionResponse>(result)
 					&& let Some(config) = r.config_options
+					&& let Some(open) = self.session.id.clone()
 				{
-					self.transcript.session.config = config;
+					for transcript in self.transcripts(&open) {
+						transcript.session.config.clone_from(&config);
+					}
 				}
 				self.drain_queue(ui);
 			},
@@ -374,13 +388,14 @@ impl App {
 					stencil_i18n::tr!("app_answers.signed_out_of", agent = self.name()),
 				);
 			},
-			Pending::SetLegacyModel { model, effort } => {
+			Pending::SetLegacyModel { model, effort, picked } => {
 				if let Some(models) = &mut self.session.legacy {
 					models.current = model;
 				}
-				if let Some(effort) = effort {
-					self.apply_effort(&effort.0);
+				if let Some(picked) = picked {
+					self.keep_pick(picked);
 				}
+				self.level_follows(effort, true);
 				self.pay_options();
 				self.keep_choice();
 				self.drain_queue(ui);
@@ -388,28 +403,30 @@ impl App {
 		}
 	}
 
-	/// The agent did not take the change of an option, shown since it was asked
-	/// for with `params`: it stands where it was `before`, unless a later change
-	/// of it is still out.
-	fn unset(&mut self, before: Option<Was>, params: &Value) {
-		if let Some(was) = before.filter(|_| !self.set_aside(params))
-			&& let Some(Was { id, value, chosen }) = self.requests.hand_back(was)
-		{
-			crate::config::show(&mut self.transcript.session.config, &id, &value);
-			match chosen {
-				Some(chosen) => self.session.chosen.insert(id.to_string(), chosen),
-				None => self.session.chosen.remove(&*id.0),
-			};
+	/// What the user last picked with the agent, for a new session. Read
+	/// afresh: another chat may have picked since. Another agent that started
+	/// the chat says itself what it is to run on.
+	fn picks(&self) -> Picks {
+		if self.launch.unattended {
+			return Picks::default();
 		}
-		self.pay_options();
+		Picks::load(&self.launch.state_dir, &self.launch.agent.id)
 	}
 
-	/// Whether `params` are of a session whose conversation is set aside while
-	/// another one loads.
-	fn set_aside(&self, params: &Value) -> bool {
-		self.session.kept.is_some()
-			&& params.get("sessionId").and_then(Value::as_str)
-				!= self.session.opening.as_ref().map(|id| &*id.0)
+	/// Session `id` opened, a new one on what the user last picked (`picks`,
+	/// none for a chat going on). Over ACP, agy opens every one on the same
+	/// model, so a chat with no saved choice goes on the one in agy's settings.
+	fn session_opened(
+		&mut self,
+		ui: &mut Ui,
+		id: acp::SessionId,
+		modes: Option<acp::SessionModeState>,
+		config: Option<Vec<acp::SessionConfigOption>>,
+		picks: Picks,
+	) {
+		let home = self.home.as_deref().filter(|_| self.agy());
+		let configured = home.and_then(crate::agy::default_model);
+		self.adopt(ui, id, modes, config, Preset { picks, configured });
 	}
 
 	/// An answer that didn't parse.
@@ -527,6 +544,8 @@ impl App {
 							stencil_i18n::tr!("app_session.session_gone_this_is_a_new_one"),
 						);
 					});
+				} else if let Some(home) = ext::session_folder(&err) {
+					self.renew_away(&id, home.to_owned());
 				} else {
 					self.reopen_failed(ui, &id, |app| app.session_error(err));
 				}
@@ -554,12 +573,20 @@ impl App {
 					vec![CardAction::Restart],
 				);
 			},
-			Pending::SetConfig { before, .. } => {
+			Pending::SetConfig { session, .. } if self.session.id.as_ref() != Some(&session) => {
+				tracing::debug!(code = err.code, message = %err.message, "a left session's option stays");
+			},
+			Pending::SetConfig { session, effort, before, .. } => {
 				self.transcript.notice(Tone::Error, err.message);
-				self.unset(before, &request.params);
+				self.option_refused(ui, &session, effort, before);
+			},
+			Pending::SetLegacyModel { effort, .. } => {
+				self.transcript.notice(Tone::Error, err.message);
+				self.level_follows(effort, false);
+				self.pay_options();
 				self.drain_queue(ui);
 			},
-			Pending::SetMode(_) | Pending::SetLegacyModel { .. } => {
+			Pending::SetMode(_) => {
 				self.transcript.notice(Tone::Error, err.message);
 				self.pay_options();
 				self.drain_queue(ui);
@@ -601,6 +628,8 @@ impl App {
 				self.report_read(false);
 				self.drain_queue(ui);
 			},
+			// What the copy doesn't take it is asked without.
+			Pending::SideSetting(note) => self.side_set(note, None),
 			// Without that mode the question still says to change nothing, and
 			// what needs leave is refused.
 			Pending::SideMode(note) => self.side_ask(note),
@@ -657,7 +686,10 @@ impl App {
 				self.report_read(false);
 				self.drain_queue(ui);
 			},
-			Pending::Side(note) | Pending::SideMode(note) | Pending::SidePrompt(note) => {
+			Pending::Side(note)
+			| Pending::SideSetting(note)
+			| Pending::SideMode(note)
+			| Pending::SidePrompt(note) => {
 				self.stop_aside(note);
 				self.side_settled(note, Err(withdrawn_error()));
 			},
@@ -667,11 +699,20 @@ impl App {
 			| Pending::ErrandPrompt(what) => {
 				self.errand_failed(what, &withdrawn_error().message);
 			},
-			Pending::SetConfig { before, .. } => {
-				self.unset(before, &request.params);
+			Pending::SetConfig { session, effort, before, .. } => {
+				if self.session.id.as_ref() == Some(&session) {
+					self.option_refused(ui, &session, effort, before);
+				}
+			},
+			Pending::SetLegacyModel { effort, .. } => {
+				self.level_follows(effort, false);
+				self.pay_options();
 				self.drain_queue(ui);
 			},
-			Pending::SetMode(_) | Pending::SetLegacyModel { .. } => self.drain_queue(ui),
+			Pending::SetMode(_) => {
+				self.pay_options();
+				self.drain_queue(ui);
+			},
 			// The sign-in sheet's spinner stops; it stays for another try.
 			Pending::Authenticate => self.overlays.feed(
 				auth::KEY,

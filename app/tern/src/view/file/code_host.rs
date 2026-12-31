@@ -30,9 +30,6 @@ pub(in crate::view) fn wire(doc: &mut stencil_ui::Document, root: NodeId, id: u6
 /// Returns the [`CodePolicy`] provided at file block `id`'s view root.
 pub(in crate::view) fn policy(id: u64) -> CodePolicy {
 	CodePolicy {
-		keeps: Some(Rc::new(crate::view::keys::kept_in_file)),
-		chord: crate::view::keys::code_chord,
-		keys: crate::view::keys::code_keys,
 		lsp_key: Some(Rc::new(move |doc, root, press| {
 			if !lsp::takes_key(doc, root, id, press) {
 				return false;
@@ -78,7 +75,7 @@ pub(in crate::view) fn policy(id: u64) -> CodePolicy {
 			crate::view::defer(doc, move |app| crate::view::search::widen(app, &query));
 			true
 		})),
-		..CodePolicy::default()
+		..crate::view::keys::code_policy()
 	}
 }
 
@@ -92,6 +89,8 @@ pub(in crate::view) fn dispatch(app: &mut Tern, id: u64, slot: u32, action: Code
 		CodeAction::Menu { x, y, at } => menu(app, id, x, y, &at),
 		CodeAction::Stage(hunk) => stage(app, id, hunk),
 		CodeAction::SelectionChanged => selection_changed(app, id),
+		CodeAction::SelectionSynced => selection_synced(app, id),
+		CodeAction::Preedit => predict::on_preedit(app, id),
 		CodeAction::Refused => refused(app, id),
 		CodeAction::Feel(f) => feel(app, f),
 		CodeAction::Undoable(what) => undoable(app, id, slot, what),
@@ -100,7 +99,10 @@ pub(in crate::view) fn dispatch(app: &mut Tern, id: u64, slot: u32, action: Code
 		CodeAction::RunTarget(runnable) => run_target(app, id, &runnable),
 		CodeAction::LspHover(point) => lsp::hover::moved(app, id, point),
 		CodeAction::LspTyped(text) => lsp::on_typed(app, id, &text),
-		CodeAction::LspBlur => lsp::dismiss_completion_for(app, id),
+		CodeAction::LspBlur => {
+			lsp::dismiss_completion_for(app, id);
+			predict::on_blur(app, id);
+		},
 		CodeAction::InlineAiSubmit(request) => inline_ai::submit(app, id, slot, request),
 		CodeAction::InlineAiCancel => inline_ai::cancel(app, id, slot),
 		CodeAction::VimEx(cmd) => vim_ex(app, id, cmd),
@@ -163,7 +165,7 @@ pub(in crate::view) fn open(app: &mut Tern, id: u64, target: &OpenTarget, mods: 
 	match target {
 		OpenTarget::Path { path, line, col, .. } if path.is_empty() => {
 			if let Some(line) = line {
-				goto(app, id, line.saturating_sub(1), col.unwrap_or(1).saturating_sub(1));
+				goto(app, id, *line, *col);
 			}
 		},
 		OpenTarget::Path { path, line, col, fragment } => {
@@ -198,7 +200,7 @@ pub(in crate::view) fn open(app: &mut Tern, id: u64, target: &OpenTarget, mods: 
 			});
 		},
 		OpenTarget::Url(url) => {
-			if crate::view::routed_link(app, id, url, mods)
+			if crate::view::routed_link(app, id, url, mods, crate::view::LinkOrigin::InApp)
 				|| (!mods.alt && crate::view::github::route(app, id, url))
 			{
 				return;
@@ -236,11 +238,23 @@ pub(in crate::view) fn toggle_wrap(app: &mut Tern, id: u64) {
 /// Updates heads, widgets, LSP popups, predictions, and view recording after a
 /// selection change in file block `id`.
 pub(in crate::view) fn selection_changed(app: &mut Tern, id: u64) {
+	selection_updated(app, id);
+	predict::on_selection_changed(app, id);
+}
+
+/// Updates selection-dependent UI without cancelling predictions (an edit's
+/// own selection echo or a deferred reveal).
+pub(in crate::view) fn selection_synced(app: &mut Tern, id: u64) {
+	selection_updated(app, id);
+}
+
+/// Updates heads, widgets, LSP popups, and view recording after a selection
+/// change in file block `id`.
+fn selection_updated(app: &mut Tern, id: u64) {
 	crate::view::stage::sync_heads(app);
 	crate::view::widgets::sync(app);
 	lsp::dismiss_completion_for(app, id);
 	lsp::hover::dismiss_for(app, id);
-	predict::on_selection_changed(app, id);
 	record_soon(app);
 }
 
@@ -328,6 +342,19 @@ pub(in crate::view) fn run_target(app: &mut Tern, id: u64, runnable: &stencil_co
 /// Flashes the read-only lock and shows the read-only toast once for block
 /// `id`.
 pub(in crate::view) fn refused(app: &mut Tern, id: u64) {
+	let Some(block) = app.session.pane(id).and_then(Pane::file) else {
+		return;
+	};
+	// Reading rendered Markdown doesn't lock the file or require Save As.
+	if block.kind == Kind::Markdown
+		&& block.mode == Mode::Rendered
+		&& app
+			.files
+			.doc_of_block(id)
+			.is_some_and(|d| d.read_only.is_none())
+	{
+		return;
+	}
 	if let Some(handle) = file_handle(app, id) {
 		handle.with_view(&mut app.ui, |ui, view| view.flash_lock(ui));
 	}
@@ -335,14 +362,7 @@ pub(in crate::view) fn refused(app: &mut Tern, id: u64) {
 		return;
 	}
 	app.files.told.push(id);
-	let Some(name) = app
-		.session
-		.pane(id)
-		.and_then(Pane::file)
-		.map(|b| b.file.name().to_owned())
-	else {
-		return;
-	};
+	let name = block.file.name();
 	stencil_kit::toast_level(
 		&mut app.ui,
 		stencil_kit::ToastLevel::Info,
@@ -382,6 +402,15 @@ pub(in crate::view) fn vim_ex(app: &mut Tern, id: u64, cmd: stencil_vim::ExComma
 			}
 		},
 		ExCommand::Quit { force: true } => {
+			// Changes that came while the link was down were not shown.
+			if let Some(doc) = app
+				.files
+				.doc_of_block(id)
+				.filter(|d| unsaved_in(d, &app.files.client).is_some())
+				.map(|d| d.id)
+			{
+				app.files.client.discard(doc);
+			}
 			close_now(app, id);
 		},
 		ExCommand::Quit { force: false } => {

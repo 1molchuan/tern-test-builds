@@ -42,8 +42,8 @@ use crate::ShareData;
 use crate::Tray;
 use crate::{
 	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, DSize, Decorations, DialogId,
-	Display, DragData, DragOps, DropOp, HostError, Image, KeepAwake, Menu, MessageBox, OpenDialog,
-	Progress, Rect, SaveDialog, Size, TextFieldFrame, TextInput, Vec2, WindowOptions,
+	Display, DragData, DragOps, DropOp, FrameTime, HostError, Image, KeepAwake, Menu, MessageBox,
+	OpenDialog, Progress, Rect, SaveDialog, Size, TextFieldFrame, TextInput, Vec2, WindowOptions,
 };
 #[cfg(feature = "webview")]
 use crate::{EditCommand, WebNav, WebViewId, WebViewLook};
@@ -147,8 +147,9 @@ impl Host {
 	/// cover it, it is minimized, on another Space, or the app is hidden.
 	/// Frames may still run then, but the surface takes no frame for them
 	/// (the renderer reads the same state), so nothing they paint shows.
-	/// True too while a window that shows once attached attaches: its first
-	/// frame presents ahead of the window, so the window comes up with it.
+	/// True too while a window that shows once attached attaches, and in
+	/// [`Self::frame_before_showing`]: its first frame presents ahead of the
+	/// window, so the window comes up with it.
 	pub fn visible(&self) -> bool {
 		self.view.opening()
 			|| self
@@ -183,6 +184,26 @@ impl Host {
 		CACurrentMediaTime()
 	}
 
+	/// Whether the running frame is one for a window that shows right after
+	/// it, which [`Self::visible`] counts as on screen.
+	pub fn opening(&self) -> bool {
+		self.view.opening()
+	}
+
+	/// Whether the running callback came from inside [`Window::show`]: the
+	/// window is not up yet, and the run loop not back to taking input.
+	pub fn showing(&self) -> bool {
+		self.view.showing()
+	}
+
+	/// Runs `frame` at once, not on the next display refresh, for a hidden
+	/// window the app shows right after ([`Window::show`]): the window comes
+	/// up with what the frame draws.
+	pub fn frame_before_showing(&mut self, frame: impl FnOnce(&mut Self, FrameTime)) {
+		let view = self.view.clone();
+		view.frame_before_showing(|time| frame(self, time));
+	}
+
 	/// Requests a [`frame`](crate::App::frame) on the next display refresh.
 	pub fn request_frame(&mut self) {
 		self.view.request_frame();
@@ -215,6 +236,18 @@ impl Host {
 	/// Requests a frame after `seconds` (an earlier pending request wins).
 	pub fn request_frame_after(&mut self, seconds: f64) {
 		self.view.request_frame_after(seconds);
+	}
+
+	/// Requests an ambient frame. The capped display link already paces
+	/// these frames: waiting for a timer before asking for the next tick
+	/// can miss it. Real timer deadlines still use
+	/// [`Self::request_frame_after`].
+	pub fn request_paced_frame(&mut self, wait: f64) {
+		if self.view.link_paces(wait) {
+			self.request_frame();
+		} else {
+			self.request_frame_after(wait);
+		}
 	}
 
 	/// Caps the display link at `hz` frames a second while the app's frames
@@ -289,11 +322,20 @@ impl Host {
 			if self.shadow.is_none() {
 				self.shadow = Some(self.window.hasShadow());
 				self.window.setHasShadow(false);
+				// The mask, not the full window, now defines the outline.
+				if !effect.isHidden() {
+					self.window.setBackgroundColor(Some(&NSColor::clearColor()));
+				}
 			}
 		} else {
 			// SAFETY: clearing the mask.
 			unsafe { layer.setMask(None) };
 			if let Some(shadow) = self.shadow.take() {
+				if !effect.isHidden() {
+					self
+						.window
+						.setBackgroundColor(Some(&window::material_fill()));
+				}
 				self.window.setHasShadow(shadow);
 				self.window.invalidateShadow();
 			}
@@ -310,9 +352,9 @@ impl Host {
 	/// its swapchain opaque too). No-op without a material. The blur is
 	/// best effort: a window server that refuses it leaves the desktop sharp.
 	///
-	/// While blurred the window's background is white at 0.001 alpha instead
-	/// of clear: AppKit then fills the window's rounded frame, and the window
-	/// server shapes the blur to it (over a clear background it blurs the
+	/// With an unclipped material or blur the background is white at 0.001 alpha
+	/// instead of clear: AppKit then fills the window's rounded frame, and the
+	/// window server shapes the blur to it (over a clear background it blurs the
 	/// full rectangle, square corners included).
 	///
 	/// Under the system's Reduce Transparency AppKit paints the vibrancy as
@@ -370,8 +412,8 @@ impl Host {
 	/// while opaque (clear otherwise, as the view made it).
 	fn fill(&self, backdrop: Backdrop) {
 		let fill = match backdrop {
-			Backdrop::Material => NSColor::clearColor(),
-			Backdrop::Blur(_) => NSColor::colorWithWhite_alpha(1.0, 0.001),
+			Backdrop::Material if self.shadow.is_some() => NSColor::clearColor(),
+			Backdrop::Material | Backdrop::Blur(_) => window::material_fill(),
 			Backdrop::Opaque => window::ns_color(self.background.with_alpha(1.0)),
 		};
 		self.window.setBackgroundColor(Some(&fill));
@@ -381,6 +423,12 @@ impl Host {
 			NSColor::clearColor()
 		};
 		self.layer.setBackgroundColor(Some(&layer.CGColor()));
+	}
+
+	/// Whether the window server can limit a backdrop update to the
+	/// changed part of the frame. Bare windows have no effect view.
+	pub fn tiled_backdrop(&self) -> bool {
+		self.effect.is_some() && self.shadow.is_none() && self.backdrop.blurs()
 	}
 
 	/// Applies the last requested backdrop again: Reduce Transparency
@@ -422,9 +470,10 @@ impl Host {
 		self.view.take_backing_change()
 	}
 
-	/// Whether the window is entering or in full screen.
+	/// Whether the window is entering or in full screen, or will be once a
+	/// [`toggle_fullscreen`](Self::toggle_fullscreen) that waits ran.
 	pub fn is_fullscreen(&self) -> bool {
-		self.view.is_fullscreen()
+		self.view.wants_fullscreen()
 	}
 
 	/// Width the topbar must reserve at its leading edge for the native
@@ -476,25 +525,28 @@ impl Host {
 		self.view.defer(Deferred::Maximize);
 	}
 
-	/// While the window is zoomed (not in full screen), where it restores
-	/// to: its content size in points and its frame's top-left corner in
-	/// screen points (the space of [`Window::frame`]); `None` otherwise. A
-	/// window zoomed other than by `zoom:` (tiled to fill the screen) gives
-	/// its own.
+	/// While the window is zoomed or in full screen, where it restores to:
+	/// its content size in points and its frame's top-left corner in screen
+	/// points (the space of [`Window::frame`]); `None` otherwise. A window
+	/// zoomed other than by `zoom:` (tiled to fill the screen) gives its own.
 	pub fn restored_place(&self) -> Option<(Size, Vec2)> {
-		if self.view.is_fullscreen() || !self.window.isZoomed() {
+		let frame = if self.view.is_fullscreen() {
+			self.view.windowed()
+		} else if self.window.isZoomed() {
+			self.view.unzoomed().unwrap_or_else(|| self.window.frame())
+		} else {
 			return None;
-		}
-		let frame = self.view.unzoomed().unwrap_or_else(|| self.window.frame());
+		};
 		let content = self.window.contentRectForFrameRect(frame).size;
 		let at: Rect = window::rect_from_screen(self.window.mtm(), frame).as_rect();
 		Some((DSize { w: content.width, h: content.height }.as_size(), at.origin()))
 	}
 
 	/// Enters or leaves full screen (the green traffic light clicked) after
-	/// the current callback returns.
+	/// the current callback returns and any window's transition ended; a
+	/// second call before that takes it back.
 	pub fn toggle_fullscreen(&mut self) {
-		self.view.defer(Deferred::ToggleFullScreen);
+		self.view.toggle_fullscreen();
 	}
 
 	/// Re-centers the traffic lights in a topbar `height` points tall (apps
@@ -583,6 +635,20 @@ impl Host {
 	/// AppKit's bindings, as typing and input methods do. Off by default.
 	pub fn set_pc_keys(&mut self, on: bool) {
 		self.view.set_pc_keys(on);
+	}
+
+	/// Makes held keys type again and again (`on`) instead of going to the
+	/// input system, whose press-and-hold accent menu swallows the repeats.
+	/// Off by default.
+	pub fn set_key_repeat(&mut self, on: bool) {
+		self.view.set_key_repeat(on);
+	}
+
+	/// Treats right Option as Control, leaving left Option unchanged.
+	/// Uses the swapped Control role when [`Self::set_pc_keys`] is on.
+	/// Off by default.
+	pub fn set_right_option_as_control(&mut self, on: bool) {
+		self.view.set_right_option_as_control(on);
 	}
 
 	/// Whether the key press being delivered goes to the menu bar next
@@ -1080,6 +1146,17 @@ impl Host {
 		dock::set_badge(self.view.mtm(), text);
 	}
 
+	/// macOS always supports runtime Dock icon updates.
+	pub const fn app_icon_supported(&self) -> bool {
+		true
+	}
+
+	/// Sets the Dock and app-switcher icon to `choice` (`None` restores the
+	/// primary app icon). App-wide: the last call from any window wins.
+	pub fn set_app_icon(&mut self, choice: Option<&crate::AppIconChoice>) {
+		dock::set_app_icon(self.view.mtm(), choice);
+	}
+
 	/// Bounces the Dock icon until the app is activated (`critical`) or
 	/// once (`NSApp.requestUserAttention`); activating the app ends it.
 	/// No-op while the app is active.
@@ -1231,8 +1308,8 @@ impl Host {
 	/// data store, a named one a persistent store of its own (macOS 14 and
 	/// later; before, one kept for the process's life), a private page a
 	/// non-persistent store of its own. With a `proxy` (macOS 14 and later)
-	/// the page loads through it, in a store of the proxy's realm beside
-	/// `store` (`WKWebsiteDataStore.proxyConfigurations`); older systems
+	/// the page loads through it, in `store` or a store of the proxy's realm
+	/// beside it (`WKWebsiteDataStore.proxyConfigurations`); older systems
 	/// load it directly. Where WPE WebKit is installed (`~/.o2/lib/abkit`), and
 	/// with `STENCIL_WEBKIT=agent`, the app's pages are drawn by it instead
 	/// ([`wpe`]): a layer-backed view of the page's frames in the same place,
@@ -1336,6 +1413,11 @@ impl Host {
 			self.webviews.set_visible(id, visible);
 		}
 	}
+
+	/// Does nothing: this engine opens no popups of its own, every new window
+	/// is the app's ([`WebViewEvent::NewWindow`](crate::WebViewEvent::NewWindow)).
+	#[cfg(feature = "webview")]
+	pub const fn set_webview_popups(&mut self, _id: WebViewId, _on: bool) {}
 
 	/// Loads `url` in web view `id`.
 	#[cfg(feature = "webview")]
@@ -1635,13 +1717,15 @@ impl Window {
 	}
 
 	fn show_now(&self, activate: bool) {
-		if activate {
-			self.window.makeKeyAndOrderFront(None);
-			#[allow(deprecated, reason = "`activate` does not focus unbundled (cargo run) apps")]
-			NSApplication::sharedApplication(self.window.mtm()).activateIgnoringOtherApps(true);
-		} else {
-			self.window.orderFrontRegardless();
-		}
+		self.view.while_showing(|| {
+			if activate {
+				self.window.makeKeyAndOrderFront(None);
+				#[allow(deprecated, reason = "`activate` does not focus unbundled (cargo run) apps")]
+				NSApplication::sharedApplication(self.window.mtm()).activateIgnoringOtherApps(true);
+			} else {
+				self.window.orderFrontRegardless();
+			}
+		});
 	}
 
 	/// Shows the window as a child of `parent` without making it key

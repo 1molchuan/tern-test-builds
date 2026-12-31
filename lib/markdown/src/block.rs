@@ -71,9 +71,13 @@ fn parse_filtered<'a>(
 	let mut machine = Machine::new(src, &lines, defs, opts);
 	machine.window = window;
 	machine.run();
-	let mut m = Mapper { map, parent: BlockSpan::ROOT };
+	let mut m = Mapper { map, parent: BlockSpan::ROOT, next: 0 };
 	let mut mermaid = 0;
 	let mut blocks = machine.children(0, &mut mermaid, &mut m);
+	if let Some(map) = m.map.as_deref_mut().filter(|m| !m.source_order.is_empty()) {
+		map.source_order.push(m.next..map.runs.len());
+		map.source_order.retain(|r| !r.is_empty());
+	}
 	if opts.skip_title && matches!(blocks.first(), Some(Block::Heading { level: 1, .. })) {
 		blocks.remove(0);
 		if let Some(map) = m.map {
@@ -112,6 +116,11 @@ fn drop_first(map: &mut SourceMap) {
 	let runs = first.runs.end - first.runs.start;
 	map.runs
 		.drain(first.runs.start as usize..first.runs.end as usize);
+	map.source_order.retain_mut(|r| {
+		r.start = r.start.saturating_sub(runs as usize);
+		r.end -= runs as usize;
+		r.start < r.end
+	});
 	map.pairs.retain(|p| p.open >= first.runs.end);
 	for pair in &mut map.pairs {
 		pair.open -= runs;
@@ -689,6 +698,61 @@ pub struct Marker {
 	ch:    u8,
 	/// Marker width in bytes.
 	width: usize,
+}
+
+/// The number and delimiter leading an ordered list item (`2.`, `2)`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OrderedMarker {
+	/// The item's number.
+	pub number: u64,
+	/// `.` or `)`.
+	pub delim:  char,
+	/// Width in bytes, without the space after it.
+	pub width:  usize,
+}
+
+/// The ordered list marker at the start of `rest`, followed by a space, tab
+/// or the line end.
+pub fn ordered_marker(rest: &str) -> Option<OrderedMarker> {
+	let Marker { start, ch, width } = list_marker(rest)?;
+	Some(OrderedMarker { number: start?, delim: char::from(ch), width })
+}
+
+/// Whether byte `at` of `src` lies in a code block, past the start of its
+/// opening fence or its indentation.
+///
+/// Reads every line as written, without the orphan-fence repair: `src` is a
+/// draft, its last fence still being typed.
+pub fn in_code_block(src: &str, at: usize) -> bool {
+	with_blocks(src, |blocks| {
+		blocks.nodes.iter().any(|node| {
+			matches!(node.kind, Kind::Fence { .. } | Kind::Indented(_))
+				&& node.start < at
+				&& at <= blocks.line_end(node.last_line)
+		})
+	})
+}
+
+/// Whether the list marker at byte `marker` of `src` starts an item after
+/// another one of the same list. Reads `src` as [`in_code_block`] does.
+pub fn follows_list_item(src: &str, marker: usize) -> bool {
+	with_blocks(src, |blocks| {
+		blocks
+			.nodes
+			.iter()
+			.filter(|node| matches!(node.kind, Kind::List { .. }))
+			.flat_map(|list| list.children.iter().skip(1))
+			.any(|&item| blocks.nodes[item].start == marker)
+	})
+}
+
+/// Reads the block tree of `src`, every line as written.
+fn with_blocks<R>(src: &str, read: impl FnOnce(&Machine<'_, '_, '_>) -> R) -> R {
+	let lines = split_lines(src);
+	let none = Definitions::default();
+	let mut machine = Machine::new(src, &lines, &none, Options::default());
+	machine.run();
+	read(&machine)
 }
 
 /// The list marker at the start of `rest`, followed by a space, tab or the
@@ -1656,7 +1720,22 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 				};
 				let mut mermaid = 0;
 				let mut blocks = Vec::new();
+				// Index the title after its lead, including nested panes.
+				let deferred = m
+					.map
+					.as_deref_mut()
+					.filter(|_| !planned.lead.is_empty() && !title.is_empty())
+					.map(|map| {
+						let start = map.blocks[m.parent as usize].runs.start as usize;
+						map.source_order.push(m.next..start);
+						m.next = map.runs.len();
+						start..m.next
+					});
 				self.blocks_of(planned.lead, &mut mermaid, m, &mut blocks);
+				if let (Some(runs), Some(map)) = (deferred, m.map.as_deref_mut()) {
+					map.source_order.extend([m.next..map.runs.len(), runs]);
+					m.next = map.runs.len();
+				}
 				self.blocks_of(&node.children, &mut mermaid, m, &mut blocks);
 				self.blocks_of(&planned.trail, &mut mermaid, m, &mut blocks);
 				m.close(pane, self.line_end(node.last_line));
@@ -2424,6 +2503,8 @@ struct Mapper<'m> {
 	map:    Option<&'m mut SourceMap>,
 	/// Index of the enclosing block.
 	parent: u32,
+	/// First run not yet recorded in source order.
+	next:   usize,
 }
 
 /// An opened container: its index and the enclosing block's.

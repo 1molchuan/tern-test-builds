@@ -1,6 +1,6 @@
 //! Auto update: a packaged Tern keeps itself on the newest build of its
-//! target on `build.stencil.so` (or [`BUILD_URL_ENV`]), the way VS Code
-//! does.
+//! target on `build.stencil.so` (or [`service::BUILD_URL_ENV`]), the way VS
+//! Code does.
 //!
 //! A build knows the commit CI built it from (`TERN_BUILD_COMMIT`, baked in
 //! by `tools/build/package-tern.sh`); a development build has none and
@@ -151,16 +151,13 @@ use stencil_thread::Wake;
 use crate::{
 	account::{self, Access},
 	dist::{CONFIG, Config},
+	service::{self, build_url, target},
 	signed,
 };
 
 #[cfg(target_os = "linux")]
 mod hyprland;
 mod tree;
-
-/// Environment variable naming another build service origin (a local one
-/// in development).
-pub const BUILD_URL_ENV: &str = "TERN_BUILD_URL";
 
 /// Set on the Tern [`relaunch`] starts, for [`take_restart_marker`].
 const RESTARTED_ENV: &str = "TERN_RESTARTED_TO_UPDATE";
@@ -197,9 +194,6 @@ const CLAIM_FOR: Duration = Duration::from_secs(10);
 /// ([`await_predecessor`]); that one quits within moments.
 const PREDECESSOR_EXIT: Duration = Duration::from_secs(5);
 
-/// The build service when [`BUILD_URL_ENV`] is unset.
-pub const DEFAULT_BUILD_URL: &str = "https://build.stencil.so";
-
 /// How often the windows together ask for a newer build.
 pub const CHECK_EVERY: Duration = Duration::from_hours(1);
 
@@ -226,13 +220,13 @@ const TOKEN_WAIT: Duration = Duration::from_secs(15);
 /// from the build installed to the one it offers (`patch_pending`):
 /// patches take a minute or two, so a few re-checks find it stored. For
 /// Tern's updates and omp's ([`crate::managed`]).
-pub(crate) const PATCH_RETRY: Duration = Duration::from_mins(2);
+pub(crate) const PATCH_RETRY: Duration = Duration::from_secs(20);
 
 /// How long an update waits for its pending patch (counted from the first
 /// answer that said it was pending, for that offered build) before it
 /// downloads the whole file after all: a patch that takes longer is stuck
 /// or dropped from the build service's queue.
-pub(crate) const PATCH_WAIT: Duration = Duration::from_mins(30);
+pub(crate) const PATCH_WAIT: Duration = Duration::from_mins(3);
 
 /// An update waiting for its patch ([`patch_wait`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -270,67 +264,6 @@ const API_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How often a download reports its progress at most.
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
-
-/// This build's target on the build service (`{platform}-{arch}`).
-pub const fn target() -> &'static str {
-	if cfg!(target_os = "macos") {
-		if cfg!(target_arch = "aarch64") {
-			"macos-arm64"
-		} else {
-			"macos-x86_64"
-		}
-	} else if cfg!(target_os = "windows") {
-		if cfg!(target_arch = "aarch64") {
-			"windows-arm64"
-		} else {
-			"windows-x86_64"
-		}
-	} else if cfg!(target_env = "musl") {
-		if cfg!(target_arch = "aarch64") {
-			"linux-musl-arm64"
-		} else {
-			"linux-musl-x86_64"
-		}
-	} else if cfg!(target_arch = "aarch64") {
-		"linux-arm64"
-	} else {
-		"linux-x86_64"
-	}
-}
-
-/// The build service Tern comes from: [`BUILD_URL_ENV`] when set, else the
-/// distribution's origin ([`crate::dist`]) or [`DEFAULT_BUILD_URL`]; without
-/// a trailing slash. Wherever it is, a build counts only signed.
-pub fn build_url() -> String {
-	product_url(PRODUCT)
-}
-
-/// The build service `product` (Tern, or a tool it manages) comes from.
-pub(crate) fn product_url(product: &str) -> String {
-	origin_of(CONFIG, product, std::env::var(BUILD_URL_ENV).ok())
-}
-
-/// [`product_url`] for a Tern of `config` with [`BUILD_URL_ENV`] `named`. In
-/// a distribution of one's own that names where Tern comes from alone: the
-/// other products stay Stencil's.
-fn origin_of(config: Config<'_>, product: &str, named: Option<String>) -> String {
-	named
-		.filter(|_| !config.custom() || product == PRODUCT)
-		.map(|v| v.trim().trim_end_matches('/').to_owned())
-		.filter(|v| !v.is_empty())
-		.unwrap_or_else(|| config.origin(product).to_owned())
-}
-
-/// `text`, which names build.stencil.so as where Tern comes from, naming
-/// the distribution's host in one of one's own.
-pub(crate) fn naming_source(text: &str) -> String {
-	let host = |url: &str| {
-		url.split_once("://")
-			.map_or(url, |(_, rest)| rest)
-			.to_owned()
-	};
-	text.replace(&host(DEFAULT_BUILD_URL), &host(CONFIG.origin(PRODUCT)))
-}
 
 /// The clock in Unix seconds.
 fn now() -> u64 {
@@ -612,7 +545,7 @@ pub(crate) fn exact(base: &str, target: &str, version: &str) -> Result<Option<Of
 
 /// A `GET url` of the build service, answered in JSON.
 fn request(url: &str) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
-	account::build_http_agent(url, Some(API_TIMEOUT))
+	service::build_http_agent(url, Some(API_TIMEOUT))
 		.get(url)
 		.header("Accept", stencil_filetype::mime::APPLICATION_JSON)
 }
@@ -698,7 +631,7 @@ fn matching_at(base: &str, target: &str, version: &str) -> Result<Offer, String>
 pub struct Install {
 	/// The folder holding the replaced entries.
 	dir:    PathBuf,
-	/// The executable, as launched (the path the installed build takes).
+	/// The executable, resolved (the path the installed build takes).
 	exe:    PathBuf,
 	/// macOS: the bundle's name in `dir` (`tern.app`).
 	bundle: Option<String>,
@@ -748,13 +681,22 @@ impl Install {
 	/// # Errors
 	/// The message to show.
 	pub fn locate(exe: &Path) -> Result<Self, String> {
-		let install = Self::of(exe)?;
+		// Tern's own command line (`~/.local/bin/tern`) and other launchers'
+		// links: resolve them so macOS finds the app bundle around the
+		// executable, not the folder the link is in.
+		let exe = dunce::canonicalize(exe).map_err(|e| {
+			stencil_i18n::tr!(
+				"core.update.tern_can_t_find_itself_e",
+				e = stencil_i18n::Arg::display(&e)
+			)
+		})?;
+		let install = Self::of(&exe)?;
 		install.probe()?;
 		Ok(install)
 	}
 
-	/// The executable, as launched: where the installed build runs from
-	/// after an install too.
+	/// The executable, resolved: where the installed build runs from after
+	/// an install too.
 	pub fn exe(&self) -> &Path {
 		&self.exe
 	}
@@ -1475,10 +1417,16 @@ impl Shared {
 		self.waiting.is_some() || now.abs_diff(self.checked) >= CHECK_EVERY.as_secs()
 	}
 
-	/// How long a window waits after a check before the next one: a
-	/// patch's [`PATCH_RETRY`] while one is pending, else [`RETRY`].
-	const fn retry(&self) -> Duration {
-		if self.waiting.is_some() {
+	/// How long a window waits at `now` (Unix seconds) after a check before
+	/// the next one: a patch's [`PATCH_RETRY`] while one is pending, else
+	/// [`RETRY`]. A wait older than [`PATCH_WAIT`] stays saved when the whole
+	/// download that ended it failed: that is a failed check like any other.
+	fn retry(&self, now: u64) -> Duration {
+		if self
+			.waiting
+			.as_ref()
+			.is_some_and(|wait| now.saturating_sub(wait.since) < PATCH_WAIT.as_secs())
+		{
 			PATCH_RETRY
 		} else {
 			RETRY
@@ -2072,7 +2020,7 @@ fn run(
 		if manual || ((auto || following) && shared.due(now()) && Instant::now() >= next_try) {
 			let status = check(&base, access, install, &store, &mut emit);
 			let shared = store.load();
-			next_try = Instant::now() + shared.retry();
+			next_try = Instant::now() + shared.retry(now());
 			following = shared.waiting.is_some();
 			follows.store(following, Ordering::Relaxed);
 			emit(status);
@@ -2433,7 +2381,7 @@ pub(crate) fn package(
 ) -> Result<(ureq::http::Response<ureq::Body>, String), String> {
 	let mut url = url.to_owned();
 	for left in (0..=redirects.max).rev() {
-		let response = account::build_http_agent(&url, None)
+		let response = service::build_http_agent(&url, None)
 			.get(&url)
 			.call()
 			.map_err(|e| e.to_string())?;
@@ -2910,6 +2858,16 @@ pub fn relaunch(why: Relaunch, windows: &[String], place: &Place) -> Result<(), 
 		})?,
 	};
 	let mut command = Command::new(exe);
+	// An automatic CPU fallback ends with a renderer picked in Settings, which
+	// `STENCIL_GPU` would override.
+	#[cfg(target_os = "linux")]
+	if std::env::var_os(stencil_window::GPU_RETRY_ENV).is_some()
+		&& crate::settings::Settings::saved_gpu().renderer != crate::settings::Renderer::Auto
+	{
+		command
+			.env_remove("STENCIL_GPU")
+			.env_remove(stencil_window::GPU_RETRY_ENV);
+	}
 	if why == Relaunch::Update {
 		command.env(RESTARTED_ENV, "1");
 	}
@@ -3379,6 +3337,27 @@ pub fn locate() {
 #[cfg(test)]
 pub(crate) mod tests {
 	use super::*;
+
+	#[cfg(unix)]
+	#[test]
+	fn locate_follows_a_command_line_symlink_to_the_bundle() {
+		use std::os::unix::fs::symlink;
+
+		let tmp = tempfile::tempdir().expect("tmp");
+		let dir = tmp.path();
+		let exe = if cfg!(target_os = "macos") {
+			dir.join("Tern.app/Contents/MacOS/tern")
+		} else {
+			dir.join("bin/tern")
+		};
+		fs::create_dir_all(exe.parent().expect("folder")).expect("dirs");
+		fs::write(&exe, "exe").expect("exe");
+		let link = dir.join("local/bin/tern");
+		fs::create_dir_all(link.parent().expect("folder")).expect("link folder");
+		symlink(&exe, &link).expect("link");
+		let install = Install::locate(&link).expect("the installation the link runs");
+		assert_eq!(install.exe, exe.canonicalize().expect("canonical"));
+	}
 
 	fn release(id: &str, commit: &str) -> Release {
 		Release {
@@ -4358,7 +4337,7 @@ pub(crate) mod tests {
 		let shared = store.load();
 		let since = shared.waiting.as_ref().expect("waiting").since;
 		assert!(shared.due(shared.checked), "a pending patch is checked for again");
-		assert_eq!(shared.retry(), PATCH_RETRY);
+		assert_eq!(shared.retry(now()), PATCH_RETRY);
 		// Asked again while pending: the wait keeps its start.
 		check(&index.base, &access, &install, &store, &mut drop);
 		assert_eq!(store.load().waiting.map(|w| w.since), Some(since));
@@ -4374,7 +4353,7 @@ pub(crate) mod tests {
 		let shared = store.load();
 		assert_eq!(shared.waiting, None);
 		assert!(!shared.due(shared.checked));
-		assert_eq!(shared.retry(), RETRY);
+		assert_eq!(shared.retry(now()), RETRY);
 	}
 
 	#[cfg(unix)]
@@ -4778,22 +4757,6 @@ pub(crate) mod tests {
 			})
 			.expect("spawn");
 		base
-	}
-
-	/// The addresses Tern and what it manages come from, by whose Tern it is
-	/// and what [`BUILD_URL_ENV`] names.
-	#[test]
-	fn only_a_distributions_tern_comes_from_its_origin() {
-		use crate::dist::tests::{OWN, STENCIL};
-		let local = || Some(String::from(" http://127.0.0.1:8080/ "));
-		assert_eq!(origin_of(OWN, "tern", None), "https://dist.example/tern");
-		assert_eq!(origin_of(OWN, "tern", local()), "http://127.0.0.1:8080");
-		assert_eq!(origin_of(OWN, "tern", Some(String::new())), "https://dist.example/tern");
-		assert_eq!(origin_of(OWN, "omp", local()), DEFAULT_BUILD_URL);
-		for product in ["tern", "omp"] {
-			assert_eq!(origin_of(STENCIL, product, None), DEFAULT_BUILD_URL);
-			assert_eq!(origin_of(STENCIL, product, local()), "http://127.0.0.1:8080");
-		}
 	}
 
 	#[test]

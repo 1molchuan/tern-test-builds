@@ -185,6 +185,19 @@ impl Host {
 		self.win.radius()
 	}
 
+	/// The corner radius in points of the edge the app should draw just
+	/// inside the window, whose only other boundary is a black shadow
+	/// (Wayland) or nothing (X11): [`window_radius`](Self::window_radius)
+	/// while the window shows Wayland's client-side frame, 0 on X11 while
+	/// the window manager does not frame it. `None` where the server draws
+	/// a border, for frameless windows, and while the window is maximized,
+	/// full screen or, on Wayland, tiled; X11 does not report tiling, so an
+	/// unframed window tiled there still has an edge. Changes arrive as
+	/// [`window_radius`](Self::window_radius)'s do.
+	pub fn edge_radius(&self) -> Option<f64> {
+		self.win.edge_radius()
+	}
+
 	/// Sets the mouse cursor shown over the window.
 	pub fn set_cursor(&mut self, cursor: Cursor) {
 		self.win.set_cursor(cursor);
@@ -793,6 +806,20 @@ impl Host {
 	/// desktop's dock the host does not reach.
 	pub const fn set_badge(&mut self, _text: Option<&str>) {}
 
+	/// Whether this window's display server supports runtime app icon updates
+	/// (always on X11; on Wayland, only when the compositor advertises
+	/// `xdg_toplevel_icon_manager_v1` and `wl_shm`).
+	pub fn app_icon_supported(&self) -> bool {
+		self.win.supports_icon()
+	}
+
+	/// Sets the window icon on X11 (`_NET_WM_ICON`) or Wayland
+	/// (`xdg_toplevel_icon_v1`); `None` restores the bundled app icon.
+	pub fn set_app_icon(&mut self, choice: Option<&crate::AppIconChoice>) {
+		let png = choice.filter(|c| !c.png.is_empty()).map(|c| c.png);
+		self.win.set_icon(png);
+	}
+
 	/// Asks the server for attention (`xdg_activation`, X11's
 	/// `_NET_ACTIVE_WINDOW`: servers that do not raise the window mark it as
 	/// demanding attention); `critical` makes no difference.
@@ -1010,6 +1037,11 @@ impl Host {
 	pub fn set_webview_visible(&mut self, id: WebViewId, visible: bool) {
 		self.win.webviews.set_visible(&self.win, id, visible);
 	}
+
+	/// Does nothing: this engine opens no popups of its own, every new window
+	/// is the app's ([`WebViewEvent::NewWindow`](crate::WebViewEvent::NewWindow)).
+	#[cfg(feature = "webview")]
+	pub const fn set_webview_popups(&mut self, _id: WebViewId, _on: bool) {}
 
 	/// Loads `url` in web view `id`.
 	#[cfg(feature = "webview")]

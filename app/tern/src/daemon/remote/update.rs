@@ -46,6 +46,7 @@ use super::install::{SYSTEMD_UNIT, launchd_service, user_service_path};
 use super::proto::Build;
 use crate::{
 	dist::{CONFIG, Config},
+	service,
 	update::{self, Install, Offer},
 };
 
@@ -108,7 +109,7 @@ pub(super) fn over_link(
 		tracing::info!(commit = %build.commit, "the build asked for is installed already");
 		return Ok(true);
 	}
-	let offer = admitted(CONFIG, &update::build_url(), build)?;
+	let offer = admitted(CONFIG, &service::build_url(), build)?;
 	tracing::info!(build = %offer.release.label(), bytes = offer.size, "update over the link started");
 	update::install_offer(&offer, install, progress)?;
 	Ok(true)
@@ -130,7 +131,7 @@ fn admitted(config: Config<'_>, base: &str, build: Build) -> Result<Offer, Strin
 	let version = sent.release.version.clone();
 	let signed = sent
 		.clone()
-		.vouch(config, base, update::target(), Some(&version))?;
+		.vouch(config, base, service::target(), Some(&version))?;
 	if (signed.size, &signed.sha256) != (sent.size, &sent.sha256) {
 		return Err(stencil_i18n::tr!("daemon.remote_update.not_the_signed_package").into_owned());
 	}
@@ -154,7 +155,7 @@ pub(super) fn fetched(
 ) -> Result<bool, String> {
 	let _span = tracing::debug_span!("remote_update_fetched").entered();
 	let installed = update::install_newest(
-		&update::build_url(),
+		&service::build_url(),
 		install,
 		&mut |release, bytes| {
 			tracing::info!(build = %release.label(), bytes, "update fetched over the link started");
@@ -219,7 +220,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	let current =
 		format!("{} ({})", crate::VERSION, crate::short_commit(crate::commit().unwrap_or_default()));
 	let installed = update::install_newest(
-		&update::build_url(),
+		&service::build_url(),
 		&install,
 		&mut |release, size| {
 			#[expect(clippy::cast_precision_loss, reason = "a size in MB for people")]
@@ -384,8 +385,9 @@ mod tests {
 	fn a_distributions_service_takes_only_what_its_key_signed() {
 		let bytes = b"package";
 		let version = "1.0.3-orch.2";
-		let name = format!("Tern-{version}-{}.tar.gz", update::target());
-		let manifest = crate::signed::tests::listing("tern", version, &name, update::target(), bytes);
+		let name = format!("Tern-{version}-{}.tar.gz", service::target());
+		let manifest =
+			crate::signed::tests::listing("tern", version, &name, service::target(), bytes);
 		let site = |signature: Vec<u8>| {
 			let dir = format!("/web/tern/{version}/tern-build-manifest.txt");
 			update::tests::site(vec![
@@ -414,7 +416,7 @@ mod tests {
 		refused(&ours, Build { size: build.size + 1, ..build.clone() });
 		refused(&ours, Build { name: format!("Tern-{version}-plan9-x86_64.zip"), ..build.clone() });
 		// A version it has not (Stencil's), and a manifest Stencil signed.
-		let theirs = format!("Tern-1.0.3-{}.tar.gz", update::target());
+		let theirs = format!("Tern-1.0.3-{}.tar.gz", service::target());
 		refused(&ours, Build { version: String::from("1.0.3"), name: theirs, ..build.clone() });
 		refused(&site(sign(&manifest)), build.clone());
 		// Stencil's takes what the window checked, asking nobody.

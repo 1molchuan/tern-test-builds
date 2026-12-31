@@ -192,19 +192,6 @@ impl App {
 					self.answer(ui, request, result);
 				}
 			},
-			Event::Permission { id, request } if self.is_side(&request.session_id) => {
-				self.side_refuse(id, &request);
-			},
-			Event::Elicitation { id, request }
-				if let acp::ElicitationMode::Form(form) = &request.mode
-					&& let acp::ElicitationScope::Session(scope) = &form.scope
-					&& self.is_side(&scope.session_id) =>
-			{
-				if let Some(client) = &self.agent.client {
-					let answer = acp::CreateElicitationResponse::new(acp::ElicitationAction::Cancel);
-					client.respond(id, Ok(params(&answer)));
-				}
-			},
 			Event::Permission { id, request } => {
 				if let Some(option) = self.approves(&request)
 					&& let Some(client) = &self.agent.client
@@ -218,23 +205,17 @@ impl App {
 				let child = ext::opencode::child_of(request.tool_call.meta.as_ref())
 					.unwrap_or(&*request.session_id.0);
 				self.transcript.asks(child);
-				self
-					.requests
-					.wait(Waiting::Permission(id, Box::new(request)));
+				self.agent_asks(Waiting::Permission(id, Box::new(request)));
 			},
 			Event::Elicitation { id, request } => match request.mode {
 				acp::ElicitationMode::Form(form) => {
 					if let acp::ElicitationScope::Session(scope) = &form.scope {
 						self.transcript.asks(&scope.session_id.0);
 					}
-					self
-						.requests
-						.wait(Waiting::Ask(id, request.message, Box::new(form)));
+					self.agent_asks(Waiting::Ask(id, request.message, Box::new(form)));
 				},
 				acp::ElicitationMode::Url(url) => {
-					self
-						.requests
-						.wait(Waiting::Link(id, request.message, Box::new(url)));
+					self.agent_asks(Waiting::Link(id, request.message, Box::new(url)));
 				},
 				_ => {
 					if let Some(client) = &self.agent.client {
@@ -274,9 +255,18 @@ impl App {
 					self.read_quota(status);
 				}
 			},
+			// Those of a question asked aside belong to no card here.
+			Event::Subagent { session_id, .. } if self.is_side(&session_id) => {},
 			Event::Subagent { session_id, update } => {
 				let owner = owner(&session_id, self.session.id.as_ref(), self.session.opening.as_ref());
 				self.transcript.subagent(owner, update, now_ms());
+			},
+			Event::Cursor { session_id, cursor } => {
+				// The one on screen: a session being opened replays there.
+				let shown = self.session.opening.as_ref().or(self.session.id.as_ref());
+				if shown == Some(&session_id) {
+					self.transcript.cursor(cursor);
+				}
 			},
 			Event::Terminal { id } => self.transcript.terminal_changed(&id),
 			Event::Closed { status, stderr } => self.closed(ui, status, &stderr),
@@ -287,7 +277,8 @@ impl App {
 	/// requests itself ([`crate::Launch::auto_approve`]) and this is no plan to
 	/// approve.
 	fn approves(&self, request: &acp::RequestPermissionRequest) -> Option<acp::PermissionOptionId> {
-		if !self.launch.auto_approve {
+		// A question asked aside may not act.
+		if !self.launch.auto_approve || self.is_side(&request.session_id) {
 			return None;
 		}
 		let call = &request.tool_call;
@@ -767,18 +758,6 @@ impl App {
 		// The session a rewind left went with the agent.
 		self.session.undo = None;
 		self.transcript.forget_undo();
-		// A session that was opening won't: the chat a load set aside comes
-		// back, and the move waiting for it is off.
-		if let Some(kept) = self.session.kept.take() {
-			self.transcript.put_back(kept);
-		}
-		self.session.opening = None;
-		self.session.moving = None;
-		// An unanswered steer may never have reached the turn: it goes again
-		// once the agent is back.
-		if let Some(steer) = self.prompts.steering.take() {
-			steer.requeue(&mut self.prompts.queue);
-		}
 		self.prompts.claude = ClaudeCycle::default();
 		if self.prompts.turn.take().is_some() {
 			self.transcript.end_turn(End::Interrupted, now_ms());

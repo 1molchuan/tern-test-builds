@@ -168,6 +168,12 @@ struct Mounted {
 pub struct Views {
 	/// Mounted surfaces.
 	mounted:       Vec<Mounted>,
+	/// A sent edit to show over the waking program's checkpoint.
+	wake_draft:    Option<Box<tern_surface::view::Replay>>,
+	/// Drafting behind a startup screen, before the program accepts edits.
+	wake_queue:    Option<crate::session::WakeQueue>,
+	/// The last visible line before the sleeping document goes away.
+	reading:       Option<Box<tern_surface::view::Reading>>,
 	/// A host resize, return to visibility or unfinished layout needs a
 	/// pass even without a new screen or document revision.
 	fit_pending:   bool,
@@ -722,6 +728,19 @@ pub enum Ask {
 		/// The modifiers the click held.
 		mods:   Modifiers,
 	},
+	/// A path clicked in a command's Raw output.
+	OpenOutputPath {
+		/// The terminal that ran the command.
+		pane:  u64,
+		/// The command's recorded working directory.
+		cwd:   Option<String>,
+		/// The paths to check.
+		paths: stencil_termview::mini::OutputPaths,
+		/// The modifiers the click held.
+		mods:  Modifiers,
+		/// The output element that received the click.
+		owner: NodeId,
+	},
 	/// Open the file a built-in lens's activated row names, from pane
 	/// `pane`, as [`Ask::Open`] does, dropping the word the activating
 	/// double click selected.
@@ -1134,6 +1153,14 @@ impl Views {
 		}
 	}
 
+	/// A render or the stage clock can be first to draw a new mirror.
+	pub(super) fn take_replay(&mut self, pane: &mut crate::session::Pane) {
+		self.wake_queue = pane.preview_queue();
+		if let Some(draft) = pane.wake_draft.take() {
+			self.wake_draft = Some(draft);
+		}
+	}
+
 	/// Mounts views for new surfaces, drops those of gone ones and diffs
 	/// every view with its document ([`View::sync`]); true when any DOM
 	/// changed.
@@ -1159,6 +1186,14 @@ impl Views {
 		let waiting = stand_in.filter(|s| !s.drawn).map(|s| s.screen);
 		let stand_in = stand_in.filter(|s| s.drawn);
 		let switching = stand_in != self.stand_in;
+		let live_id = surfaces.live_id();
+		let mut wake_draft = self.wake_draft.take();
+		let transferring = grid.chat_transition(screen);
+		if grid.follows() {
+			self.reading = None;
+		}
+		let reading = self.reading.take_if(|_| transferring);
+		let paragraph = reading.as_ref().and_then(|r| r.paragraph(ui));
 		grid.set_underlap(cx.look.chat.underlap());
 		grid.set_docking(cx.look.chat.docking());
 		let mut changed = false;
@@ -1287,18 +1322,37 @@ impl Views {
 				let agents = cx.delegates.cards.get(&pane.id).unwrap_or(&none);
 				m.view.set_delegates(ui, agents, unix_ms());
 			}
-			if switching && Some(key) == tail && surface.chat() {
+			// A surface that closed under held input (its host was lost) shows
+			// what its document has.
+			match &self.wake_queue {
+				Some(queue) if Some(key) == live_id => {
+					queue.with_preview(|draft| m.view.queued(ui, surface, draft));
+				},
+				_ => m.view.queued(ui, surface, None),
+			}
+			let resumed = transferring && Some(key) == surfaces.active_inline_id();
+			if (switching || resumed) && Some(key) == tail && surface.chat() {
 				m.view.switch_chat(ui, surface);
 			}
 			// A stage draw and its clock can share the same application of
 			// the document. Each block retains its own revision: a changed
 			// sibling does not rebuild the environment for an idle view.
 			let host = m.view.main_region();
-			let pending = cx.stage_tick.is_none() || m.view.sync_pending();
+			let pending = wake_draft.is_some() || cx.stage_tick.is_none() || m.view.sync_pending();
 			let mut apply = |ui: &mut Document, _: NodeId| {
 				let env =
 					environment.get_or_insert_with(|| env(surfaces, cx, pane, cell, held, ui.now));
-				let drawn = m.view.sync(ui, surface, env);
+				let mut drawn = m.view.sync(ui, surface, env);
+				if Some(key) == live_id
+					&& let Some(draft) = wake_draft.take()
+					&& surface
+						.doc()
+						.get(&draft.node)
+						.is_some_and(|n| surface.doc().node_epoch(n) == draft.epoch)
+					&& m.view.replayed(*draft)
+				{
+					drawn |= m.view.sync(ui, surface, env);
+				}
 				m.remark |= drawn;
 				changed |= drawn;
 			};
@@ -1318,6 +1372,13 @@ impl Views {
 			);
 			if !applied && pending {
 				apply(ui, host);
+			}
+			if resumed
+				&& let Some(reading) = &reading
+				&& let Some((index, offset)) = m.view.block_item(surface, reading)
+			{
+				// Even the same surface key can remount during sync.
+				grid.resume_item(m.view.main_region(), index, offset, paragraph);
 			}
 			let doc = surface.doc();
 			let dock = doc.get("dock");
@@ -1342,7 +1403,6 @@ impl Views {
 			}
 		}
 		let inline = tail.and_then(|key| surfaces.get(key));
-		let live_id = surfaces.live_id();
 		// A hibernated session surface keeps its dock as the live one does:
 		// its composer still edits, only no working row pulses.
 		let live_inline = inline.filter(|s| {
@@ -1367,13 +1427,6 @@ impl Views {
 			grid.set_floor(live.and_then(|(view, s)| view.floor(ui, s)));
 			grid.set_slot(live.and_then(|(view, _)| view.slot(ui)));
 			grid.suppress_scrollbar(live_inline.is_some_and(View::empty_chat));
-		});
-		let work = inline.and_then(|s| {
-			let doc = s.doc();
-			Some(doc.subtree_epoch(doc.get("dock")?))
-		});
-		ui.memo::<part::Chat, _>(grid.dock(), work, |ui, _| {
-			grid.set_live(ui, inline.is_some_and(|s| !s.is_hibernated() && working(s)));
 		});
 		// The IME composition in the grid's field draws in the edited view's
 		// focused editor, at the caret the field sits at ([`Self::place_caret`]).
@@ -1490,6 +1543,13 @@ impl Views {
 			// The scrollbar's minimap: the transcript's prompts, read off
 			// the same layout as the track is drawn by.
 			if m.remark || m.fitted != measured || m.marked != revision {
+				if surface.chat()
+					&& surface.has_dock()
+					&& !grid.follows()
+					&& let Some((top, _)) = measured
+				{
+					self.reading = m.view.reading_at(ui, surface, top, self.reading.take());
+				}
 				m.remark = false;
 				m.marked = revision;
 				if let Some(marks) = m.view.marks(ui, surface) {
@@ -1584,8 +1644,10 @@ impl Views {
 			// would land unasked once the link is back (tern-sdk#375). Send
 			// acts on the user's own draft instead: it waits, once however
 			// often it is pressed, and goes after the draft's edits if the
-			// composer still offers it.
+			// composer still offers it. A program lost for good gets none
+			// ([`Views::drop_input`]).
 			let stale = term.input_held();
+			let lost = term.screen().surfaces().lost();
 			let waits = stale || m.view.unsent();
 			let send = if waits {
 				None
@@ -1597,7 +1659,9 @@ impl Views {
 			let outs = m.held.drain(..).chain(m.view.take());
 			for out in outs.chain(send.map(Output::Event)) {
 				match out {
-					Output::Event(event) if waits && sends(term.screen().surfaces(), m.key, &event) => {
+					Output::Event(event)
+						if waits && !lost && sends(term.screen().surfaces(), m.key, &event) =>
+					{
 						m.send = Some(event);
 					},
 					Output::Event(_) if stale => {},
@@ -1668,6 +1732,9 @@ impl Views {
 						asks.push(Ask::Copy(text));
 					},
 					Output::Open { target, mods } => asks.push(Ask::Open { pane, target, mods }),
+					Output::OpenOutputPath { cwd, paths, mods, owner } => {
+						asks.push(Ask::OpenOutputPath { pane, cwd, paths, mods, owner });
+					},
 					Output::OpenCommit { hash } => asks.push(Ask::OpenCommit { pane, hash }),
 					Output::ReviewChanges => asks.push(Ask::ReviewChanges { pane }),
 					Output::MoveSession => asks.push(Ask::MoveSession { pane }),
@@ -2227,7 +2294,6 @@ impl Views {
 		grid.set_floor(None);
 		grid.set_slot(None);
 		grid.suppress_scrollbar(false);
-		grid.set_live(ui, false);
 		grid.set_aside(ui, None);
 		grid.set_caret(ui, None);
 		grid.set_composer_stays(false);
@@ -2290,14 +2356,16 @@ impl Views {
 	}
 
 	/// Puts `text` in the live view's composer editor `node` in place of its
-	/// draft, the caret at byte `cursor`, telling the program
-	/// ([`View::redraft`]); false when that editor is gone.
+	/// draft, the caret at byte `cursor`, telling the program; the last
+	/// `kept` bytes of `text` are the draft's own and stay
+	/// ([`View::redraft`]). False when that editor is gone.
 	pub fn redraft(
 		&mut self,
 		ui: &mut Document,
 		term: &mut Terminal,
 		node: &str,
 		text: &str,
+		kept: usize,
 		cursor: usize,
 	) -> bool {
 		// Asleep, the draft stays here and on the screen until the wake
@@ -2308,7 +2376,7 @@ impl Views {
 			};
 			let redrafted = self
 				.active_inline_mut(term)
-				.and_then(|view| view.redraft(ui, node, text, cursor))
+				.and_then(|view| view.redraft(ui, node, text, kept, cursor))
 				.is_some();
 			if redrafted {
 				let decor = text.is_empty().then_some(Value::Null);
@@ -2320,7 +2388,7 @@ impl Views {
 		}
 		let Some(event) = self
 			.live_mut(term)
-			.and_then(|view| view.redraft(ui, node, text, cursor))
+			.and_then(|view| view.redraft(ui, node, text, kept, cursor))
 		else {
 			return false;
 		};
@@ -2355,7 +2423,8 @@ impl Views {
 			let mut text = draft.text.clone();
 			let cursor = range.start + with.len();
 			text.replace_range(range, with);
-			return self.redraft(ui, term, &draft.node, &text, cursor);
+			let kept = text.len() - cursor;
+			return self.redraft(ui, term, &draft.node, &text, kept, cursor);
 		}
 		let Some(edited) = self
 			.live_mut(term)
@@ -2637,6 +2706,15 @@ impl Views {
 		self.uncovered(key)?.block_native(surface, block)
 	}
 
+	/// The original image under the pointer in one of the pane's surfaces.
+	pub fn image_at(&self, ui: &Document, term: &Terminal, hit: NodeId) -> Option<Arc<[u8]>> {
+		let surfaces = term.screen().surfaces();
+		self
+			.mounted
+			.iter()
+			.find_map(|m| m.view.image_at(ui, surfaces, hit))
+	}
+
 	/// The rendered markdown block under viewport point `at` in any of the
 	/// pane's surfaces ([`View::markdown_at`]).
 	pub fn markdown_at(&self, ui: &Document, at: Vec2) -> Option<tern_surface::MarkdownAt> {
@@ -2724,6 +2802,9 @@ pub(super) enum Sizing {
 	Local,
 	/// Only the viewport moves during a shrink or after the program exits.
 	Fixed,
+	/// Only the viewport moves, its end on the pane's foot, while the software
+	/// keyboard slides.
+	Covered,
 }
 
 /// Reserves the views' edge and fits the grid. The host applies any
@@ -2742,6 +2823,7 @@ pub(super) fn plan(
 	let fit = match sizing {
 		Sizing::Live | Sizing::Local => grid.fit(ui, term),
 		Sizing::Fixed => grid.fit_viewport(ui),
+		Sizing::Covered => grid.fit_covered(ui),
 	};
 	Planned { size, fit }
 }
@@ -2761,6 +2843,33 @@ impl Views {
 		self.fit_pending = true;
 	}
 
+	/// Drops what waits at `now` for a program lost for good, whose text
+	/// `term` keeps: what it was to get must not reach the one that runs once
+	/// its host is back. What was typed joins the text, which outlives the
+	/// views, but not in the field `shown`: the recovered draft shown there
+	/// ([`crate::session::Pane::unsent_shown`]) has it already.
+	pub(super) fn drop_input(
+		&mut self,
+		term: &mut Terminal,
+		shown: Option<&(SurfaceId, String)>,
+		now: f64,
+	) {
+		for m in &mut self.mounted {
+			m.view.set_offline(true, now);
+			for (node, text, cursor) in m.view.take_drafts() {
+				if shown.is_some_and(|(key, field)| *key == m.key && *field == node) {
+					continue;
+				}
+				term
+					.screen_mut()
+					.keep_lost_draft(m.key, &node, &text, cursor);
+			}
+			m.send = None;
+			m.held.extend(m.view.take());
+			m.held.retain(|out| !out.is_input());
+		}
+	}
+
 	/// Hands the views the pane's `notes` when they changed since the
 	/// views took them, or a view mounted since.
 	pub fn sync_notes(&mut self, ui: &mut Document, notes: &crate::session::PaneNotes) {
@@ -2772,6 +2881,38 @@ impl Views {
 			m.view.set_notes(ui, notes.list.clone());
 		}
 		self.request_fit();
+	}
+
+	/// The chat message shown that `at` is in, and its surface.
+	pub fn held(
+		&self,
+		ui: &Document,
+		term: &Terminal,
+		at: NodeId,
+	) -> Option<(SurfaceId, tern_surface::select::Held)> {
+		self.mounted.iter().filter(|m| !m.under).find_map(|m| {
+			let surface = term.screen().surfaces().get(m.key)?;
+			let main = m.view.main_region();
+			ui.ancestors(at)
+				.any(|n| n == main)
+				.then(|| m.view.held(ui, surface, at))
+				.flatten()
+				.map(|held| (m.key, held))
+		})
+	}
+
+	/// The view drawing surface `key`.
+	pub fn view(&self, key: SurfaceId) -> Option<&View> {
+		self.mounted.iter().find(|m| m.key == key).map(|m| &m.view)
+	}
+
+	/// [`Self::view`], mutably.
+	pub fn view_mut(&mut self, key: SurfaceId) -> Option<&mut View> {
+		self
+			.mounted
+			.iter_mut()
+			.find(|m| m.key == key)
+			.map(|m| &mut m.view)
 	}
 
 	/// Where the window's text selection lies in the pane's surfaces
@@ -3553,6 +3694,12 @@ pub fn leave_web(app: &mut Tern) -> bool {
 		.surfaces_only_mut(id)
 		.is_some_and(|views| views.blur_web(ui));
 	if left {
+		// Tapping the page disengages a phone's composer. Escape is an
+		// explicit handoff: the next physical key belongs to the transcript.
+		if super::phone::client(app) {
+			super::softkeys::resume(app, true);
+			super::stage::focus_grid(app);
+		}
 		app.render();
 	}
 	left
@@ -3600,6 +3747,17 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 				crate::plugins::notes::event(app, pane, &owner, &id, act);
 			},
 			Ask::Open { pane, target, mods } => super::open_url(app, pane, &target, mods),
+			Ask::OpenOutputPath { pane, cwd, paths, mods, owner } => {
+				let pane = app.session.mirror_host(pane).unwrap_or(pane);
+				super::termlinks::open_output_path(
+					app,
+					pane,
+					cwd.as_deref().map(AsRef::as_ref),
+					paths,
+					mods,
+					owner,
+				);
+			},
 			Ask::OpenRow { pane, target } => {
 				app.ui.clear_selection();
 				super::open_url(app, pane, &target, Modifiers::default());
@@ -3687,7 +3845,13 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 				} else {
 					Detail::Tooltip
 				};
-				let items = kit_menu(pane, key, &node, item.as_deref(), items, detail);
+				let mut items = kit_menu(pane, key, &node, item.as_deref(), items, detail);
+				if from.is_none()
+					&& let Some(hit) = app.ui.hit_test(x, y)
+					&& let Some(copy) = menus::copy_image_item(app, pane, hit)
+				{
+					items.insert(0, copy);
+				}
 				match from {
 					Some(from) => menus::rise(app, from, x, y, items),
 					None => menus::open_at(app, x, y, items),
@@ -3982,21 +4146,6 @@ fn editing_id(surfaces: &stencil_term::Surfaces) -> Option<SurfaceId> {
 	} else {
 		surfaces.live_id()
 	}
-}
-
-/// Whether the chat works on a turn: its dock holds the working row
-/// ([`part::Chat::Working`]), which the phone's back pill names the turn of
-/// ([`Grid::set_live`]).
-fn working(surface: &stencil_term::Surface) -> bool {
-	let doc = surface.doc();
-	let mut stack: Vec<_> = doc.get("dock").into_iter().collect();
-	while let Some(node) = stack.pop() {
-		if part::chat(node) == Some(part::Chat::Working) {
-			return true;
-		}
-		stack.extend(doc.children(node));
-	}
-	false
 }
 
 /// Every occurrence of `query` in the nodes of `term`'s inline surfaces

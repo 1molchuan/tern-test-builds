@@ -68,6 +68,39 @@ impl Pane {
 	}
 }
 
+/// The texts a finger can select in a message follow the message's own part
+/// and slots, though the texts themselves did not change.
+#[test]
+fn a_messages_said_texts_follow_its_part_and_slots() {
+	let mut pane = Pane::new();
+	let text = |id: &str| json!({"id": id, "k": "text", "p": {"text": id}});
+	pane.main(&[
+		json!({"id": "c", "k": "card", "p": {"chatPart": "prompt", "head": "h"}, "c": [
+			text("h"),
+			text("b"),
+			{"id": "l", "k": "text", "p": {"text": "l", "role": "label"}},
+		]}),
+		json!({"id": "n", "k": "col", "c": [text("o")]}),
+	]);
+	let said = |pane: &Pane| {
+		["h", "b", "l", "o"].map(|id| {
+			let el = pane.el(id).expect("drawn");
+			pane.app.ui.has_class(el, "sf-said")
+		})
+	};
+	assert_eq!(said(&pane), [false, true, false, false]);
+	pane.frame(json!([
+		["set", "c", {"chatPart": "note"}],
+		["set", "n", {"chatPart": "reply"}],
+		["set", "l", {"role": null}],
+	]));
+	pane.sync();
+	assert_eq!(said(&pane), [false, false, false, true]);
+	pane.frame(json!([["set", "c", {"chatPart": "prompt"}], ["move", "o", "main", null]]));
+	pane.sync();
+	assert_eq!(said(&pane), [false, true, true, false]);
+}
+
 #[test]
 fn an_action_sends_its_act_and_copy_copies_the_body() {
 	let mut pane = Pane::new();
@@ -167,4 +200,40 @@ fn a_message_of_a_quiet_surface_neither_flips_nor_sends() {
 	pane.click(retry);
 	pane.sync();
 	assert_eq!(pane.events(), [] as [Value; 0]);
+}
+
+#[test]
+fn updating_a_message_action_replaces_its_icon_in_place() {
+	use stencil_icons::IconHandle;
+	use tern_icons::Icon;
+
+	let mut pane = Pane::new();
+	pane.main(&[message(
+		"m",
+		json!({
+			"author": "omp",
+			"reveal": "always",
+			"actions": [{"act": "retry", "icon": "copy", "title": "Copy"}],
+		}),
+	)]);
+	let button = pane.part("m", "sf-msg-act", "data-act", "retry");
+	let icon_of = |pane: &Pane| {
+		let kids: Vec<_> = pane
+			.app
+			.ui
+			.children(button)
+			.iter()
+			.copied()
+			.filter(|&c| pane.app.ui.node(c).pseudo.is_none())
+			.collect();
+		assert_eq!(kids.len(), 1, "action button holds one icon");
+		IconHandle { root: kids[0] }.current(&pane.app.ui)
+	};
+	assert_eq!(icon_of(&pane), Some(Icon::Copy.any()));
+
+	pane.frame(json!([["set", "m", {
+		"actions": [{"act": "retry", "icon": "check", "title": "Done"}],
+	}]]));
+	pane.sync();
+	assert_eq!(icon_of(&pane), Some(Icon::Check.any()));
 }

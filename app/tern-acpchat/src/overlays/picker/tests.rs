@@ -226,11 +226,12 @@ fn a_models_row_leads_with_the_logo_of_whoever_makes_it() {
 		of(&["gemini", "anthropic", "google-antigravity"])
 	);
 	assert_eq!(logos("vibe", &["devstral-2", "local"]), of(&["mistral", "mistral"]));
-	// OpenCode names the provider in the id, whatever the model is.
+	// OpenCode and Pi name the provider in the id, whatever the model is.
 	assert_eq!(
 		logos("opencode", &["anthropic/claude-opus", "opencode/deepseek-v4-pro", "big-pickle"]),
 		of(&["anthropic", "opencode", "opencode"])
 	);
+	assert_eq!(logos("pi", &["openrouter/anthropic/claude-opus"]), of(&["openrouter"]));
 	// The user's own agent: what the model says, else the agent itself, so
 	// no row of a list stands without a mark.
 	assert_eq!(logos("my-agent", &["qwen3-coder", "wizard-2"]), of(&["qwen-portal", "my-agent"]));
@@ -858,17 +859,18 @@ fn reference_of(id: &str, ours: &[Command], theirs: &[Command], query: &str) -> 
 /// The command reference of the built-in agent `id`; `open`: in a session.
 fn reference_in(id: &str, ours: &[Command], theirs: &[Command], open: bool, query: &str) -> Picker {
 	let agent = stencil_acp::catalog::Agent {
-		id:        id.into(),
-		name:      "The Agent".into(),
-		cli:       None,
-		cli_path:  None,
-		launch:    stencil_acp::catalog::Launch::Native { args: Vec::new() },
-		source:    stencil_acp::catalog::Source::BuiltIn,
-		version:   None,
-		icon:      stencil_acp::catalog::AgentIcon::None,
-		installed: None,
-		available: true,
-		typed:     false,
+		id:         id.into(),
+		name:       "The Agent".into(),
+		cli:        None,
+		cli_path:   None,
+		launch:     stencil_acp::catalog::Launch::Native { args: Vec::new() },
+		source:     stencil_acp::catalog::Source::BuiltIn,
+		version:    None,
+		icon:       stencil_acp::catalog::AgentIcon::None,
+		installed:  None,
+		available:  true,
+		typed:      false,
+		host_tools: true,
 	};
 	Picker::commands(&agent, ours, theirs, open, query)
 }

@@ -48,6 +48,7 @@ impl Screen {
 
 	/// CUP/HVP/VPA: 1-based and relative to the scroll region in origin mode.
 	pub(super) fn cursor_position(&mut self, line: usize, column: usize) {
+		self.shell.finished_lens = None;
 		let in_margins = self.in_margins();
 		let mut line = line.max(1) - 1;
 		let column = column.max(1) - 1;
@@ -410,6 +411,7 @@ impl Screen {
 
 	/// LF/VT/FF: index, plus a carriage return in LNM mode.
 	pub(super) fn linefeed(&mut self) {
+		self.vt.printed += 1;
 		let in_margins = self.in_margins();
 		self.index();
 		if self.modes.newline {
@@ -616,6 +618,7 @@ impl Screen {
 	/// homes the cursor and clears origin mode, reverse video and the
 	/// charsets, keeping the pen and shape.
 	pub(super) fn restore_cursor(&mut self) {
+		self.shell.finished_lens = None;
 		let Some(saved) = self.vt.saved[self.alt_screen() as usize] else {
 			self.cursor_position(1, 1);
 			self.modes.origin = false;
@@ -667,6 +670,88 @@ impl Screen {
 		self.surface_buffer_switched();
 	}
 
+	/// Leaves the alternate screen a killed program left on, and undoes what
+	/// else it set that would keep the shell's prompt from working: the scroll
+	/// region, a hidden cursor, mouse reporting and the alternate screen's
+	/// keyboard flags. The cursor's shape stays: the shell may have set its
+	/// prompt's already.
+	pub(super) fn leave_killed_program(&mut self) {
+		let (shape, shape_set, blink) =
+			(self.look.cursor_shape, self.look.cursor_shape_set, self.modes.cursor_blink);
+		self.vt.top = 0;
+		self.vt.bottom = self.rows - 1;
+		self.toggle_alt(true);
+		self.look.cursor_shape = shape;
+		self.look.cursor_shape_set = shape_set;
+		self.modes.cursor_blink = blink;
+		self.modes.show_cursor = true;
+		self.modes.mouse_tracking = MouseTracking::Off;
+		self.modes.mouse_encoding = MouseEncoding::Legacy;
+		self.vt.key_flags[1] = KeyFlagStack::new();
+	}
+
+	/// The program can't be reached any more, and its last screen is kept to
+	/// be read: nothing will end a synchronized update it held, or draw again
+	/// what a resize cuts ([`Screen::resize`]: the shell's prompt and the
+	/// alternate screen). The update ends, the prompt rewraps as output does,
+	/// and so do the alternate screen's rows, which become the main screen's,
+	/// below what that showed. An empty alternate screen is left.
+	///
+	/// Its surfaces close and nothing they showed is discarded, unlike at an
+	/// exit ([`Screen::close_live_surfaces`]): a `dock` and overlays join
+	/// `main`, a full-screen one anchors below the grid's text, and a running
+	/// command block stops with what it printed.
+	pub fn program_lost(&mut self) {
+		self.settle_reflow();
+		self.lens_lost();
+		// After the lens: output it replays may begin an update too.
+		self.clear_synchronized();
+		let pages = self.keep_surfaces();
+		self.shell.prompt_settings.redraws_prompts = false;
+		if self.alt_screen() {
+			let alt = std::mem::take(&mut self.grid);
+			let empty = reflow::content_rows(alt.iter()) == 0;
+			self.toggle_alt(empty);
+			if !empty {
+				let used = self.end_text();
+				(self.vt.top, self.vt.bottom) = (0, self.rows - 1);
+				self.graphics_scroll(-(used as i32), 0, self.rows - 1);
+				self.elide_stopped();
+				for line in std::mem::replace(&mut self.grid, alt)
+					.into_iter()
+					.take(used)
+				{
+					self.push_history(line);
+				}
+			}
+		}
+		for key in pages {
+			self.anchor_below(key);
+		}
+		self.scroll.lost_rows = Some(reflow::content_rows(self.grid.iter()));
+		self.touch();
+	}
+
+	/// Ends the last line of the grid's text, or the scrollback's when the
+	/// grid shows none, so what is put below starts a line of its own: a full
+	/// row stays wrapped when the text that continued it is erased. Returns how
+	/// many rows of the grid the text takes.
+	pub(super) fn end_text(&mut self) -> usize {
+		let used = reflow::content_rows(self.grid.iter());
+		let history = &mut self.scroll.history;
+		let last = match used.checked_sub(1) {
+			Some(row) => self.grid.get_mut(row),
+			None => history
+				.len()
+				.checked_sub(1)
+				.and_then(|row| history.get_mut(row)),
+		};
+		if let Some(line) = last {
+			line.wrapped = false;
+		}
+		used
+	}
+
 	/// No pen, the default shape, blinking, at the origin.
 	pub(super) fn cursor_reset(&mut self) {
 		self.cursor = Cursor::default();
@@ -692,6 +777,7 @@ impl Screen {
 	/// the scrollback and the graphics are dropped and the alternate screen
 	/// is left.
 	pub(super) fn full_reset(&mut self) {
+		self.vt.printed += 1;
 		self.surfaces_reset();
 		self.shell.bars = bar::Bars::default();
 		if self.alt_screen() {

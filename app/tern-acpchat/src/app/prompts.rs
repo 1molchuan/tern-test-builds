@@ -14,6 +14,7 @@ use super::{
 	ADVICE_STAY, App, Status, Turn, Ui,
 	commands::Ran,
 	requests::{Cancel, Pending},
+	session::By,
 	shell,
 	sign_in::auth_need,
 };
@@ -27,7 +28,7 @@ use crate::{
 	overlays::auth,
 	prompt,
 	reference::{self, Here},
-	transcript::{End, now_ms},
+	transcript::{Carry, End, now_ms},
 	view::{
 		self,
 		dock::{Delivery, Queued},
@@ -43,6 +44,8 @@ pub(super) struct Steer {
 	pub(super) media:  Vec<model::Attachment>,
 	/// The long pastes in its text.
 	pub(super) pastes: Vec<String>,
+	/// What was sent, for a later rewind once the agent takes it.
+	pub(super) sent:   Vec<acp::ContentBlock>,
 	/// How many prompts ahead of the follow-ups were queued before it.
 	pub(super) before: usize,
 }
@@ -372,7 +375,7 @@ impl App {
 			}
 			return;
 		}
-		match self.command(ui, text) {
+		match self.command(ui, text, By::User) {
 			Ran::Not if !self.stand_in(ui, text) => {},
 			Ran::Left(text) => return self.give_back(&text),
 			_ => return,
@@ -435,16 +438,16 @@ impl App {
 		}
 	}
 
-	/// Runs `text` when it is a local slash command; any other goes to the
-	/// agent.
-	pub(super) fn command(&mut self, ui: &mut Ui, text: &str) -> Ran {
+	/// Runs `text`, given `by` the user or by Tern, when it is a local slash
+	/// command; any other goes to the agent.
+	pub(super) fn command(&mut self, ui: &mut Ui, text: &str, by: By) -> Ran {
 		let Some(command) = text.strip_prefix('/') else {
 			return Ran::Not;
 		};
 		let (name, arg) = command
 			.split_once(char::is_whitespace)
 			.unwrap_or((command, ""));
-		self.local(ui, name, arg.trim())
+		self.local_by(ui, name, arg.trim(), by)
 	}
 
 	/// Deals with a command of the agent's own interface that `text` is, but
@@ -496,7 +499,7 @@ impl App {
 		if let Some((line, private)) = shell::command(&line) {
 			self.run_alone(line.to_owned(), private);
 		} else {
-			match self.command(ui, line.trim_end()) {
+			match self.command(ui, line.trim_end(), By::User) {
 				Ran::Done => {},
 				Ran::Not => {
 					if !self.no_session_yet() {
@@ -525,7 +528,8 @@ impl App {
 	fn gate(&self) -> Gate {
 		Gate {
 			// A promptly edited message must not reach the old session while
-			// its replacement is still opening.
+			// its replacement is still opening; a prompt waits while the
+			// agent's program is gone (Restart reopens the session first).
 			session:  self.agent.client.is_some()
 				&& self.session.id.is_some()
 				&& !self.opening_session()
@@ -607,33 +611,9 @@ impl App {
 		attachments: &[Attachment],
 		note: Option<&str>,
 	) -> prompt::Prompt {
-		let none = acp::PromptCapabilities::default();
-		let caps = self.agent.caps().map_or(&none, |c| &c.prompt_capabilities);
 		let (text, history) = tern_mentions::split_handoff(text);
 		let text = self.to_agent(text);
-		let mut built = prompt::build(text, &self.launch.cwd, attachments, caps);
-		if built.dropped > 0 {
-			self.transcript.notice(
-				Tone::Warning,
-				stencil_i18n::tr!("app_prompts.doesn_t_take_images", agent = self.name()),
-			);
-		}
-		// The files the text names have the thumbnails their chips showed.
-		for (index, path) in &built.typed {
-			let chip = self.draft.previews.iter().find(|(p, _)| p == path);
-			built.images[*index] = chip.map(|(_, preview)| preview.blob.clone());
-		}
-		let cut = limit_images(&mut built, &self.agent.images);
-		if cut > 0 {
-			self.transcript.notice(
-				Tone::Warning,
-				stencil_i18n::tr!(
-					"app_prompts.left_out_other_can_t_take_too_large_or_too_many",
-					count = cut,
-					agent = self.name()
-				),
-			);
-		}
+		let mut built = self.attach(text, attachments);
 		if !built.blocks.is_empty()
 			&& let Some(shell) = self.take_shell()
 		{
@@ -658,6 +638,37 @@ impl App {
 		built
 	}
 
+	/// `text` and `attachments` alone as prompt blocks, the files `text` names
+	/// among them, with a notice when images had to stay behind.
+	pub(super) fn attach(&mut self, text: &str, attachments: &[Attachment]) -> prompt::Prompt {
+		let none = acp::PromptCapabilities::default();
+		let caps = self.agent.caps().map_or(&none, |c| &c.prompt_capabilities);
+		let mut built = prompt::build(text, &self.launch.cwd, attachments, caps);
+		if built.dropped > 0 {
+			self.transcript.notice(
+				Tone::Warning,
+				stencil_i18n::tr!("app_prompts.doesn_t_take_images", agent = self.name()),
+			);
+		}
+		// The files the text names have the thumbnails their chips showed.
+		for (index, path) in &built.typed {
+			let chip = self.draft.previews.iter().find(|(p, _)| p == path);
+			built.images[*index] = chip.map(|(_, preview)| preview.blob.clone());
+		}
+		let cut = limit_images(&mut built, &self.agent.images);
+		if cut > 0 {
+			self.transcript.notice(
+				Tone::Warning,
+				stencil_i18n::tr!(
+					"app_prompts.left_out_other_can_t_take_too_large_or_too_many",
+					count = cut,
+					agent = self.name()
+				),
+			);
+		}
+		built
+	}
+
 	/// Sends `prompt` into the running turn: as `_session/steering`, which
 	/// the dock shows until the agent answers, or as another `session/prompt`
 	/// to an agent that steers with one.
@@ -675,14 +686,15 @@ impl App {
 			return;
 		}
 		let request = ext::SteerRequest::new(session, built.blocks);
+		self.request(ext::STEERING, &request, Pending::Steer);
 		self.prompts.steering = Some(Steer {
 			prompt,
 			images: built.images,
 			media: built.media,
 			pastes: built.pastes,
+			sent: request.prompt,
 			before,
 		});
-		self.request(ext::STEERING, &request, Pending::Steer);
 	}
 
 	/// Sends `prompt` as another `session/prompt` while the turn runs. The
@@ -705,6 +717,7 @@ impl App {
 		});
 		let request = acp::PromptRequest::new(session, built.blocks);
 		self.request(acp::AGENT_METHOD_NAMES.session_prompt, &request, Pending::Prompt(None));
+		self.transcript.keep_files(request.prompt);
 	}
 
 	/// The agent answered the steer: taken, it joins the transcript (its own
@@ -725,6 +738,7 @@ impl App {
 				sent: steer.prompt.attachments,
 				..User::live(steer.prompt.text, steer.images, now_ms())
 			});
+			self.transcript.keep_files(steer.sent);
 			// Only prompts held behind this request can join it. Never retry
 			// an earlier refused steer or pull in an explicit follow-up.
 			// Nor a command the agent runs only from a prompt of its own.
@@ -758,16 +772,31 @@ impl App {
 		self.drain_queue(ui);
 	}
 
-	/// What goes ahead of `new` in a session that began without the messages
-	/// before it: all of them, for Antigravity as many as it reads along.
-	pub(super) fn earlier_messages(&self, new: &prompt::Prompt) -> Option<acp::ContentBlock> {
-		let server = self.agent.init.as_ref().and_then(|i| i.agent_info.as_ref());
-		let room = if self.agy() || server.is_some_and(|info| info.name == ext::ANTIGRAVITY) {
+	/// What goes ahead of `new` in a session that began without the
+	/// conversation before it ([`Transcript::rewind_context`]): for Antigravity
+	/// as much as it reads along.
+	///
+	/// [`Transcript::rewind_context`]: crate::transcript::Transcript::rewind_context
+	pub(super) fn earlier_messages(&self, new: &prompt::Prompt) -> Vec<acp::ContentBlock> {
+		let room = if self.antigravity() {
 			agy::REWOUND_PROMPT.saturating_sub(new.text_len())
 		} else {
 			usize::MAX
 		};
-		self.transcript.rewind_context(room)
+		let none = acp::PromptCapabilities::default();
+		let limits = &self.agent.images;
+		let client = self.agent.client.as_ref();
+		self.transcript.rewind_context(&Carry {
+			room,
+			caps: self.agent.caps().map_or(&none, |c| &c.prompt_capabilities),
+			images: ext::ImageLimits {
+				max_bytes:  limits.max_bytes,
+				max_images: limits
+					.max_images
+					.map(|max| max.saturating_sub(new.images.len())),
+			},
+			terminal: &|id: &str| Some(client?.terminal(id)?.output.to_owned()),
+		})
 	}
 
 	/// Sends `prompt` as `session/prompt`.
@@ -781,10 +810,10 @@ impl App {
 			return;
 		}
 		self.drop_undo();
-		if let Some(history) = self.earlier_messages(&built) {
-			built.blocks.insert(0, history);
-		}
-		let request = acp::PromptRequest::new(session, built.blocks);
+		let mut blocks = self.earlier_messages(&built);
+		let earlier = blocks.len();
+		blocks.append(&mut built.blocks);
+		let request = acp::PromptRequest::new(session, blocks);
 		let method = acp::AGENT_METHOD_NAMES.session_prompt;
 		if let Some(label) = prompt.own.and_then(|own| own.label) {
 			// The chat's own: no card of the user's, and nothing of theirs to
@@ -800,6 +829,9 @@ impl App {
 				..User::live(prompt.text.clone(), built.images, now_ms())
 			});
 			self.request(method, &request, Pending::Prompt(Some(prompt.text)));
+			self
+				.transcript
+				.keep_files(request.prompt.into_iter().skip(earlier));
 			self.transcript.name_from_prompt();
 			self.title_prompted();
 			let title = self.transcript.session.title.clone();
@@ -894,7 +926,7 @@ impl App {
 	fn drain_after(&mut self, ui: &mut Ui, continued: bool) {
 		while self.gate().drains() && !self.prompts.queue.is_empty() {
 			let next = self.prompts.queue.remove(0);
-			if self.command(ui, &next.text) == Ran::Not {
+			if self.command(ui, &next.text, By::User) == Ran::Not {
 				let steer = continued && next.delivery == Delivery::Interrupt;
 				self.prompt(ui, next, steer);
 			}

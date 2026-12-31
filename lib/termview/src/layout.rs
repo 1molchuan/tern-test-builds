@@ -60,6 +60,7 @@ impl Grid {
 		let screen = term.screen();
 		let was_pixels = self.view.pixels;
 		self.view.pixels = self.options.smooth_scroll && !screen.alt_screen();
+		let was_on_foot = std::mem::take(&mut self.view.on_foot);
 		if screen.alt_screen() {
 			self.scrolling.motion.clear();
 		}
@@ -70,12 +71,35 @@ impl Grid {
 		// starts the content, and no scrollback, shell row or older block
 		// shows around it.
 		let owner = screen.owning_anchor();
+		if self.chat_transition(screen) {
+			if !self.view.pos.follow && self.view.resume.is_none() {
+				self.view.resume = Some(Resume::FromEnd(self.tail() - self.view.scroll));
+			}
+			self.view.spot = None;
+			self.view.scrolled = None;
+		} else if let Some(Resume::Item { main, .. }) = self.view.resume
+			&& !ui.contains(main)
+		{
+			// The user switched documents before the new one was laid out.
+			self.view.resume = None;
+		}
+		self.view.asleep = owner.and_then(|(_, key)| {
+			screen
+				.surfaces()
+				.get(key)
+				.filter(|s| s.chat())
+				.map(stencil_term::Surface::is_hibernated)
+		});
 		self.surfaces.anchors = if screen.alt_screen() {
 			Vec::new()
 		} else {
 			owner.map_or_else(|| screen.anchors(), |a| vec![a])
 		};
 		let row_h = f64::from(m.h);
+		let rows_h = segments::rows(rows) * row_h;
+		let foot = f64::from(ui.box_size(self.root).h - self.cut(ui) - 2.0 * self.options.padding.y);
+		// The foot slides over rows; a full screen is just cut there.
+		let covered = self.sizing.covered && !screen.alt_screen() && foot < rows_h;
 		let has_box = ui.node(self.root).layout().has_box;
 		self.view.stale = !self.surfaces.blocks.is_empty() && (ui.needs_flush() || !has_box);
 		let next = &mut self.view.spans.next;
@@ -158,6 +182,14 @@ impl Grid {
 			},
 			|(row, _)| i64::from(row) - i64::try_from(offset).unwrap_or(0),
 		);
+		// Under a sliding foot the last row in use stays in sight. The blank
+		// rows below it go first: nothing moves until the foot reaches it.
+		if covered && owner.is_none() {
+			self.view.cursor_at = used() - 1;
+			if end == rows {
+				self.view.pin = Some(0);
+			}
+		}
 		let spans = &mut self.view.spans;
 		if regapped
 			|| spans.blocks != spans.next
@@ -171,11 +203,8 @@ impl Grid {
 		// ending at the rows instead would leave a gap above the dock that
 		// grows with the pane's height and snaps shut a row at a time, the
 		// tail-locked content lurching against a dock gliding with the edge.
-		let floor = if dock > 0.0 {
-			f64::from(ui.box_size(self.root).h - self.cut(ui) - 2.0 * self.options.padding.y)
-		} else {
-			segments::rows(rows) * row_h
-		};
+		// A foot that slides over the rows ends them too.
+		let floor = if dock > 0.0 || covered { foot } else { rows_h };
 		// Seated over a slot, the dock reserves no room at the bottom.
 		let seated = if has_box {
 			self.slotted(ui).is_some()
@@ -185,7 +214,7 @@ impl Grid {
 		let reserved = if seated { 0.0 } else { dock };
 		self.view.view_h = (floor - f64::from(reserved)).max(row_h);
 		let back = i64::try_from(offset).unwrap_or(0);
-		if !self.view.layout.segmented() && !self.view.pixels {
+		if !self.view.layout.segmented() && !self.view.pixels && !covered {
 			self.view.pos = Pos { lead: 0, px: 0.0, follow: offset == 0 };
 			self.view.scroll = self.view.layout.y(-back);
 			self.view.spot = None;
@@ -199,8 +228,18 @@ impl Grid {
 		{
 			self.view.pos = Pos { lead: 0, px: 0.0, follow: offset == 0 };
 			self.view.spot = None;
-			self.scrolling.glide = None;
 			self.scrolling.motion.clear();
+			// Long output leaving the scrollback or folding moves the view by
+			// other than the lines it pushed, too: a glide to a prompt goes on
+			// from there. One whose prompt went ends at its next step.
+			match &mut self.scrolling.glide {
+				Some(Glide { from, aim: Aim::Prompt { generation, .. }, .. })
+					if *generation != screen.history_generation() =>
+				{
+					*from = self.view.layout.y(-back);
+				},
+				glide => *glide = None,
+			}
 		}
 		let mut top = self.view.pos.lead - back;
 		if !self.view.pos.follow
@@ -220,9 +259,39 @@ impl Grid {
 				self.view.pos.follow = true;
 			}
 		}
+		let mut awaiting_item = false;
 		let s = if self.view.pos.follow {
 			self.view.clamped = false;
 			self.tail()
+		} else if let Some(resume) = self.view.resume {
+			let tail = self.tail();
+			let want = match resume {
+				Resume::FromEnd(gap) => tail - gap,
+				Resume::Item { main, index, mut offset, within } => {
+					if let Some(anchor) = within {
+						if let Some(el) = ui
+							.item_element(main, index)
+							.filter(|&el| ui.node(el).layout().has_box)
+						{
+							if let Ok(parts) = ui.query_all_in(el, anchor.selector)
+								&& let Some(&part) = parts.get(anchor.index)
+							{
+								offset = ui.offset_in(part, el)[1] + anchor.offset;
+							}
+						} else {
+							awaiting_item = true;
+						}
+					}
+					let origin = ui
+						.parent(main)
+						.map_or_default(|block| ui.offset_in(main, block)[1]);
+					f64::from(
+						origin + ui.node(main).layout().border.top + ui.item_top(main, index) + offset,
+					)
+				},
+			};
+			self.view.clamped = false;
+			want.clamp(0.0, tail)
 		} else {
 			let want = self.view.layout.y(top) + self.view.pos.px;
 			let max = self.view.layout.max_scroll(self.view.view_h);
@@ -235,10 +304,29 @@ impl Grid {
 			s
 		};
 		self.settle(term, s);
+		if self.view.pos.follow || !(self.view.stale || awaiting_item) {
+			self.view.resume = None;
+		}
+		if self.view.pos.follow && owner.is_none() {
+			let last = Some(self.view.cursor_at);
+			if covered {
+				self.view.on_foot = s > self.view.layout.tail(rows_h, self.view.pin, last);
+			} else if was_on_foot && !self.sizing.covered {
+				// The foot rests, and the terminal took the rows that fit: less
+				// than one is left between the last row in use and the foot. A
+				// finger may hold the band meanwhile.
+				let used = i64::from(term.screen().used_rows());
+				let left = foot - (self.view.layout.y(used - 1) + row_h - s);
+				if (0.0..row_h).contains(&left) && self.scrolling.band.over == 0.0 {
+					wheel::spring_from(ui, self, left as f32);
+				}
+			}
+		}
 		if self.view.pos.follow {
 			self.view.spot = None;
 			self.let_go(ui, None);
 		} else if self.view.spot.is_none()
+			&& !awaiting_item
 			&& !self.view.clamped
 			&& !self.view.stale
 			&& ui.node(self.root).layout().has_box

@@ -1,9 +1,7 @@
 //! Subagent, relay, plan and extension-card tests.
 
-use stencil_acp::catalog::MessageCut;
-
 use super::*;
-use crate::{Cut, transcript::ChildPart};
+use crate::transcript::ChildPart;
 
 #[test]
 fn agy_launch_completion_does_not_finish_the_child_or_mix_parallel_reports() {
@@ -467,6 +465,119 @@ fn reveal_folds_open_every_enclosing_card() {
 	] {
 		let node = at(&nodes, id).unwrap_or_else(|| panic!("{id} on screen"));
 		assert_eq!(node.props()["collapsed"], false, "{id} is open");
+	}
+}
+
+/// Calls chained past the nesting limit all draw, the deep ones side by side
+/// in the innermost card, and each can still be revealed.
+#[test]
+fn a_long_chain_of_nested_calls_draws_every_call() {
+	const CALLS: usize = 4_000;
+	let mut t = Transcript::new();
+	t.submit("go", 0, 1_000);
+	for i in 0..CALLS {
+		let mut call = json!({"sessionUpdate": "tool_call", "toolCallId": format!("c{i}"),
+			"title": "step", "kind": "other", "status": "completed"});
+		if i > 0 {
+			call["_meta"] = json!({"parentToolCallId": format!("c{}", i - 1)});
+		}
+		apply(&mut t, call, 1_100);
+	}
+	assert_eq!(t.tool("c3999").expect("the last call").parent.as_deref(), Some("c3998"));
+
+	let nodes = render(&t);
+	let ids: Vec<String> = [0, 1, 15, 16, 17, CALLS - 1]
+		.iter()
+		.map(|i| tool_node(&t, &format!("c{i}")).expect("on screen"))
+		.collect();
+	for id in &ids {
+		assert!(at(&nodes, id).is_some(), "{id} is drawn");
+	}
+	let container = |id: &str| id.rsplit_once('.').map(|(card, _)| card.to_owned());
+	assert_eq!(container(&ids[3]).as_ref(), Some(&ids[2]), "the last level still nests");
+	assert_eq!(container(&ids[4]).as_ref(), Some(&ids[2]), "deeper calls sit beside it");
+	assert_eq!(container(&ids[5]).as_ref(), Some(&ids[2]));
+	let innermost = at(&nodes, &ids[2]).expect("the innermost card");
+	let drawn = innermost
+		.child_nodes()
+		.iter()
+		.filter(|n| n.kind() == "tool")
+		.count();
+	assert_eq!(drawn, CALLS - 16, "no call is lost");
+
+	let keys = t.reveal_folds("c3999");
+	for i in [0, 15, CALLS - 1] {
+		assert!(keys.contains(&format!("c{i}")), "c{i} opens");
+	}
+}
+
+/// Agents nested past the limit draw in the innermost agent node, and so do a
+/// deep agent's calls once it is done; their updates still patch them.
+#[test]
+fn calls_of_deeply_nested_agents_draw_and_update() {
+	let mut t = Transcript::new();
+	t.submit("go", 0, 1_000);
+	t.subagent(None, spawned("a0", "Agent", "Work", None), 1_100);
+	for i in 1..40 {
+		let owner = format!("a{}", i - 1);
+		t.subagent(Some(&owner), spawned(&format!("a{i}"), "Agent", "Work", None), 1_100);
+	}
+	for update in [
+		json!({"sessionUpdate": "tool_call", "toolCallId": "deep", "title": "ls", "kind": "execute", "status": "in_progress"}),
+		json!({"sessionUpdate": "tool_call_update", "toolCallId": "deep", "status": "completed"}),
+	] {
+		assert!(thread(&mut t, "a39", update, 1_200));
+	}
+	assert_eq!(t.tool("a39").expect("the last agent").children, ["deep"]);
+	let last = tool_node(&t, "a39").expect("on screen");
+	assert!(last.ends_with(".tool:a15.a15/agent.tool:a39"), "{last}");
+	assert!(at(&render(&t), &last).is_some(), "the last agent is drawn while it works");
+
+	for i in (0_usize..40).rev() {
+		let owner = i.checked_sub(1).map(|owner| format!("a{owner}"));
+		let ended = state(&format!("a{i}"), SubagentState::Completed);
+		t.subagent(owner.as_deref(), ended, 1_300);
+	}
+	let nodes = render(&t);
+	let id = tool_node(&t, "deep").expect("on screen");
+	assert!(id.ends_with(".tool:a15.a15/agent.tool:deep"), "{id}");
+	let card = at(&nodes, &id).expect("the deep call");
+	assert_eq!(card.props()["status"], "done");
+}
+
+/// The row of a Codex thread counts with the card of the call that lists it,
+/// so its calls draw where a reveal looks for them wherever the limit falls.
+#[test]
+fn a_collab_calls_threads_draw_at_any_depth() {
+	for above in 14..=17 {
+		let mut t = Transcript::new();
+		t.submit("go", 0, 1_000);
+		let under = |mut call: Value, parent: Option<String>| {
+			if let Some(parent) = parent {
+				call["_meta"] = json!({ "parentToolCallId": parent });
+			}
+			call
+		};
+		let step = |id: &str| {
+			json!({"sessionUpdate": "tool_call", "toolCallId": id, "title": "step", "kind": "other",
+				"status": "completed"})
+		};
+		for i in 0_usize..above {
+			let parent = i.checked_sub(1).map(|parent| format!("c{parent}"));
+			apply(&mut t, under(step(&format!("c{i}")), parent), 1_100);
+		}
+		let spawn = json!({"sessionUpdate": "tool_call", "toolCallId": "spawn", "title": "spawnAgent",
+			"kind": "other", "status": "completed", "rawInput": {"prompt": "Audit",
+				"receiverThreadIds": ["thr"], "agentsStates": {"thr": {"status": "completed"}}}});
+		apply(&mut t, under(spawn, Some(format!("c{}", above - 1))), 1_100);
+		assert!(thread(&mut t, "thr", step("one"), 1_200));
+		assert!(thread(&mut t, "thr", under(step("two"), Some("one".to_owned())), 1_200));
+
+		let nodes = render(&t);
+		for id in ["spawn", "thr", "one", "two"] {
+			let node = tool_node(&t, id).expect("on screen");
+			assert!(at(&nodes, &node).is_some(), "{above} above: {node} is drawn");
+		}
 	}
 }
 
@@ -1790,21 +1901,22 @@ fn fork_points_name_the_last_message_with_its_fingerprint_and_occurrence() {
 	// Rewinding to a prompt cuts after the answer before it.
 	let (first, seventh) = (point(1), point(7));
 	t.submit("f", 0, 6_000);
-	let air = Some(MessageCut::Air);
-	assert_eq!(t.rewind_point(0, air), Rewind::Start);
-	assert_eq!(t.rewind_point(2, air), Rewind::At(Cut::After(first)));
-	assert_eq!(t.rewind_point(8, air), Rewind::At(Cut::After(seventh)));
-	assert_eq!(t.rewind_point(8, None), Rewind::WithContext(8), "whole forks cannot cut");
-	assert_eq!(t.rewind_point(10, air), Rewind::WithContext(10), "no message id");
+	let cut = Some(Cut::Message);
+	assert_eq!(t.rewind_point(0, true, cut), Rewind::Start);
+	assert_eq!(t.rewind_point(2, true, cut), Rewind::At(Fork::Answer(first)));
+	assert_eq!(t.rewind_point(8, true, cut), Rewind::At(Fork::Answer(seventh)));
+	assert_eq!(t.rewind_point(8, true, None), Rewind::WithContext(8), "whole forks can't cut");
+	assert_eq!(t.rewind_point(8, false, cut), Rewind::WithContext(8), "no forks");
+	assert_eq!(t.rewind_point(10, true, cut), Rewind::WithContext(10), "no message id");
 	// A live prompt never told its id; a replayed one did.
-	let by_prompt = Some(MessageCut::UserMessage);
-	assert_eq!(t.rewind_point(2, by_prompt), Rewind::WithContext(2));
+	let by_prompt = Some(Cut::Prompt);
+	assert_eq!(t.rewind_point(2, true, by_prompt), Rewind::WithContext(2));
 	t.update(0, |entry| {
 		if let Entry::User(user) = entry {
 			user.message = Some("u1".into());
 		}
 	});
-	assert_eq!(t.rewind_point(2, by_prompt), Rewind::At(Cut::Turn("u1".into())));
+	assert_eq!(t.rewind_point(2, true, by_prompt), Rewind::At(Fork::Prompt("u1".into())));
 
 	let nodes = render(&t);
 	for entry in [0, 2, 4, 10] {

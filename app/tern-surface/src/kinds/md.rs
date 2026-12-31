@@ -147,10 +147,11 @@ type MarkHosts = Rc<RefCell<Vec<(NodeId, String)>>>;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Mark {
-	span:      Span,
-	part:      Option<String>,
+	span:         Span,
+	part:         Option<String>,
+	leading_icon: Option<String>,
 	/// The text a collapsed paste the mark labels stands for.
-	expansion: Option<Rc<str>>,
+	expansion:    Option<Rc<str>>,
 }
 
 /// The pasted text a drawn mark (`.sf-pasted`) stands for
@@ -161,7 +162,8 @@ fn read_marks(node: &Node, p: Props<'_>) -> Vec<Mark> {
 	if let Some(label) = p.str("marks") {
 		return vec![Mark { span: Span::plain(label), ..Mark::default() }];
 	}
-	p.arr("marks")
+	let mut marks: Vec<_> = p
+		.arr("marks")
 		.iter()
 		.enumerate()
 		.filter_map(|(i, item)| {
@@ -171,9 +173,28 @@ fn read_marks(node: &Node, p: Props<'_>) -> Vec<Mark> {
 				node.part_card(&part).map(|_| part)
 			});
 			let expansion = item.get("expansion").and_then(|v| v.as_str()).map(Rc::from);
-			Some(Mark { span, part, expansion })
+			let leading_icon = item
+				.get("leadingIcon")
+				.and_then(|v| v.as_str())
+				.map(str::to_owned);
+			Some(Mark { span, part, leading_icon, expansion })
 		})
-		.collect()
+		.collect();
+	// `marked` matches literal text, choosing the first mark on ties. Never
+	// draw one model's logo on another chip with the same visible label.
+	if marks.len() > 1 && marks.iter().any(|m| m.leading_icon.is_some()) {
+		let mut first: HashMap<&str, &mut Option<String>> = HashMap::default();
+		for mark in &mut marks {
+			if let Some(icon) = first.get_mut(mark.span.t.as_str()) {
+				if **icon != mark.leading_icon {
+					**icon = None;
+				}
+			} else {
+				first.insert(&mark.span.t, &mut mark.leading_icon);
+			}
+		}
+	}
+	marks
 }
 
 /// One chunk.
@@ -882,8 +903,8 @@ fn typed(
 /// Whether `typing` (for `id`) needs [`pace`] to run at `now`: when
 /// `settle` is true (out of sight or returning), any tracked stream whose
 /// document node moved past what it last showed, stopped streaming, or
-/// disappeared must catch up immediately even if `!behind`; otherwise only
-/// a stream whose next typing step is due.
+/// disappeared must catch up immediately even without a deadline; otherwise
+/// only a stream whose next typing step is due.
 fn typing_due(doc: &TermDoc, id: &str, typing: &Typing, now: f64, settle: bool) -> bool {
 	if !settle {
 		return typing.ready(now);
@@ -1288,6 +1309,25 @@ pub(crate) fn reveal_hit(
 	Some(Ok((target, nth.saturating_sub(skipped))))
 }
 
+/// The viewport boxes of the text drawn from occurrence `nth` of `query` in
+/// drawn `md` node `m`'s Markdown source, for one crossing markup, which the
+/// drawn text does not hold; empty when it draws none (a link's URL).
+pub(crate) fn hit_rects(
+	ui: &Document,
+	m: &Mounted,
+	query: &crate::find::Query,
+	nth: usize,
+) -> Vec<gfx::Rect> {
+	let rects = || {
+		let hit = query.find_in(source(m)?).nth(nth)?;
+		let (from, to) = text_span(ui, m, hit.start, hit.end)?;
+		// Markup alone has its ends the wrong way round, on the texts beside it.
+		source_span(ui, m, from, to)?;
+		Some(ui.text_rects(from, to).into_vec())
+	};
+	rects().unwrap_or_default()
+}
+
 /// Opens the folded step of thought body `id`'s [`rail`] that holds
 /// occurrence `nth` of `query`, for find to show it; true when it opened one.
 pub(crate) fn open_hit(cx: &mut Cx<'_>, id: &str, query: &crate::find::Query, nth: usize) -> bool {
@@ -1439,13 +1479,22 @@ fn marked_spans(
 				continue;
 			}
 		}
-		let Some(mark) = mark.filter(|m| m.part.is_some() || m.expansion.is_some()) else {
+		let Some(mark) =
+			mark.filter(|m| m.part.is_some() || m.expansion.is_some() || m.leading_icon.is_some())
+		else {
 			run.push(span);
 			continue;
 		};
 		prose_spans(ui, el, std::mem::take(&mut run), linked);
 		let start = ui.children(el).len();
-		prose_spans(ui, el, vec![span], linked);
+		let icon = mark.leading_icon.as_deref().and_then(crate::icons::named);
+		if let Some(id) = span.href.as_deref().and_then(fleet_ref) {
+			fleet_chip(ui, el, &span, id, icon);
+		} else if linked {
+			text::append_with_icon(ui, el, std::slice::from_ref(&span), icon);
+		} else {
+			text::append_with_icon(ui, el, &with_files(vec![span]), icon);
+		}
 		let chip = match ui.children(el).get(start..) {
 			Some(&[only]) if !ui.node(only).is_text() => only,
 			Some(children) if !children.is_empty() => {
@@ -1498,7 +1547,7 @@ fn prose_spans(ui: &mut Document, el: NodeId, spans: Vec<Span>, linked: bool) {
 			Some(id) => {
 				let id = id.to_owned();
 				flush(ui, std::mem::take(&mut run));
-				fleet_chip(ui, el, &span, &id);
+				fleet_chip(ui, el, &span, &id, None);
 			},
 			None => run.push(span),
 		}
@@ -1518,7 +1567,13 @@ pub fn fleet_ref(href: &str) -> Option<&str> {
 /// Draws fleet mention `span` of item `id` into `parent` as a chip: the
 /// state's glyph, then the text, in the state's color, titled with the
 /// name, its state and what a click does.
-fn fleet_chip(ui: &mut Document, parent: NodeId, span: &Span, id: &str) {
+fn fleet_chip(
+	ui: &mut Document,
+	parent: NodeId,
+	span: &Span,
+	id: &str,
+	icon: Option<tern_icons::Icon>,
+) {
 	let chip = ui.create(Tag::Span);
 	ui.add_class(chip, "sf-fleet");
 	ui.set_attr(chip, "data-fleet", id.to_owned());
@@ -1535,7 +1590,10 @@ fn fleet_chip(ui: &mut Document, parent: NodeId, span: &Span, id: &str) {
 	} else {
 		ui.set_attr(chip, "title", tr!("md.fleet_chip_bare", name = span.t.as_str()));
 	}
-	ui.append_text(chip, &span.t);
+	let label = text::append_leading_icon(ui, chip, &span.t, icon);
+	if !label.is_empty() {
+		ui.append_text(chip, label);
+	}
 	ui.append(parent, chip);
 }
 
@@ -1708,12 +1766,12 @@ fn code_file(code: &str) -> Option<Vec<Span>> {
 
 /// The path `found` in `chars` as written, a `path` span linked to it.
 ///
-/// The link is the path (`%` and `#` escaped, as a link target's path is
-/// `%XX`-decoded) and its position as a fragment: `#L12`, `#L12C4` or
+/// The link is the path with shell-escaped spaces decoded (`%` and `#`
+/// URL-encoded), plus its position as a fragment: `#L12`, `#L12C4` or
 /// `#L10-L20`, which the host opens at that line.
 fn file_span(chars: &[char], found: &Found) -> Span {
 	let mut href = String::with_capacity(found.path.len() + 12);
-	for &c in &chars[found.path.clone()] {
+	for c in found.path_chars(chars) {
 		match c {
 			'%' => href.push_str("%25"),
 			'#' => href.push_str("%23"),
@@ -1794,9 +1852,9 @@ mod tests {
 	#[test]
 	fn marks_take_the_earliest_then_longest_match() {
 		let mark = |t: &str, part: Option<&str>| Mark {
-			span:      Span { t: t.into(), s: "accent strong".into(), ..Span::default() },
-			part:      part.map(str::to_owned),
-			expansion: None,
+			span: Span { t: t.into(), s: "accent strong".into(), ..Span::default() },
+			part: part.map(str::to_owned),
+			..Mark::default()
 		};
 		let marks = [mark("#1", None), mark("#12", Some("marks.1")), mark("", None)];
 		assert_eq!(marked("see #12 and #1.", &marks).unwrap(), [

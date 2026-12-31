@@ -16,6 +16,7 @@
 //! the save state) under it ([`phone_top`]); the file view's toolbar floats
 //! at the foot as one pill (`stencil_editor::FileView::set_touch`).
 
+use stencil_code::LineRange;
 use stencil_editor::{Bar, FileView};
 use stencil_ui::{Document, NodeId, PointerButton, RetainedComponent, Tag, ui};
 use tern_icons::Icon;
@@ -26,7 +27,9 @@ use crate::{
 	session::{Body, Pane, file::FileRef},
 	settings::{AUTO_SAVE_MS, AutoSave, FileSettings},
 	view::{
-		Tern, phone,
+		Tern,
+		guard::{self, Closing, Target},
+		phone,
 		phone_nav::{self, Crumb},
 		touch::{self, Haptic},
 	},
@@ -408,7 +411,7 @@ fn done(app: &mut Tern) {
 	app.render();
 }
 
-/// Opens `file` at `line` (1-based) as the phone's file page.
+/// Opens `file` at `line` as the phone's file page.
 ///
 /// It is pushed over the focused pane, Back named `back`'s label (else for
 /// that pane) and
@@ -418,7 +421,7 @@ fn done(app: &mut Tern) {
 pub fn open_page(
 	app: &mut Tern,
 	file: FileRef,
-	line: Option<u32>,
+	line: Option<LineRange>,
 	origin: plugins::Origin,
 	back: Option<Return>,
 ) -> Option<u64> {
@@ -527,8 +530,14 @@ pub fn phone_pop(app: &mut Tern, pane: u64, levels: usize) {
 /// Closes file page `id`, its caller back as it stood ([`Return`], once it
 /// went: [`sweep`]): at once when nothing would be lost; with unsaved text,
 /// once it saved when auto-save is on, else after asking
-/// ([`super::sheets::ask_leave`]). False unless it went at once.
+/// ([`super::sheets::ask_leave`]). A block of another kind (a notebook, an
+/// HTML file's browser block) closes as anywhere else ([`guard::close`]): a
+/// changed notebook asks, and the answer finishes the close, which uncovers
+/// the pane under it. False unless it went at once.
 fn leave(app: &mut Tern, id: u64) -> bool {
+	if app.session.pane(id).is_some_and(|p| p.file().is_none()) {
+		return guard::close(app, Target::Pane(id)) == Closing::Closed;
+	}
 	if super::loses_text(app, id) {
 		if matches!(app.session.settings.files.auto_save, AutoSave::Off) {
 			super::sheets::ask_leave(app, id);

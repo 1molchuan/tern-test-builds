@@ -54,9 +54,7 @@ pub(super) fn task<'a>(tool: &'a Tool, cx: &Cx<'a>) -> Card {
 	});
 	if tool.runs_workflow() {
 		workflow(tool, cx, &mut card);
-	} else if input_value(tool, "receiverThreadIds").is_some()
-		|| input_value(tool, "agentThreadId").is_some()
-	{
+	} else if tool.lists_agents() {
 		collab(tool, cx, &mut card);
 	} else {
 		subagent(tool, cx, &mut card);
@@ -148,11 +146,8 @@ fn agent_card<'a>(
 	let key = format!("{}/agent", tool.id);
 	if let Some(agent) = observed.filter(|_| working) {
 		body.extend(tail(agent, cx));
-		body.extend(
-			cx.children(tool)
-				.filter(|child| cx.transcript.observed().any(|a| a.tool.id == child.id))
-				.map(|child| super::node(child, cx)),
-		);
+		let subagent = |call: &Tool| cx.transcript.observed().any(|a| a.tool.id == call.id);
+		body.extend(cx.nested(tool, subagent));
 		body.push(acts(agent, Some(&key)));
 	} else if observed.is_some_and(|a| matches!(a.log, Log::Local(_))) {
 		if !tool.said.is_empty() {
@@ -160,7 +155,7 @@ fn agent_card<'a>(
 		}
 	} else {
 		body.extend(worktree(tool));
-		body.extend(cx.children(tool).map(|child| super::node(child, cx)));
+		body.extend(cx.nested(tool, |_| true));
 		match tool.status {
 			ToolStatus::Done => {
 				if let Some(report) = report(tool, prompt) {

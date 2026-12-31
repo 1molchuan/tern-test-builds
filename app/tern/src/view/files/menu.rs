@@ -10,7 +10,7 @@ use tern_icons::Icon;
 
 use super::{
 	Tern,
-	file::{FileRef, Where},
+	file::{FileRef, Where, send::SendPath},
 	input, ops,
 };
 use crate::{
@@ -88,30 +88,6 @@ fn copy_path_menu(many: bool) -> MenuItem {
 	.lead(Icon::Copy)
 }
 
-/// Upload Files… and Download for a remote root's rows (`folder`: the
-/// menu is a folder's, which takes uploads); none on this machine's.
-#[cfg(desktop)]
-fn transfer_rows(local: bool, folder: bool) -> Vec<MenuItem> {
-	let mut items = Vec::new();
-	if !local {
-		if folder {
-			items.push(row(
-				&stencil_i18n::tr!("files_carly.files_menu.upload_files"),
-				Icon::ArrowUp,
-				"",
-				|app| ops::upload_files(app, true),
-			));
-		}
-		items.push(row(
-			&stencil_i18n::tr!("files_carly.explorer.download_local"),
-			Icon::Download,
-			"",
-			ops::download,
-		));
-	}
-	items
-}
-
 /// Reveal in Finder, or the platform's file manager (local roots only).
 fn reveal_row() -> MenuItem {
 	row(&stencil_platform::reveal_label(), Icon::FolderGo, "alt+cmd+r", ops::reveal_in_finder)
@@ -148,21 +124,35 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 		return;
 	};
 	let rows = filetree::top_most(root);
+	let (_, flat, sel) = root.shown();
+	let include_children = !rows.is_empty() && sel.len() > rows.len();
 	let rows = if rows.is_empty() {
 		input::cursor(app).into_iter().collect()
 	} else {
 		rows
 	};
-	let kinds: Vec<bool> = rows
-		.iter()
-		.filter_map(|&i| super::row_path(app, i))
-		.map(|(_, _, d)| d)
-		.collect();
-	let target = match kinds.as_slice() {
-		[] => return area(app, x, y),
-		[false] => Target::File,
-		[true] => Target::Folder,
-		many => Target::Many(many.iter().all(|d| !d)),
+	// Sending a folder sends no contents. Include explicitly selected children
+	// in tree order, but keep the other actions on the top-most rows.
+	let send_path = |i| {
+		let (host, path, folder) = super::row_path(app, i)?;
+		Some(SendPath { file: FileRef { host, path }, folder })
+	};
+	let paths: Rc<[SendPath]> = if include_children {
+		flat
+			.rows()
+			.iter()
+			.enumerate()
+			.filter(|(_, row)| sel.contains(&row.tail))
+			.filter_map(|(i, _)| send_path(i))
+			.collect()
+	} else {
+		rows.iter().copied().filter_map(send_path).collect()
+	};
+	let target = match paths.first() {
+		None => return area(app, x, y),
+		Some(_) if rows.len() > 1 => Target::Many(paths.iter().all(|p| !p.folder)),
+		Some(path) if path.folder => Target::Folder,
+		Some(_) => Target::File,
 	};
 	let local = local(app);
 	let paste = can_paste(app);
@@ -171,17 +161,13 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 		.focused()
 		.is_some_and(|p| p.term.is_some() && p.file().is_none());
 	let one = !matches!(target, Target::Many(_));
-	let first = rows
-		.first()
-		.and_then(|&i| super::row_path(app, i))
-		.map(|(host, path, _)| FileRef { host, path });
 	let mut head = Vec::new();
 	let mut folder = Vec::new();
 	let mut hand = Vec::new();
 	if let Target::Many(_) = target {
 		head.push(MenuItem::section(stencil_i18n::tr!(
 			"files_carly.files_menu.n_items",
-			count = kinds.len()
+			count = rows.len()
 		)));
 	}
 	match target {
@@ -213,9 +199,7 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 					],
 				),
 			]);
-			if target == Target::File
-				&& let Some(file) = &first
-			{
+			if let [SendPath { file, .. }] = &*paths {
 				let outside = local.then(|| {
 					let path = file.path.clone();
 					row(
@@ -228,7 +212,6 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 					)
 				});
 				head.extend(super::file::open_with_menu(app, file, outside));
-				hand.push(super::file::send_item(file));
 			}
 		},
 		Target::Folder => {
@@ -261,7 +244,7 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 				));
 			}
 			head.extend([
-				new_row(),
+				new_row(ops::Destination::Cursor),
 				menus::icon_row(
 					stencil_i18n::tr!("files_carly.file_context_menu.terminal_here"),
 					Icon::Terminal,
@@ -297,6 +280,7 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 		},
 		Target::Many(false) => {},
 	}
+	hand.push(super::file::send_item(paths));
 	if terminal && target != Target::Folder {
 		let label = if one {
 			stencil_i18n::tr!("files_carly.files_menu.insert_path")
@@ -310,7 +294,27 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 		hand.push(reveal_row());
 	}
 	#[cfg(desktop)]
-	hand.extend(transfer_rows(local, target == Target::Folder));
+	if !local && target == Target::Folder {
+		hand.push(row(
+			&stencil_i18n::tr!("files_carly.files_menu.upload_files"),
+			Icon::ArrowUp,
+			"",
+			|app| ops::upload_files(app, true),
+		));
+	}
+	#[cfg(desktop)]
+	let download = !local;
+	#[cfg(wasm)]
+	let download = ops::can_download(app);
+	// A desktop asks for a folder of its own first; a browser downloads.
+	#[cfg(desktop)]
+	let label = stencil_i18n::tr!("files_carly.explorer.download_local");
+	#[cfg(wasm)]
+	let label = stencil_i18n::tr!("files_carly.files_menu.download");
+	#[cfg(any(desktop, wasm))]
+	if download {
+		hand.push(row(&label, Icon::Download, "", ops::download));
+	}
 	let mut edit = Vec::new();
 	if super::order::manual(app) {
 		let mut steps = Vec::new();
@@ -359,7 +363,7 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 			&stencil_i18n::tr!("files_carly.files_menu.paste"),
 			Command::Paste.icon(),
 			"cmd+v",
-			ops::paste,
+			|app| ops::paste(app, ops::Destination::Cursor),
 		));
 	}
 	let trash = vec![
@@ -376,40 +380,40 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 }
 
 /// New: a file and a folder, one row.
-fn new_row() -> MenuItem {
+fn new_row(dest: ops::Destination) -> MenuItem {
 	menus::icon_row(stencil_i18n::tr!("files_carly.file_context_menu.new"), Icon::Plus, vec![
 		button(
 			&stencil_i18n::tr!("files_carly.files_menu.new_file"),
 			Icon::FilePlus,
 			"cmd+n",
-			|app| ops::new_entry(app, false),
+			move |app| ops::new_entry(app, false, dest),
 		),
 		button(
 			&stencil_i18n::tr!("files_carly.files_menu.new_folder"),
 			Icon::FolderPlus,
 			"shift+cmd+n",
-			|app| ops::new_entry(app, true),
+			move |app| ops::new_entry(app, true, dest),
 		),
 	])
 }
 
 /// The empty area's menu.
 pub fn area(app: &mut Tern, x: f32, y: f32) {
-	let items = general(app);
+	let items = general(app, ops::Destination::Root);
 	menus::open_at(app, x, y, items);
 }
 
 /// The header ⋯ button's menu (the empty area's) under the button
 /// `button`, which toggles it.
 pub fn more(app: &mut Tern, button: NodeId) {
-	let items = general(app);
+	let items = general(app, ops::Destination::Cursor);
 	menus::toggle_below(app, button, items);
 }
 
 /// New (file, folder) · Paste · Collapse all · Pin/Follow · Open folder… ·
 /// Sort By › and the view toggles · Reveal root in Finder (Upload Files…
 /// on another host). Without a root only Open folder… and the view.
-fn general(app: &Tern) -> Vec<MenuItem> {
+fn general(app: &Tern, dest: ops::Destination) -> Vec<MenuItem> {
 	let s = &app.session.settings.file_tree;
 	let pinned = app
 		.session
@@ -424,13 +428,13 @@ fn general(app: &Tern) -> Vec<MenuItem> {
 	let mut make = Vec::new();
 	let mut tree = Vec::new();
 	if has_root {
-		make.push(new_row());
+		make.push(new_row(dest));
 		if can_paste(app) {
 			make.push(row(
 				&stencil_i18n::tr!("files_carly.files_menu.paste"),
 				Command::Paste.icon(),
 				"cmd+v",
-				ops::paste,
+				move |app| ops::paste(app, dest),
 			));
 		}
 		tree.extend([

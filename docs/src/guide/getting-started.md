@@ -64,6 +64,54 @@ iPhone, iPad and Android are also on
 - **Phones and tablets:** see [Tern on iPhone, iPad and
   Android](../guides/mobile.md).
 
+### Nix
+
+On Linux (x86-64, ARM64) and Apple silicon macOS, the repository's flake
+compiles Tern on your machine. Name the release to install:
+
+```sh
+nix profile install github:stencil-hq/tern/v<version>
+```
+
+or add it to your own flake:
+
+```nix
+{
+  inputs.tern.url = "github:stencil-hq/tern/v<version>";
+}
+```
+
+```nix
+{
+  environment.systemPackages = [ inputs.tern.packages.${pkgs.stdenv.hostPlatform.system}.tern ];
+}
+```
+
+Releases after 1.0.8 have the flake. Without a version, Nix builds the newest
+development code instead. A Tern that Nix installed doesn't update itself:
+update it with Nix.
+
+### Check your copy
+
+Tern's official desktop sources are [stencil.so/tern](https://stencil.so/tern),
+[build.stencil.so/tern](https://build.stencil.so/tern) and
+[github.com/stencil-hq/tern](https://github.com/stencil-hq/tern). The app at
+tern.build is an unrelated project that also installs a `Tern.app` and a
+`tern` command.
+
+Stencil's macOS builds are signed with an Apple Developer ID and notarized
+by Apple. macOS may ask you to confirm opening an app downloaded from the
+internet, but it doesn't warn that it can't check Tern for malware, and you
+never need **Open Anyway** in System Settings. If you see that warning, don't
+bypass it. Check which app you have:
+
+```sh
+codesign --verify --strict -R '=anchor apple generic and identifier "so.stencil.tern" and certificate leaf[subject.OU] = "VTLHGQC72S"' /Applications/Tern.app && echo "Signed by Stencil"
+```
+
+It prints `Signed by Stencil` for Stencil's Tern and an error for any other
+app or a modified copy. If Tern is in `~/Applications`, use that path.
+
 ## First launch
 
 Tern opens a window with a shell block: a terminal running your login shell

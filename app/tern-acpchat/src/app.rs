@@ -40,7 +40,7 @@ use crate::{
 	clips::Clips,
 	composer::{Composer, Preview},
 	files::Files,
-	history::{self, History},
+	history::History,
 	ledger::Ledger,
 	model::Entry,
 	msg::Msg,
@@ -318,6 +318,8 @@ impl Ui {
 struct App {
 	/// How the chat was launched.
 	launch:       Launch,
+	/// The user's home folder, where Antigravity keeps its settings.
+	home:         Option<PathBuf>,
 	/// The TSP connection's settings and waker.
 	tsp:          Tsp,
 	/// The agent: its install, its process and what it said about itself.
@@ -730,7 +732,7 @@ fn params(value: &impl Serialize) -> Value {
 impl App {
 	/// The chat for `launch`, its welcome card on screen.
 	fn new(mut launch: Launch, options: Options, ui: &mut Ui) -> Self {
-		let mut history = History::load(launch.state_dir.join(history::FILE));
+		let mut history = History::open(&launch.state_dir);
 		history.set_cwd(launch.cwd.clone());
 		let logo = view::welcome::logo_svg(&launch.agent.icon).and_then(|bytes| {
 			let id = ui
@@ -782,9 +784,10 @@ impl App {
 			requests: Requests::default(),
 			prompts: Prompts::default(),
 			status: Status::default(),
+			// An elevated daemon takes no reports.
 			resume_token: std::env::var(osc::RESUME_TOKEN_ENV)
 				.ok()
-				.filter(|t| (22..=64).contains(&t.len())),
+				.filter(|t| (22..=64).contains(&t.len()) && !stencil_os::user::is_elevated()),
 			transcript,
 			carried: launch.carried.take(),
 			overlays: Stack::default(),
@@ -831,6 +834,7 @@ impl App {
 			diagnostics: Diagnostics::new(),
 			jobs: Jobs::default(),
 			leave: Leave::default(),
+			home: std::env::home_dir().filter(|home| home.is_absolute()),
 			launch,
 		}
 	}
@@ -843,6 +847,18 @@ impl App {
 	/// Whether the agent is Tern's own Antigravity entry.
 	fn agy(&self) -> bool {
 		self.launch.agent.id == "agy" && self.launch.agent.source == Source::BuiltIn
+	}
+
+	/// Whether the agent is Tern's own Pi entry.
+	fn pi(&self) -> bool {
+		self.launch.agent.id == "pi" && self.launch.agent.source == Source::BuiltIn
+	}
+
+	/// Whether the agent is Antigravity: Tern's own entry, or another that
+	/// says so.
+	fn antigravity(&self) -> bool {
+		let server = self.agent.init.as_ref().and_then(|i| i.agent_info.as_ref());
+		self.agy() || server.is_some_and(|info| info.name == ext::ANTIGRAVITY)
 	}
 
 	/// The limits the dock shows: the connection's quota snapshot, else the

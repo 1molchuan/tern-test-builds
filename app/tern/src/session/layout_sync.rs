@@ -17,7 +17,7 @@ use std::collections::{HashSet, VecDeque};
 
 use serde::Serialize;
 
-use super::attach::{SavedTab, Structure};
+use super::attach::{SavedPane, SavedTab, Structure};
 use crate::layout::{Axis, Dir, Node, Sheet, Split};
 
 /// What a window knows of the structure its daemon keeps for it.
@@ -110,9 +110,12 @@ impl LayoutSync {
 /// window's tab of its own; a block the window closed (its program ended)
 /// stays closed, and one theirs closed does not come back. A session or
 /// tab only the window changed is the window's; one both changed is
-/// theirs, with the window's blocks opened and closed in it. Each block
-/// ends up in one tab at most. What the window shows (its session, tab and
-/// size) stays its own as it adopts the result.
+/// theirs, with the window's blocks opened and closed in it. The Files
+/// width merges separately: theirs wins only if they resized it. So does a
+/// block that went from a file's text to its viewer or page, or back: the
+/// window's stands where only the window did that. Each block ends up in one
+/// tab at most. What the window shows (its session, tab and size) stays its
+/// own as it adopts the result.
 pub(super) fn rebase(base: &Structure, mine: &Structure, mut theirs: Structure) -> Structure {
 	let ids = |s: &Structure| -> HashSet<u64> { s.panes.iter().map(|p| p.id).collect() };
 	let (before, now, there) = (ids(base), ids(mine), ids(&theirs));
@@ -139,24 +142,32 @@ pub(super) fn rebase(base: &Structure, mine: &Structure, mut theirs: Structure) 
 	}
 	for tab in &mine.tabs {
 		let was = base.tabs.iter().find(|t| t.id == tab.id);
-		match (theirs.tabs.iter().position(|t| t.id == tab.id), was) {
-			// Only the window changed it.
-			(Some(at), Some(was)) if same(was, &theirs.tabs[at]) => theirs.tabs[at] = tab.clone(),
-			// Both did: theirs, with the blocks the window opened in it.
-			(Some(at), _) => {
-				for id in blocks(tab) {
-					if opened.contains(&id) {
-						place(&mut theirs.tabs[at], tab, id);
-					}
-				}
-			},
-			// The window opened it.
-			(None, None) => theirs.tabs.push(tab.clone()),
-			// Theirs closed it: what the window opened in it stays there.
-			(None, Some(_)) if blocks(tab).iter().any(|id| opened.contains(id)) => {
+		let Some(incoming) = theirs.tabs.iter_mut().find(|t| t.id == tab.id) else {
+			// The window opened it, or opened blocks in a tab theirs closed.
+			if was.is_none() || blocks(tab).iter().any(|id| opened.contains(id)) {
 				theirs.tabs.push(tab.clone());
-			},
-			(None, Some(_)) => {},
+			}
+			continue;
+		};
+		if let Some(was) = was {
+			let files_width = if incoming.files_width == was.files_width {
+				tab.files_width
+			} else {
+				incoming.files_width
+			};
+			// A resize alone is no change to the rest of the tab.
+			incoming.files_width = was.files_width;
+			if same(was, incoming) {
+				*incoming = SavedTab { files_width, ..tab.clone() };
+				continue;
+			}
+			incoming.files_width = files_width;
+		}
+		// Keep their layout, with the blocks the window opened in it.
+		for id in blocks(tab) {
+			if opened.contains(&id) {
+				place(incoming, tab, id);
+			}
 		}
 	}
 	// Each block in one tab at most (the first), and only blocks still
@@ -171,6 +182,17 @@ pub(super) fn rebase(base: &Structure, mine: &Structure, mut theirs: Structure) 
 		.tabs
 		.retain_mut(|tab| keep_blocks(tab, |id| live.contains(&id) && placed.insert(id)));
 	theirs.panes.retain(|p| !closed.contains(&p.id));
+	for pane in &mut theirs.panes {
+		if let Some(shown) = mine.panes.iter().find(|p| p.id == pane.id)
+			&& let Some(was) = base.panes.iter().find(|p| p.id == pane.id)
+			&& was.file.is_some() != shown.file.is_some()
+			// Theirs left it as it was; or it became the file's viewer or page
+			// here, where theirs merely moved its caret or scrolled.
+			&& (same(was, pane) || (shown.file.is_none() && same_file(was, pane)))
+		{
+			*pane = shown.clone();
+		}
+	}
 	theirs.panes.extend(
 		mine
 			.panes
@@ -205,6 +227,11 @@ pub(super) fn rebase(base: &Structure, mine: &Structure, mut theirs: Structure) 
 	theirs
 }
 
+/// Whether `a` and `b` are file blocks of one file.
+fn same_file(a: &SavedPane, b: &SavedPane) -> bool {
+	matches!((&a.file, &b.file), (Some(a), Some(b)) if a.path == b.path)
+}
+
 /// Whether `a` and `b` say the same.
 fn same(a: &impl Serialize, b: &impl Serialize) -> bool {
 	match (serde_json::to_value(a), serde_json::to_value(b)) {
@@ -219,6 +246,7 @@ fn blocks(tab: &SavedTab) -> Vec<u64> {
 	let mut ids = tab.root.leaves();
 	ids.extend(tab.pips.iter().map(|pip| pip.pane));
 	ids.extend(tab.sheets.iter().flat_map(Sheet::panes));
+	ids.extend(tab.terminal_glimpse);
 	ids
 }
 
@@ -231,6 +259,10 @@ fn blocks(tab: &SavedTab) -> Vec<u64> {
 /// sheet theirs lost goes beside the focused block too: nothing stays in no
 /// tab, and the window parts it from a Workplane as it adopts the result.
 fn place(tab: &mut SavedTab, mine: &SavedTab, id: u64) {
+	if mine.terminal_glimpse == Some(id) && tab.terminal_glimpse.is_none() {
+		tab.terminal_glimpse = Some(id);
+		return;
+	}
 	let first = tab.root.leaves().first().copied().unwrap_or(tab.focus);
 	let plane = matches!((&tab.root, &mine.root), (Node::Leaf(a), Node::Leaf(b)) if a == b);
 	if let Some(sheet) = mine
@@ -337,6 +369,7 @@ fn keep_blocks(tab: &mut SavedTab, mut keep: impl FnMut(u64) -> bool) -> bool {
 		sheet.tiles.retain(|tile| kept && keep(tile.pane));
 		kept
 	});
+	tab.terminal_glimpse.take_if(|id| !keep(*id));
 	if gone.len() == leaves.len() {
 		if tab.pips.is_empty() {
 			return false;
@@ -431,6 +464,31 @@ mod tests {
 		let s = rebase(&base, &mine, theirs);
 		assert_eq!(tabs(&s), [(10, vec![2, 3]), (11, vec![5])]);
 		assert_eq!(panes(&s), [2, 3, 5]);
+	}
+
+	#[test]
+	fn a_files_resize_and_an_incoming_split_in_the_same_tab_both_stay() {
+		let base = structure(vec![(10, leaf(2))]);
+		let mut mine = base.clone();
+		mine.tabs[0].files_width = Some(320);
+		let theirs = structure(vec![(10, split(20, leaf(2), leaf(3)))]);
+		let s = rebase(&base, &mine, theirs);
+		assert_eq!(tabs(&s), [(10, vec![2, 3])]);
+		assert_eq!(s.tabs[0].files_width, Some(320));
+	}
+
+	#[test]
+	fn an_incoming_files_resize_wins_the_width_but_not_the_tab_name() {
+		let mut base = structure(vec![(10, leaf(2))]);
+		base.tabs[0].files_width = Some(320);
+		let mut mine = base.clone();
+		mine.tabs[0].name = Some("work".into());
+		mine.tabs[0].files_width = Some(400);
+		let mut theirs = base.clone();
+		theirs.tabs[0].files_width = Some(440);
+		let s = rebase(&base, &mine, theirs);
+		assert_eq!(s.tabs[0].files_width, Some(440));
+		assert_eq!(s.tabs[0].name.as_deref(), Some("work"));
 	}
 
 	#[test]

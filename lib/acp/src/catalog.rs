@@ -3,7 +3,9 @@
 use std::{ffi::OsStr, path::PathBuf};
 
 use crate::{
-	Dirs, install,
+	Dirs,
+	ext::Cut,
+	install,
 	install::Installed,
 	launch, news,
 	registry::{self, Registry},
@@ -14,27 +16,32 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Agent {
 	/// Stable id: the hello app name and, for built-ins, the CLI's name.
-	pub id:        String,
+	pub id:         String,
 	/// What the UI calls it ("Claude Code").
-	pub name:      String,
+	pub name:       String,
 	/// The CLI a user types for it (`claude`), for built-ins.
-	pub cli:       Option<String>,
+	pub cli:        Option<String>,
 	/// Where its ACP entry point was found on `PATH`.
-	pub cli_path:  Option<PathBuf>,
+	pub cli_path:   Option<PathBuf>,
 	/// How it starts speaking ACP.
-	pub launch:    Launch,
+	pub launch:     Launch,
 	/// Where Tern learned of it.
-	pub source:    Source,
+	pub source:     Source,
 	/// The adapter version Tern runs, when it has one.
-	pub version:   Option<String>,
+	pub version:    Option<String>,
 	/// Its mark.
-	pub icon:      AgentIcon,
+	pub icon:       AgentIcon,
 	/// What Tern installed for it, if anything.
-	pub installed: Option<Installed>,
+	pub installed:  Option<Installed>,
 	/// Whether it can start now (its CLI, runner or install is there).
-	pub available: bool,
+	pub available:  bool,
 	/// Whether typing its CLI in a Tern shell opens Tern's chat.
-	pub typed:     bool,
+	pub typed:      bool,
+	/// Whether the agent can use Tern's file and terminal tools ("host
+	/// tools"). False for an agent that always reads, edits and runs
+	/// commands itself (`pi-acp` never calls ACP `fs/*` or `terminal/*`):
+	/// Settings › Agents then omits the switch that would do nothing.
+	pub host_tools: bool,
 }
 
 /// How an agent is started so that it speaks ACP on stdio.
@@ -89,22 +96,25 @@ pub enum AgentIcon {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Builtin {
 	/// Its id: the hello app name and the CLI a user types.
-	pub id:       &'static str,
+	pub id:         &'static str,
 	/// What the UI calls it.
-	pub name:     &'static str,
+	pub name:       &'static str,
 	/// How it starts speaking ACP.
-	pub launch:   BuiltinLaunch,
+	pub launch:     BuiltinLaunch,
 	/// Its id in the ACP registry (the source of its adapter's version and,
 	/// without a named icon, its icon).
-	pub registry: &'static str,
+	pub registry:   &'static str,
 	/// Where its own release notes are published.
-	pub news:     news::Source,
+	pub news:       news::Source,
 	/// Its `stencil-icons` icon, if it has one.
-	pub icon:     Option<&'static str>,
+	pub icon:       Option<&'static str>,
 	/// The ACP entry point's binary name when it differs from the CLI a user
 	/// types: Mistral Vibe's `vibe` is its TUI, and the `vibe-acp` installed
 	/// beside it speaks ACP.
-	pub acp_bin:  Option<&'static str>,
+	pub acp_bin:    Option<&'static str>,
+	/// Whether the agent can use Tern's file and terminal tools
+	/// ([`Agent::host_tools`]).
+	pub host_tools: bool,
 }
 
 /// How a built-in starts speaking ACP.
@@ -126,35 +136,16 @@ pub enum BuiltinLaunch {
 const CLAUDE_ADAPTER: &str = "@agentclientprotocol/claude-agent-acp";
 /// Codex's adapter package, which is also its `agentInfo.name`.
 pub(crate) const CODEX_ADAPTER: &str = "@agentclientprotocol/codex-acp";
+const PI_ADAPTER: &str = "pi-acp";
 
-/// How an agent is told where `session/fork` cuts the copy. ACP's fork
-/// capability alone copies the whole session.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MessageCut {
-	/// `_meta.jetbrains.air.fork`: after an assistant message
-	/// ([`crate::ext::fork_meta`]).
-	Air,
-	/// `_meta.messageId`: after the turn of a user message
-	/// ([`crate::ext::fork_turn_meta`]).
-	UserMessage,
-}
-
-impl Agent {
-	/// How this agent cuts a fork, when its launch tells that it can.
-	/// Antigravity's does not: only some of its versions cut one
-	/// ([`crate::ext::message_cut`]).
-	pub fn message_cut(&self) -> Option<MessageCut> {
-		match &self.launch {
-			Launch::Npm { package, .. }
-				if matches!(package.as_str(), CLAUDE_ADAPTER | CODEX_ADAPTER) =>
-			{
-				Some(MessageCut::Air)
-			},
-			_ if self.source != Source::BuiltIn => None,
-			_ => match self.id.as_str() {
-				"vibe" => Some(MessageCut::UserMessage),
-				_ => None,
-			},
+impl Launch {
+	/// How this adapter's `session/fork` cuts at a message (AIR's extension);
+	/// `None` for a launch that doesn't tell ([`ext::cut`](crate::ext::cut)).
+	pub fn cut(&self) -> Option<Cut> {
+		match self {
+			Self::Npm { package, .. } if package == CLAUDE_ADAPTER => Some(Cut::Message),
+			Self::Npm { package, .. } if package == CODEX_ADAPTER => Some(Cut::Turn),
+			_ => None,
 		}
 	}
 }
@@ -163,72 +154,94 @@ impl Agent {
 /// chat unless the user switches that off.
 pub const BUILTINS: &[Builtin] = &[
 	Builtin {
-		id:       "claude",
-		name:     "Claude Code",
-		launch:   BuiltinLaunch::Npm {
+		id:         "claude",
+		name:       "Claude Code",
+		launch:     BuiltinLaunch::Npm {
 			package: CLAUDE_ADAPTER,
 			pin:     "0.118.1",
 			cli_env: "CLAUDE_CODE_EXECUTABLE",
 		},
-		registry: "claude-acp",
-		news:     news::Source::Changelog(
+		registry:   "claude-acp",
+		news:       news::Source::Changelog(
 			"https://raw.githubusercontent.com/anthropics/claude-code/main/CHANGELOG.md",
 		),
-		icon:     Some("app-claude"),
-		acp_bin:  None,
+		icon:       Some("app-claude"),
+		acp_bin:    None,
+		host_tools: true,
 	},
 	Builtin {
-		id:       "codex",
-		name:     "Codex",
-		launch:   BuiltinLaunch::Npm {
+		id:         "codex",
+		name:       "Codex",
+		launch:     BuiltinLaunch::Npm {
 			package: CODEX_ADAPTER,
 			pin:     "2.18.0",
 			cli_env: "CODEX_PATH",
 		},
-		registry: "codex-acp",
-		news:     news::Source::Releases { repo: "openai/codex", prefix: "rust-v" },
-		icon:     Some("app-codex"),
-		acp_bin:  None,
+		registry:   "codex-acp",
+		news:       news::Source::Releases { repo: "openai/codex", prefix: "rust-v" },
+		icon:       Some("app-codex"),
+		acp_bin:    None,
+		host_tools: true,
 	},
 	Builtin {
-		id:       "copilot",
-		name:     "GitHub Copilot",
-		launch:   BuiltinLaunch::Native(&["--acp"]),
-		registry: "github-copilot-cli",
-		news:     news::Source::Releases { repo: "github/copilot-cli", prefix: "v" },
-		icon:     None,
-		acp_bin:  None,
+		id:         "copilot",
+		name:       "GitHub Copilot",
+		launch:     BuiltinLaunch::Native(&["--acp"]),
+		registry:   "github-copilot-cli",
+		news:       news::Source::Releases { repo: "github/copilot-cli", prefix: "v" },
+		icon:       None,
+		acp_bin:    None,
+		host_tools: true,
 	},
 	Builtin {
-		id:       "agy",
-		name:     "Antigravity",
-		launch:   BuiltinLaunch::Native(&["acp"]),
-		registry: "antigravity-acp",
-		news:     news::Source::Changelog(
+		id:         "agy",
+		name:       "Antigravity",
+		launch:     BuiltinLaunch::Native(&["acp"]),
+		registry:   "antigravity-acp",
+		news:       news::Source::Changelog(
 			"https://raw.githubusercontent.com/google-antigravity/antigravity-cli/main/CHANGELOG.md",
 		),
-		icon:     Some("app-antigravity"),
-		acp_bin:  None,
+		icon:       Some("app-antigravity"),
+		acp_bin:    None,
+		host_tools: true,
 	},
 	Builtin {
-		id:       "vibe",
-		name:     "Mistral Vibe",
-		launch:   BuiltinLaunch::Native(&[]),
-		registry: "mistral-vibe",
-		news:     news::Source::Changelog(
+		id:         "vibe",
+		name:       "Mistral Vibe",
+		launch:     BuiltinLaunch::Native(&[]),
+		registry:   "mistral-vibe",
+		news:       news::Source::Changelog(
 			"https://raw.githubusercontent.com/mistralai/mistral-vibe/main/CHANGELOG.md",
 		),
-		icon:     None,
-		acp_bin:  Some("vibe-acp"),
+		icon:       None,
+		acp_bin:    Some("vibe-acp"),
+		host_tools: true,
 	},
 	Builtin {
-		id:       "opencode",
-		name:     "OpenCode",
-		launch:   BuiltinLaunch::Native(&["acp"]),
-		registry: "opencode",
-		news:     news::Source::Releases { repo: "anomalyco/opencode", prefix: "v" },
-		icon:     Some("provider-opencode"),
-		acp_bin:  None,
+		id:         "opencode",
+		name:       "OpenCode",
+		launch:     BuiltinLaunch::Native(&["acp"]),
+		registry:   "opencode",
+		news:       news::Source::Releases { repo: "anomalyco/opencode", prefix: "v" },
+		icon:       Some("provider-opencode"),
+		acp_bin:    None,
+		host_tools: true,
+	},
+	Builtin {
+		id:         "pi",
+		name:       "Pi",
+		launch:     BuiltinLaunch::Npm {
+			package: PI_ADAPTER,
+			pin:     "0.0.36",
+			cli_env: "PI_ACP_PI_COMMAND",
+		},
+		registry:   "pi-acp",
+		news:       news::Source::Changelog(
+			"https://raw.githubusercontent.com/earendil-works/pi/main/packages/coding-agent/CHANGELOG.md",
+		),
+		icon:       None,
+		acp_bin:    None,
+		host_tools: false,
 	},
 ];
 
@@ -293,6 +306,7 @@ impl Builtin {
 			installed,
 			available,
 			typed: true,
+			host_tools: self.host_tools,
 		}
 	}
 }
@@ -332,21 +346,22 @@ pub fn detect(inputs: &Inputs<'_>) -> Vec<Agent> {
 /// The user's agent `custom`; available when its program resolves on `path`.
 fn custom_agent(custom: &Custom, path: &OsStr) -> Agent {
 	Agent {
-		id:        custom.id.clone(),
-		name:      custom.name.clone(),
-		cli:       None,
-		cli_path:  None,
-		launch:    Launch::Command {
+		id:         custom.id.clone(),
+		name:       custom.name.clone(),
+		cli:        None,
+		cli_path:   None,
+		launch:     Launch::Command {
 			program: custom.command.clone(),
 			args:    custom.args.clone(),
 			env:     custom.env.clone(),
 		},
-		source:    Source::Custom,
-		version:   None,
-		icon:      AgentIcon::None,
-		installed: None,
-		available: launch::resolve(&custom.command, path).is_some(),
-		typed:     false,
+		source:     Source::Custom,
+		version:    None,
+		icon:       AgentIcon::None,
+		installed:  None,
+		available:  launch::resolve(&custom.command, path).is_some(),
+		typed:      false,
+		host_tools: true,
 	}
 }
 
@@ -409,16 +424,10 @@ mod tests {
 		let claude = agents.iter().find(|agent| agent.id == "claude").unwrap();
 		assert_eq!(claude.version.as_deref(), Some("0.99.0"));
 		assert!(matches!(&claude.launch, Launch::Npm { version, .. } if version == "0.99.0"));
-		let cut = |id: &str| {
-			agents
-				.iter()
-				.find(|a| a.id == id)
-				.expect("a built-in")
-				.message_cut()
-		};
-		assert_eq!(cut("claude"), Some(MessageCut::Air));
-		assert_eq!(cut("codex"), Some(MessageCut::Air));
-		assert_eq!(cut("vibe"), Some(MessageCut::UserMessage));
+		assert_eq!(claude.launch.cut(), Some(Cut::Message));
+		let cut = |id: &str| agents.iter().find(|a| a.id == id).unwrap().launch.cut();
+		assert_eq!(cut("codex"), Some(Cut::Turn));
+		assert_eq!(cut("agy"), None);
 		assert_eq!(cut("opencode"), None, "it copies the whole session");
 	}
 
@@ -466,5 +475,57 @@ mod tests {
 		let spec = crate::launch::spec(&agent, &dirs, bin.as_os_str()).unwrap();
 		assert_eq!(spec.program, acp);
 		assert!(spec.args.is_empty());
+	}
+
+	#[test]
+	fn pi_uses_its_registry_adapter() {
+		let root = tempfile::tempdir().unwrap();
+		let bin = root.path().join("bin");
+		std::fs::create_dir(&bin).unwrap();
+		let dirs = Dirs { agents: root.path().join("agents"), cache: root.path().join("cache") };
+		let registry: Registry = serde_json::from_str(
+			r#"{"version": "1.0.0", "agents": [{
+				"id": "pi-acp", "name": "pi ACP", "version": "0.0.99",
+				"distribution": {"npx": {"package": "pi-acp@0.0.99"}}
+			}]}"#,
+		)
+		.unwrap();
+		let exec = |name: &str, ext: &str| {
+			let file = bin.join(format!("{name}{ext}"));
+			std::fs::write(&file, "#!/bin/sh\n").unwrap();
+			#[cfg(unix)]
+			{
+				use std::os::unix::fs::PermissionsExt as _;
+				std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+			}
+		};
+		let pi = |registry: Option<&Registry>| {
+			detect(&Inputs { path: bin.as_os_str(), dirs: &dirs, registry, custom: &[] })
+				.into_iter()
+				.find(|agent| agent.id == "pi")
+				.unwrap()
+		};
+		let cli_ext = if cfg!(windows) { ".cmd" } else { "" };
+		let runner_ext = if cfg!(windows) { ".exe" } else { "" };
+		// With neither node nor bun, Tern's own Bun runs the adapter where there
+		// is a build of it.
+		exec("pi", cli_ext);
+		let agent = pi(Some(&registry));
+		assert_eq!(agent.available, runtime::supported());
+		assert!(agent.cli_path.is_some());
+		assert_eq!(agent.version.as_deref(), Some("0.0.99"));
+		assert!(matches!(
+			&agent.launch,
+			Launch::Npm { package, version, cli_env }
+				if package == PI_ADAPTER && version == "0.0.99" && *cli_env == "PI_ACP_PI_COMMAND"
+		));
+		assert!(agent.launch.cut().is_none());
+		assert!(!agent.host_tools);
+		// The pin answers without a registry, and a runner makes it available.
+		exec("node", runner_ext);
+		let agent = pi(None);
+		assert!(agent.available);
+		assert_eq!(agent.version.as_deref(), Some("0.0.36"));
+		assert!(matches!(&agent.launch, Launch::Npm { version, .. } if version == "0.0.36"));
 	}
 }

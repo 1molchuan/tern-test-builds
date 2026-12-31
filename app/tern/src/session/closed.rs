@@ -214,6 +214,7 @@ impl Session {
 			pips,
 			sheets,
 			glimpse: None,
+			terminal_glimpse: None,
 			kept: false,
 			files_width: closed.files_width,
 			return_focus: None,

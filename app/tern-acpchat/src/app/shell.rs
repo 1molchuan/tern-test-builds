@@ -112,12 +112,12 @@ impl App {
 
 	/// Runs the user's command `id` again; false when it is none of theirs.
 	pub(super) fn rerun_shell(&mut self, id: &str) -> bool {
-		let Some(input) = self.transcript.shell(id).map(|t| t.raw_input.clone()) else {
+		let Some(tool) = self.transcript.shell(id) else {
 			return false;
 		};
-		let input = input.unwrap_or_default();
-		let line = input["command"].as_str().unwrap_or_default().to_owned();
-		self.run_alone(line, input["private"] == true);
+		let command = tool.raw_input.as_ref().and_then(|i| i["command"].as_str());
+		let (line, private) = (command.unwrap_or_default().to_owned(), tool.private());
+		self.run_alone(line, private);
 		true
 	}
 

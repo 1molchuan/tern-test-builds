@@ -41,6 +41,7 @@ mod url;
 
 use std::{
 	collections::VecDeque,
+	num::NonZeroU64,
 	path::PathBuf,
 	sync::atomic::{AtomicU16, AtomicU64, Ordering},
 };
@@ -507,6 +508,11 @@ struct ScrollState {
 	history:             scrollback::Scrollback,
 	/// Older cold scrollback pages deferred across interactive resize drags.
 	deferred_history:    Option<DeferredHistory>,
+	/// How many rows of text a lost program's screen showed
+	/// ([`Screen::program_lost`]): a resize keeps as many in sight, as far as
+	/// they fit and no marker of hidden output comes before them, for nothing
+	/// will print there. `None` while it has a program.
+	lost_rows:           Option<usize>,
 	/// Lines ever pushed into `history` (the absolute number of grid row 0).
 	pushed:              u64,
 	/// Times the scrollback's absolute numbering changed under its lines
@@ -574,6 +580,9 @@ struct VtState {
 	shift:       usize,
 	/// Last printed character, for REP.
 	last_char:   Option<char>,
+	/// Times text was printed, a line ended or one was cleared
+	/// ([`Screen::printed`]).
+	printed:     u64,
 	/// Kitty keyboard protocol flags for the main (0) and alternate (1)
 	/// screens.
 	key_flags:   [KeyFlagStack; 2],
@@ -680,6 +689,9 @@ struct ShellState {
 	/// The command output being diverted into a lens block (see
 	/// `screen/lens.rs`).
 	lens:             Option<Box<lens::Capture>>,
+	/// The just-finished block a shell hook can still annotate before the
+	/// next prompt. An absolute redraw takes its row back as usual.
+	finished_lens:    Option<SurfaceId>,
 }
 
 /// Requests and state exchanged with the host: notifications, status,
@@ -687,30 +699,33 @@ struct ShellState {
 /// visibility.
 struct HostState {
 	/// The window's visibility, for ?2033 and DSR `? 998 n`.
-	visibility:     Visibility,
+	visibility:          Visibility,
 	/// Desktop notifications (OSC 9/99/777).
-	notifications:  Notifications,
+	notifications:       Notifications,
 	/// The notification capabilities advertised to programs.
-	notify_support: NotifySupport,
+	notify_support:      NotifySupport,
 	/// What the program says it is doing (OSC 7501).
-	status:         Records,
+	status:              Records,
+	/// When the live program next needs to run (OSC 7578); not saved in
+	/// snapshots.
+	keep_awake_until_ms: Option<NonZeroU64>,
 	/// OSC 7577 program resume authentication state (never cleared by resets
 	/// or prompt marks, and never serialized into snapshots).
-	resume:         crate::resume::Verifier,
+	resume:              crate::resume::Verifier,
 	/// OSC 52/5522 clipboard state.
-	clipboard:      Clipboard,
+	clipboard:           Clipboard,
 	/// OSC 22 pointer stacks, main (0) then alternate (1); the protocol
 	/// keeps the two screens separate.
-	pointers:       [PointerStack; 2],
+	pointers:            [PointerStack; 2],
 	/// OS drag and drop (OSC 72).
-	dnd:            Dnd,
+	dnd:                 Dnd,
 	/// OSC 5113 file transfers.
-	transfers:      Transfers,
+	transfers:           Transfers,
 	/// `kitten ssh`'s requests, for the terminal that owns the program's
 	/// pseudoterminal to answer ([`crate::kitten`]), oldest first.
-	kittens:        Vec<crate::kitten::Request>,
+	kittens:             Vec<crate::kitten::Request>,
 	/// A `tmux -CC` client in control mode (`screen/dcs.rs`).
-	tmux:           dcs::TmuxState,
+	tmux:                dcs::TmuxState,
 }
 
 /// Kitty graphics: both buffers' images and placements and their layout
@@ -765,7 +780,7 @@ struct SurfaceState {
 	/// Blobs taken in for mirrors ([`Config::relay_blobs`]), until
 	/// [`Screen::take_relayed_blobs`].
 	relayed_blobs:      Vec<crate::surface::RelayedBlob>,
-	/// Blob ids `image` nodes named that neither the store nor the blob
+	/// Blob ids nodes named that neither the store nor the blob
 	/// cache holds, until [`Screen::take_missing_blobs`].
 	missing_blobs:      Vec<String>,
 	/// The host routes live audio ([`Screen::set_live_audio`]).
@@ -837,6 +852,7 @@ impl Screen {
 				main_stash:          None,
 				history:             scrollback::Scrollback::new(),
 				deferred_history:    None,
+				lost_rows:           None,
 				pushed:              0,
 				renumbered:          0,
 				renumberings:        VecDeque::new(),
@@ -861,6 +877,7 @@ impl Screen {
 				charsets:    [Charset::Ascii; 2],
 				shift:       0,
 				last_char:   None,
+				printed:     0,
 				key_flags:   [KeyFlagStack::new(), KeyFlagStack::new()],
 				active_link: 0,
 				saved_modes: SavedModes::default(),
@@ -897,12 +914,14 @@ impl Screen {
 				bars:             bar::Bars::default(),
 				ahead:            None,
 				lens:             None,
+				finished_lens:    None,
 			},
 			host: HostState {
 				visibility: Visibility::Unknown,
 				notifications: Notifications::new(),
 				notify_support: NotifySupport::default(),
 				status: Records::default(),
+				keep_awake_until_ms: None,
 				resume: crate::resume::Verifier::default(),
 				clipboard,
 				pointers: [PointerStack::new(), PointerStack::new()],
@@ -1195,6 +1214,50 @@ impl Screen {
 		self.modes.show_cursor.then(|| self.cursor_cell_range())
 	}
 
+	/// Whether the program rests right after a prompt for a line: on the main
+	/// screen, or in the lens block its output is diverted into, its cursor
+	/// shown behind text that ends in a colon.
+	///
+	/// Only the colon is looked for (a full-width one too), never a word, and
+	/// with the cursor behind at most two blank cells, which may have wrapped
+	/// to the next row: a form, a progress bar and a program busy in the middle
+	/// of a line show none.
+	#[must_use]
+	pub fn after_prompt(&self) -> bool {
+		const BLANKS: usize = 2;
+		let screen = self.output();
+		let (grid, cursor) = (&screen.grid, &screen.cursor);
+		// In the last column it stays on the character it is behind.
+		let end = cursor.col + usize::from(cursor.wrap_pending);
+		!screen.alt_screen()
+			&& screen.modes.show_cursor
+			&& (0..=cursor.row)
+				.rev()
+				.take_while(|&row| row == cursor.row || grid[row].wrapped)
+				.flat_map(|row| {
+					let cells = grid[row].cells();
+					let end = if row == cursor.row {
+						end.min(cells.len())
+					} else {
+						cells.len()
+					};
+					cells[..end].iter().rev()
+				})
+				.take(BLANKS + 1)
+				.map(|cell| cell.ch())
+				.find(|ch| !matches!(ch, '\0' | ' '))
+				.is_some_and(|ch| matches!(ch, ':' | '\u{ff1a}'))
+	}
+
+	/// Changes each time the program prints text, ends a line or clears one
+	/// (or the screen), in a lens block too, not as a resize rewraps the lines,
+	/// a block's output goes back to the grid, text is selected or the program
+	/// sets a title. Counts for this screen alone: a restored one starts over.
+	#[must_use]
+	pub const fn printed(&self) -> u64 {
+		self.vt.printed
+	}
+
 	/// Whether the cursor sits in the last column with its character
 	/// printed: the next one wraps to the next row first (DECAWM's pending
 	/// wrap).
@@ -1266,6 +1329,21 @@ impl Screen {
 		self.runs_at_range(self.range_row(usize::from(row)))
 	}
 
+	/// Whether a visible cursor sits past column zero on a row with runs.
+	pub(crate) fn cursor_on_content(&self) -> bool {
+		let Some((row, 1..)) = self.cursor() else {
+			return false;
+		};
+		let row = self.range_row(usize::from(row));
+		let Some(line) = self.line_at_range(row) else {
+			return false;
+		};
+		let (cells, _) = Self::run_cells(line, self.selection.range(), self.abs_of_range(row));
+		cells
+			.iter()
+			.any(|cell| cell.multicell().is_none_or(|block| block.is_origin()))
+	}
+
 	/// Range-row counterpart of [`Screen::runs`].
 	#[must_use]
 	pub fn runs_at_range(&self, row: i64) -> Vec<Run> {
@@ -1294,6 +1372,26 @@ impl Screen {
 					.is_some_and(|b| b.is_origin() && b.cells_high() > 1)
 			})
 		})
+	}
+
+	/// Whether each column of range row `row` holds a sized multicell cell
+	/// that stays in its columns; empty when none does.
+	#[must_use]
+	pub fn fixed_columns_at_range(&self, row: i64) -> Vec<bool> {
+		if !self.scroll.blocks || (self.alt_screen() && row < 0) {
+			return Vec::new();
+		}
+		let Some(line) = self.line_at_range(row) else {
+			return Vec::new();
+		};
+		if !line.cells().iter().any(|c| c.multicell().is_some()) {
+			return Vec::new();
+		}
+		line
+			.cells()
+			.iter()
+			.map(|c| c.multicell().is_some())
+			.collect()
 	}
 
 	/// Absolute line number of range row `row` (0 is the live grid's top row,
@@ -1364,6 +1462,29 @@ impl Screen {
 		))
 	}
 
+	/// The cells that can contribute runs, keeping selected trailing blanks.
+	fn run_cells(
+		line: &Line,
+		selection: Option<Selection>,
+		abs: u64,
+	) -> (&[Cell], impl Fn(usize) -> bool + '_) {
+		let cells = line.cells();
+		let span = selection
+			.and_then(|s| s.span(abs, cells.len()))
+			.map(|(from, to)| selection::whole_tabs(cells, from, to));
+		let selected = move |col| span.is_some_and(|span| selection::covers(span, cells, col));
+		let end = cells
+			.iter()
+			.enumerate()
+			.rposition(|(col, cell)| !cell.is_default_blank() || selected(col))
+			// A wide character's spacer, a default blank itself, goes with it.
+			.map_or_default(|last| {
+				let wide = cells[last].width() == Width::Wide;
+				(last + 1 + usize::from(wide)).min(cells.len())
+			});
+		(&cells[..end], selected)
+	}
+
 	/// The runs of `line`, absolute line `abs`, with `selection` and virtual
 	/// `marker` highlighted ([`Screen::runs`]).
 	fn line_runs(
@@ -1372,21 +1493,7 @@ impl Screen {
 		marker: Option<&Marker>,
 		abs: u64,
 	) -> Vec<Run> {
-		let span = selection
-			.and_then(|s| s.span(abs, line.cells().len()))
-			.map(|(from, to)| selection::whole_tabs(line.cells(), from, to));
-		let selected =
-			|col: usize| span.is_some_and(|span| selection::covers(span, line.cells(), col));
-		let end = line
-			.cells()
-			.iter()
-			.enumerate()
-			.rposition(|(col, cell)| !cell.is_default_blank() || selected(col))
-			// A wide character's spacer, a default blank itself, goes with it.
-			.map_or_default(|last| {
-				let wide = line.cells()[last].width() == Width::Wide;
-				(last + 1 + usize::from(wide)).min(line.cells().len())
-			});
+		let (cells, selected) = Self::run_cells(line, selection, abs);
 		let mut virtual_marks = Vec::new();
 		if let Some(marker) = marker {
 			let mut scratch = marks::LineScratch::default();
@@ -1397,14 +1504,11 @@ impl Screen {
 		let mut style = Style::DEFAULT;
 		// Whether the last run holds wide characters.
 		let mut wide = false;
-		let mut col = 0;
-		while col < end {
-			let cell = line.cells()[col];
+		for (col, &cell) in cells.iter().enumerate() {
 			// A block's text is reported once, by its top-left cell.
 			if let Some(block) = cell.multicell()
 				&& !block.is_origin()
 			{
-				col += 1;
 				continue;
 			}
 			let selected = selected(col);
@@ -1464,7 +1568,6 @@ impl Screen {
 					});
 				},
 			}
-			col += 1;
 		}
 		runs
 	}

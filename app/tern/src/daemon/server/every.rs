@@ -12,20 +12,10 @@
 use stencil_hash::HashMap;
 
 use super::*;
-use crate::{daemon::identity::Actor, session::attach::Structure};
-
-/// What a window showing every window showed when it last published. No
-/// window key's structure keeps it ([`split`]), and a phone keeps none of
-/// its own: a relaunched one is welcomed with it.
-#[derive(Debug)]
-pub(super) struct Showing {
-	/// The session.
-	space:  u64,
-	/// Its tab.
-	active: Option<u64>,
-	/// The tab each session showed last: `(session, tab)`.
-	recent: Vec<(u64, u64)>,
-}
+use crate::{
+	daemon::{identity::Actor, wire::Showing},
+	session::attach::Structure,
+};
 
 impl Showing {
 	/// What structure `s` shows.
@@ -80,7 +70,6 @@ pub(super) fn merge(
 		all.panes.extend(s.panes);
 		all.recent.extend(s.recent);
 		all.covers.extend(s.covers);
-		all.reveal = all.reveal.or(s.reveal);
 	}
 	let at: HashMap<u64, usize> = order.iter().enumerate().map(|(at, &id)| (id, at)).collect();
 	// Stable: what `order` lacks keeps its key's order, after the rest.
@@ -120,8 +109,6 @@ pub(super) fn split(
 			kept.tabs.clear();
 			kept.panes.clear();
 			kept.covers.clear();
-			// Windows never publish it: gone once a window's edit goes in.
-			kept.reveal = None;
 			(key.clone(), kept)
 		})
 		.collect();
@@ -144,7 +131,8 @@ pub(super) fn split(
 			.root
 			.leaves()
 			.into_iter()
-			.chain(tab.pips.iter().map(|pip| pip.pane));
+			.chain(tab.pips.iter().map(|pip| pip.pane))
+			.chain(tab.terminal_glimpse);
 		block_key.extend(blocks.map(|pane| (pane, key.clone())));
 		out.entry(key).or_default().tabs.push(tab);
 	}
@@ -188,18 +176,21 @@ pub(super) fn split(
 				.map_err(|error| tracing::warn!(window = %key, %error, "cannot encode a window's part"))
 				.ok()?;
 			let changed = match was {
-				Some(was) => {
-					let mut was = was.clone();
-					was.reveal = None;
-					serde_json::to_string(&was)
-						.ok()
-						.is_none_or(|was| was != json)
-				},
+				Some(was) => serde_json::to_string(was)
+					.ok()
+					.is_none_or(|was| was != json),
 				None => !s.spaces.is_empty() || !s.panes.is_empty(),
 			};
 			changed.then_some((key, json))
 		})
 		.collect()
+}
+
+/// Structure `all` of every window as its windows hear it.
+fn encoded(all: &Structure) -> Option<String> {
+	serde_json::to_string(all)
+		.map_err(|error| tracing::warn!(%error, "cannot encode every window's structure"))
+		.ok()
 }
 
 impl Daemon {
@@ -229,6 +220,11 @@ impl Daemon {
 	/// showed last ([`Showing`]), else what the window focused last shows;
 	/// `None` while no window key keeps one.
 	pub(super) fn every_layout(&self, who: Option<&Actor>) -> Option<String> {
+		encoded(&self.every_structure(who)?)
+	}
+
+	/// [`Daemon::every_layout`] before it is encoded.
+	fn every_structure(&self, who: Option<&Actor>) -> Option<Structure> {
 		let parts = self.window_structures();
 		if parts.is_empty() {
 			return None;
@@ -243,15 +239,14 @@ impl Daemon {
 		if let Some(showing) = who.and_then(|who| self.windows.showing.get(who)) {
 			showing.restore(&mut all);
 		}
-		serde_json::to_string(&all)
-			.map_err(|error| tracing::warn!(%error, "cannot encode every window's structure"))
-			.ok()
+		Some(all)
 	}
 
 	/// Tells the windows showing every window, but `skip`, the structures as
 	/// they are now ([`Daemon::every_layout`]; an empty one once no window
-	/// key keeps any, so their sessions go there too).
-	pub(super) fn tell_every(&self, skip: Option<u64>) {
+	/// key keeps any, so their sessions go there too), to show pane `reveal`
+	/// now, if any ([`Daemon::follow_reveal`]).
+	pub(super) fn tell_every(&self, skip: Option<u64>, reveal: Option<u64>) {
 		let mut to = self
 			.clients
 			.iter()
@@ -261,7 +256,11 @@ impl Daemon {
 			return;
 		}
 		let json = self
-			.every_layout(None)
+			.every_structure(None)
+			.and_then(|mut all| {
+				all.reveal = reveal;
+				encoded(&all)
+			})
 			.unwrap_or_else(|| String::from("{}"));
 		let Some(frame) = framed(&Reply::Layout { json, revision: self.windows.every }) else {
 			return;
@@ -273,17 +272,16 @@ impl Daemon {
 
 	/// Has the windows showing every window open next on the tab structure
 	/// `json` asks windows to show (`tern focus`), if it does: they follow
-	/// it, and publish nothing for that.
-	pub(super) fn follow_reveal(&mut self, json: &str) {
+	/// it, and publish nothing for that. Returns the pane it asks for.
+	pub(super) fn follow_reveal(&mut self, json: &str) -> Option<u64> {
 		// Few structures name one: the others are not read for it.
 		if !json.contains(r#""reveal":"#) {
-			return;
+			return None;
 		}
-		let Ok(s) = serde_json::from_str::<Structure>(json) else {
-			return;
-		};
-		let (Some(_), Some(tab)) = (s.reveal, s.active) else {
-			return;
+		let s = serde_json::from_str::<Structure>(json).ok()?;
+		let pane = s.reveal?;
+		let Some(tab) = s.active else {
+			return Some(pane);
 		};
 		for client in self
 			.clients
@@ -296,6 +294,7 @@ impl Daemon {
 				showing.recent.push((s.space, tab));
 			}
 		}
+		Some(pane)
 	}
 
 	/// Adopts structure `json` that window `by`, showing every window, made
@@ -305,7 +304,7 @@ impl Daemon {
 	/// the other windows showing every window hear the result. Returns the
 	/// revision of the structures together now ([`Windows::every`]).
 	pub(super) fn relay_every(&mut self, by: u64, json: &str) -> u64 {
-		let mine: Structure = match serde_json::from_str(json) {
+		let mut mine: Structure = match serde_json::from_str(json) {
 			Ok(mine) => mine,
 			Err(error) => {
 				tracing::warn!(client = by, %error, "a structure of every window does not read");
@@ -314,12 +313,32 @@ impl Daemon {
 		};
 		if let Some(client) = self.clients.get(&by) {
 			let who = client.conn.identity.actor();
-			self.windows.showing.insert(who, Showing::of(&mine));
+			let showing = Showing::of(&mine);
+			// It may be all that changed: a restart keeps it too.
+			self.saves.relaid |= self.windows.showing.get(&who) != Some(&showing);
+			self.windows.showing.insert(who, showing);
 		}
 		let reordered = self
 			.windows
 			.reorder(mine.spaces.iter().map(|space| space.id).collect());
 		let parts = self.window_structures();
+		if self.legacy_layout_writer(by) {
+			let folders: HashMap<_, _> = parts
+				.iter()
+				.flat_map(|(_, layout)| &layout.spaces)
+				.filter_map(|space| {
+					let folder = space.start_folder.as_deref()?;
+					(!space.key.is_empty()).then_some(((space.id, space.key.as_str()), folder))
+				})
+				.collect();
+			for space in &mut mine.spaces {
+				if let Some(&folder) = folders.get(&(space.id, space.key.as_str()))
+					&& space.start_folder.as_deref() != Some(folder)
+				{
+					space.start_folder = Some(folder.to_owned());
+				}
+			}
+		}
 		let home = parts
 			.first()
 			.map_or_else(|| self.window_of(by), |(key, _)| key.clone());
@@ -337,7 +356,7 @@ impl Daemon {
 		for (key, json) in changed {
 			self.relay_key(by, key, json);
 		}
-		self.tell_every(Some(by));
+		self.tell_every(Some(by), None);
 		self.windows.every
 	}
 }

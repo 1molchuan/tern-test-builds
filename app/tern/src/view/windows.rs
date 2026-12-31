@@ -311,7 +311,7 @@ pub struct Launched {
 	/// What its first tab runs (`tern -e COMMAND`).
 	pub command: Option<String>,
 	/// `tern FILE[:LINE[:COL]]`: the file, opened in a tab of its own.
-	pub file:    Option<(std::path::PathBuf, Option<u32>, Option<u32>)>,
+	pub file:    Option<(std::path::PathBuf, Option<stencil_code::LineRange>, Option<u32>)>,
 }
 
 /// A window's entry among the open windows, gone with the window.
@@ -604,7 +604,8 @@ pub(super) fn carry(app: &mut Tern) {
 	super::account::attach(app, bus.waker(Capability::Account));
 	super::update::start(app, bus.waker(Capability::Update));
 	if let Some(access) = super::account::access(app) {
-		crate::report::start(access.clone());
+		let reports = access.clone();
+		crate::report::start(move || reports.token(crate::report::TOKEN_WAIT).ok());
 		crate::crash::start(access);
 	}
 	super::managed::start(app, &bus.waker(Capability::Managed));
@@ -612,9 +613,8 @@ pub(super) fn carry(app: &mut Tern) {
 
 /// Brings window `app` in step with the settings another window of the
 /// process saved, and wakes the others after a save of its own so each
-/// does. Every window keeps its own copy of the settings and saves it
-/// whole: one that missed another's change would undo it with its next
-/// save (the widget bar a window set up gone after a restart).
+/// does. Each window saves only its edits, but the other windows still
+/// need the new values for rendering and for the next edit.
 fn follow_saves(app: &mut Tern) {
 	let saves = crate::settings::saves();
 	if app.windows.saves == saves {
@@ -647,7 +647,7 @@ fn dock_badge(app: &Tern) -> Option<usize> {
 			let counts = match entry.kind() {
 				// An agent's to answer calls nobody yet.
 				Kind::StatusWait => !super::agent_panel::delegates::was_left(app, entry.pane),
-				Kind::Finished | Kind::Failed => true,
+				Kind::PasswordWait | Kind::Finished | Kind::Failed => true,
 				_ => false,
 			};
 			counts.then_some(entry.pane)
@@ -1704,7 +1704,8 @@ mod tests {
 		assert_eq!(dock_badge(&app), None, "off by default");
 		app.session.settings.agents.dock_badge = true;
 		assert_eq!(dock_badge(&app), Some(2), "each unread pane counts once");
-		app.session.resolve_status_wait(first);
+		app.session
+			.resolve_wait(first, crate::inbox::Kind::StatusWait);
 		assert_eq!(dock_badge(&app), None, "the first pane still has an unread turn");
 		let finished = app
 			.session
@@ -1721,7 +1722,8 @@ mod tests {
 		assert_eq!(dock_badge(&app), Some(0), "reading clears the last unread turn");
 		app.session.record_status_wait(first, None);
 		assert_eq!(dock_badge(&app), Some(1));
-		app.session.resolve_status_wait(first);
+		app.session
+			.resolve_wait(first, crate::inbox::Kind::StatusWait);
 		assert_eq!(dock_badge(&app), Some(0), "resolving the only request clears the badge");
 	}
 

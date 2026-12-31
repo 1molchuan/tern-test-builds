@@ -16,8 +16,10 @@ use std::{
 
 use stencil_ui::{
 	Document, Event, EventKind, ExitTransition, Key, NodeId, RetainedComponent, ScrollBlock, Sheet,
-	Tag, sheet,
-	top_layer::{AnchorPlacement, DismissReason, InputTrap, KeyScope, LayerTier},
+	Tag,
+	gfx::Vec2,
+	sheet,
+	top_layer::{Anchor, AnchorPlacement, DismissReason, InputTrap, KeyScope, LayerTier},
 };
 
 use super::{MENU_BLINK_MS, SUBMENU_DELAY_MS, popover::show_overlay};
@@ -465,6 +467,50 @@ fn adopt(doc: &mut Document, holder: NodeId, target: NodeId) {
 	doc.remove(holder);
 }
 
+/// A row's check column.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CheckSlot {
+	/// No column: nothing in the level is checkable, the row has no label to
+	/// align, or its lead stands there.
+	Absent,
+	/// The column without a mark.
+	Empty,
+	/// The column with the check mark.
+	Marked,
+}
+
+/// Mounts a row's leading slots, so every label of a level shares one text
+/// edge: the check's column, then the lead's in a level with `leads`.
+fn lead_slots(
+	doc: &mut Document,
+	node: NodeId,
+	check: CheckSlot,
+	leads: bool,
+	lead: Option<NodeId>,
+) {
+	if check != CheckSlot::Absent {
+		let mark = doc.create(Tag::Span);
+		doc.add_class(mark, "mi-ck");
+		doc.set_attr(mark, "aria-hidden", "true");
+		doc.set_attr(mark, "part", "mark");
+		doc.append(node, mark);
+		if check == CheckSlot::Marked {
+			let glyph = super::Glyphs::of(doc).check;
+			super::decorative_icon(doc, glyph, mark);
+		}
+	}
+	if leads || lead.is_some() {
+		let slot = doc.create(Tag::Span);
+		doc.add_class(slot, "mi-lead");
+		doc.set_attr(slot, "aria-hidden", "true");
+		doc.set_attr(slot, "part", "lead");
+		doc.append(node, slot);
+		if let Some(lead) = lead {
+			adopt(doc, lead, slot);
+		}
+	}
+}
+
 /// Emits `action` from the menu's root, where the caller's edge binding is.
 fn signal(doc: &mut Document, top: &MenuTop, action: PopupAction) {
 	doc.emit(top.root, action);
@@ -483,10 +529,12 @@ fn build(
 		MenuItemSpec::Row(row) | MenuItemSpec::Submenu { row, .. } => row.checked.is_some(),
 		_ => false,
 	});
-	// When any row has a leading visual, every row keeps its column so labels
-	// share one text edge.
+	// When any item has a leading visual, every labeled row keeps its column so
+	// labels share one text edge. Visuals only control rows have stand in the
+	// check's column if there is one: a control never has a check itself.
 	let leads = items.iter().any(|i| match i {
 		MenuItemSpec::Row(row) | MenuItemSpec::Submenu { row, .. } => row.lead.is_some(),
+		MenuItemSpec::Control { row, labeled: true, .. } => !checks && row.lead.is_some(),
 		_ => false,
 	});
 	let mut entries = Vec::new();
@@ -550,16 +598,13 @@ fn build(
 				doc.set_attr(node, "title", reason);
 			}
 			doc.append(root, node);
-			if let Some(lead) = lead {
-				let before = doc.children(node).len();
-				adopt(doc, lead, node);
-				let added: Vec<NodeId> = doc.children(node)[before..].to_vec();
-				for n in added {
-					if !doc.node(n).is_text() {
-						doc.set_attr(n, "aria-hidden", "true");
-					}
-				}
-			}
+			// Unlabeled controls take the whole row: no label to align.
+			let check = if checks && labeled && (leads || lead.is_none()) {
+				CheckSlot::Empty
+			} else {
+				CheckSlot::Absent
+			};
+			lead_slots(doc, node, check, leads && labeled, lead);
 			if let Some(detail) = detail {
 				doc.add_class(node, "rich");
 				super::menu_row_text(doc, node, &label, Some(&detail), &super::MenuTextClasses {
@@ -590,7 +635,6 @@ fn build(
 			rows.push(node);
 			continue;
 		}
-		let item_row = true;
 		let node = doc.create(Tag::Button);
 		doc.add_class(node, "mi");
 		doc.set_attr(node, "part", "row");
@@ -614,36 +658,12 @@ fn build(
 		if let Some(reason) = title.filter(|t| !t.is_empty()) {
 			doc.set_attr(node, "title", reason);
 		}
-		if item_row && checks {
-			let mark = doc.create(Tag::Span);
-			doc.add_class(mark, "mi-ck");
-			doc.set_attr(mark, "aria-hidden", "true");
-			doc.set_attr(mark, "part", "mark");
-			doc.append(node, mark);
-			if matches!(checked, Some(true)) {
-				let glyph = super::Glyphs::of(doc).check;
-				super::decorative_icon(doc, glyph, mark);
-			}
-		}
-		if item_row && (lead.is_some() || leads) {
-			let slot = doc.create(Tag::Span);
-			doc.add_class(slot, "mi-lead");
-			doc.set_attr(slot, "aria-hidden", "true");
-			doc.set_attr(slot, "part", "lead");
-			doc.append(node, slot);
-			if let Some(lead) = lead {
-				adopt(doc, lead, slot);
-			}
-		} else if let Some(lead) = lead {
-			let before = doc.children(node).len();
-			adopt(doc, lead, node);
-			let added: Vec<NodeId> = doc.children(node)[before..].to_vec();
-			for n in added {
-				if !doc.node(n).is_text() {
-					doc.set_attr(n, "aria-hidden", "true");
-				}
-			}
-		}
+		let check = match checked {
+			_ if !checks => CheckSlot::Absent,
+			Some(true) => CheckSlot::Marked,
+			_ => CheckSlot::Empty,
+		};
+		lead_slots(doc, node, check, leads, lead);
 		if let Some(detail) = detail {
 			doc.add_class(node, "rich");
 			super::menu_row_text(doc, node, &label, Some(&detail), &super::MenuTextClasses {
@@ -722,6 +742,9 @@ fn build(
 	doc.toggle_class(root, "has-subs", !subs.is_empty());
 	for (sub, index) in subs {
 		*sub.parent.borrow_mut() = Some((Rc::downgrade(&level), index));
+	}
+	if rows.len() > 1 {
+		super::Slider::align_column(doc, root, ":scope > .mi-row .sld-v[data-steps]");
 	}
 	wire(doc, &level, &rows);
 	level
@@ -956,6 +979,7 @@ fn open_sub(doc: &mut Document, level: &Rc<MenuLevel>, i: usize, first: bool) {
 	}
 	let opener = level.entries[i].node;
 	doc.remove_attr(sub.root, "hidden");
+	super::Slider::resize_column(doc, sub.root);
 	doc.set_attr(opener, "aria-expanded", "true");
 	doc.add_class(opener, "open");
 	level.open.set(Some(i));
@@ -1119,6 +1143,30 @@ fn remove_after_exit(doc: &mut Document, root: NodeId) {
 /// (a row's highlight) and [`PopupAction::MenuClosed`] (every close), all
 /// emitted from its root.
 pub fn open_menu(doc: &mut Document, place: PopupPlace, spec: &MenuSpec) -> PopupHandle {
+	let point = place.place.and_then(|p| match p.anchor {
+		Anchor::Point(point) => Some(point),
+		_ => None,
+	});
+	mount_menu(doc, place, spec, point)
+}
+
+/// Mounts a menu whose pointer anchor may be placed separately by its caller.
+pub(super) fn mount_menu(
+	doc: &mut Document,
+	place: PopupPlace,
+	spec: &MenuSpec,
+	point: Option<Vec2>,
+) -> PopupHandle {
+	// A menu opened at the press or by its invoker can take that release;
+	// a menu opened elsewhere must not steal an unrelated drag.
+	let tracks_press = doc.input().pressed_pointer().is_some_and(|(_, pos)| {
+		point == Some(pos)
+			|| place.invoker.is_some_and(|invoker| {
+				doc.input().press_target().is_some_and(|target| {
+					doc.contains(target) && doc.inclusive_ancestors(target).any(|n| n == invoker)
+				})
+			})
+	});
 	let root = doc.create(Tag::Div);
 	doc.add_class(root, "pop");
 	doc.set_attr(root, "part", "pop");
@@ -1210,6 +1258,18 @@ pub fn open_menu(doc: &mut Document, place: PopupPlace, spec: &MenuSpec) -> Popu
 			.unwrap_or(target);
 		key_down(doc, &active, Key::Escape);
 	});
+	if tracks_press {
+		doc.track_mouse_release(root, move |doc, hit| {
+			if menu_is_open(doc, root)
+				&& let Some(row) = doc.closest(hit, ".mi")
+				&& let Some(pop) = doc.parent(row)
+				&& let Some(level) = find_level(&level, pop)
+				&& let Some(i) = level.entries.iter().position(|entry| entry.node == row)
+			{
+				choose(doc, &level, i, false);
+			}
+		});
+	}
 	handle
 }
 

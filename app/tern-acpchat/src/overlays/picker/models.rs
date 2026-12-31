@@ -475,15 +475,15 @@ fn dollars(amount: f64) -> String {
 /// The provider whose logo leads `row`, a model of `agent`'s list, and whose
 /// scope lists it, by the id the model directory and Tern's logos know it by.
 ///
-/// `OpenCode` says it in the id (`anthropic/claude-…`). Elsewhere it is the
-/// vendor the model's id, name or description tells ([`Icon::of_model`]):
+/// `OpenCode` and Pi say it in the id (`anthropic/claude-…`). Elsewhere it is
+/// the vendor the model's id, name or description tells ([`Icon::of_model`]):
 /// Copilot and Antigravity run several vendors' models, and so does a Claude
 /// Code pointed at another vendor's API. A model that tells none is its
 /// agent's own: a built-in agent's vendor, and for the user's own agent the
 /// agent itself, whose id may name a logo (`gemini`) and else gives the
 /// letters. So every row of a list has a mark.
 fn maker(agent: &str, row: &Row) -> Option<String> {
-	if agent == "opencode"
+	if matches!(agent, "opencode" | "pi")
 		&& let Some((provider, _)) = row.id.split_once('/')
 	{
 		return Some(provider.to_owned());

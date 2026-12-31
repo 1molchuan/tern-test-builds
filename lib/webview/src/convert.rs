@@ -37,6 +37,7 @@ pub fn web_event(event: platform::WebViewEvent) -> WebIn {
 		E::Gone(why) => WebEvent::Gone(why),
 		E::History { back, forward } => WebEvent::History { back, forward },
 		E::Focus(focused) => WebEvent::Focus(focused),
+		E::PointerFocus => WebEvent::PointerFocus,
 		E::NewWindow(url) => WebEvent::NewWindow(url),
 		E::SecurityKey => WebEvent::SecurityKey,
 		E::MediaBlocked(hint) => WebEvent::MediaBlocked(hint),
@@ -73,7 +74,9 @@ pub const fn host_web_nav(nav: WebNav) -> platform::WebNav {
 /// Document → platform web view proxy.
 pub fn host_web_proxy(proxy: &WebProxy) -> platform::WebProxy<'_> {
 	platform::WebProxy {
-		realm:    &proxy.realm,
+		realm:    proxy.realm.as_deref(),
+		protocol: proxy.protocol,
+		host:     &proxy.host,
 		port:     proxy.port,
 		user:     &proxy.user,
 		password: &proxy.password,

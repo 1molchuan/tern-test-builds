@@ -4,7 +4,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use super::*;
 use crate::{
-	Branch, BranchFrom, Cut,
+	Branch, BranchFrom, Fork,
 	carry::{Said, Speaker},
 	model::Divider,
 };
@@ -163,7 +163,7 @@ fn a_branch_carries_its_cut_and_the_prompt_to_edit() {
 	chat.app.launch.agent.id = "opencode".into();
 	chat.app.fork_from(second);
 	let asked = asked.borrow();
-	assert!(matches!(&asked[0].from, BranchFrom::Cut(Cut::After(at)) if at.message_id == "msg_1"));
+	assert!(matches!(&asked[0].from, BranchFrom::Cut(Fork::Answer(at)) if at.message_id == "msg_1"));
 	assert_eq!(asked[0].draft.as_ref().expect("the prompt").text, "second");
 	assert_eq!(asked[1], Branch::default(), "nothing follows the last answer");
 	let BranchFrom::Said(said) = &asked[2].from else {

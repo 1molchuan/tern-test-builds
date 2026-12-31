@@ -16,7 +16,7 @@ use super::{
 	guard::To,
 	params,
 	requests::{Pending, Request, Sheet, Shown, Waiting},
-	session::place_of,
+	session::{By, Effort, place_of},
 };
 use crate::{
 	Exit,
@@ -347,6 +347,9 @@ impl App {
 					self.abandon(opening);
 					return;
 				}
+				if self.prompts.turn.is_none() && !draft && self.stop_asides() {
+					return;
+				}
 				match escape(self.prompts.turn.is_some(), draft, armed) {
 					Escape::Stop => self.cancel_turn(ui),
 					Escape::Arm => {
@@ -451,6 +454,8 @@ impl App {
 		} else if self.stop_shell() {
 		} else if self.prompts.turn.is_some() {
 			self.cancel_turn(ui);
+		} else if self.stop_asides() {
+			// Stopped; the next press arms the exit.
 		} else if self.leave.armed.is_some_and(|at| at.elapsed() < EXIT_ARM) {
 			self.leave.exit = Some(Exit::Quit(0));
 		} else {
@@ -515,7 +520,7 @@ impl App {
 			Msg::Transcript(view::Action::CloseRewind) => self.close_rewind(ui),
 			Msg::Transcript(view::Action::CopyAside(id)) => {
 				if let Some(aside) = self.transcript.aside(id) {
-					ui.raw(&osc::copy(&aside.answer));
+					ui.raw(&osc::copy(aside.answer.trim()));
 				}
 			},
 			Msg::Transcript(view::Action::StopAside(id)) => self.stop_aside(id),
@@ -539,13 +544,15 @@ impl App {
 		}
 	}
 
-	/// A transcript card's button.
-	fn card(&mut self, action: CardAction) {
+	/// A transcript card's button. Cards keep theirs, so one that starts the
+	/// agent does nothing while it runs or installs.
+	pub(super) fn card(&mut self, action: CardAction) {
 		match action {
+			CardAction::RetryInstall | CardAction::Restart
+				if self.agent.client.is_some() || self.agent.install.is_some() => {},
 			CardAction::RetryInstall => self.install_or_spawn(),
+			CardAction::Restart => self.restart(),
 			CardAction::Passthrough => self.leave.exit = Some(Exit::Passthrough),
-			CardAction::Restart if self.agent.client.is_none() => self.restart(),
-			CardAction::Restart => {},
 			CardAction::SignIn => self.open_auth(),
 			// A failed turn's own ([`App::failed_turn`]).
 			CardAction::Retry | CardAction::CopyError | CardAction::ChangeModel => {},
@@ -660,7 +667,7 @@ impl App {
 			// The window sent the draft with a note of its own, and empties it
 			// there next: not one that came back.
 			self.draft.returned = !suffix.is_empty() && !self.draft.composer.text.is_empty();
-		} else if self.command(ui, &text) == Ran::Not {
+		} else if self.command(ui, &text, By::Flag) == Ran::Not {
 			self.dispatch(ui, Queued {
 				text,
 				attachments: Vec::new(),
@@ -856,7 +863,7 @@ impl App {
 					vec![CardAction::SignIn],
 				);
 			},
-			Effect::SetConfig { id, value } => self.set_config(id, value),
+			Effect::SetConfig { id, value } => self.set_config(id, value, By::User),
 			Effect::SetMode(mode) => self.set_mode(mode),
 			Effect::Judge(model) => self.set_judge(model),
 			Effect::Load { id, cwd, add_dirs, title } => {
@@ -909,7 +916,8 @@ impl App {
 			},
 			Effect::SwitchModel { model, effort } => {
 				if !self.tune_subagent(&model) {
-					self.switch_model(model, effort);
+					let effort = effort.map(|level| Effort { level, by: By::User });
+					self.switch_model(model, effort, By::User);
 				}
 			},
 		}

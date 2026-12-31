@@ -97,8 +97,9 @@ opts into the `edit` feature.
 
 On a touch screen (the iPhone app, a phone's browser) the keyboard is the
 user's: a finger raises it by touching a field, and puts it away by tapping
-anywhere that takes no typing. Whether a touch keeps the keyboard is decided
-as the finger lands, before anyone knows whether it taps, holds or drags.
+anywhere that takes no typing. A drag over your block's page scrolls it and
+leaves the keyboard up while the user types into one of its fields, whatever
+the finger lands on.
 
 A `focus` op that leaves no field focused ends the typing: `["focus", null]`,
 or a node that is not an `editor` or `input` (`"main"`). If the user is
@@ -107,23 +108,6 @@ goes down, as a tap off a field would. It counts every such op, even when
 the focus was already empty, so you can send it in answer to any event. On
 a desktop, or while the user isn't typing in your pane, it only moves the
 caret.
-
-That lets text scroll under the keyboard yet close it on a tap, as a chat
-app does. Put a transparent `editor` behind the text (`position: absolute`,
-`opacity: 0`, the text `pointer-events: none`) while one of your fields has
-the focus. A drag on the text then lands on the field, so the keyboard stays
-up and the text scrolls without sending events. A tap sends `focus` for the
-field behind and then the click of its holder (give the holder
-`actions = { click = "dismiss" }`); answer the click with `["focus", null]`.
-Leave the field out while nothing has your focus: a tap on a field raises the
-keyboard as it lifts, before your answer lowers it.
-
-```lua
-if ev.ev == "action" and ev.act == "dismiss" then -- the text's holder
-	s.focus = nil
-	cx:frame({ { "focus", tern.json.null } })
-end
-```
 
 A render that drops the focused field clears the focus without ending
 typing, and so does a `modal` overlay. Send the op.
@@ -176,6 +160,11 @@ Ctrl+Delete on PC keyboards) arrive as one `edit` replacing what they delete
 with `""`. While Tern's selection shows, typing, deleting and cut replace it
 with one `edit`. Everything else still reaches `key`: typing, ⌫ and ⌦ with
 no selection, ↑ on the first line and ↓ on the last, Enter, Tab and Escape.
+
+A decoration can set `leadingIcon` to an [icon name](data.md#icon), such as
+`provider:openai`. Put one fallback character first in the decorated range.
+Tern draws the icon in its place when available. The character stays in the
+text, so cursor offsets and clipboard data are unchanged.
 
 Copy and cut put the selected text on the clipboard as drawn. A `decor`
 range with a `blob` inside the selection also goes on it as that image: the
@@ -261,7 +250,7 @@ existing scroll without pinning a particular line. Colors in `decor`,
 | `text` | string | `""` | The text. Primary text: a diff that only appends sends an append op |
 | `cursor` | number (UTF-16) | end of text | Caret position. Clamped to the text |
 | `anchor` | number (UTF-16) or nil | nil | Selection anchor; the selection is `anchor`..`cursor` in either order; none when equal or nil |
-| `decor` | `{ {from, to, s, fx?, blob?} }` | `{}` | Decorations: UTF-16 range `from`..`to` styled with span tokens `s` (space-separated, see [Text](text.md)); `fx` a span effect (`shimmer`, `pulse`); `blob` the id of an image blob you sent (as for [`image`](data.md#image)) that the range stands for, such as an attachment drawn as a token: copying the range copies the image ([Native editing](#native-editing-edit-and-undo)). Empty ranges are ignored; overlapping entries combine tokens in order. `typo` marks a misspelling |
+| `decor` | `{ {from, to, s, fx?, blob?, leadingIcon?} }` | `{}` | Decorations: UTF-16 range `from`..`to` styled with span tokens `s` (space-separated, see [Text](text.md)); `fx` a span effect (`shimmer`, `pulse`); `blob` the id of an image blob you sent (as for [`image`](data.md#image)) that the range stands for, such as an attachment drawn as a token: copying the range copies the image ([Native editing](#native-editing-edit-and-undo)); `leadingIcon` an icon name drawn over the range's first character. Empty ranges are ignored; overlapping entries combine tokens in order. `typo` marks a misspelling |
 | `ghost` | string | `""` | Inline completion suffix drawn dim right after the caret |
 | `placeholder` | string or spans | `""` | Dim text shown while `text` is empty (and no `ghost`); span tokens style it (`em` for italics). Its plain text is also `aria-placeholder` |
 | `prompt` | spans | none | Spans before the first line (`> `, a shell prompt) |

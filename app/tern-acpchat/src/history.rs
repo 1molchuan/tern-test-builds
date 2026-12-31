@@ -1,7 +1,7 @@
 //! The prompt history ↑/↓ and Ctrl+R browse: what the user sent, with when
-//! and in which folder, shared by every agent's chat in
-//! `<state dir>/history.jsonl`, one JSON object per line. The file and its
-//! folder are the user's alone.
+//! and in which folder, shared by every agent's chat in [`FILE`] under
+//! [`Launch::state_dir`](crate::Launch), one JSON object per line. The file
+//! and its folder are the user's alone.
 
 use std::path::{Path, PathBuf};
 
@@ -41,8 +41,9 @@ pub struct History {
 }
 
 impl History {
-	/// The history in `path`; a missing or unreadable file is empty.
-	pub fn load(path: PathBuf) -> Self {
+	/// The history kept in `state_dir`; a missing or unreadable file is empty.
+	pub fn open(state_dir: &Path) -> Self {
+		let path = state_dir.join(FILE);
 		keep_private(&path);
 		let mut items = match read(&path) {
 			Ok((items, _)) => items,
@@ -251,10 +252,9 @@ mod tests {
 	#[test]
 	fn chats_sending_at_once_lose_no_prompt() {
 		let dir = tempfile::tempdir().unwrap();
-		let path = dir.path().join(FILE);
 		std::thread::scope(|scope| {
 			for chat in 0..4 {
-				let mut history = History::load(path.clone());
+				let mut history = History::open(dir.path());
 				stencil_thread::Builder::new("test-chat", stencil_thread::Qos::User)
 					.spawn_scoped(scope, move || {
 						for n in 0..25 {
@@ -264,7 +264,7 @@ mod tests {
 					.expect("spawn chat");
 			}
 		});
-		assert_eq!(History::load(path).items.len(), 100);
+		assert_eq!(History::open(dir.path()).items.len(), 100);
 	}
 
 	#[test]
@@ -274,8 +274,8 @@ mod tests {
 		fs::write(dir.path().join("history"), "\"older\"\n").unwrap();
 		let damaged = b"{\"text\":\"one\"}\n{\"text\":\"\xff\"}\n{\"text\":\"two\"}\n";
 		fs::write(&path, damaged).unwrap();
-		History::load(path.clone()).push("three");
-		let items = History::load(path).items;
+		History::open(dir.path()).push("three");
+		let items = History::open(dir.path()).items;
 		let texts: Vec<_> = items.iter().map(|s| s.text.as_str()).collect();
 		assert_eq!(texts, ["one", "two", "three"]);
 		assert!(fs::read_dir(dir.path()).unwrap().any(|entry| {
@@ -293,13 +293,13 @@ mod tests {
 		let state = dir.path().join("acp");
 		let path = state.join(FILE);
 		let modes = || [&state, &path].map(|p| fs::metadata(p).unwrap().permissions().mode() & 0o777);
-		History::load(path.clone()).push("first");
+		History::open(&state).push("first");
 		assert_eq!(modes(), [0o700, 0o600]);
 
 		let open = |path: &Path, mode| fs::set_permissions(path, fs::Permissions::from_mode(mode));
 		open(&state, 0o755).unwrap();
 		open(&path, 0o644).unwrap();
-		let mut history = History::load(path.clone());
+		let mut history = History::open(&state);
 		assert_eq!(modes(), [0o700, 0o600]);
 		assert_eq!(history.items[0].text, "first");
 		open(&state, 0o755).unwrap();
@@ -315,7 +315,7 @@ mod tests {
 		fs::write(dir.path().join("history"), "\"older\"\n").unwrap();
 		// A link to itself fails to open for every user, root too.
 		std::os::unix::fs::symlink(&path, &path).unwrap();
-		let mut history = History::load(path.clone());
+		let mut history = History::open(dir.path());
 		history.push("new");
 		assert!(path.is_symlink());
 		assert_eq!(history.items.last().unwrap().text, "new");
@@ -325,13 +325,12 @@ mod tests {
 	fn prompts_of_an_older_tern_are_kept_beside_new_ones_with_their_folder() {
 		let dir = tempfile::tempdir().unwrap();
 		fs::write(dir.path().join("history"), "\"old one\"\n\"old two\"\n").unwrap();
-		let path = dir.path().join(FILE);
-		let mut history = History::load(path.clone());
+		let mut history = History::open(dir.path());
 		history.set_cwd("/work/app".into());
 		history.push("new\nprompt");
 		history.set_cwd("/work/lib".into());
 		history.push("new\nprompt");
-		let items = History::load(path).items;
+		let items = History::open(dir.path()).items;
 		let texts: Vec<_> = items.iter().map(|s| s.text.as_str()).collect();
 		assert_eq!(texts, ["old one", "old two", "new\nprompt"]);
 		assert_eq!(items[2].cwd.as_deref(), Some(Path::new("/work/lib")));

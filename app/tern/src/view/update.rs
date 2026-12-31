@@ -48,7 +48,10 @@ use super::{
 	reactive::{self, Change, Phase, Reaction},
 	services::Capability,
 };
-use crate::update::{self, Back, Relaunch, Release, Status, Updater};
+use crate::{
+	service,
+	update::{self, Back, Relaunch, Release, Status, Updater},
+};
 
 /// The window's side of the updater.
 #[derive(Debug, Default)]
@@ -160,15 +163,18 @@ pub(super) fn snapshot(app: &Tern) -> UpdateState {
 	UpdateState { show, restart, title, busy, label, tone, icon, words, progress, back, recovering }
 }
 
-/// Update and cloud each have a button before the inbox bell and another
-/// at the foot of the vertical tab column. Each owns its lifetime and timer.
+/// Mounts a button twice: in the tab bar before the inbox bell, and in the
+/// sidebar above the tab filter. CSS shows one of the two. In the sidebar,
+/// later mounts go on top, so Send to cloud appears above Restart to update
+/// without moving it. Each button owns its lifetime and timer.
 pub(super) fn mount_pills<V>(app: &mut Tern)
 where
 	V: for<'a> RetainedComponent<Props<'a> = ()>,
 {
-	let sidebar = app.regions.sidebar;
-	for before in [inbox::badge_button(app), None] {
-		let parent = before.and_then(|b| app.ui.parent(b)).unwrap_or(sidebar);
+	let bar = inbox::badge_button(app).and_then(|bell| Some((app.ui.parent(bell)?, Some(bell))));
+	let foot = super::vtabs::foot(app);
+	let sidebar = (foot, app.ui.children(foot).first().copied());
+	for (parent, before) in bar.into_iter().chain([sidebar]) {
 		let ui = &mut app.ui;
 		let pill = ui.create(Tag::Button);
 		ui.insert_before(parent, pill, before);
@@ -834,7 +840,7 @@ pub fn section<M: PrefsModel<Settings = crate::settings::Settings>>(
 			"core.update_view.tern_value1",
 			value1 = stencil_i18n::Arg::display(&(crate::this_build()))
 		),
-		&update::naming_source(&stencil_i18n::tr!(
+		&service::naming_source(&stencil_i18n::tr!(
 			"core.update_view.new_builds_come_from_build_stencil_so_restart_to"
 		)),
 	);

@@ -8,6 +8,8 @@ use super::{
 	api::{Choices, Error, Offer},
 	ledger::Setup,
 };
+#[cfg(native)]
+use crate::settings::Preferences;
 pub(crate) use crate::settings::agents::DelegateDefaults;
 use crate::{
 	session::{Session, hosts::HostId},
@@ -213,12 +215,16 @@ impl Session {
 		settings.agents.delegate_defaults = defaults;
 		if !self.ephemeral {
 			#[cfg(native)]
-			settings.save_now().map_err(|error| {
-				stencil_i18n::tr!(
-					"core.delegate.save_failed",
-					error = stencil_i18n::Arg::display(&error)
-				)
-			})?;
+			{
+				let previous = std::mem::replace(&mut self.preferences, Preferences::from(&settings));
+				settings.save_now(previous).map_err(|error| {
+					self.preferences = Preferences::from(&self.settings);
+					stencil_i18n::tr!(
+						"core.delegate.save_failed",
+						error = stencil_i18n::Arg::display(&error)
+					)
+				})?;
+			}
 			#[cfg(not(native))]
 			settings.save(self.wakes.wake.clone()).map_err(|error| {
 				stencil_i18n::tr!(

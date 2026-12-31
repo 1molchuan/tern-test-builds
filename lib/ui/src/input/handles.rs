@@ -10,7 +10,10 @@
 //! text selection. Fields and host text show handles only on hosts
 //! without text interaction ([`crate::HostCaps::text_interaction`],
 //! whose host draws its own); an end in text an element paints itself
-//! ([`super::PaintedText`]) shows none.
+//! ([`super::PaintedText`]) shows none. A field's selection shows them
+//! only when a touch or the host's text system made it
+//! ([`HandleState::field`]); one the app makes (focus, then
+//! `select_input_range`) shows none.
 //!
 //! Dragging a handle moves that end of the selection to the text under
 //! the finger, offset by where the finger grabbed the handle so it never
@@ -26,7 +29,7 @@
 use stencil_color::Rgba;
 
 use super::{
-	BeforeInput, EditMenu, Selection, TextPos, assist,
+	BeforeInput, EditMenu, Selection, TouchText, assist,
 	autoscroll::ARM,
 	edit, field,
 	host_text::{self, FieldLine},
@@ -99,8 +102,9 @@ impl End {
 /// The end of the selection a dragged handle leaves where it is.
 #[derive(Clone, Copy, Debug)]
 enum Fixed {
-	/// A document text position.
-	Text(TextPos),
+	/// The document selection's anchor: selected again after its text was
+	/// redrawn ([`Document::select_text`]), the drag goes on from there.
+	Text,
 	/// A position in one revision of a native field's value.
 	Field(field::FieldSpan),
 	/// A byte offset in a host's published text revision.
@@ -131,10 +135,22 @@ struct Grab {
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct HandleState {
 	/// The last press was a finger's (or a pen's touching as one): a
-	/// selection shows handles.
+	/// selection may show handles (a field's only while [`Self::field`]
+	/// matches it).
 	touch: bool,
+	/// Native text field whose current selection revision was made by touch
+	/// (`(node, FieldState::selection_generation)`). Programmatic selections
+	/// leave this unmatched so handles stay hidden.
+	field: Option<(NodeId, u64)>,
 	/// The handle being dragged.
 	grab:  Option<Grab>,
+}
+
+impl HandleState {
+	/// Whether a handle is being dragged.
+	pub(super) const fn dragging(&self) -> bool {
+		self.grab.is_some()
+	}
 }
 
 /// Whether viewport point `p` lies in `r` (edges included).
@@ -166,13 +182,24 @@ pub(super) fn selected(doc: &Document) -> Option<Owner> {
 }
 
 /// The selection showing handles now: the dragged one's, else one made
-/// after a touch, on hosts that draw handles.
+/// after a touch, on hosts that draw handles. Native text fields show handles
+/// only when their current selection revision was made by touch
+/// ([`arm_field`]), not on programmatic focus/select.
 fn shown(doc: &Document) -> Option<Owner> {
 	let state = doc.input.handles;
 	if doc.host.caps.selection_handles == SelectionHandles::None || !state.touch {
 		return None;
 	}
-	state.grab.map(|grab| grab.owner).or_else(|| selected(doc))
+	if let Some(grab) = state.grab {
+		return Some(grab.owner);
+	}
+	match selected(doc)? {
+		Owner::Field(node) => {
+			let generation = doc.node(node).input.field().selection_generation;
+			(state.field == Some((node, generation))).then_some(Owner::Field(node))
+		},
+		other => Some(other),
+	}
 }
 
 /// The selection `owner`'s start and end: each `None` while it does not
@@ -187,7 +214,7 @@ fn ends(doc: &Document, owner: Owner) -> [Option<End>; 2] {
 			[a, b].map(|at| {
 				doc.caret_rect(at)
 					.map(End::from_rect)
-					.filter(|end| inside(view, end.aim()))
+					.filter(|end| inside(view, end.aim()) && in_sight(doc, at.node, end.aim()))
 			})
 		},
 		Owner::Field(node) => {
@@ -206,6 +233,49 @@ fn ends(doc: &Document, owner: Owner) -> [Option<End>; 2] {
 			on_lines(&text.lines, (a.min(b), a.max(b)), text.frame)
 		},
 	}
+}
+
+/// Which ends of the document selection show a handle.
+#[cfg(test)]
+pub(super) fn ends_shown(doc: &Document) -> [bool; 2] {
+	ends(doc, Owner::Text).map(|end| end.is_some())
+}
+
+/// Whether text `node` shows at viewport point `aim`: inside what every box
+/// it paints in clips it to (a scroll container it scrolled out of; a top
+/// layer leaves the boxes it was opened from), and not under chrome
+/// over the nearest one it stands in (a bar, a docked composer). An accessory
+/// of the selection (`data-preserve-focus`) hides nothing, nor does chrome at
+/// opacity 0 (a toolbar only hover shows) or a gesture edge painting nothing
+/// (`data-gesture-edge`).
+fn in_sight(doc: &Document, node: NodeId, aim: gfx::Vec2) -> bool {
+	let mut nearest = None;
+	let mut inner = node;
+	for clip in doc.paint_ancestors(node).skip(1) {
+		let layers = doc.layer_root(inner);
+		inner = clip;
+		let Some(shows) = paint::overflow_clip(doc, clip, layers) else {
+			continue;
+		};
+		// The clip is snapped to device pixels, the caret is not.
+		if !paint::to_local(doc, clip, aim.x, aim.y).is_some_and(|p| inside(shows.outset(0.5), p)) {
+			return false;
+		}
+		if nearest.is_none() {
+			let r = doc.rect_now(clip).raw();
+			nearest = inside(r, aim).then_some((clip, r));
+		}
+	}
+	let Some((clip, r)) = nearest else {
+		return true;
+	};
+	// A caret on the box's own edge is over what is beside it.
+	let x = aim.x.min(r.right() - 1.0).max(r.x);
+	let y = aim.y.min(r.bottom() - 1.0).max(r.y);
+	paint::hit_painted(doc, x, y).is_none_or(|hit| {
+		doc.inclusive_ancestors(hit)
+			.any(|n| n == clip || doc.attr(n, "data-preserve-focus").is_some())
+	})
 }
 
 /// The ends of byte range `start..end` laid out on `lines`, those whose
@@ -354,12 +424,59 @@ fn at(doc: &Document, pos: gfx::Vec2) -> Option<(Owner, usize, End)> {
 /// another pointer's (not) that grabbed no handle: a selection made from
 /// here on shows handles after a touch only.
 pub(super) fn pressed(doc: &mut Document, touch: bool) {
-	if doc.input.handles.touch != touch {
-		doc.input.handles.touch = touch;
+	let mut changed = doc.input.handles.touch != touch;
+	doc.input.handles.touch = touch;
+	if !touch && doc.input.handles.field.take().is_some() {
+		changed = true;
+	}
+	if changed && doc.host.caps.selection_handles != SelectionHandles::None {
+		doc.request_scene();
+	}
+}
+
+/// Authorizes selection handles for native field `node`'s current non-empty
+/// selection revision after a touch selection action (long press, double tap,
+/// edit-menu Select All, or dragging a handle).
+pub(super) fn arm_field(doc: &mut Document, node: NodeId) {
+	if !doc.input.handles.touch || !doc.contains(node) || !field::is_field(doc, node) {
+		return;
+	}
+	let input = doc.node(node).input.field();
+	if input.anchor == input.caret {
+		return;
+	}
+	let armed = Some((node, input.selection_generation));
+	if doc.input.handles.field != armed {
+		doc.input.handles.field = armed;
 		if doc.host.caps.selection_handles != SelectionHandles::None {
 			doc.request_scene();
 		}
 	}
+}
+
+/// Whether `hit` is in an accessory (`data-preserve-focus`) over the
+/// selection showing handles, which leave its presses alone. One around the
+/// selected field or text (an address capsule) covers nothing.
+pub(super) fn covered(doc: &Document, hit: Option<NodeId>) -> bool {
+	let (Some(hit), Some(owner)) = (hit, shown(doc)) else {
+		return false;
+	};
+	let (a, b) = match owner {
+		Owner::Text => {
+			let Some((a, b)) = doc.input.ordered else {
+				return false;
+			};
+			(a.node, b.node)
+		},
+		Owner::Field(node) | Owner::Host(node) => (node, node),
+	};
+	let around = |el: NodeId| {
+		[a, b]
+			.into_iter()
+			.any(|n| doc.inclusive_ancestors(n).any(|up| up == el))
+	};
+	doc.inclusive_ancestors(hit)
+		.any(|n| doc.attr(n, "data-preserve-focus").is_some() && !around(n))
 }
 
 /// A finger (or a pen touching as one) pressed at `pos`: on a shown
@@ -378,7 +495,9 @@ pub(super) fn grab(doc: &mut Document, pointer: u32, pos: gfx::Vec2) -> bool {
 			let Some((a, b)) = doc.input.ordered else {
 				return false;
 			};
-			Fixed::Text(if which == 0 { b } else { a })
+			let (anchor, focus) = if which == 0 { (b, a) } else { (a, b) };
+			select::set_selection(doc, Some(Selection { anchor, focus }));
+			Fixed::Text
 		},
 		Owner::Field(node) => {
 			let input = doc.node(node).input.field();
@@ -404,7 +523,24 @@ pub(super) fn grab(doc: &mut Document, pointer: u32, pos: gfx::Vec2) -> bool {
 	doc.input.handles.grab =
 		Some(Grab { pointer, owner, fixed, offset: aim - pos, finger: pos, from: pos, armed: false });
 	doc.input.loupe = super::Loupe::Show(aim);
+	if owner == Owner::Text {
+		tell(doc, TouchText::Grabbed);
+	}
 	true
+}
+
+/// Tells the views around the document selection's start that a finger did
+/// `what` to it. Returns whether one took it.
+fn tell(doc: &mut Document, what: TouchText) -> bool {
+	doc.input
+		.ordered
+		.is_some_and(|(start, _)| doc.emit(start.node, what))
+}
+
+/// Whether a view shows its own menu over selection `owner`, which a finger
+/// just let go of ([`TouchText::Offered`]).
+pub(super) fn offered(doc: &mut Document, owner: Owner) -> bool {
+	owner == Owner::Text && tell(doc, TouchText::Offered)
 }
 
 /// Pointer `pointer` moved to `pos`: when it drags a handle, that end of
@@ -432,8 +568,8 @@ pub(super) fn moved(doc: &mut Document, pointer: u32, pos: gfx::Vec2) -> Option<
 /// containers autoscroll) and where the finger is.
 pub(super) fn dragging_text(doc: &Document) -> Option<(NodeId, gfx::Vec2)> {
 	match doc.input.handles.grab? {
-		Grab { owner: Owner::Text, fixed: Fixed::Text(fixed), finger, armed: true, .. } => {
-			Some((fixed.node, finger))
+		Grab { owner: Owner::Text, finger, armed: true, .. } => {
+			Some((doc.input.selection?.anchor.node, finger))
 		},
 		_ => None,
 	}
@@ -455,7 +591,8 @@ pub(super) fn follow(doc: &mut Document) {
 /// caret at the dragged end.
 fn drag_end(doc: &mut Document, grab: Grab, aim: gfx::Vec2) -> Option<End> {
 	match (grab.owner, grab.fixed) {
-		(Owner::Text, Fixed::Text(fixed)) => {
+		(Owner::Text, Fixed::Text) => {
+			let fixed = doc.input.selection?.anchor;
 			let at = select::position_at_kept(doc, fixed, aim)?;
 			if at != fixed {
 				select::set_selection(doc, Some(Selection { anchor: fixed, focus: at }));
@@ -470,6 +607,7 @@ fn drag_end(doc: &mut Document, grab: Grab, aim: gfx::Vec2) -> Option<End> {
 			let at = field::offset_at(doc, node, aim)?;
 			if at != fixed {
 				field::select(doc, node, at, fixed);
+				arm_field(doc, node);
 			}
 			line_caret(&doc.field_lines(node), at, at > fixed)
 		},
@@ -500,7 +638,7 @@ pub(super) fn up(doc: &mut Document, pointer: u32) -> Option<bool> {
 		.filter(|grab| grab.pointer == pointer)?;
 	doc.input.handles.grab = None;
 	doc.input.loupe = super::Loupe::Hide;
-	if doc.host.caps.edit_menus && live(doc, grab.owner) {
+	if live(doc, grab.owner) && !offered(doc, grab.owner) && doc.host.caps.edit_menus {
 		show_menu(doc, grab.owner);
 	}
 	Some(true)
@@ -509,11 +647,12 @@ pub(super) fn up(doc: &mut Document, pointer: u32) -> Option<bool> {
 /// The host took pointer `id` away: a handle it dragged stays where it is
 /// and the loupe goes. Returns whether it dragged one.
 pub(super) fn cancel(doc: &mut Document, id: u32) -> bool {
-	if doc.input.handles.grab.is_none_or(|grab| grab.pointer != id) {
+	let Some(grab) = doc.input.handles.grab.filter(|grab| grab.pointer == id) else {
 		return false;
-	}
+	};
 	doc.input.handles.grab = None;
 	doc.input.loupe = super::Loupe::Hide;
+	offered(doc, grab.owner);
 	true
 }
 

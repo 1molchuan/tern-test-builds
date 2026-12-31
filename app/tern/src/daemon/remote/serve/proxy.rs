@@ -27,6 +27,7 @@ use crate::daemon::{
 	outbox::{Budget, Inbox, Outbox, SendError},
 	remote::{
 		access::Forward,
+		media_route,
 		proto::{AudioPacket, Compressor, Encoding, Tally},
 		tunnel,
 	},
@@ -277,6 +278,11 @@ pub(super) async fn proxy(
 		result = downstream(conn, send, from_daemon, &lanes, writers) => result,
 		result = tunnel::accept(conn, forward) => result,
 	};
+	if let Err(error) = &outcome
+		&& conn.close_reason().is_none()
+	{
+		tracing::warn!(%error, "remote session failed");
+	}
 	tracing::debug!(
 		stats = %conn.link_stats(),
 		sent = %tally,
@@ -466,8 +472,8 @@ pub(super) fn stamp(
 	}
 }
 
-/// Daemon replies to the client's streams. A full lane ends the connection
-/// rather than delivering a later frame after a missing one.
+/// Daemon replies to the client's streams. A full lane or failed ordered
+/// writer ends the connection rather than leaving a mirror missing replies.
 #[tracing::instrument(level = "trace", skip_all, name = "remote_downstream")]
 pub(super) async fn downstream(
 	conn: &Conn,
@@ -476,9 +482,21 @@ pub(super) async fn downstream(
 	lanes: &Mutex<Lanes>,
 	mut writers: Writers,
 ) -> io::Result<()> {
-	let control = writers.spawn(async move { Ok(send) }, None, AUDIO_PRIORITY, None);
+	let control = writers.spawn(async move { Ok(send) }, AUDIO_PRIORITY, None, None);
 	loop {
-		let payload = match read_frame(&mut from_daemon, wire::MAX_FRAME).await {
+		let frame = {
+			// A writer can fail while the daemon is idle. Keep a partial frame
+			// across other writers' successful completions.
+			let mut frame = std::pin::pin!(read_frame(&mut from_daemon, wire::MAX_FRAME));
+			loop {
+				tokio::select! {
+					biased;
+					Some(done) = writers.jobs.join_next() => done.map_err(io::Error::other)??,
+					result = &mut frame => break result,
+				}
+			}
+		};
+		let payload = match frame {
 			Ok(payload) => Bytes::from(payload),
 			Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => break,
 			Err(error) => return Err(error),
@@ -540,14 +558,14 @@ pub(super) async fn downstream(
 			let conn = conn.clone();
 			let prev = lanes.take_draining(route);
 			let open = async move { conn.open_uni().await.map_err(io::Error::other) };
-			let spawned = writers.spawn(open, Some(route), priority, prev);
+			let spawned = writers.spawn(open, priority, Some(route), prev);
 			lanes.open.insert(route, spawned);
 		}
 		let lane = lanes.open.get(&route).expect("lane opened");
 		match lane.frames.send(payload) {
-			// A stream the client stopped only loses its own replies.
-			Ok(()) | Err(SendError::Closed) => {},
-			Err(full @ SendError::Full) => return Err(io::Error::other(full)),
+			Ok(()) => {},
+			Err(SendError::Closed) if media_route(route) => {},
+			Err(error) => return Err(io::Error::other(error)),
 		}
 		// The daemon says nothing more of this pane: what it sends under the
 		// id from here on is a new pane's (a window restarts a pane gone from
@@ -566,11 +584,14 @@ pub(super) async fn downstream(
 	// indefinitely for a peer that stopped reading.
 	drop(control);
 	lanes.lock().open.clear();
-	let _ = tokio::time::timeout(Duration::from_secs(1), async {
-		while writers.jobs.join_next().await.is_some() {}
+	tokio::time::timeout(Duration::from_secs(1), async {
+		while let Some(done) = writers.jobs.join_next().await {
+			done.map_err(io::Error::other)??;
+		}
+		Ok(())
 	})
-	.await;
-	Ok(())
+	.await
+	.unwrap_or(Ok(()))
 }
 
 /// All the reply writers of one viewer, including control. Dropping this
@@ -579,7 +600,7 @@ pub(super) struct Writers {
 	/// Shared by every lane, including the frame each is writing.
 	budget:          Budget,
 	/// Writer tasks, scoped to this viewer.
-	pub(super) jobs: JoinSet<()>,
+	pub(super) jobs: JoinSet<io::Result<()>>,
 	/// The negotiated encoding, with a separate compressor for each stream.
 	encoding:        Encoding,
 	/// Bytes written by this connection.
@@ -611,16 +632,14 @@ impl Writers {
 
 	/// Starts a writer at `priority` for the stream `open` yields, waiting for
 	/// `prev` to finish draining when replacing a closed stream on the same
-	/// route.
+	/// route. `None` for `route` denotes control.
 	pub(super) fn spawn(
 		&mut self,
 		open: impl Future<Output = io::Result<SendStream>> + Send + 'static,
-		route: Option<Route>,
 		priority: i32,
+		route: Option<Route>,
 		prev: Option<oneshot::Receiver<()>>,
 	) -> Lane {
-		// Don't retain finished tasks as screen sessions come and go.
-		while self.jobs.try_join_next().is_some() {}
 		let (frames, rx) = self.budget.channel();
 		let (priority, mut asked) = watch::channel(priority);
 		let (done_tx, done_rx) = oneshot::channel();
@@ -634,20 +653,40 @@ impl Writers {
 						let _ = prev.await;
 					}
 					let mut stream = open.await?;
+					// The header is raw: the codec starts behind it.
 					let codec = match route {
 						Some(route) => encoding.write_header(&mut stream, route).await?,
 						None => encoding.control,
 					};
 					let mut compressor = Compressor::new(codec)?;
-					write_lane(&mut stream, &rx, &mut asked, &mut compressor, &tally).await?;
-					stream.finish().map_err(io::Error::other)?;
-					// A QUIC connection close discards unacknowledged replies.
-					let _ = stream.stopped().await;
-					Ok(())
+					let mut stopped = std::pin::pin!(stream.stopped());
+					let stop = tokio::select! {
+						biased;
+						stop = &mut stopped => stop,
+						result = write_lane(&mut stream, &rx, &mut asked, &mut compressor, &tally) => {
+							result?;
+							stream.finish().map_err(io::Error::other)?;
+							// A QUIC connection close discards unacknowledged replies.
+							stopped.await
+						},
+					};
+					match stop? {
+						Some(code) => Err(noq::WriteError::Stopped(code).into()),
+						None => Ok(()),
+					}
 				}
 				.await;
-				if let Err(error) = written {
-					tracing::debug!(kind = ?error.kind(), "remote reply writer ended");
+				match written {
+					Err(error) if route.is_some_and(media_route) => {
+						tracing::debug!(?route, %error, "remote media reply writer ended");
+						Ok(())
+					},
+					Err(error) => {
+						let stream =
+							route.map_or_else(|| String::from("control"), |route| format!("{route:?}"));
+						Err(io::Error::new(error.kind(), format!("{stream} reply writer: {error}")))
+					},
+					Ok(()) => Ok(()),
 				}
 			},
 			tracing::trace_span!("remote_writer"),

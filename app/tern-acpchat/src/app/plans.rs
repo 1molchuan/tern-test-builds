@@ -3,7 +3,7 @@
 
 use stencil_acp::{acp, ext::legacy};
 
-use super::{App, Ui, params, prompts::enqueue};
+use super::{App, Ui, params, prompts::enqueue, session::By};
 use crate::{
 	config::{choices, select_of},
 	model::Tone,
@@ -139,7 +139,7 @@ impl App {
 			let ids: Vec<&str> = values.iter().map(|value| &*value.0).collect();
 			if let Some(mode) = working_mode(&ids, wanted) {
 				let value = acp::SessionConfigValueId::new(mode.to_owned());
-				self.set_config(option, acp::SessionConfigOptionValue::value_id(value));
+				self.set_config(option, acp::SessionConfigOptionValue::value_id(value), By::User);
 			}
 		}
 	}
@@ -151,7 +151,7 @@ impl App {
 	pub(super) fn decide_plan(&mut self, ui: &mut Ui, decision: Decision) {
 		let Decision { id, outcome, model, leave, says, ends } = decision;
 		if let Some(model) = model {
-			self.switch_model(model, None);
+			self.switch_model(model, None, By::User);
 		}
 		if let Some(id) = id {
 			self.requests.close_sheet(&id);

@@ -306,6 +306,12 @@ impl Host {
 		self.controller.set_background(color);
 	}
 
+	/// Whether the software keyboard is up over the window, which ends above
+	/// it.
+	pub fn keyboard_up(&self) -> bool {
+		self.controller.keyboard_up()
+	}
+
 	/// Lets the view run under the home indicator, down to the screen's foot
 	/// while the keyboard is down (`false`, the default: it stops above).
 	/// Running under it, the app keeps what a finger needs out of the
@@ -543,7 +549,9 @@ impl Host {
 	/// Shows the share sheet (`UIActivityViewController`) for `data`,
 	/// pointing at `anchor` (a popover on iPad).
 	/// [`Event::ShareFinished`](crate::Event::ShareFinished) follows with the
-	/// activity type, or `None` when dismissed.
+	/// activity type, or `None` when dismissed. An activity canceled or failed
+	/// in the sheet sends nothing, and if the sheet closes with it, no event
+	/// ever follows.
 	///
 	/// # Errors
 	/// [`HostError::Failed`] for empty `data`.
@@ -715,6 +723,18 @@ impl Host {
 		system::set_badge(text);
 	}
 
+	/// Whether UIKit supports alternate Home Screen icons on this device.
+	pub fn app_icon_supported(&self) -> bool {
+		system::app_icon_supported()
+	}
+
+	/// Switches the iOS Home Screen icon to `choice`'s alternate icon name
+	/// (`None` restores the primary app icon); the completion handler reports
+	/// the outcome as [`Event::AppIconFinished`](crate::Event::AppIconFinished).
+	pub fn set_app_icon(&mut self, choice: Option<&crate::AppIconChoice>) {
+		system::set_app_icon(&self.view, choice);
+	}
+
 	/// No-op: iOS has no attention request.
 	pub const fn request_attention(&mut self, _critical: bool) {}
 
@@ -835,6 +855,11 @@ impl Host {
 	pub fn set_webview_visible(&mut self, id: WebViewId, visible: bool) {
 		self.webviews.set_visible(id, visible);
 	}
+
+	/// Does nothing: this engine opens no popups of its own, every new window
+	/// is the app's ([`WebViewEvent::NewWindow`](crate::WebViewEvent::NewWindow)).
+	#[cfg(feature = "webview")]
+	pub const fn set_webview_popups(&mut self, _id: WebViewId, _on: bool) {}
 
 	/// Loads `url` in web view `id`.
 	#[cfg(feature = "webview")]

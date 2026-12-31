@@ -53,7 +53,8 @@
 //! session's on the same host, and dragging a
 //! group's head moves the whole session among its host's: the switcher
 //! order, which restarts keep ([`super::tabdrag`]). ⌥↑↓ on a focused head
-//! moves its session too.
+//! moves its session too. Grouped by session, a pane dropped on the list's
+//! empty space gets a new tab in the session it was dropped on ([`landing`]).
 //!
 //! Switching animates FLIP-style: every tab measures where it was, the
 //! chrome switches, and each tab travels from its old place into its new
@@ -163,6 +164,8 @@ struct Row {
 	color:  Option<TabColor>,
 	/// Its resource limits (a gauge shows while it has any).
 	limits: Limits,
+	/// Its alerts are muted (a crossed bell shows).
+	muted:  bool,
 	/// Filter hits in the title.
 	hits:   Vec<usize>,
 	/// The active tab of the current session.
@@ -207,6 +210,8 @@ struct Group {
 	icon:    Option<Icon>,
 	/// Its name.
 	name:    String,
+	/// Its color label (session groups only).
+	color:   Option<TabColor>,
 	/// What its name abbreviates.
 	full:    Option<String>,
 	/// The current session, or the group holding the active tab.
@@ -224,6 +229,9 @@ struct Group {
 pub struct Vtabs {
 	/// The list owns keyboard navigation, drag and row reconciliation.
 	list:  NodeId,
+	/// Holds the filter row and, above it, the Restart to update and Send to
+	/// cloud buttons.
+	foot:  NodeId,
 	/// The field's kit handle supplies value, focus and clear.
 	field: Option<FieldHandle>,
 	/// Where each tab is listed, while the list derives it.
@@ -344,6 +352,7 @@ pub fn mount_list(app: &mut Tern, side: NodeId) {
 	let ghosts = ui!(retain ui, side => <div class="tn-vt tn-vt-ghosts" aria-hidden="true"/>);
 	ui.attach_component_sheets(ghosts, "tn-vt-ghosts", &[tabbar::TABS]);
 	tabdrag::attach(ui, list, List::Vertical);
+	panedrag::attach_empty(ui, list, landing);
 	ui.on_event(list, EventKind::Wheel, wheel);
 	// The changes held back while the list was pointed at show together.
 	for kind in [EventKind::PointerLeave, EventKind::FocusOut] {
@@ -362,12 +371,42 @@ pub fn let_go(app: &mut Tern) {
 	}
 }
 
+/// Where `pane` dropped at `ev` on the list's empty space lands: the session
+/// around the pointer, else (between sessions, below the last) the nearest
+/// one above on the pane's host, as a pane cannot move to another. Nowhere
+/// while the list is grouped another way: its groups are no sessions.
+fn landing(doc: &Document, ev: &Event, pane: u64) -> Option<panedrag::Landing> {
+	let list = ev.current;
+	let entry = doc
+		.inclusive_ancestors(ev.target)
+		.find(|&n| doc.parent(n) == Some(list));
+	let (space, group) = match entry {
+		Some(entry) => sessions(doc, list).find(|(_, group)| group.root == entry),
+		None => sessions(doc, list)
+			.filter(|&(space, group)| {
+				let at = doc.rect_now(group.root).raw();
+				// The filter hides groups without hits: they have no box.
+				host_of(space) == host_of(pane) && at.h > 0.0 && at.y <= ev.y
+			})
+			.last(),
+	}?;
+	Some(panedrag::Landing { space: Some(space), lit: Some(group.head) })
+}
+
+/// The sidebar's foot. Restart to update and Send to cloud go above its
+/// filter row, so the filter doesn't move when they appear.
+pub const fn foot(app: &Tern) -> NodeId {
+	app.vtabs.foot
+}
+
 /// Mounts the filter row into the sidebar: the field, and a Preferences
-/// gear before it that only the studio layout shows.
-pub fn mount_filter(app: &mut Tern, side: NodeId) {
+/// gear before it that only the studio layout shows. Returns the field's
+/// place in the row.
+pub fn mount_filter(app: &mut Tern, side: NodeId) -> NodeId {
 	let ui = &mut app.ui;
 	let mut field_slot = None;
-	let root = ui!(retain ui, side =>
+	let foot = ui!(retain ui, side => <div class="tn-vt-foot"/>);
+	let root = ui!(retain ui, foot =>
 		<div class="tn-vt-find">
 			<button class="icon-btn tn-vt-gear" title={super::commands::Command::Preferences.title()} aria-label={stencil_i18n::tr!("core.vtabs.preferences")}
 				on:click={|doc, _| super::defer(doc, |app| super::prefs::open(app, None))}><i:gear/></button>
@@ -377,11 +416,12 @@ pub fn mount_filter(app: &mut Tern, side: NodeId) {
 					let button = ev.current;
 					super::defer(doc, move |app| {
 						let items = arrange_items(app);
-						super::menus::toggle_above(app, button, Menu::default().items(items));
+						super::menus::toggle_above(app, button, Menu::default().items(items), false);
 					});
 				}}><i:list-tree/></button>
 		</div>
 	);
+	ui.attach_component_sheets(foot, "tn-vt-foot", &[tabbar::TABS]);
 	ui.attach_component_sheets(root, "tn-vt-find", &[tabbar::TABS]);
 	let field_host = field_slot.expect("mounted filter field slot");
 	let search = SearchField::default()
@@ -409,6 +449,8 @@ pub fn mount_filter(app: &mut Tern, side: NodeId) {
 		}
 	});
 	app.vtabs.field = Some(field);
+	app.vtabs.foot = foot;
+	field_host
 }
 
 /// With [`Settings::wheel_tabs`](crate::settings::Settings) on, a wheel
@@ -816,6 +858,7 @@ fn groups(
 						title: option.label,
 						color: tab.color,
 						limits: tab.limits,
+						muted: s.inbox.muted(tab.id),
 						hits,
 						on: shown(i),
 						picked: picked.contains(&tab.id),
@@ -828,12 +871,16 @@ fn groups(
 					})
 				})
 				.collect();
+			let color = session
+				.and_then(|space| s.space_of(space))
+				.and_then(|sp| sp.color);
 			let keep = query.is_empty() || !rows.is_empty();
 			keep.then(|| Group {
 				folded: query.is_empty() && s.group_folded(&group.key),
 				key: group.key,
 				icon: group.icon,
 				name: group.name,
+				color,
 				full: group.full,
 				current,
 				rows,
@@ -864,7 +911,7 @@ fn sync(app: &mut Tern) {
 	app.ui.toggle_class(html, "tabs-v", vertical);
 	app.ui.toggle_class(html, "tabs-h", !vertical);
 	if was_vertical != vertical {
-		// Toggle Sidebar claims its keys only in the vertical layout.
+		// Toggle Sidebar claims its keys only with a tab column.
 		super::keys::refresh_editor_keys(app);
 	}
 	if !vertical {
@@ -1133,6 +1180,7 @@ fn patch_row(doc: &mut Document, root: NodeId, row: &Row) {
 		labels:  &row.labels,
 		color:   row.color,
 		limits:  &row.limits,
+		muted:   row.muted,
 		deck:    &row.deck,
 		on:      row.on,
 		picked:  row.picked,
@@ -1192,6 +1240,11 @@ fn mount_session(ui: &mut Document, parent: NodeId, group: &Group, space: u64) -
 			&stencil_i18n::tr!("core.vtabs.new_tab_in_this_session"),
 		))
 		.mount(ui, parent);
+	let dot = ui.create(Tag::Span);
+	ui.add_class(dot, "tn-tc");
+	ui.set_attr(dot, "part", "tc");
+	ui.set_attr(dot, "aria-hidden", "true");
+	ui.insert_before(h.head, dot, Some(h.label));
 	ui.set_state(h.root, Mounted(group.key.clone()));
 	ui.attach_component_sheets(h.items, "tn-vt-items", &[tabbar::TABS]);
 	ui.on_action::<NavGroupAction>(h.root, move |doc, action| {
@@ -1204,7 +1257,9 @@ fn mount_session(ui: &mut Document, parent: NodeId, group: &Group, space: u64) -
 				if space != app.session.space {
 					app.session.switch_space(space);
 				}
-				super::commands::Command::NewTab.run(app);
+				if space == app.session.space {
+					super::commands::Command::NewTab.run(app);
+				}
 			},
 			NavGroupAction::Toggle(folded) => app.session.set_folded(space, folded),
 		});
@@ -1235,6 +1290,11 @@ fn patch_entry(ui: &mut Document, root: NodeId, entry: &Entry<'_>) {
 			let h = *ui.component_state::<NavGroup>(root).expect("session group");
 			ui.toggle_class(root, "g-sp-cur", group.current);
 			ui.toggle_class(root, "g-sp", !group.current);
+			match group.color {
+				Some(color) => ui.patch_attr(root, "data-sc-g", color.key()),
+				None => ui.remove_attr(root, "data-sc-g"),
+			}
+			tabbar::color(ui, h.head, group.color);
 			if ui.text_content(h.label) != group.name {
 				ui.set_text(h.label, &group.name);
 			}
@@ -1384,9 +1444,6 @@ fn move_session_key(app: &mut Tern, step: isize, focused: NodeId) {
 fn patch_head(ui: &mut Document, root: NodeId, head: &Head) {
 	let host = head.host;
 	let (class, state) = match &head.state {
-		HostState::Connected if head.local => {
-			("tn-vt-host", hosts::this_machine_label().into_owned())
-		},
 		HostState::Connected => ("tn-vt-host", String::new()),
 		HostState::Connecting | HostState::Resuming | HostState::Reconnecting { .. } => {
 			("tn-vt-host busy", head.state.describe())
@@ -1417,7 +1474,13 @@ fn patch_head(ui: &mut Document, root: NodeId, head: &Head) {
 				<span ref={&mut dot} aria-hidden="true"/>
 				<span class="nm">{&head.name}</span>
 			</button>
-			<span class="tn-vt-host-st">{state}</span>
+			if head.local && matches!(head.state, HostState::Connected) {
+				<span class="tn-vt-local">
+					<span class="tn-vt-host-st">{hosts::this_machine_label()}</span>
+				</span>
+			} else if !state.is_empty() {
+				<span class="tn-vt-host-st">{state}</span>
+			}
 			if matches!(head.state, HostState::Failed(_)) {
 				<button class="tn-vt-host-retry" title={stencil_i18n::tr!("core.vtabs.reconnect_to_value1", value1 = head.name.as_str())} aria-label={stencil_i18n::tr!("core.vtabs.retry")}
 					on:click={move |doc, _| {
@@ -1559,6 +1622,46 @@ pub(in crate::view) mod tests {
 		let remote = app.session.host(host).expect("the host").name.clone();
 		assert_eq!(shown_heads(&app), [format!("Host {remote}")], "only the remote host's head");
 		assert_eq!(retries(&app), 1, "its head offers Retry");
+	}
+
+	#[test]
+	fn the_local_label_fits_in_full_or_disappears_without_shortening_the_name() {
+		let settings = Settings { tabs: TabOrientation::Vertical, ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(1024.0, 600.0, 1.0);
+		app.render();
+		let head = Head {
+			host:  hosts::LOCAL,
+			name:  String::from("Workstation-MacBook-Pro"),
+			state: HostState::Connected,
+			local: true,
+		};
+		let ui = &mut app.ui;
+		render(ui, app.vtabs.list, &[head], &[], None);
+		let name = ui.query_all(".tn-vt-host-name .nm").expect("parses")[0];
+		let label = ui.query_all(".tn-vt-host-st").expect("parses")[0];
+		let slot = ui.parent(label).expect("local label slot");
+		let sidebar = app.regions.sidebar;
+		ui.style(sidebar).set(Property::Width, 400.0);
+		ui.update(1000.0);
+
+		// Measure the platform's label and font instead of assuming a particular
+		// pixel width.
+		let name_width = ui.rect(name).raw().w;
+		let label_width = ui.rect(label).raw().w;
+		let fit = (ui.rect(sidebar).raw().w - ui.rect(slot).raw().w + label_width).ceil();
+		for (width, visible) in [(fit - 1.0, false), (fit, true)] {
+			ui.style(sidebar).set(Property::Width, width);
+			ui.update(ui.now + 16.0);
+			assert_eq!(ui.rect(name).raw().w, name_width);
+			let r = ui.rect(label).raw();
+			assert_eq!(r.w, label_width);
+			// Hit testing respects the clip, unlike the label's layout box.
+			for x in [r.x + 0.5, r.x + r.w - 0.5] {
+				let hit = ui.hit_test(x, r.y + r.h / 2.0);
+				assert_eq!(hit == Some(label), visible, "label edge at {x} in {width}px sidebar");
+			}
+		}
 	}
 
 	#[test]

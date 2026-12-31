@@ -70,7 +70,7 @@ use super::service::Service;
 use crate::{
 	daemon::{
 		identity::{Hop, Identity},
-		wire::DecodeError,
+		wire::{DecodeError, Route},
 	},
 	pb::{
 		daemon as pbd, remote as pb,
@@ -699,11 +699,10 @@ impl Encoding {
 	pub(super) async fn write_header(
 		self,
 		stream: &mut (impl AsyncWrite + Unpin),
-		route: crate::daemon::wire::Route,
+		route: Route,
 	) -> io::Result<Codec> {
 		use tokio::io::AsyncWriteExt as _;
 
-		use crate::daemon::wire::Route;
 		// Opus packets are already compressed. Screen tiles and metadata
 		// still repeat substantially across frames, especially while typing.
 		let (id, kind, codec) = match route {
@@ -729,20 +728,41 @@ impl Encoding {
 	pub(super) async fn read_header(
 		self,
 		stream: &mut (impl AsyncRead + Unpin),
-	) -> io::Result<Codec> {
+	) -> io::Result<StreamHeader> {
 		use tokio::io::AsyncReadExt as _;
-		stencil_net::frame::read_stream_header(stream).await?;
+		let id = stencil_net::frame::read_stream_header(stream).await?;
 		if !self.typed {
-			return Ok(self.control);
+			return Ok(StreamHeader { id, route: None, codec: self.control });
 		}
+		let unknown = || io::Error::from(io::ErrorKind::InvalidData);
 		let mut tags = [0; 2];
 		stream.read_exact(&mut tags).await?;
-		match tags {
-			[1..=4, 0] => Ok(Codec::None),
-			[1..=4, 1] if self.control == Codec::Zstd => Ok(Codec::Zstd),
-			_ => Err(io::ErrorKind::InvalidData.into()),
-		}
+		let route = match tags[0] {
+			1 => Route::Pane(id),
+			2 => Route::History(id),
+			3 => Route::Screen(id),
+			4 => Route::Audio(id),
+			_ => return Err(unknown()),
+		};
+		let codec = match tags[1] {
+			0 => Codec::None,
+			1 if self.control == Codec::Zstd => Codec::Zstd,
+			_ => return Err(unknown()),
+		};
+		Ok(StreamHeader { id, route: Some(route), codec })
 	}
+}
+
+/// What a server-opened stream says of itself before its frames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct StreamHeader {
+	/// The pane's or the screen session's id.
+	pub(super) id:    u64,
+	/// Which replies it carries; `None` from a host before handshake 10, whose
+	/// first reply tells.
+	pub(super) route: Option<Route>,
+	/// What its frames are in.
+	pub(super) codec: Codec,
 }
 
 /// The default compression for replies after
@@ -1055,10 +1075,7 @@ impl<R: AsyncRead + Unpin> AsyncRead for Reader<R> {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::daemon::{
-		identity::Method,
-		wire::{Reply, Route},
-	};
+	use crate::daemon::{identity::Method, wire::Reply};
 
 	#[test]
 	fn remote_audio_datagrams_validate_kind_header_and_opus() {
@@ -1117,10 +1134,11 @@ mod tests {
 				stream.extend(wire.concat());
 				let mut input = stream.as_slice();
 				let client = if version == 9 { legacy } else { host };
-				let decoded = client.read_header(&mut input).await.unwrap();
-				assert_eq!(decoded, codec);
+				let header = client.read_header(&mut input).await.unwrap();
+				let told = (version >= 10).then_some(route);
+				assert_eq!(header, StreamHeader { id, route: told, codec });
 				let tally = Arc::new(Tally::default());
-				let mut reader = Reader::new(input, decoded, tally.clone()).unwrap();
+				let mut reader = Reader::new(input, header.codec, tally.clone()).unwrap();
 				for frame in &frames {
 					assert_eq!(read_frame(&mut reader, 1 << 20).await.unwrap(), frame[..]);
 				}
@@ -1155,9 +1173,9 @@ mod tests {
 		let payload = reply.encode();
 		write_frame(&mut stream, &payload).await.unwrap();
 		let mut input = stream.as_slice();
-		let codec = encoding.read_header(&mut input).await.unwrap();
+		let header = encoding.read_header(&mut input).await.unwrap();
 		let tally = Arc::new(Tally::default());
-		let mut reader = Reader::new(input, codec, tally.clone()).unwrap();
+		let mut reader = Reader::new(input, header.codec, tally.clone()).unwrap();
 		let back = read_frame(&mut reader, 1 << 20).await.unwrap();
 		assert_eq!(Reply::decode(back.into()).unwrap().encode(), payload);
 		assert_eq!(tally.wire.load(Ordering::Relaxed), payload.len() as u64 + 4);

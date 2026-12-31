@@ -2014,7 +2014,8 @@ fn quality_items(id: u64, quality: ScreenQuality, here: bool, codecs: &[Codec]) 
 				}),
 		);
 	}
-	if codecs.contains(&Codec::Jpeg) {
+	let paired = codecs.contains(&Codec::Jpeg);
+	if paired {
 		let at = JPEG_STEPS.iter().rposition(|&q| q <= jpeg).unwrap_or(0);
 		let slider = Slider::new(
 			tr!("widgets.screen.jpeg_quality"),
@@ -2024,6 +2025,7 @@ fn quality_items(id: u64, quality: ScreenQuality, here: bool, codecs: &[Codec]) 
 		.disabled(codec != ScreenCodec::Jpeg);
 		let child = MenuChild::new(move |doc: &mut Document, slot: NodeId| {
 			let root = doc.mount_component::<Slider>(slot, slider);
+			doc.add_class(root, "sc-quality-slider");
 			doc.on_action::<SliderAction>(root, move |doc, act| {
 				if let SliderAction::Commit(i) = *act {
 					let q = JPEG_STEPS[i.min(JPEG_STEPS.len() - 1)];
@@ -2046,6 +2048,9 @@ fn quality_items(id: u64, quality: ScreenQuality, here: bool, codecs: &[Codec]) 
 	.value(at);
 	let child = MenuChild::new(move |doc: &mut Document, slot: NodeId| {
 		let root = doc.mount_component::<Slider>(slot, slider);
+		if paired {
+			doc.add_class(root, "sc-quality-slider");
+		}
 		doc.on_action::<SliderAction>(root, move |doc, act| {
 			if let SliderAction::Commit(i) = *act {
 				let cap = std::num::NonZeroU32::new(BITRATE_STEPS[i.min(BITRATE_STEPS.len() - 1)]);
@@ -2513,6 +2518,35 @@ pub fn state(app: &Tern) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	#[cfg(native)]
+	fn single_sliders_keep_their_full_track_on_a_narrow_phone() {
+		use crate::{session::Session, settings::Settings, view::phone};
+
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		app.ui.set_viewport(320.0, 693.0, 1.0);
+		phone::Script::Phone(None).run(&mut app).expect("phone");
+		app.render();
+		app.ui.update(0.0);
+		let single = MenuChild::new(|doc: &mut Document, slot: NodeId| {
+			doc.mount_component::<Slider>(slot, Slider::new("Scale", vec!["1".into(), "2".into()]));
+		});
+		let bitrate = quality_items(1, ScreenQuality::Auto, true, &[Codec::Lossless]);
+		for items in [bitrate, vec![MenuItem::row("Scale", single)]] {
+			let menu = menus::open_at(&mut app, 8.0, 10.0, items);
+			let ui = &mut app.ui;
+			ui.update(1000.0);
+			let tracks = ui.query_all_in(menu.root, ".sld-track").expect("tracks");
+			let &[track] = tracks.as_slice() else {
+				panic!("expected one slider")
+			};
+			assert_eq!(ui.box_size(track).w, 112.0);
+			let row = ui.closest(track, ".mi-row").expect("row");
+			assert_eq!(ui.box_size(row).h, 32.0);
+			menus::close(&mut app);
+		}
+	}
 
 	#[test]
 	fn a_failure_card_offers_another_display_to_show() {

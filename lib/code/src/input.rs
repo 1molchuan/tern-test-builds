@@ -33,7 +33,8 @@ use super::{
 	select::{self, Motion, Unit},
 };
 use crate::{
-	CodeAction, CodeHover, CodePolicy, MenuContext, OpenTarget, cells, find, host, keys::Chord,
+	CodeAction, CodeHover, CodePolicy, LineRange, MenuContext, OpenTarget, cells, find,
+	ghost::GhostText, host, keys::Chord,
 };
 
 /// Attaches the view's handlers.
@@ -53,6 +54,11 @@ pub fn wire(
 			.state::<host::CodeNode>(root)
 			.is_some_and(|n| !n.view.focused(ui))
 		{
+			clear_preedit(ui, root);
+			crate::vim::mapping::interrupt(ui, root);
+			host::lend(ui, root, |ui, view, doc| {
+				let _ = view.clear_ghost_text(ui, doc);
+			});
 			ui.emit(root, CodeAction::LspBlur);
 		}
 	});
@@ -179,7 +185,7 @@ fn report_into(out: &mut Vec<CodeAction>, did: Did) {
 		Did::Moved => out.push(CodeAction::SelectionChanged),
 		Did::Edited(tx) => {
 			out.push(CodeAction::Edited(tx));
-			out.push(CodeAction::SelectionChanged);
+			out.push(CodeAction::SelectionSynced);
 		},
 		Did::Refused => out.push(CodeAction::Refused),
 	}
@@ -1022,6 +1028,12 @@ fn before_input(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
 		return;
 	};
 	ev.prevent();
+	crate::vim::mapping::interrupt(ui, root);
+	apply_input(ui, root, input);
+}
+
+/// Apply a committed input, including a buffered key released by Vim.
+pub(super) fn apply_input(ui: &mut stencil_ui::Document, root: NodeId, input: BeforeInput) {
 	// Typing and the key bindings' commands hide the pointer; pastes and the
 	// Edit menu's commands (a mouse may choose them) do not.
 	let typing = match &input {
@@ -1052,22 +1064,7 @@ fn before_input(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
 			clear_preedit(ui, root);
 			// Preserve active ghost text across prefix-matching typing so it
 			// shrinks smoothly without flickering.
-			let saved_ghost = ui.state_mut::<host::CodeNode>(root).and_then(|n| {
-				let view = &mut n.view;
-				if !overwrite
-					&& view.sels.len() == 1
-					&& view.sels.primary().is_empty()
-					&& view
-						.ghost
-						.active
-						.as_ref()
-						.is_some_and(|g| g.anchor == view.sels.primary().head && g.matches_prefix(&s))
-				{
-					view.ghost.active.take()
-				} else {
-					None
-				}
-			});
+			let saved_ghost = take_ghost_prefix(ui, root, &s, overwrite);
 			if vim_on && let Some(n) = ui.state_mut::<host::CodeNode>(root) {
 				if s == "\n" || s == "\r" {
 					n.view
@@ -1088,42 +1085,51 @@ fn before_input(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
 			if edited {
 				ui.emit(root, CodeAction::LspTyped(s));
 			}
-			if let Some(mut ghost) = saved_ghost {
-				host::lend(ui, root, |ui, view, doc| {
-					if view.sels.len() == 1 && view.sels.primary().is_empty() {
-						let head = view.sels.primary().head;
-						if head >= ghost.anchor && head <= doc.text.len() {
-							let inserted = doc.text.text(ghost.anchor..head);
-							let new_line = doc.text.byte_to_line(head);
-							match ghost.advance_prefix(&inserted, head, new_line, doc.version) {
-								crate::GhostAdvance::Shrank => {
-									view.ghost.active = Some(ghost);
-									view.refresh_ghost(ui, doc, Some(head));
-								},
-								crate::GhostAdvance::Consumed | crate::GhostAdvance::Mismatch => {},
-							}
-						}
-					}
-				});
+			if let Some(ghost) = saved_ghost {
+				reattach_ghost(ui, root, ghost);
 			}
 		},
 		BeforeInput::Preedit { text, cursor } => {
-			host::lend(ui, root, |ui, view, doc| {
-				if doc.read_only() || !view.vim_allows_text_input() {
-					return;
-				}
-				let head = view.sels.primary().head;
-				view.input.preedit = (!text.is_empty()).then_some((text, cursor));
-				let line = doc.text.byte_to_line(head);
-				for row in &mut view.rows.frame.borrow_mut().rows {
-					if row.line == line {
-						row.line = usize::MAX;
+			if text.is_empty() {
+				host::lend(ui, root, |ui, view, doc| {
+					let head = view.sels.primary().head;
+					view.input.preedit = None;
+					let line = doc.text.byte_to_line(head);
+					for row in &mut view.rows.frame.borrow_mut().rows {
+						if row.line == line || row.preedit.is_some() {
+							row.line = usize::MAX;
+						}
 					}
-				}
-				view.carets.epoch = ui.now;
-				// Composing brings the caret into view, as typing does.
-				view.reveal(ui, doc, head, false);
-			});
+					if doc.read_only() || !view.vim_allows_text_input() {
+						view.rows.stale = true;
+						ui.mark_paint(view.nodes.text);
+						return;
+					}
+					view.carets.epoch = ui.now;
+					view.reveal(ui, doc, head, false);
+				});
+			} else {
+				host::run(ui, root, |ui, view, doc, out| {
+					if doc.read_only() || !view.vim_allows_text_input() {
+						return;
+					}
+					if view.has_ghost() {
+						let _ = view.clear_ghost_text(ui, doc);
+					}
+					let head = view.sels.primary().head;
+					view.input.preedit = Some((text, cursor));
+					let line = doc.text.byte_to_line(head);
+					for row in &mut view.rows.frame.borrow_mut().rows {
+						if row.line == line || row.preedit.is_some() {
+							row.line = usize::MAX;
+						}
+					}
+					view.carets.epoch = ui.now;
+					// Composing brings the caret into view, as typing does.
+					view.reveal(ui, doc, head, false);
+					out.push(CodeAction::Preedit);
+				});
+			}
 		},
 		BeforeInput::Command(cmd) => command(ui, root, cmd),
 		BeforeInput::Paste(s) => run(ui, root, |cx| edit::paste(cx, &s)),
@@ -1154,7 +1160,8 @@ fn before_input(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
 }
 
 /// Drops a composition in progress (a commit replaces it).
-fn clear_preedit(ui: &mut stencil_ui::Document, root: NodeId) {
+pub(crate) fn clear_preedit(ui: &mut stencil_ui::Document, root: NodeId) {
+	let mut node = None;
 	if let Some(n) = ui.state_mut::<host::CodeNode>(root)
 		&& n.view.input.preedit.take().is_some()
 	{
@@ -1163,6 +1170,11 @@ fn clear_preedit(ui: &mut stencil_ui::Document, root: NodeId) {
 				row.line = usize::MAX;
 			}
 		}
+		n.view.rows.stale = true;
+		node = Some(n.view.nodes.text);
+	}
+	if let Some(node) = node {
+		ui.mark_paint(node);
 	}
 }
 
@@ -1218,6 +1230,7 @@ pub(crate) fn command(ui: &mut stencil_ui::Document, root: NodeId, cmd: EditComm
 			host::run(ui, root, |ui, view, doc, out| {
 				let whole = view.whole(doc);
 				view.sels = Selections::single(Selection::new(whole.start, whole.end));
+				view.drop_ghost_if_detached();
 				view.layout(ui, doc);
 				report_into(out, Did::Moved);
 			});
@@ -1395,11 +1408,82 @@ fn history(ui: &mut stencil_ui::Document, root: NodeId, redo: bool) {
 	});
 }
 
+/// Takes active ghost text when `s` matches its prefix at the caret, so
+/// typing through a suggestion shrinks it instead of dropping it.
+fn take_ghost_prefix(
+	ui: &mut stencil_ui::Document,
+	root: NodeId,
+	s: &str,
+	overwrite: bool,
+) -> Option<GhostText> {
+	ui.state_mut::<host::CodeNode>(root).and_then(|n| {
+		let view = &mut n.view;
+		if !overwrite
+			&& view.sels.len() == 1
+			&& view.sels.primary().is_empty()
+			&& view
+				.ghost
+				.active
+				.as_ref()
+				.is_some_and(|g| g.anchor == view.sels.primary().head && g.matches_prefix(s))
+		{
+			view.ghost.active.take()
+		} else {
+			None
+		}
+	})
+}
+
+/// Reattaches ghost text taken by [`take_ghost_prefix`], advanced by the
+/// text inserted since it was taken.
+fn reattach_ghost(ui: &mut stencil_ui::Document, root: NodeId, mut ghost: GhostText) {
+	host::lend(ui, root, |ui, view, doc| {
+		if view.sels.len() == 1 && view.sels.primary().is_empty() {
+			let head = view.sels.primary().head;
+			if head >= ghost.anchor && head <= doc.text.len() {
+				let inserted = doc.text.text(ghost.anchor..head);
+				let new_line = doc.text.byte_to_line(head);
+				match ghost.advance_prefix(&inserted, head, new_line, doc.version) {
+					crate::GhostAdvance::Shrank => {
+						view.ghost.active = Some(ghost);
+						view.refresh_ghost(ui, doc, Some(head));
+					},
+					crate::GhostAdvance::Consumed | crate::GhostAdvance::Mismatch => {},
+				}
+			}
+		}
+	});
+}
+
 /// Types `s` at every selection, as the keyboard would (a phone's key
 /// strip).
 pub(crate) fn type_text(ui: &mut stencil_ui::Document, root: NodeId, s: &str) {
+	let overwrite = ui
+		.state::<host::CodeNode>(root)
+		.is_some_and(|n| n.view.overwrite());
+	let preedit = ui.state_mut::<host::CodeNode>(root).and_then(|n| {
+		let (text, _) = n.view.input.preedit.take()?;
+		for row in &mut n.view.rows.frame.borrow_mut().rows {
+			if row.preedit.is_some() {
+				row.line = usize::MAX;
+			}
+		}
+		n.view.rows.stale = true;
+		Some((text, n.view.nodes.text))
+	});
+	if let Some((text, node)) = preedit {
+		ui.mark_paint(node);
+		ui.end_edit_composition();
+		if run_edit(ui, root, |cx| edit::insert(cx, &text)) {
+			ui.emit(root, CodeAction::LspTyped(text));
+		}
+	}
+	let saved_ghost = take_ghost_prefix(ui, root, s, overwrite);
 	if run_edit(ui, root, |cx| edit::insert(cx, s)) {
 		ui.emit(root, CodeAction::LspTyped(s.to_owned()));
+	}
+	if let Some(ghost) = saved_ghost {
+		reattach_ghost(ui, root, ghost);
 	}
 }
 
@@ -1537,7 +1621,7 @@ fn escape(ui: &mut stencil_ui::Document, root: NodeId) -> bool {
 fn accept_ghost(ui: &mut stencil_ui::Document, root: NodeId, word: bool) -> bool {
 	let mut handled = false;
 	host::run(ui, root, |ui, view, doc, out| {
-		if !view.has_ghost() || doc.read_only() {
+		if !view.has_ghost() || view.has_preedit() || view.snippet_active() || doc.read_only() {
 			return;
 		}
 		handled = true;
@@ -1557,9 +1641,12 @@ fn accept_ghost(ui: &mut stencil_ui::Document, root: NodeId, word: bool) -> bool
 /// - `⌥]` / `⌥[`: cycle alternative candidates
 /// - `Esc`: dismiss ghost text
 fn handle_ghost_key(ui: &mut stencil_ui::Document, root: NodeId, press: &KeyPress) -> bool {
-	let active = ui
-		.state::<host::CodeNode>(root)
-		.is_some_and(|n| n.view.has_ghost() && !n.view.has_inline_ai());
+	let active = ui.state::<host::CodeNode>(root).is_some_and(|n| {
+		n.view.has_ghost()
+			&& !n.view.has_inline_ai()
+			&& !n.view.has_preedit()
+			&& !n.view.snippet_active()
+	});
 	if !active {
 		return false;
 	}
@@ -1698,6 +1785,7 @@ fn keydown(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
 		.context::<CodePolicy>(root)
 		.is_some_and(|p| p.keeps.as_ref().is_some_and(|f| f(ui, root, &press)))
 	{
+		crate::vim::mapping::interrupt(ui, root);
 		return;
 	}
 	// Active snippet session takes Tab / ⇧Tab / Esc (and ⌥Space to cycle
@@ -1741,7 +1829,7 @@ fn keydown(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
 					if let Some(tx) = view.snippet_cycle_choice(ui, doc) {
 						handled = true;
 						out.push(CodeAction::Edited(tx));
-						out.push(CodeAction::SelectionChanged);
+						out.push(CodeAction::SelectionSynced);
 					}
 				});
 				if handled {
@@ -1754,6 +1842,8 @@ fn keydown(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
 		}
 	}
 	if copy_before_vim(ui, root, &press) {
+		// Copy the selection before releasing any buffered Insert keys over it.
+		crate::vim::mapping::interrupt(ui, root);
 		ev.prevent();
 		ev.stop();
 		return;
@@ -1941,6 +2031,7 @@ pub(crate) fn run_chord(ui: &mut stencil_ui::Document, root: NodeId, c: Chord) {
 /// ([`pointermove`]) and a long press opens the menu instead of selecting
 /// as it goes. A finger touching down stops a flick.
 fn pointerdown(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
+	crate::vim::mapping::interrupt(ui, root);
 	if ui.direct(ev.pointer) && ev.button == PointerButton::Primary {
 		// Focus stays where it is: panning brings up no keyboard.
 		ev.keep_focus();
@@ -2052,7 +2143,7 @@ fn press(ui: &mut stencil_ui::Document, root: NodeId, ev: &Event) -> bool {
 				Then::LspClick(at, link_target)
 			} else if ev.button == PointerButton::Auxiliary {
 				// The middle button: a drag makes a column box; a click leaves
-				// the caret here and pastes the primary selection at release.
+				// the caret here and scrolls or pastes at release.
 				let mode = DragMode::Box(row, col);
 				let drag = Drag::new(
 					mode,
@@ -2227,7 +2318,8 @@ enum LinkPosition {
 
 /// The link or path and the byte range of its text: the whitespace-delimited
 /// token around the hit, trimmed of quotes and brackets. `scheme://…` is a URL;
-/// a token with a slash or extension is a path (`path:line:col` accepted).
+/// a token with a slash or extension is a path (`path:line:col` and
+/// `path:start-end` accepted).
 fn link_at(
 	text: &stencil_textbuf::Rope,
 	position: LinkPosition,
@@ -2275,10 +2367,10 @@ fn link_at(
 		let url = token.trim_end_matches(['.', ':']);
 		return Some((from..from + url.len(), OpenTarget::Url(url.to_owned())));
 	}
-	// path[:line[:col]]
+	// path[:line[:col]] or path:start-end
 	let mut parts = token.splitn(3, ':');
 	let path = parts.next()?;
-	let line = parts.next().and_then(|n| n.parse().ok());
+	let line = parts.next().and_then(LineRange::parse);
 	let col = parts
 		.next()
 		.and_then(|n| n.trim_end_matches(':').parse().ok());
@@ -2437,8 +2529,10 @@ fn autoscroll(ui: &mut stencil_ui::Document, root: NodeId) {
 /// Release of the drag's button: a held selection never dragged clicks
 /// where it was pressed; dragged text drops where the drop caret shows,
 /// moved, or copied with ⌥ (PC: Ctrl), as one undo step; a middle click
-/// pastes the primary selection at its caret (the host reads it); a word,
-/// line or everything pick is kept for ⇧-click.
+/// starts the host's middle-button scroll
+/// ([`stencil_ui::Document::start_middle_scroll`]), else pastes the primary
+/// selection at its caret (the host reads it); a word, line or everything
+/// pick is kept for ⇧-click.
 fn pointerup(ui: &mut stencil_ui::Document, root: NodeId, ev: &Event) {
 	host::run(ui, root, |ui, view, doc, out| {
 		if ui.direct(ev.pointer)
@@ -2484,7 +2578,9 @@ fn pointerup(ui: &mut stencil_ui::Document, root: NodeId, ev: &Event) {
 			DragMode::Move(None) => Did::Nothing,
 			DragMode::Box(..) if drag.button == PointerButton::Auxiliary && !drag.far => {
 				view.set_caret(ui, doc, drag.origin.head);
-				if !doc.read_only() {
+				let own =
+					[view.max_x(doc) > 0.0, view.layout != Layout::Inline && view.max_offset() > 0.0];
+				if !ui.start_middle_scroll(root, own) && !doc.read_only() {
 					ui.paste_primary();
 				}
 				Did::Moved
@@ -2833,7 +2929,7 @@ mod tests {
 			link_at(&text, Byte(34)),
 			Some((32..47, OpenTarget::Path {
 				path:     "src/lib.rs".into(),
-				line:     Some(12),
+				line:     Some(12.into()),
 				col:      Some(4),
 				fragment: None,
 			}))
@@ -2848,6 +2944,17 @@ mod tests {
 			}))
 		);
 		assert_eq!(link_at(&text, Byte(62)), None);
+		for (range, span) in [("(src/lib.rs:10-20)\n", 1..17), ("(src/lib.rs:10–20)\n", 1..19)] {
+			assert_eq!(
+				link_at(&rope(range), Byte(5)),
+				Some((span, OpenTarget::Path {
+					path:     "src/lib.rs".into(),
+					line:     Some(LineRange::new(10, 20)),
+					col:      None,
+					fragment: None,
+				}))
+			);
+		}
 		// Comment markers and lone slashes open nothing.
 		let text = rope("//! docs\n/* x */ a / b\n");
 		assert_eq!(link_at(&text, Byte(1)), None);

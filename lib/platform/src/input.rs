@@ -137,7 +137,8 @@ pub enum Event {
 	},
 	/// Trackpad pinch; `delta` is the `NSEvent.magnification` increment (on
 	/// the web and Windows, derived from Ctrl+wheel, which browsers and
-	/// precision touchpads report pinches as, without phases).
+	/// precision touchpads report pinches as; without phases on the web and
+	/// before Windows 11 24H2).
 	Magnify {
 		/// Pointer position.
 		pos:   Vec2,
@@ -246,6 +247,14 @@ pub enum Event {
 	},
 	/// Committed text (typing or IME commit) for the focused text field.
 	Text(String),
+	/// Replace a committed suffix immediately before the caret. Return
+	/// false for clients that take Backspace keys and ordinary text.
+	ReplaceText {
+		/// Expected text before the caret.
+		suffix: String,
+		/// New committed text.
+		text:   String,
+	},
 	/// IME composition (marked) text; empty `text` ends the composition.
 	/// `cursor` is the IME's selected range as UTF-8 byte offsets into `text`.
 	Preedit {
@@ -273,6 +282,14 @@ pub enum Event {
 	FindTextFields {
 		/// Where the pencil is.
 		rect: Rect,
+	},
+	/// The system's text interaction is about to take a touch at `at` (view
+	/// points), inside the focused text field's box: consume the event when
+	/// the touch lands on the field. Unconsumed, something lies over the field
+	/// there (a menu), and the touch stays a pointer.
+	TouchTextField {
+		/// Where the touch is.
+		at: Vec2,
 	},
 	/// The user started writing in text field `id` (from the last answer to
 	/// [`Event::FindTextFields`]): focus it, its caret nearest `at` unless it
@@ -318,6 +335,9 @@ pub enum Event {
 	IncreaseContrast(bool),
 	/// The Differentiate Without Color accessibility setting changed.
 	DifferentiateWithoutColor(bool),
+	/// A Windows device with an integrated touchscreen entered or left tablet
+	/// posture.
+	TabletPosture(bool),
 	/// The window's frame origin changed (macOS `windowDidMove:`).
 	WindowMoved,
 	/// The user asked to close the window: the compositor's close button or
@@ -461,13 +481,13 @@ pub enum Event {
 	/// The system asked the app to open a URL of a scheme it registered
 	/// (macOS `CFBundleURLTypes`); delivered to the key (or first) window.
 	OpenUrl(String),
-	/// Another app shared these files with this one through the system's
-	/// share sheet: Android's `ACTION_SEND` / `ACTION_SEND_MULTIPLE`, or what
-	/// the app's iOS share extension left in its app group's inbox. Each is a
-	/// copy in the app's own temporary storage, the app's to read and leave;
-	/// a later share clears the ones over a day old. Delivered to the key (or
-	/// first) window.
-	Received(Vec<PathBuf>),
+	/// Another app shared this with this one through the system's share
+	/// sheet: Android's `ACTION_SEND` / `ACTION_SEND_MULTIPLE`, or what the
+	/// app's iOS share extension left in its app group's inbox. Links arrive
+	/// in its text. Each file is a copy in the app's own temporary storage,
+	/// the app's to read and leave; a later share clears the ones over a day
+	/// old. Delivered to the key (or first) window.
+	Received(crate::ShareData),
 	/// Another launch of the app handed over its command line
 	/// ([`single_instance`](crate::single_instance)); delivered to the key
 	/// (or first) window.
@@ -497,9 +517,22 @@ pub enum Event {
 	/// A share started by [`Host::share`](crate::Host::share) or a
 	/// [`MenuItem::Share`](crate::MenuItem::Share) row ended: the service
 	/// that shared (`com.apple.share.Mail.compose`, `Messages`, …; the web
-	/// and Windows report `share`), `None` when canceled or failed.
+	/// and Windows report `share`), `None` when canceled or failed. On iOS a
+	/// canceled or failed activity sends nothing, and if the sheet closed with
+	/// it, this event never arrives.
 	#[cfg(feature = "share")]
 	ShareFinished(Option<String>),
+	/// A runtime app icon switch requested through
+	/// [`Host::set_app_icon`](crate::Host::set_app_icon) finished. iOS reports
+	/// every switch, Android only a refused one; elsewhere a switch takes
+	/// effect at once and this event never arrives.
+	AppIconFinished {
+		/// Active alternate icon name reported by the platform (`None`:
+		/// primary bundled icon).
+		active: Option<String>,
+		/// Failure reason when the platform rejected the switch.
+		error:  Option<String>,
+	},
 	/// A web view of this window
 	/// ([`Host::create_webview`](crate::Host::create_webview)) reported
 	/// something.

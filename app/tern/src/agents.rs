@@ -49,7 +49,7 @@ pub fn acp_command(id: &str) -> String {
 /// would tell the window of no agent installed there.
 pub(crate) fn advertised(settings: &AgentSettings) -> Vec<(String, String)> {
 	let mut choices = Vec::new();
-	if let Some(dirs) = Dirs::current() {
+	if let Some(dirs) = crate::acp::dirs() {
 		let path = path_now();
 		let custom: Vec<Custom> = settings.custom.iter().map(Custom::from).collect();
 		let agents = catalog::detect(&Inputs {
@@ -272,17 +272,18 @@ impl Agents {
 		self.list = ids
 			.iter()
 			.map(|&id| Agent {
-				id:        id.to_owned(),
-				name:      id.to_owned(),
-				cli:       None,
-				cli_path:  None,
-				launch:    catalog::Launch::Native { args: Vec::new() },
-				source:    catalog::Source::Custom,
-				version:   None,
-				icon:      catalog::AgentIcon::None,
-				installed: None,
-				available: true,
-				typed:     false,
+				id:         id.to_owned(),
+				name:       id.to_owned(),
+				cli:        None,
+				cli_path:   None,
+				launch:     catalog::Launch::Native { args: Vec::new() },
+				source:     catalog::Source::Custom,
+				version:    None,
+				icon:       catalog::AgentIcon::None,
+				installed:  None,
+				available:  true,
+				typed:      false,
+				host_tools: true,
 			})
 			.collect();
 	}
@@ -360,7 +361,7 @@ impl Agents {
 		let id = id.to_owned();
 		let spawned =
 			stencil_thread::Builder::new("acp-install", stencil_thread::Qos::User).spawn(move || {
-				let error = match Dirs::current() {
+				let error = match crate::acp::dirs() {
 					Some(dirs) => {
 						let mut progress = |p: Progress| {
 							if let Progress::Step(step) = p
@@ -449,7 +450,7 @@ fn detect_path(_wait_for_path: bool) -> OsString {
 /// when stale), and whether omp is installed.
 fn detect(path: &OsString, custom: &[Custom]) -> (Vec<Agent>, bool) {
 	let omp = crate::omp::command().is_some();
-	let Some(dirs) = Dirs::current() else {
+	let Some(dirs) = crate::acp::dirs() else {
 		return (Vec::new(), omp);
 	};
 	let mut cached = registry::load(&dirs);
@@ -513,7 +514,7 @@ exec /bin/sh -c "$4"
 		return;
 	};
 	let root = PathBuf::from(root);
-	let cache = Dirs::current().unwrap().cache;
+	let cache = crate::acp::dirs().unwrap().cache;
 	fs::create_dir_all(&cache).unwrap();
 	fs::write(cache.join("registry.json"), r#"{"agents":[]}"#).unwrap();
 	let copilot = root.join("copilot");

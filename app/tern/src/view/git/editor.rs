@@ -165,7 +165,7 @@ pub fn show_file(app: &mut Tern, id: u64, file: &Rc<FileDoc>) {
 					crate::view::defer(doc, move |app| menu(app, id, x, y, at));
 					true
 				},
-				EditorAction::SelectionChanged => {
+				EditorAction::SelectionChanged | EditorAction::SelectionSynced => {
 					crate::view::defer(doc, move |app| marks(app, id));
 					true
 				},
@@ -186,7 +186,7 @@ pub fn show_file(app: &mut Tern, id: u64, file: &Rc<FileDoc>) {
 					crate::view::defer(doc, move |app| menu(app, id, x, y, at));
 					true
 				},
-				CodeAction::SelectionChanged => {
+				CodeAction::SelectionChanged | CodeAction::SelectionSynced => {
 					crate::view::defer(doc, move |app| marks(app, id));
 					true
 				},
@@ -671,6 +671,7 @@ pub fn start(app: &mut Tern, origin: &Origin, path: &str) {
 	});
 	let path = stencil_files::proto::join(&origin.root.root, path.as_bytes());
 	let file = FileRef { host: origin.root.host, path };
+	let line = line.map(Into::into);
 	crate::view::file::open(app, Open { file, line, col: None, how: Where::Default });
 	app.render();
 }

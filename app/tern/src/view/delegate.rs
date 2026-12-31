@@ -905,7 +905,10 @@ fn replace(app: &mut Tern, id: u64, text: &str, cursor: usize) -> bool {
 	let Some(views) = app.stage.surfaces_only_mut(id) else {
 		return false;
 	};
-	if !views.redraft(&mut app.ui, term, &editor, text, cursor) {
+	// What follows the caret is the draft's own, with the pictures and pasted
+	// texts it has there.
+	let kept = text.len() - cursor;
+	if !views.redraft(&mut app.ui, term, &editor, text, kept, cursor) {
 		return false;
 	}
 	composer::publish(app);

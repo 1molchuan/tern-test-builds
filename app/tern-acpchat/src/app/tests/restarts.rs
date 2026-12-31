@@ -9,6 +9,7 @@ use crate::{
 	config::named,
 	ledger::Choice,
 	overlay::Effect,
+	picks::{Pick, Picks},
 };
 
 fn auth_required() -> Result<Value, RpcError> {
@@ -170,6 +171,7 @@ fn a_branch_told_as_text_keeps_the_conversation_when_its_session_reopens() {
 
 	let mut moved = branched();
 	let there = moved.app.launch.cwd.join("there");
+	std::fs::create_dir(&there).expect("the folder");
 	moved.pick_folder(&there);
 	moved.reply(is_load, Ok(json!({})));
 	told(moved);
@@ -180,6 +182,29 @@ fn a_branch_told_as_text_keeps_the_conversation_when_its_session_reopens() {
 	signed_in.restarts(|chat| chat.app.signed_in(&mut chat.ui));
 	signed_in.reply(is_load, Ok(json!({})));
 	told(signed_in);
+}
+
+#[test]
+fn a_branch_told_as_text_runs_on_what_the_chat_it_left_does() {
+	let mut chat = Chat::opening();
+	let choice = Choice {
+		model: Some("gemini-4-carbon".into()),
+		effort: Some("low".into()),
+		..Choice::default()
+	};
+	let ledger = &chat.app.session.ledger;
+	ledger.choose("s0", choice).expect("written");
+	let picked = Pick::Model("orchestrator-neon".into());
+	Picks::keep(&chat.app.launch.state_dir, "agy", picked, None).expect("written");
+	chat.app.launch.start = Start::Fork("s0".into());
+	chat.app.launch.branch.from = BranchFrom::Said(Vec::new());
+	chat.initialize(open_code());
+	chat.created_on("s1", runs_on("gemini-4-neon", "high"));
+	chat.reply(is_set, Ok(runs_on("gemini-4-carbon", "high")));
+	assert_eq!(set(&chat, 2), [
+		(json!("model"), json!("gemini-4-carbon")),
+		(json!("thought_level"), json!("low")),
+	]);
 }
 
 #[test]
@@ -258,6 +283,7 @@ fn a_prompt_written_during_a_refused_move_goes() {
 	let init = json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}});
 	let mut chat = Chat::with(init);
 	let there = chat.app.launch.cwd.join("there");
+	std::fs::create_dir(&there).expect("the folder");
 	chat.pick_folder(&there);
 	chat.submit("hi", Delivery::Interrupt);
 	chat.reply(is_load, Err(RpcError::new(RpcError::INTERNAL, "no")));
@@ -276,7 +302,7 @@ fn an_option_answered_after_an_undo_changes_nothing() {
 	let high = acp::SessionConfigOptionValue::value_id("high");
 	chat
 		.app
-		.set_config(acp::SessionConfigId::new("effort"), high);
+		.set_config(acp::SessionConfigId::new("effort"), high, By::User);
 	let asked = chat
 		.app
 		.requests
@@ -383,6 +409,26 @@ fn a_session_opened_again_has_its_speed_and_ultracode_back_after_its_model() {
 		chat.app.event(&mut chat.ui, Event::Answer { id, result });
 	}
 	assert_eq!(set(&chat, 3).len(), 3);
+}
+
+#[test]
+fn an_option_that_waits_for_the_model_is_set_once_that_is_answered_at_all() {
+	let answers = [Ok(json!({})), Err(RpcError::new(-1, "no")), Err(withdrawn_error())];
+	for answer in answers {
+		let mut chat = left_fast();
+		chat.initialize(open_code());
+		let mut opened = claude_on("fable", false, false);
+		opened["configOptions"]
+			.as_array_mut()
+			.expect("a list")
+			.remove(0);
+		opened["models"] = json!({"currentModelId": "opus", "availableModels": [
+			{"modelId": "opus", "name": "Opus"}, {"modelId": "fable", "name": "Fable"}]});
+		chat.reply(is_load, Ok(opened));
+		assert_eq!(set(&chat, 0), []);
+		chat.reply(|p| matches!(p, Pending::SetLegacyModel { .. }), answer);
+		assert_eq!(set(&chat, 2), [(json!("fast"), json!(true)), (json!("ultracode"), json!(true))]);
+	}
 }
 
 #[test]
@@ -524,7 +570,7 @@ fn a_session_opened_again_goes_on_with_the_model_it_was_left_on() {
 	chat.app.transcript.session.config =
 		serde_json::from_value(runs_on("gemini-4-neon", "high")["configOptions"].clone())
 			.expect("options");
-	chat.app.apply_model("gemini-4-carbon");
+	chat.app.apply_model("gemini-4-carbon", None, By::User);
 	assert_eq!(chat.app.session.ledger.choice("s1"), None);
 	chat.reply(is_set, Ok(runs_on("gemini-4-carbon", "low")));
 	let kept = chat.app.session.ledger.choice("s1").expect("kept");

@@ -5,9 +5,9 @@
 //! block before the title instead, the focused leaf's last), each icon
 //! wearing its own pane's state ([`deck::Mark`]), title, the focused leaf's
 //! directory, pane count, a gauge while the tab has resource limits
-//! ([`limits_text`]), then the tab's shortcut where a layout shows it
-//! and its color label ([`meta`], [`color`]); once ⌥ alone has stayed down
-//! a moment, its number instead, the digit ⌥N
+//! ([`limits_text`]), a crossed bell while it is muted, then the tab's
+//! shortcut where a layout shows it and its color label ([`meta`], [`color`]);
+//! once ⌥ alone has stayed down a moment, its number instead, the digit ⌥N
 //! picks it by ([`number`], [`hold_numbers`]); the pointer resting on it
 //! shows its card ([`super::tabcard`]), and its `title` says the same in
 //! words ([`tooltip`]). While the pane its title names works, a glint
@@ -20,8 +20,9 @@
 //! `studio.css`, Settings alone) places and styles per layout (`html.lay-*`)
 //! and hides where a layout leaves them out. Tabs take
 //! dropped panes
-//! (`panedrag::attach_tab`), the new-tab button takes one into a tab of its
-//! own (`panedrag::attach_space`) and opens dropped files in new tabs
+//! (`panedrag::attach_tab`), the new-tab button and the strip's empty space
+//! take one into a tab of its own (`panedrag::attach_space`,
+//! `panedrag::attach_empty`), the button opens dropped files in new tabs
 //! (`files::drag::attach_new_tab`), and tabs are dragged to new places
 //! ([`tabdrag`]). Shift-clicks and ⌘-clicks (Ctrl on PCs) pick tabs
 //! together (`.picked`), which closing closes together ([`pick`],
@@ -57,7 +58,10 @@
 //! flows to the tab taking over ([`carry`]). The strip gives a closed tab's
 //! room up on the tabs' spring, never ahead of the fill. Another session's
 //! tabs swap in sequence: the old fade out, a beat, the new fade in
-//! ([`SWAP_OUT_MS`]). Selecting another tab flows the fill the same way.
+//! ([`SWAP_OUT_MS`]). Selecting another tab flows the fill the same way,
+//! and where the strip scrolls to show that tab, its tabs slide over on
+//! their spring from where they show ([`update_tabs`]); scrolled by the
+//! user meanwhile, the strip goes on from what it shows ([`hand_off`]).
 //! Either way the fill follows its tab when a title or a status change
 //! moves or resizes it on the way, turning from where it shows, its tail
 //! picked up where it trails ([`retrace`]); a title or a status change
@@ -76,7 +80,7 @@ use stencil_effects::shape::{self, RoundRect, ShapeUnion};
 use stencil_hash::{HashMap, HashSet};
 use stencil_kit::{
 	Kbds,
-	motion::{FlipMotion, OUT, SAMPLE_HZ, Spring, spring_frames, timing},
+	motion::{FlipMotion, OUT, Pin, SAMPLE_HZ, Spring, reveal_spring, spring_frames, timing},
 };
 use stencil_math::{DRect, DVec4, Vec2};
 use stencil_ui::{
@@ -133,6 +137,8 @@ impl Reaction for Tabbar {
 /// spring, ω ≈ 23 rad/s (stiffness ω², damping 2ω), τ ≈ 43 ms: 90 % in
 /// ~170 ms, 98 % in 250 ms, no overshoot.
 pub(super) const TAB_SPRING: (f64, f64) = (529.0, 46.0);
+/// How a tab slides into its place.
+const TAB_SLIDE: FlipMotion = FlipMotion::Spring(TAB_SPRING, Fill::Backwards);
 /// The active fill's trailing end ([`ride`]): critically damped and softer
 /// than [`TAB_SPRING`] (ω = 17 rad/s: 90 % in ~230 ms), started
 /// [`TRAIL_DELAY_MS`] late, so the fill stretches toward the new tab and
@@ -190,6 +196,8 @@ pub struct TabRow {
 	pub color:  Option<TabColor>,
 	/// Its resource limits (a gauge shows while it has any).
 	pub limits: Limits,
+	/// Its alerts are muted (a crossed bell shows).
+	pub muted:  bool,
 	/// The focused leaf's directory, and the pane count when split; in Rail
 	/// with [`Settings::tab_activity`](crate::settings::Settings), what a
 	/// program in it says instead ([`Self::said`]).
@@ -227,17 +235,36 @@ pub struct TabRow {
 #[derive(Debug, Default)]
 struct Motion {
 	/// Every animation it started.
-	anims: Vec<AnimId>,
+	anims:  Vec<AnimId>,
+	/// The tabs' slides among them: the tab, its animation and how far from
+	/// its place it sets off (the strip's px).
+	slides: Vec<(NodeId, AnimId, Vec2)>,
+	/// The strip's scroll to the tab it shows, which the tabs slide after:
+	/// how far it went and the offset it reached (window px). `None` once
+	/// the user scrolls it from there ([`hand_off`]).
+	scroll: Option<(Vec2, Vec2)>,
 	/// `.tb-view` with what flies in it: the riding fill and closed tabs'
 	/// last frames.
-	nodes: Vec<NodeId>,
+	nodes:  Vec<NodeId>,
 	/// `.tb-view`: the strip's view, which closed tabs fade out in and the
 	/// fill rides in ([`view`]), and where it sits in the strip's content.
-	view:  Option<(NodeId, Vec2)>,
+	view:   Option<(NodeId, Vec2)>,
 	/// `.tb-glide`, the fill riding to the active tab ([`ride`]).
-	glide: Option<NodeId>,
+	glide:  Option<NodeId>,
 	/// The end.
-	timer: Option<TimerId>,
+	timer:  Option<TimerId>,
+}
+
+impl Motion {
+	/// Takes up `anim`, tab button `root`'s way to its place `now` from
+	/// where it showed, `was` (both in the strip's view).
+	fn slide(&mut self, root: NodeId, anim: AnimId, was: Rect, now: Rect) {
+		self.anims.push(anim);
+		let from = was.origin() - now.origin();
+		if from.abs().max_element() >= 0.5 {
+			self.slides.push((root, anim, from));
+		}
+	}
 }
 
 /// Where the active fill sits: what [`ride`] plans it from and to.
@@ -245,8 +272,8 @@ struct Motion {
 struct Spot {
 	/// The active tab ([`TabRow::id`]).
 	tab:   u64,
-	/// The active tab's box in the px of what the fill flows in: the strip's
-	/// content ([`place`]) or its view (less [`scrolled`]).
+	/// The active tab's box in the strip's view, which the fill flows in:
+	/// its [`place`] less what the strip is [`scrolled`].
 	rect:  Rect,
 	/// Its color label.
 	color: Option<TabColor>,
@@ -413,6 +440,7 @@ fn rows_in(app: &Tern, space: u64, picked: &[u64], painted: &[(u64, NodeId)]) ->
 				title: deck.beside(title),
 				color: t.color,
 				limits: t.limits,
+				muted: s.inbox.muted(t.id),
 				// Where the tab lists show a second line (rail, side lists), it
 				// leads with what the tab's icons say in words: the state a
 				// glyph's tint and badge alone would leave to guess. With
@@ -493,7 +521,7 @@ fn child(ui: &Document, parent: NodeId, class: &str) -> NodeId {
 		.expect("tab bar slot")
 }
 
-/// `.tb-lead`, the host, peer and session buttons' box before the tabs.
+/// `.tb-lead`, the host and session buttons' box before the tabs.
 pub fn lead(app: &Tern) -> NodeId {
 	child(&app.ui, strip(app), "tb-lead")
 }
@@ -503,7 +531,7 @@ pub fn command_field(app: &Tern) -> NodeId {
 	child(&app.ui, strip(app), "tb-cmd")
 }
 
-/// `.tb-in`, the strip the bell ends while the bar holds it.
+/// `.tb-in`, the strip holding the tabs and their controls.
 pub fn strip(app: &Tern) -> NodeId {
 	app.ui.parent(app.tabbar.tabs).expect("mounted tab strip")
 }
@@ -651,9 +679,8 @@ pub(super) fn gauge_title(limited: &str) -> String {
 	stencil_i18n::tr!("core.tabbar.limited_to_limited", limited = limited)
 }
 
-/// Labels tab node `root` with `color` (`data-tc`, which tints the `.tn-tc`
-/// dot ending its row and, where the active tab is a floating fill, the
-/// fill), or clears it.
+/// Labels tab node `root` with `color` (`data-tc`, which tints the tab's
+/// surface, or its `.tn-tc` dot where the layout keeps one), or clears it.
 pub fn color(ui: &mut Document, root: NodeId, color: Option<TabColor>) {
 	match color {
 		Some(c) => ui.set_attr(root, "data-tc", c.key()),
@@ -981,6 +1008,13 @@ pub fn mount(app: &mut Tern) {
 	super::sidebar::mount_rail_grip(ui, bar);
 	let add = super::addstrip::mount(ui, add_btn, add_icon, blocks);
 	panedrag::attach_space(ui, add_btn, None);
+	panedrag::attach_empty(ui, bar, move |doc, ev, _| {
+		let on = ev.target;
+		let empty = on == bar || on == inner || on == tabs || doc.has_class(on, "tb-sp");
+		// With vertical tabs the bar lists none: the sidebar takes the pane.
+		(empty && !doc.has_class(doc.root(), "tabs-v"))
+			.then_some(panedrag::Landing { space: None, lit: Some(add_btn) })
+	});
 	super::files::drag::attach_new_tab(ui, add_btn);
 	tabdrag::attach(ui, tabs, List::Bar);
 	// One Tab stop (the active tab); ← → Home End move to another, ⏎ / Space
@@ -1154,6 +1188,7 @@ pub fn sync(app: &mut Tern) {
 
 fn sync_for(app: &mut Tern, change: Change) {
 	let _span = tracing::trace_span!("tabbar_sync").entered();
+	panedrag::track(app);
 	sync_prefs(app);
 	// Picked tabs that no longer hold (closed, another tab or session
 	// active) are dropped for good.
@@ -1180,14 +1215,12 @@ fn sync_for(app: &mut Tern, change: Change) {
 	}
 	if live.len() == rows.len() && live.iter().zip(&rows).all(|((id, _), row)| *id == row.id) {
 		update_tabs(app, &rows, &live, active, selected);
-	} else {
+	} else if live.is_empty() || rows.is_empty() || !app.ui.layout_ready(app.tabbar.tabs) {
 		end_motion(app);
-		if live.is_empty() || rows.is_empty() || !app.ui.layout_ready(app.tabbar.tabs) {
-			patch_tabs(app, &rows);
-			stencil_kit::focus::rove(&mut app.ui, app.tabbar.tabs);
-		} else {
-			animate_tabs(app, &rows, &live, active);
-		}
+		patch_tabs(app, &rows);
+		stencil_kit::focus::rove(&mut app.ui, app.tabbar.tabs);
+	} else {
+		animate_tabs(app, &rows, &live, active);
 	}
 	// After both tab lists refilled their tabs.
 	super::tabcard::sync(app);
@@ -1216,7 +1249,9 @@ fn active_root(app: &Tern) -> Option<NodeId> {
 
 /// A long tab can fit in the strip but not between its two edge fades.
 /// In that case nearest alignment to the padded area may clip one end.
-/// Keep the whole tab in view before measuring the selection glide.
+/// Keep the whole tab in view before measuring the selection glide, but no
+/// part of a pixel past the strip's end: that reads as the user's scrolling
+/// ([`hand_off`]).
 fn reveal_tab(app: &mut Tern, root: NodeId) {
 	let host = app.tabbar.tabs;
 	let ui = &mut app.ui;
@@ -1226,7 +1261,8 @@ fn reveal_tab(app: &mut Tern, root: NodeId) {
 	if tab <= width {
 		let left = ui.offset_in(root, host).x;
 		let at = ui.node(host).scroll;
-		let x = at.x.clamp(left - (width - tab), left);
+		let end = ui.max_scroll(host).x;
+		let x = at.x.clamp(left - (width - tab), left).min(end);
 		if x != at.x {
 			ui.set_scroll(host, x, at.y);
 		}
@@ -1245,15 +1281,59 @@ pub fn follow(app: &mut Tern) {
 		Some(Reveal::Reflow(before)) => app.ui.layout_revision(app.tabbar.tabs) != before,
 		None => false,
 	};
+	let host = app.tabbar.tabs;
 	if reveal && let Some(root) = active_root(app) {
 		reveal_tab(app, root);
+		let at = app.ui.node(host).scroll;
+		let motion = app.tabbar.motion.as_mut();
+		if let Some((_, to)) = motion.and_then(|m| m.scroll.as_mut()) {
+			*to = at;
+		}
+	} else {
+		hand_off(app);
 	}
-	let host = app.tabbar.tabs;
 	let at = app.ui.node(host).scroll;
 	let max = app.ui.max_scroll(host);
 	let more = [at.x > 0.5 || at.y > 0.5, max.x - at.x > 0.5 || max.y - at.y > 0.5];
 	app.ui.toggle_class(host, "more-start", more[0]);
 	app.ui.toggle_class(host, "more-end", more[1]);
+}
+
+/// Has the strip go on from what it shows when the user scrolls it (a
+/// wheel, a touch) while its tabs still slide after its last scroll: it
+/// takes up how far they are behind ([`trailing`]). Sliding on, they would
+/// hold it short of its ends: scrolled back to its first tab, it showed none.
+fn hand_off(app: &mut Tern) {
+	let by = trailing(app);
+	let zoom = strip_zoom(app);
+	let Tern { ui, tabbar, .. } = app;
+	let host = tabbar.tabs;
+	let (at, max) = (ui.node(host).scroll, ui.max_scroll(host));
+	let Some(motion) = tabbar.motion.as_mut() else {
+		return;
+	};
+	// Brought back to its end as its tabs shrink, it was not scrolled.
+	let Some((way, _)) = motion.scroll.take_if(|(_, to)| to.min(max) != at) else {
+		return;
+	};
+	if by.abs().max_element() < 0.5 {
+		return;
+	}
+	ui.shift_scroll_ends(host, -by, -by);
+	// What they slide besides (a neighbor's new width) plays on.
+	for (_, anim, from) in &mut motion.slides {
+		*from -= local(zoom, way);
+		let d = from.as_dvec2();
+		let (keys, _) = spring_frames(TAB_SPRING.0, TAB_SPRING.1, |x, _, _| {
+			Keyframe::new()
+				.set(Property::Transform, Transform::translate(d.x * (1.0 - x), d.y * (1.0 - x)))
+		});
+		ui.anim_set_keyframes(*anim, keys);
+	}
+	if let Some((layer, origin)) = &mut motion.view {
+		*origin = local(zoom, ui.node(host).scroll);
+		lay(ui, *layer, *origin);
+	}
 }
 
 /// The pointer moved: the pill comes back. Only a move to another place:
@@ -1291,7 +1371,9 @@ fn set_typing(app: &mut Tern, on: bool) {
 
 /// Motion in progress follows a title or status change on the layout
 /// pass. A selection starts a new ride from the previously active button,
-/// once the strip shows the selected one.
+/// once the strip shows the selected one: it scrolls there at once, but as
+/// every tab travels from where it showed, it seems to scroll there on
+/// their spring, as in [`animate_tabs`].
 fn update_tabs(
 	app: &mut Tern,
 	rows: &[TabRow],
@@ -1299,12 +1381,20 @@ fn update_tabs(
 	active: Option<(u64, NodeId)>,
 	selected: bool,
 ) {
+	let seen = seen(app);
 	let from = if selected {
+		// Before the motion under way ends and a row resizes its tab.
+		let zoom = strip_zoom(app);
+		let from = active.zip(pill(app)).map(|((tab, root), pill)| {
+			let spot = Spot { tab, rect: drawn(app, root, zoom), color: tint_of(&app.ui, root) };
+			let was: SmallVec<[Rect; 16]> = live
+				.iter()
+				.map(|&(_, root)| drawn(app, root, zoom))
+				.collect();
+			(root, spot, pill, was)
+		});
 		end_motion(app);
-		active.zip(pill(app)).map(|((tab, root), pill)| {
-			let rect = place(app, root, strip_zoom(app));
-			(root, Spot { tab, rect, color: tint_of(&app.ui, root) }, pill)
-		})
+		from
 	} else {
 		None
 	};
@@ -1321,7 +1411,7 @@ fn update_tabs(
 		return;
 	}
 	let host = app.tabbar.tabs;
-	if let (Some((from_root, from, pill)), Some((row, to_root))) = (from, next)
+	if let (Some((from_root, from, pill, was)), Some((row, to_root))) = (from, next)
 		&& from.rect.w > 0.0
 	{
 		// The fill rides in a view laid over what the strip shows ([`view`]):
@@ -1329,15 +1419,32 @@ fn update_tabs(
 		// leave the view behind, cutting the fill off where it showed before.
 		reveal_tab(app, to_root);
 		let zoom = strip_zoom(app);
-		let to = Spot { tab: row.id, rect: place(app, to_root, zoom), color: row.color };
+		let origin = scrolled(app, zoom);
+		let to = Spot { tab: row.id, rect: place(app, to_root, zoom) - origin, color: row.color };
 		if to.rect.w > 0.0 && to.rect.h > 0.0 {
-			let mut motion = Motion::default();
-			let tabs = live.iter().map(|&(id, root)| {
-				let rect = place(app, root, zoom);
-				(id, root, rect, rect)
-			});
-			let labels = labels(&app.ui, (from.tab, to.tab), tabs);
-			let origin = scrolled(app, zoom);
+			let at = app.ui.node(host).scroll;
+			let mut motion = Motion { scroll: Some((at - seen, at)), ..Motion::default() };
+			let mut span = 0.0_f64;
+			let mut shown = Vec::with_capacity(live.len());
+			for (&(id, root), was) in live.iter().zip(was) {
+				let now = place(app, root, zoom) - origin;
+				let ui = &mut app.ui;
+				// One grown wider (its title back) shows no more of itself
+				// than the tabs after it have made room for.
+				let travel = if now.w > was.w + 0.5 {
+					let pin = (Pin::Start, Pin::Start);
+					let to = (was, now);
+					Some(reveal_spring(ui, root, now, to, pin, 0.0, TAB_SPRING, Fill::Backwards))
+				} else {
+					TAB_SLIDE.play(ui, root, was, now)
+				};
+				if let Some((anim, ms)) = travel {
+					motion.slide(root, anim, was, now);
+					span = span.max(ms);
+				}
+				shown.push((id, root, was, now));
+			}
+			let labels = labels(&app.ui, (from.tab, to.tab), shown);
 			let ui = &mut app.ui;
 			view(ui, host, &mut motion, origin);
 			let ms = ride(
@@ -1350,7 +1457,7 @@ fn update_tabs(
 				&labels,
 			);
 			let bar = app.tabbar.bar;
-			motion.timer = Some(app.ui.after_for(bar, ms, move |doc| {
+			motion.timer = Some(app.ui.after_for(bar, span.max(ms), move |doc| {
 				doc.emit(bar, TabbarAction::EndMotion);
 			}));
 			app.tabbar.motion = Some(motion);
@@ -1378,6 +1485,7 @@ fn patch_tab(doc: &mut Document, node: NodeId, rows: &[TabRow], i: usize) {
 		labels:  &row.labels,
 		color:   row.color,
 		limits:  &row.limits,
+		muted:   row.muted,
 		deck:    &row.deck,
 		on:      row.on,
 		picked:  row.picked,
@@ -1426,7 +1534,40 @@ fn pin(ui: &mut Document, node: NodeId, place: Rect) {
 fn place(app: &Tern, root: NodeId, zoom: Zoom) -> Rect {
 	let at = app.ui.offset_in(root, app.tabbar.tabs);
 	let size = zoom.local_size(app.ui.box_size(root));
-	Rect::from_origin_size(Vec2::new(zoom.local(at.x), zoom.local(at.y)), size)
+	Rect::from_origin_size(local(zoom, at), size)
+}
+
+/// Where tab button `root` shows in the strip's view (the px of [`place`]),
+/// a slide under way included.
+fn drawn(app: &Tern, root: NodeId, zoom: Zoom) -> Rect {
+	place(app, root, zoom) + local(zoom, shift(app, root)) - scrolled(app, zoom)
+}
+
+/// How far tab button `node` shows from where it comes to rest (window px):
+/// what is left of its slide under way. Zero for any other element.
+pub fn shift(app: &Tern, node: NodeId) -> Vec2 {
+	let (ui, host) = (&app.ui, app.tabbar.tabs);
+	if !moving(app) || ui.parent(node) != Some(host) {
+		return Vec2::ZERO;
+	}
+	let [tab, view] = [node, host].map(|n| ui.rect_now(n).raw().origin());
+	tab - view - (ui.offset_in(node, host) - ui.node(host).painted_scroll(ui.scale))
+}
+
+/// How far behind the strip's last scroll its tabs still show it (window
+/// px): what is left of that way in their slides.
+fn trailing(app: &Tern) -> Vec2 {
+	let left = app.tabbar.motion.as_ref().and_then(|motion| {
+		let ((way, _), &(root, _, from)) = (motion.scroll?, motion.slides.first()?);
+		let shows = local(strip_zoom(app), shift(app, root));
+		Some(way * (shows.dot(from) / from.length_squared()))
+	});
+	left.unwrap_or(Vec2::ZERO)
+}
+
+/// The scroll offset the strip's tabs show it at (window px).
+fn seen(app: &Tern) -> Vec2 {
+	app.ui.node(app.tabbar.tabs).scroll - trailing(app)
 }
 
 /// The strip's zoom as last laid out, without flushing pending stage changes.
@@ -1437,8 +1578,12 @@ fn strip_zoom(app: &Tern) -> Zoom {
 
 /// The strip's scroll offset in its px at zoom `zoom` (those of [`place`]).
 fn scrolled(app: &Tern, zoom: Zoom) -> Vec2 {
-	let at = app.ui.node(app.tabbar.tabs).scroll;
-	Vec2::new(zoom.local(at.x), zoom.local(at.y))
+	local(zoom, app.ui.node(app.tabbar.tabs).scroll)
+}
+
+/// Window px `v` in the strip's px at zoom `zoom`.
+const fn local(zoom: Zoom, v: Vec2) -> Vec2 {
+	Vec2::new(zoom.local(v.x), zoom.local(v.y))
 }
 
 /// The shape of the active tab's floating fill (the pill that glides).
@@ -1535,17 +1680,29 @@ fn animate_tabs(
 ) {
 	let host = app.tabbar.tabs;
 	// Start at the last displayed geometry, not an intermediate layout of
-	// the new stage with the old tabs, and where a drag that just dropped
-	// left them ([`tabdrag::shift`]). All buttons share one zoom and scroll.
+	// the new stage with the old tabs, where the motion under way shows them
+	// and where a drag that just dropped left them ([`tabdrag::shift`]). All
+	// buttons share one zoom and scroll.
 	let zoom = strip_zoom(app);
-	let origin = scrolled(app, zoom);
+	let seen = seen(app);
 	let old_size = zoom.local_size(app.ui.client_size(host));
 	let was: HashMap<u64, Rect> = old
 		.iter()
-		.map(|&(id, node)| (id, place(app, node, zoom) + tabdrag::shift(app, node) - origin))
+		.map(|&(id, node)| {
+			// A drop's offset was measured as drawn: it already includes a
+			// slide under way.
+			let held = tabdrag::shift(app, node);
+			let at = if held == Vec2::ZERO {
+				drawn(app, node, zoom)
+			} else {
+				place(app, node, zoom) + held - scrolled(app, zoom)
+			};
+			(id, at)
+		})
 		.collect();
 	let active_was =
 		previous.map(|(tab, root)| Spot { tab, rect: was[&tab], color: tint_of(&app.ui, root) });
+	end_motion(app);
 	let next: HashSet<_> = rows.iter().map(|row| row.id).collect();
 	let swap = !old.iter().any(|(id, _)| next.contains(id));
 	let on = rows.iter().find(|row| row.on);
@@ -1599,18 +1756,25 @@ fn animate_tabs(
 	};
 	let size = zoom.local_size(app.ui.client_size(host));
 	let origin = scrolled(app, zoom);
-	let flip_motion = FlipMotion::Spring(TAB_SPRING, Fill::Backwards);
+	// A closed tab's room is no longer there to scroll on through.
+	if leaving.is_empty() {
+		let at = app.ui.node(host).scroll;
+		motion.scroll = Some((at - seen, at));
+	}
 	for (key, node) in live {
 		let from = was.get(&key).copied();
 		let to = place(app, node, zoom) - origin;
-		let travel = from.and_then(|from| flip_motion.play(&mut app.ui, node, from, to));
+		let travel = from.and_then(|from| {
+			let (anim, ms) = TAB_SLIDE.play(&mut app.ui, node, from, to)?;
+			motion.slide(node, anim, from, to);
+			Some(ms)
+		});
 		if let Some(row) = on.filter(|row| row.id == key) {
 			active = Some(Spot { tab: row.id, rect: to, color: row.color });
 		}
 		shown.push((key, node, from.unwrap_or(to), to));
 		if from.is_some() {
-			if let Some((anim, ms)) = travel {
-				motion.anims.push(anim);
+			if let Some(ms) = travel {
 				span = span.max(ms);
 				tabdrag::carries(app, node, ms);
 			}
@@ -1789,15 +1953,20 @@ fn view(ui: &mut Document, host: NodeId, motion: &mut Motion, origin: Vec2) -> N
 	let layer = ui.create(Tag::Span);
 	ui.append(host, layer);
 	ui!(patch ui, layer => <span class="tb-view" aria-hidden="true"/>);
+	lay(ui, layer, origin);
+	motion.view = Some((layer, origin));
+	motion.nodes.push(layer);
+	layer
+}
+
+/// Lays view `layer` where the strip, scrolled to `origin`, shows.
+fn lay(ui: &mut Document, layer: NodeId, origin: Vec2) {
 	ui.set_style(
 		layer,
 		InlineStyle::new()
 			.with(Property::Left, origin.x)
 			.with(Property::Top, origin.y),
 	);
-	motion.view = Some((layer, origin));
-	motion.nodes.push(layer);
-	layer
 }
 
 /// Rides the active fill shaped `shape` from tab `from` (`.0`: where the
@@ -2448,7 +2617,7 @@ mod tests {
 	use stencil_ui::{InputEvent, Modifiers, Pointer, ScrollPhase};
 
 	use super::*;
-	use crate::settings::Settings;
+	use crate::settings::{PaneHeaders, Settings};
 
 	/// Typing fades the float pill and moving the pointer brings it back,
 	/// but not a move to where the pointer already rests: Windows repeats
@@ -2585,12 +2754,10 @@ mod tests {
 		assert_eq!(stop(&app, roots[left]).as_deref(), Some("-1"));
 	}
 
-	/// Selecting a tab the strip shows only part of scrolls the strip to it
-	/// before the fill sets off, so the view the fill rides in covers the
-	/// tab it lands on rather than where the strip showed before the scroll.
-	#[test]
-	fn a_selection_out_of_view_rides_in_the_scrolled_strip() {
-		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+	/// Six tabs in a strip too narrow for them, the first one open, at rest
+	/// at 1000 ms; and their buttons.
+	fn crowded(settings: Settings) -> (Tern, Vec<NodeId>) {
+		let mut app = Tern::new(Session::new(settings, PathBuf::from("/tmp"), true));
 		app.ui.set_viewport(640.0, 400.0, 1.0);
 		for _ in 0..5 {
 			app.session.new_tab();
@@ -2602,7 +2769,169 @@ mod tests {
 		app.render();
 		app.ui.update(1000.0);
 		follow(&mut app);
-		let roots: Vec<NodeId> = buttons(&app).map(|(_, node)| node).collect();
+		let roots = buttons(&app).map(|(_, node)| node).collect();
+		(app, roots)
+	}
+
+	/// Draws the frame at `now` (ms); where tab button `root` shows in it.
+	fn frame(app: &mut Tern, now: f64, root: NodeId) -> f32 {
+		app.ui.update(now);
+		follow(app);
+		app.drain_deferred();
+		app.ui.rect(root).raw().x
+	}
+
+	/// Where the first of [`crowded`] tabs shows 70 ms after `change`, made
+	/// at `now` (ms), had the strip scroll on: still on its way.
+	fn halfway(app: &mut Tern, now: f64, first: NodeId, change: impl FnOnce(&mut Tern)) -> f32 {
+		let scroll = |app: &Tern| app.ui.node(app.tabbar.tabs).scroll.x;
+		let (rest, before) = (app.ui.rect(first).raw().x, scroll(app));
+		change(app);
+		// Held over its first frame, the motion starts on the second.
+		let [_, _, mid] = [0.0, 10.0, 70.0].map(|ms| frame(app, now + ms, first));
+		let way = scroll(app) - before;
+		let on = (rest - mid) / way;
+		assert!(way > 50.0 && (0.1..0.9).contains(&on), "{on} of {way} on from {rest}");
+		mid
+	}
+
+	/// Selecting a tab the strip shows only part of slides the tabs over on
+	/// their spring as the fill flows: they set off from where they showed,
+	/// and no frame carries them more than a sliver of the way.
+	#[test]
+	fn a_selection_out_of_view_slides_the_tabs_over() {
+		let (mut app, roots) = crowded(Settings::default());
+		let rest = app.ui.rect_now(roots[0]).raw().x;
+		select(&mut app, roots.len() - 1);
+		let shown: Vec<f32> = (0..=240)
+			.map(|i| frame(&mut app, 1000.0 + f64::from(i) * 1000.0 / SAMPLE_HZ, roots[0]))
+			.collect();
+		let way = app.ui.node(app.tabbar.tabs).scroll.x;
+		assert!(way > 100.0, "the strip scrolled to the tab: {way}");
+		assert!((shown[0] - rest).abs() < 1.0, "set off at {}, showed at {rest}", shown[0]);
+		for (i, &[a, b]) in shown.array_windows().enumerate() {
+			assert!(b <= a + 0.5 && a - b < way * 0.1, "frame {i} goes from {a} to {b} of {way}");
+		}
+		assert!((shown[240] - (rest - way)).abs() < 1.0, "landed at {}", shown[240]);
+	}
+
+	/// Another selection or a tab closed while the tabs still slide over
+	/// takes them on from where they show, rather than from where they were
+	/// going.
+	#[test]
+	fn a_change_mid_slide_picks_the_tabs_up_where_they_show() {
+		let changes: [fn(&mut Tern); 2] = [
+			|app| select(app, 0),
+			|app| {
+				app.session.close_tab(3);
+				app.render();
+			},
+		];
+		for (i, change) in changes.into_iter().enumerate() {
+			let (mut app, roots) = crowded(Settings::default());
+			let mid = halfway(&mut app, 1000.0, roots[0], |app| select(app, 5));
+			change(&mut app);
+			let on = frame(&mut app, 1070.0, roots[0]);
+			assert!((on - mid).abs() < 1.0, "{i}: picked up at {on}, showed at {mid}");
+			let landed = frame(&mut app, 3000.0, roots[0]);
+			let scroll = app.ui.node(app.tabbar.tabs).scroll.x;
+			let strip = app.ui.rect(app.tabbar.tabs).raw().x;
+			assert!((landed - strip + scroll).abs() < 0.5, "{i}: at rest at {landed}");
+		}
+	}
+
+	/// Scrolled while its tabs still slide over (to the tab selected, or to
+	/// a new one), the strip goes on from what it shows: a swipe carries the
+	/// tabs that far, one all the way back to the first of them.
+	#[test]
+	fn a_swipe_mid_slide_scrolls_the_strip_on_from_what_it_shows() {
+		let swipe = |app: &mut Tern, dx| {
+			let c = app.ui.rect(app.tabbar.tabs).raw().center();
+			app.ui.handle_input(InputEvent::Wheel {
+				x: c.x,
+				y: c.y,
+				dx,
+				dy: 0.0,
+				precise: true,
+				phase: ScrollPhase::Began,
+				momentum: ScrollPhase::None,
+				mods: Modifiers::default(),
+			});
+		};
+		let changes: [fn(&mut Tern); 2] = [
+			|app| select(app, 5),
+			|app| {
+				app.session.new_tab();
+				app.render();
+			},
+		];
+		for (i, change) in changes.into_iter().enumerate() {
+			for dx in [-30.0, -1e5] {
+				let (mut app, roots) = crowded(Settings::default());
+				let start = app.ui.rect(roots[0]).raw().x;
+				// A new tab opens after the open one: past what the strip shows.
+				select(&mut app, 1);
+				frame(&mut app, 2000.0, roots[0]);
+				frame(&mut app, 3000.0, roots[0]);
+				let mid = halfway(&mut app, 3000.0, roots[0], change);
+				swipe(&mut app, dx);
+				let to = (mid - dx).min(start);
+				for now in [3070.0, 3170.0, 5000.0] {
+					let on = frame(&mut app, now, roots[0]);
+					assert!((on - to).abs() < 1.0, "{i}: {on} at {now} ms, {mid} swiped by {dx}");
+				}
+			}
+		}
+	}
+
+	/// A selection resizing its tab (an unnamed split drops its title for
+	/// its panes' headers) slides the tabs after it over from where they
+	/// showed too.
+	#[test]
+	fn a_selection_resizing_its_tab_slides_the_next_ones_from_where_they_showed() {
+		let settings = Settings { pane_headers: PaneHeaders::Split, ..Settings::default() };
+		let (mut app, roots) = crowded(settings);
+		app.session.select_tab(1);
+		app.session.split(crate::layout::Axis::Row);
+		app.session.tabs[1].name = None;
+		app.session.select_tab(0);
+		app.render();
+		frame(&mut app, 2000.0, roots[2]);
+		let was = frame(&mut app, 4000.0, roots[2]);
+		select(&mut app, 1);
+		let first = frame(&mut app, 4000.0, roots[2]);
+		assert!((first - was).abs() < 1.0, "set off at {first}, showed at {was}");
+		let landed = frame(&mut app, 6000.0, roots[2]);
+		assert!(was - landed > 10.0, "the split's tab shrank: {was} to {landed}");
+	}
+
+	/// The rename field stays where it opens: a double click that also slides
+	/// the tabs over opens it at where the tab comes to rest, on the dock too.
+	#[test]
+	fn renaming_a_tab_mid_slide_opens_the_field_where_it_comes_to_rest() {
+		for layout in [Layout::Tiles, Layout::Dock] {
+			let (mut app, roots) = crowded(Settings { layout, ..Settings::default() });
+			let tab = roots[3];
+			click(&mut app, 3, Modifiers::default(), 1);
+			frame(&mut app, 1000.0, tab);
+			click(&mut app, 3, Modifiers::default(), 2);
+			let field = app.ui.query_all(".tn-rename").unwrap()[0];
+			let shown = frame(&mut app, 1000.0, tab);
+			let fields = [1000.0, 1050.0, 1100.0, 3000.0].map(|now| frame(&mut app, now, field));
+			let tab = frame(&mut app, 3000.0, tab);
+			assert!(shown - tab > 100.0, "{layout:?}: opened mid-slide: {shown}, then {tab}");
+			for x in fields {
+				assert!((x - tab).abs() < 1.0, "{layout:?}: the field at {fields:?}, its tab at {tab}");
+			}
+		}
+	}
+
+	/// Selecting a tab the strip shows only part of scrolls the strip to it
+	/// before the fill sets off, so the view the fill rides in covers the
+	/// tab it lands on rather than where the strip showed before the scroll.
+	#[test]
+	fn a_selection_out_of_view_rides_in_the_scrolled_strip() {
+		let (mut app, roots) = crowded(Settings::default());
 		let last = roots.len() - 1;
 		select(&mut app, last);
 		app.ui.update(1000.0);
@@ -2846,6 +3175,44 @@ mod tests {
 		app.drain_deferred();
 		app.render();
 		assert_eq!(app.session.nav.active, active, "the open tab stays open");
+	}
+
+	#[test]
+	fn releasing_a_tab_context_press_on_rename_opens_the_field() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(1024.0, 600.0, 1.0);
+		app.render();
+		app.ui.update(1000.0);
+		let id = app.session.tabs[0].id;
+		let tab = tab_nodes(&app)
+			.into_iter()
+			.find_map(|(t, n)| (t == id).then_some(n))
+			.expect("tab button");
+		let c = app.ui.rect(tab).raw().center();
+		let (pointer, mods, button) =
+			(Pointer::MOUSE, Modifiers::default(), PointerButton::Secondary);
+		app.ui.handle_input(InputEvent::PointerDown {
+			x: c.x,
+			y: c.y,
+			button,
+			clicks: 1,
+			pointer,
+			mods,
+		});
+		app.drain_deferred();
+		app.ui.update(1300.0);
+		let menu = app.menus.root().expect("menu opened with the button held");
+		// Rename is the first row of the tab menu.
+		let rename = app.ui.children(menu)[0];
+		let c = app.ui.rect(rename).raw().center();
+		app.ui
+			.handle_input(InputEvent::PointerMove { x: c.x, y: c.y, pointer, mods });
+		app.drain_deferred();
+		assert!(!menus::editing(&app), "hover does not rename");
+		app.ui
+			.handle_input(InputEvent::PointerUp { x: c.x, y: c.y, button, pointer, mods });
+		app.drain_deferred();
+		assert!(menus::editing(&app), "release opens the rename field");
 	}
 
 	/// Double-clicking a tab in the strip opens the inline rename popover.

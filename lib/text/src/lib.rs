@@ -65,6 +65,7 @@ mod breaks;
 mod fonts;
 #[cfg(feature = "gfx")]
 mod gfx;
+mod hidden;
 mod i18n;
 mod layout;
 mod outline;
@@ -75,17 +76,16 @@ mod spaces;
 
 #[cfg(coretext)]
 pub use backend::prefetch_families;
-#[cfg(all(target_os = "macos", coretext))]
-pub use backend::prefetch_rasterization;
 #[cfg(any(coretext, portable))]
 pub use backend::register_font_folder;
-pub use bidi::Direction;
+pub use bidi::{CellOrder, Direction, order_cells, strong};
 #[cfg(portable)]
 pub use fonts::MissingHook;
 pub use fonts::{
 	EmojiVariant, Error, Face, FaceData, FaceId, Family, FamilyInfo, FontMetrics, FontSystem,
 	Kerning, LineHeight, TextStyle, TextTransform, family_key,
 };
+pub use hidden::{HiddenText, is_hidden, marked};
 pub use layout::{
 	Align, BOLD, BoxAlign, DominantBaseline, EllipsisAt, Exclusions, Fit, FitLines, FitMode,
 	GlyphRun, Glyphs, InlineItem, Line, OverEdge, OverflowWrap, Paragraph, ParagraphStyle,
@@ -97,8 +97,3 @@ pub use layout::{
 pub use raster::Stripes;
 pub use raster::{FontSmoothing, GlyphBitmap, GlyphKey, GlyphMask, TextSnap, VectorColorBounds};
 pub use registrations::FontRegistrations;
-
-/// No-op on macOS's pure-Rust backend, which needs no CoreText
-/// initialization before rasterizing glyphs.
-#[cfg(all(target_os = "macos", not(coretext)))]
-pub const fn prefetch_rasterization(_data: &'static [u8]) {}

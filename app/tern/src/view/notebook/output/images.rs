@@ -30,13 +30,14 @@ use std::{
 	time::SystemTime,
 };
 
+use indexmap::IndexSet;
 use stencil_encoding::{
 	base64::{decode_forgiving, decode_head},
 	data_url::{DataUrl, strip_scheme},
 	percent,
 };
 use stencil_filetype::FileType;
-use stencil_hash::HashMap;
+use stencil_hash::{FixedState, HashMap};
 use stencil_i18n::tr;
 use stencil_image::{Format, Limits, PremulBitmap};
 use stencil_markdown_view::{Answer, Hold, MarkdownView, OnImage, Picture};
@@ -50,7 +51,10 @@ use stencil_ui::{
 };
 
 use crate::{
-	session::hosts::{self, HostId},
+	session::{
+		file::FileRef,
+		hosts::{self, HostId},
+	},
 	view::lightbox::{self, Shot},
 };
 
@@ -68,7 +72,7 @@ const SPARE_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_SIDE: u32 = 8192;
 
 /// What raster decoders accept.
-const LIMITS: Limits = Limits { side: 32_768, pixels: 128 * 1024 * 1024 };
+pub(super) const LIMITS: Limits = Limits { side: 32_768, pixels: 128 * 1024 * 1024 };
 
 /// The largest file or download read.
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
@@ -84,8 +88,8 @@ pub enum Key {
 	Data(u64, usize),
 	/// A file and its modification time.
 	File(PathBuf, Option<SystemTime>),
-	/// A file on another host (read through its hub).
-	Host(HostId, PathBuf),
+	/// A file on another host and the generation of its host slot.
+	Host(FileRef, u64),
 	/// A web address.
 	Url(String),
 }
@@ -174,19 +178,27 @@ enum Slot {
 	Missing,
 }
 
+/// The original bytes, shared with the frames keeping this entry alive.
+#[derive(Default)]
+struct Encoded(RefCell<Option<Arc<[u8]>>>);
+
 /// One cache entry.
 struct Entry {
 	/// Where it stands.
 	slot:    Slot,
-	/// The bytes it decoded from, once it did (the lightbox's).
-	encoded: Option<Arc<[u8]>>,
-	/// Counted by every [`Hold`] on it.
-	anchor:  Rc<()>,
+	/// Counted by every [`Hold`] on it, including while loading.
+	encoded: Rc<Encoded>,
 	/// When it was last asked for (a counter).
 	used:    u64,
 }
 
 impl Entry {
+	fn release(self, doc: &mut Document) {
+		if let Slot::Ready(image, ..) = self.slot {
+			doc.release_image_for(cache_owner(doc), image);
+		}
+	}
+
 	/// The bytes it keeps: what it decoded from, and its pixels, landed or
 	/// uploaded.
 	fn bytes(&self) -> u64 {
@@ -195,7 +207,13 @@ impl Entry {
 			Slot::Ready(_, _, bytes) => *bytes,
 			Slot::Loading(_) | Slot::Vector(_) | Slot::Missing => 0,
 		};
-		self.encoded.as_ref().map_or(0, |bytes| bytes.len() as u64) + pixels
+		self
+			.encoded
+			.0
+			.borrow()
+			.as_ref()
+			.map_or(0, |bytes| bytes.len() as u64)
+			+ pixels
 	}
 }
 
@@ -212,30 +230,31 @@ struct Results {
 #[derive(Default)]
 struct State {
 	/// Entries by key.
-	entries:  HashMap<Key, Entry>,
+	entries:     HashMap<Key, Entry>,
 	/// Where decodes report, once one job was asked for.
 	#[cfg(native)]
-	results:  Option<Results>,
+	results:     Option<Results>,
 	/// The decodes queued in the cooperative work queue.
 	#[cfg(wasm)]
-	tasks:    Vec<stencil_code::work::Handle<Done>>,
+	tasks:       Vec<stencil_code::work::Handle<Done>>,
 	/// Wakes the window when a job is done.
-	wake:     stencil_thread::Wake,
+	wake:        stencil_thread::Wake,
 	/// Use counter.
-	tick:     u64,
-	/// Other hosts' files to read through their hubs: the block asking and
-	/// the path.
-	wanted:   Vec<(u64, PathBuf)>,
+	tick:        u64,
+	/// Other hosts' files in request order, oldest first.
+	wanted:      IndexSet<FileRef, FixedState>,
+	/// The window was woken for them and has not looked since.
+	woken:       bool,
+	/// A decode may finish after another host took the same slot.
+	generations: HashMap<HostId, u64>,
 	/// An entry changed outside the decodes (bytes that never came).
-	changed:  bool,
-	/// The link each other host was last reached over ([`Images::linked`]).
-	links:    HashMap<HostId, u64>,
+	changed:     bool,
 	/// What [`Images::revision`] counts up on: bumped whenever an entry
 	/// changes, so a view showing these images knows to ask for them again.
-	revision: u64,
+	revision:    u64,
 	/// The document's SVG fonts, as of the last [`Images::start`] (for bytes
 	/// that arrive later from another host).
-	fonts:    Option<SvgFonts>,
+	fonts:       Option<SvgFonts>,
 }
 
 /// The notebook blocks' image cache (clones share it).
@@ -245,7 +264,10 @@ pub struct Images(Rc<RefCell<State>>);
 impl Images {
 	/// Sets what wakes the window when an image lands.
 	pub fn set_wake(&self, wake: stencil_thread::Wake) {
-		self.0.borrow_mut().wake = wake;
+		let mut state = self.0.borrow_mut();
+		state.wake = wake;
+		// The one before may have reached nobody.
+		state.woken = false;
 	}
 
 	/// A version of what the cache has drawn from: bumped whenever an entry
@@ -257,14 +279,15 @@ impl Images {
 		self.0.borrow().revision
 	}
 
-	/// Whether an image is still out at a worker (its bytes or its decode).
-	pub fn loading(&self) -> bool {
-		self
-			.0
-			.borrow()
-			.entries
-			.values()
-			.any(|e| matches!(e.slot, Slot::Loading(_)))
+	/// A reachable read counts even before dispatch; an offline queue cannot
+	/// progress.
+	pub fn loading(&self, reaches: impl Fn(HostId) -> bool) -> bool {
+		let state = self.0.borrow();
+		state.wanted.iter().any(|file| reaches(file.host))
+			|| state
+				.entries
+				.iter()
+				.any(|(key, e)| matches!(e.slot, Slot::Loading(_)) && !state.queued(key))
 	}
 
 	/// Takes the images that landed since the last call; true when any did
@@ -293,7 +316,7 @@ impl Images {
 			let Some(entry) = state.entries.get_mut(&key) else {
 				continue;
 			};
-			(entry.slot, entry.encoded) = match result {
+			(entry.slot, *entry.encoded.0.borrow_mut()) = match result {
 				Ok((Decoded::Raster(raster), bytes)) => (Slot::Landed(raster), Some(bytes)),
 				Ok((Decoded::Vector(svg), bytes)) => (Slot::Vector(svg), Some(bytes)),
 				Err(e) => {
@@ -305,37 +328,46 @@ impl Images {
 		true
 	}
 
-	/// Takes the other hosts' files asked for since the last call: the
-	/// block asking and the path, to read through the host's hub (the bytes
-	/// come back through [`Self::arrived`] under the path).
-	pub fn wanted(&self) -> Vec<(u64, PathBuf)> {
-		std::mem::take(&mut self.0.borrow_mut().wanted)
-	}
-
-	/// The bytes of file `path` on host `host` (or why none), read for
-	/// [`Self::wanted`]: decoded next.
-	pub fn arrived(&self, host: HostId, path: &str, bytes: Result<Arc<[u8]>, String>) {
-		let key = Key::Host(host, PathBuf::from(path));
-		self.0.borrow_mut().landed(key, bytes);
-	}
-
-	/// Host `host` is reached over its `link`th connection: what it could not
-	/// give over the ones before is read again, as a link that dropped is no
-	/// word on its files.
-	pub fn linked(&self, host: HostId, link: u64) {
+	/// Retires a removed host's reads and cached pictures before slot reuse.
+	pub(crate) fn forget_host(&self, doc: &mut Document, host: HostId) {
 		let mut state = self.0.borrow_mut();
-		if state.links.insert(host, link) == Some(link) {
-			return;
+		*state.generations.entry(host).or_default() += 1;
+		state.wanted.retain(|file| file.host != host);
+		for (_, entry) in state
+			.entries
+			.extract_if(|key, _| matches!(key, Key::Host(file, _) if file.host == host))
+		{
+			entry.release(doc);
 		}
-		let before = state.entries.len();
-		state.entries.retain(|key, entry| {
-			!matches!(key, Key::Host(at, _) if *at == host) || !matches!(entry.slot, Slot::Missing)
-		});
-		state.changed |= state.entries.len() != before;
+	}
+
+	/// Takes the reads that can go out now, leaving offline hosts' files queued.
+	pub fn wanted(&self, reaches: impl Fn(HostId) -> bool) -> Vec<FileRef> {
+		let mut state = self.0.borrow_mut();
+		state.woken = false;
+		let reads: Vec<_> = state
+			.wanted
+			.extract_if(.., |file| reaches(file.host))
+			.collect();
+		state.changed |= !reads.is_empty();
+		reads
+	}
+
+	/// The link dropped this read before its host answered.
+	pub fn want(&self, file: FileRef) {
+		let mut state = self.0.borrow_mut();
+		state.changed |= state.wanted.insert(file);
+	}
+
+	/// The host's answer for a file from [`Self::wanted`].
+	pub fn arrived(&self, file: FileRef, bytes: Result<Arc<[u8]>, String>) {
+		let mut state = self.0.borrow_mut();
+		let key = state.host_key(file);
+		state.landed(key, bytes);
 	}
 
 	/// The key `src` is cached under; `None` for a file that is not there.
-	pub fn key(src: Src<'_>) -> Option<Key> {
+	fn key(&self, src: Src<'_>) -> Option<Key> {
 		match src {
 			Src::Base64(data) => Some(Key::Data(hash(data.as_bytes()), data.len())),
 			Src::Bytes(bytes) => Some(Key::Data(hash(bytes), bytes.len())),
@@ -346,7 +378,12 @@ impl Images {
 					.then(|| Key::File(path.to_owned(), meta.modified().ok()))
 			},
 			Src::Url(url) => Some(Key::Url(url.to_owned())),
-			Src::Host(block, path) => Some(Key::Host(hosts::host_of(block), path.to_owned())),
+			Src::Host(block, path) => Some(
+				self
+					.0
+					.borrow()
+					.host_key(FileRef { host: hosts::host_of(block), path: path.to_owned() }),
+			),
 		}
 	}
 
@@ -359,7 +396,7 @@ impl Images {
 		src: Src<'_>,
 		hint: Option<gfx::Size>,
 	) -> (Option<Key>, Picture, Option<Hold>) {
-		let Some(key) = Self::key(src) else {
+		let Some(key) = self.key(src) else {
 			return (None, Picture::Missing, None);
 		};
 		self.start(doc, &key, src, hint);
@@ -380,6 +417,7 @@ impl Images {
 		let mut state = self.0.borrow_mut();
 		state.tick += 1;
 		let tick = state.tick;
+		let queued = state.queued(key);
 		let Some(entry) = state.entries.get_mut(key) else {
 			return (Picture::Missing, None);
 		};
@@ -388,10 +426,11 @@ impl Images {
 		let picture = match &entry.slot {
 			Slot::Ready(image, size, _) => Picture::Ready { key: *image, size: *size },
 			Slot::Vector(svg) => Picture::Vector { svg: svg.clone() },
+			Slot::Loading(_) if queued => Picture::Queued,
 			Slot::Loading(size) => Picture::Loading { size: *size },
 			Slot::Landed(..) | Slot::Missing => Picture::Missing,
 		};
-		let hold = Hold::new(Rc::clone(&entry.anchor));
+		let hold = Hold::new(Rc::clone(&entry.encoded));
 		state.sweep(doc);
 		(picture, Some(hold))
 	}
@@ -406,8 +445,7 @@ impl Images {
 		state.fonts = Some(fonts.clone());
 		state.entries.insert(key.clone(), Entry {
 			slot:    Slot::Loading(hint),
-			encoded: None,
-			anchor:  Rc::new(()),
+			encoded: Rc::default(),
 			used:    0,
 		});
 		let source = match src {
@@ -415,10 +453,13 @@ impl Images {
 			Src::Bytes(bytes) => Source::Bytes(Arc::from(bytes)),
 			Src::Path(path) => Source::Path(path.to_owned()),
 			Src::Host(block, path) => {
-				state.wanted.push((block, path.to_owned()));
-				// Only the window can start a host read. Wake it for the first
-				// request in the batch, even in a chat with no notebook open.
-				if state.wanted.len() == 1 {
+				state
+					.wanted
+					.insert(FileRef { host: hosts::host_of(block), path: path.to_owned() });
+				// Only the window can start a host read ([`Self::wanted`]). Wake
+				// it for the first one since it last looked, even in a chat with
+				// no notebook open.
+				if !std::mem::replace(&mut state.woken, true) {
 					let wake = state.wake.clone();
 					drop(state);
 					wake.wake();
@@ -506,7 +547,7 @@ impl Images {
 		src: &str,
 	) -> (Option<Key>, Picture, Option<Hold>) {
 		read_from(block, dir, attachments, src, |from| {
-			let key = Self::key(from)?;
+			let key = self.key(from)?;
 			self.start(doc, &key, from, header_size(from));
 			let (picture, hold) = self.show(doc, &key);
 			Some((Some(key), picture, hold))
@@ -529,17 +570,18 @@ impl Images {
 		name: &str,
 	) -> Option<Shot> {
 		read_from(block, dir, attachments, src, |from| {
+			let key = self.key(from);
 			let state = self.0.borrow();
-			let now = Self::key(from).and_then(|key| state.entries.get(&key)?.encoded.clone());
+			let now = key.and_then(|key| state.entries.get(&key)?.encoded.0.borrow().clone());
 			let bytes = now.or_else(|| {
 				let Src::Path(path) = from else {
 					return None;
 				};
 				let drawn = state.entries.iter().filter(|(key, entry)| {
-					matches!(key, Key::File(at, _) if at == path) && entry.encoded.is_some()
+					matches!(key, Key::File(at, _) if at == path) && entry.encoded.0.borrow().is_some()
 				});
 				let (_, last) = drawn.max_by_key(|(_, entry)| entry.used)?;
-				last.encoded.clone()
+				last.encoded.0.borrow().clone()
 			})?;
 			let href = match from {
 				Src::Path(path) => stencil_os::path::file_url(path),
@@ -550,6 +592,11 @@ impl Images {
 		})
 		.flatten()
 	}
+}
+
+/// The loaded picture under a markdown context-menu press.
+pub(in crate::view) fn image_at(doc: &Document, hit: stencil_ui::NodeId) -> Option<Arc<[u8]>> {
+	Hold::owner_at::<Encoded>(doc, hit)?.0.borrow().clone()
 }
 
 /// Calls `f` with where image source `src` (as an `img` or markdown image
@@ -603,6 +650,19 @@ fn read_from<R>(
 }
 
 impl State {
+	fn host_key(&self, file: FileRef) -> Key {
+		let generation = self
+			.generations
+			.get(&file.host)
+			.copied()
+			.unwrap_or_default();
+		Key::Host(file, generation)
+	}
+
+	fn queued(&self, key: &Key) -> bool {
+		matches!(key, Key::Host(file, _) if self.wanted.contains(file))
+	}
+
 	/// Decodes `job` off the UI thread: in the shared user pool, or on a
 	/// thread of its own when it downloads (the network blocks).
 	#[cfg(native)]
@@ -661,7 +721,7 @@ impl State {
 	/// Releases the least recently used entries no [`Hold`] is on past
 	/// [`SPARE`] of them or [`SPARE_BYTES`].
 	fn sweep(&mut self, doc: &mut Document) {
-		let unheld = |e: &Entry| Rc::strong_count(&e.anchor) == 1;
+		let unheld = |e: &Entry| Rc::strong_count(&e.encoded) == 1;
 		let (mut count, mut bytes) = (0, 0);
 		for entry in self.entries.values().filter(|e| unheld(e)) {
 			count += 1;
@@ -686,12 +746,7 @@ impl State {
 			};
 			count -= 1;
 			bytes -= entry.bytes();
-			if let Slot::Ready(image, ..) = entry.slot {
-				// The upload is the document's ([`cache_owner`]); releasing it
-				// here is the eviction.
-				let owner = cache_owner(doc);
-				doc.release_image_for(owner, image);
-			}
+			entry.release(doc);
 		}
 	}
 }
@@ -944,9 +999,13 @@ mod tests {
 				.lookup(&mut doc, block, Path::new("/srv"), None, "/srv/.shots/a.png")
 				.1
 		};
-		assert!(matches!(ask(), Picture::Loading { .. }));
+		assert_eq!(ask(), Picture::Queued);
 		assert!(rx.try_recv().is_ok(), "the window hears of the file to read");
-		assert_eq!(images.wanted(), [(block, PathBuf::from("/srv/.shots/a.png"))]);
+		assert!(images.wanted(|_| false).is_empty());
+		assert!(!images.loading(|_| false));
+		assert!(images.loading(|host| host == 1));
+		assert_eq!(ask(), Picture::Queued);
+		assert_eq!(images.wanted(|_| true), [FileRef { host: 1, path: "/srv/.shots/a.png".into() }]);
 		// Asked for already: drawing it again is no news.
 		assert!(matches!(ask(), Picture::Loading { .. }));
 		assert!(rx.try_recv().is_err());
@@ -996,28 +1055,47 @@ mod tests {
 	fn a_picture_a_dropped_link_kept_back_is_read_once_the_host_is_back() {
 		let (images, mut doc) = (Images::default(), Document::new());
 		let (host, block) = (1, hosts::tagged(1, 2));
-		images.linked(host, 1);
 		let src = "/srv/a.svg";
-		assert!(matches!(
-			images.lookup(&mut doc, block, Path::new("/"), None, src).1,
-			Picture::Loading { .. }
-		));
-		images.wanted();
-		images.arrived(host, src, Err("the link dropped".into()));
-		assert!(!drawn(&images, &mut doc, block, src));
-		images.linked(host, 1);
-		assert!(images.wanted().is_empty(), "asked once a link");
+		let file = FileRef { host, path: PathBuf::from(src) };
+		let ask = |doc: &mut Document| images.lookup(doc, block, Path::new("/"), None, src).1;
+		assert_eq!(ask(&mut doc), Picture::Queued);
+		assert_eq!(images.wanted(|_| true), [file.clone()]);
+		assert!(matches!(ask(&mut doc), Picture::Loading { .. }));
 		let before = images.revision();
-		images.linked(host, 2);
+		images.want(file.clone());
 		assert!(images.poll() && images.revision() > before, "its views ask again");
-		assert!(matches!(
-			images.lookup(&mut doc, block, Path::new("/"), None, src).1,
-			Picture::Loading { .. }
-		));
-		assert_eq!(images.wanted(), [(block, PathBuf::from(src))]);
-		images.arrived(host, src, Ok(Arc::from(DOT)));
+		assert_eq!(ask(&mut doc), Picture::Queued);
+		assert!(images.wanted(|_| false).is_empty(), "the host is away");
+		assert_eq!(images.wanted(|_| true), [file.clone()]);
+		assert!(images.wanted(|_| true).is_empty(), "asked once a link");
+		images.arrived(file, Ok(Arc::from(DOT)));
 		assert!(drawn(&images, &mut doc, block, src));
 		assert!(images.shot(block, Path::new("/"), None, src, "a").is_some());
+	}
+
+	#[cfg(native)]
+	#[test]
+	fn an_old_decode_cannot_fill_a_reused_host_slot() {
+		let images = Images::default();
+		let mut doc = Document::new();
+		let block = hosts::tagged(1, 2);
+		let ask = |doc: &mut Document| {
+			images
+				.lookup(doc, block, Path::new("/srv"), None, "a.png")
+				.1
+		};
+		assert_eq!(ask(&mut doc), Picture::Queued);
+		let file = images.wanted(|_| true).pop().unwrap();
+		let (tx, rx) = flume::unbounded();
+		images.set_wake(stencil_thread::Wake::Channel(tx));
+		images.arrived(file, Ok(Arc::from(&b"invalid image"[..])));
+		images.set_wake(stencil_thread::Wake::Noop);
+		rx.recv().unwrap();
+		images.forget_host(&mut doc, 1);
+		assert_eq!(ask(&mut doc), Picture::Queued);
+		images.wanted(|_| true);
+		images.poll();
+		assert!(matches!(ask(&mut doc), Picture::Loading { .. }));
 	}
 
 	#[test]
@@ -1088,17 +1166,19 @@ mod tests {
 		let mut doc = Document::new();
 		let pane = hosts::tagged(1, 7);
 		let resolve = images.resolver(pane, PathBuf::from("/work"), None);
+		let file = |name: &str| FileRef { host: 1, path: Path::new("/work").join(name) };
 		for src in ["a.png", "a.png", "b.png"] {
-			assert!(matches!(resolve(&mut doc, src).picture, Picture::Loading { .. }));
+			assert_eq!(resolve(&mut doc, src).picture, Picture::Queued);
 		}
 		assert_eq!(wakes.try_iter().count(), 1);
-		assert_eq!(images.wanted(), [
-			(pane, PathBuf::from("/work/a.png")),
-			(pane, PathBuf::from("/work/b.png")),
-		]);
+		assert_eq!(images.wanted(|_| true), [file("a.png"), file("b.png")]);
 		resolve(&mut doc, "c.png");
 		assert!(wakes.try_recv().is_ok());
-		assert_eq!(images.wanted(), [(pane, PathBuf::from("/work/c.png"))]);
+		// One a host is away for stays, and holds back nobody's.
+		assert!(images.wanted(|_| false).is_empty());
+		resolve(&mut doc, "d.png");
+		assert!(wakes.try_recv().is_ok());
+		assert_eq!(images.wanted(|_| true), [file("c.png"), file("d.png")]);
 	}
 
 	#[test]

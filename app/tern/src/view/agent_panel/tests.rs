@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 use parking_lot::Mutex;
 use serde_json::json;
@@ -11,7 +11,7 @@ use crate::{
 		orchestration::api::{self, By, ChatRef, Start, State},
 		tests::{Heard, heard},
 	},
-	settings::{AgentPlacement, Settings},
+	settings::{AgentPlacement, Layout, Settings, TabOrientation},
 	view::{notices, phone_sheet, standing::Group},
 };
 
@@ -205,6 +205,115 @@ fn dragging_the_edge_sizes_the_sidebar_and_a_double_click_brings_its_width_back(
 	pointer(&mut app, "up", wide, 2);
 	assert_eq!(app.session.settings.agents_width, None);
 	assert!((width(&mut app) - normal).abs() < 1.5);
+}
+
+#[test]
+fn the_sidebar_takes_the_side_tabs_place_and_stands_beside_rails_column() {
+	let open = |layout, tabs| {
+		let settings = Settings { layout, tabs, ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, PathBuf::from("/tmp/project"), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.render();
+		app.ui.update(0.0);
+		let column = app.ui.rect(app.regions.sidebar).raw();
+		toggle(&mut app);
+		app.ui.update(16.0);
+		app.ui.update(1200.0);
+		let panel = app.ui.get_element_by_id("tn-agents").unwrap();
+		(app.ui.rect(panel).raw(), column)
+	};
+	for layout in Layout::ALL {
+		let (panel, column) = open(layout, TabOrientation::Vertical);
+		assert!(panel.x.abs() < 1.0 && column.w > 200.0, "{layout:?}: {panel:?} in {column:?}");
+		assert!((panel.w - column.w).abs() < 8.0, "{layout:?}: {panel:?} in {column:?}");
+	}
+	let (panel, _) = open(Layout::Rail, TabOrientation::Horizontal);
+	assert!(panel.x > 200.0 && panel.w > 200.0, "{panel:?}");
+}
+
+/// A step of the drag costs the chrome's styles, not those of every node in
+/// every open chat, as the side tabs' edge does (`view::sidebar`).
+#[test]
+fn dragging_the_edge_moves_the_panes_without_restyling_their_contents() {
+	let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp/project"), true));
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	app.render();
+	app.ui.update(0.0);
+	toggle(&mut app);
+	app.ui.update(16.0);
+	app.ui.update(1200.0);
+	app.ui.run_callbacks();
+	let panel = app.ui.get_element_by_id("tn-agents").unwrap();
+	let drag_by = |app: &mut Tern, dx: f32| {
+		let edge = app.ui.rect(panel).raw().right();
+		pointer(app, "down", edge, 1);
+		pointer(app, "move", edge + dx, 1);
+		pointer(app, "up", edge + dx, 1);
+	};
+	let styles = |app: &Tern| {
+		let nodes = app.ui.query_all(".tn-pane *").unwrap().into_iter();
+		nodes
+			.map(|node| (node, Rc::clone(&app.ui.node(node).style().computed)))
+			.collect::<Vec<_>>()
+	};
+	// The terminal measures its cells at the first resize.
+	drag_by(&mut app, 20.0);
+	let before = styles(&app);
+	assert!(!before.is_empty(), "a pane is open");
+	let x = app.ui.rect(app.stage.root()).raw().x;
+	drag_by(&mut app, 60.0);
+	let moved = app.ui.rect(app.stage.root()).raw().x - x;
+	assert!((moved - 60.0).abs() < 1.5, "the panes moved {moved}px");
+	for ((node, old), (same, new)) in before.iter().zip(styles(&app)) {
+		assert_eq!(*node, same);
+		assert!(Rc::ptr_eq(old, &new), "{node:?} took a new style");
+	}
+}
+
+#[test]
+fn the_agents_button_is_as_large_as_the_bars_others_and_grows_for_a_finger() {
+	for layout in [Layout::Tiles, Layout::Studio, Layout::Float] {
+		let settings = Settings { layout, ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, PathBuf::from("/tmp/project"), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.render();
+		super::super::csd::force(&mut app, stencil_kit::chrome::controls::Controls::Buttons);
+		let heights = |app: &mut Tern, tablet: bool| {
+			super::super::csd::set_tablet_posture(app, tablet);
+			app.ui.update(app.ui.now + 1000.0);
+			["#tn-agents-toggle", "#tabbar .tb-add"]
+				.map(|sel| app.ui.rect(app.ui.query_all(sel).unwrap()[0]).raw().h)
+		};
+		let [button, add] = heights(&mut app, false);
+		assert!((button - add).abs() < 0.5, "{layout:?}: {button} beside {add}");
+		let [button, _] = heights(&mut app, true);
+		assert!(button >= 43.9, "{layout:?}: {button}");
+	}
+}
+
+#[test]
+fn a_working_light_rests_while_the_window_is_inactive() {
+	let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp/project"), true));
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	app.render();
+	toggle(&mut app);
+	let panel = app.ui.get_element_by_id("tn-agents").unwrap();
+	let light = app.ui.create(stencil_ui::Tag::Span);
+	app.ui.add_class(light, "ap-dot");
+	app.ui.add_class(light, "working");
+	app.ui.append(panel, light);
+	let animation = |app: &mut Tern| {
+		app.ui.update(app.ui.now + 16.0);
+		let style = app.ui.node(light).style();
+		style
+			.computed
+			.get(stencil_ui::css::Property::AnimationName)
+			.to_string()
+	};
+	assert_ne!(animation(&mut app), "none");
+	let html = app.ui.root();
+	app.ui.add_class(html, "inactive");
+	assert_eq!(animation(&mut app), "none");
 }
 
 #[test]
@@ -1079,7 +1188,7 @@ fn a_long_command_is_reviewed_whole_and_says_that_it_scrolls() {
 	let command = format!("{}&& \u{202e}rm -rf ~/work\nexit", "echo a long command; ".repeat(60));
 	let (mut r, ..) = reviewing(&command, true);
 	let pop = r.app.ui.get_element_by_id("tn-ap-pop").unwrap();
-	let shown = command.replace('\u{202e}', "⟨U+202E⟩").replace('\n', "↵\n");
+	let shown = command.replace('\u{202e}', "<U+202E>").replace('\n', "↵\n");
 	let text = text_of(&r.app, pop);
 	assert_eq!(text.matches(&shown).count(), 1, "all of it, once: {text}");
 	assert!(says_it_scrolls(&mut r.app));
@@ -2230,6 +2339,37 @@ fn background_tasks_stay_off_the_strip_until_opened_from_agents() {
 	app.session.close_focused();
 	app.render();
 	assert_eq!(strip(app), [child], "a chat whose parent closed is accessible");
+}
+
+/// A shell glimpsed over a child chat leaves its tab the child's: closing the
+/// shell ends that alone, and closing the tab ends neither.
+#[test]
+fn a_shell_glimpsed_over_a_childs_tab_leaves_it_the_childs() {
+	let mut r = task_rig();
+	let (_, child, _) = r.make_running("Review", "review");
+	let app = &mut r.app;
+	let glimpse = |app: &mut Tern| {
+		app.session.focus(child);
+		app.session.toggle_terminal_glimpse();
+		app.render();
+		app.session.focus_id().filter(|&id| id != child).unwrap()
+	};
+	let shell = glimpse(app);
+	crate::view::guard::close_focused(app);
+	assert!(app.session.pane(shell).is_none());
+	assert_eq!(app.session.focus_id(), Some(child), "the chat under it stays");
+
+	let shell = glimpse(app);
+	let tab = app.session.tab().unwrap().id;
+	crate::view::guard::close(app, crate::view::guard::Target::Tab(tab));
+	assert_eq!(app.session.focus_id(), Some(r.main), "its parent shows in its place");
+	assert!(app.session.pane(child).is_some() && app.session.pane(shell).is_some());
+	let strip = crate::view::tabbar::tab_nodes(app);
+	assert!(strip.iter().all(|&(id, _)| id != tab), "it leaves the strip");
+	app.session.focus(child);
+	assert!(app.session.glimpse().is_none(), "the chat opens without the shell over it");
+	app.session.toggle_terminal_glimpse();
+	assert_eq!(app.session.focus_id(), Some(shell), "which is there to be shown again");
 }
 
 /// A child's tab the user opened is theirs: its agent's archiving leaves it.

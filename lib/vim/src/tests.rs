@@ -460,6 +460,151 @@ fn registers_named_append_yank_clipboard_and_blackhole() {
 }
 
 #[test]
+fn shared_clipboard_preserves_yank_and_numbered_delete_history() {
+	let mut h = Harness::new("one\ntwo\nthree\nfour");
+	h.vim.set_clipboard(true);
+	h.keys("Gyy");
+	assert_eq!(h.ctx.clipboard.as_deref(), Some("four"));
+	h.keys("ggdd");
+	assert_eq!(h.ctx.clipboard.as_deref(), Some("one\n"));
+	h.keys("cc");
+	assert_eq!(h.ctx.clipboard.as_deref(), Some("two\n"));
+	h.keys("<Esc>\"1P\"2P\"0P");
+	assert_eq!(h.text(), "four\none\ntwo\n\nthree\nfour");
+	assert_eq!(h.ctx.clipboard.as_deref(), Some("two\n"));
+}
+
+#[test]
+fn explicit_registers_leave_shared_clipboard_and_its_shape_alone() {
+	let mut h = Harness::new("one\ntwo");
+	h.vim.set_clipboard(true);
+	h.keys("Gyygg\"ayy");
+	assert_eq!(h.ctx.clipboard.as_deref(), Some("two"));
+	h.keys("p");
+	assert_eq!(h.text(), "one\ntwo\ntwo", "the final line had no line break");
+	h.keys("V\"_d\"ap");
+	assert_eq!(h.text(), "one\ntwo\none");
+	assert_eq!(h.ctx.clipboard.as_deref(), Some("two"));
+
+	h.ctx.clipboard = Some("!".into());
+	h.keys("p");
+	assert_eq!(h.text(), "one\ntwo\no!ne", "an external copy replaces the linewise yank");
+	h.vim.set_clipboard(false);
+	h.keys("0x");
+	assert_eq!(h.ctx.clipboard.as_deref(), Some("!"));
+}
+
+#[test]
+fn visual_changes_share_only_when_enabled_and_not_using_the_black_hole() {
+	let mut h = Harness::new("cat dog");
+	h.ctx.clipboard = Some("outside".into());
+	h.keys("yy");
+	assert_eq!(h.ctx.clipboard.as_deref(), Some("outside"));
+	h.vim.set_clipboard(true);
+	h.keys("vllc");
+	assert_eq!(h.ctx.clipboard.as_deref(), Some("cat"));
+	h.keys("<Esc>v\"_d");
+	assert_eq!(h.text(), "dog");
+	assert_eq!(h.ctx.clipboard.as_deref(), Some("cat"));
+}
+
+#[test]
+fn visual_puts_save_the_replaced_selection_for_the_next_normal_put() {
+	for (put, expected) in [("p", "abbc"), ("P", "abbc"), ("\"aP", "abac")] {
+		let mut h = Harness::new("abc");
+		h.ctx.clipboard = Some("outside".into());
+		h.keys("\"ayl"); // named a = "a"
+		h.keys("lyl"); // unnamed = "b"
+		h.keys("lv"); // select "c"
+		h.keys(put);
+		h.keys("p");
+		assert_eq!(h.text(), expected, "{put}");
+		assert_eq!(h.vim.registers().read(Some('a'), None).unwrap().text, "a");
+		assert_eq!(h.ctx.clipboard.as_deref(), Some("outside"));
+	}
+}
+
+#[test]
+fn shared_clipboard_visual_puts_keep_block_rows_and_exchange_only_on_lowercase_p() {
+	let mut h = Harness::new("ab\ncd");
+	h.vim.set_clipboard(true);
+	h.ctx.clipboard = Some("X".into());
+	h.keys("<C-v>jp");
+	assert_eq!(h.text(), "Xb\nXd");
+	assert_eq!(h.ctx.clipboard.as_deref(), Some("a\nc"));
+	h.keys("0p");
+	assert_eq!(h.text(), "Xab\nXcd");
+	h.keys("0<C-v>jP");
+	assert_eq!(h.text(), "aab\nccd");
+	assert_eq!(h.ctx.clipboard.as_deref(), Some("a\nc"));
+
+	h.keys("0<C-v>jy");
+	h.keys("p");
+	assert_eq!(h.text(), "aaab\ncccd");
+}
+
+#[test]
+fn macro_put_observes_the_delete_inside_replay() {
+	let mut h = Harness::new("a\nb\nc\nd");
+	h.vim.set_clipboard(true);
+	h.keys("qaddpqj");
+	assert_eq!(h.text(), "b\na\nc\nd");
+	h.ctx.clipboard = Some("stale".into());
+	h.keys("@a");
+	assert_eq!(h.text(), "b\na\nd\nc");
+	assert_eq!(h.ctx.clipboard.as_deref(), Some("c\n"));
+}
+
+#[test]
+fn nested_macros_consult_the_current_register_without_treating_literals_as_puts() {
+	let mut h = Harness::new("apple");
+	h.vim.set_clipboard(true);
+	h.keys("qafpqr.qb@aq@");
+	assert!(!h.vim.needs_clipboard(KeyStroke::char('b')));
+	h.keys("<Esc>qa\"+Pq@");
+	assert!(h.vim.needs_clipboard(KeyStroke::char('b')));
+	h.ctx.clipboard = Some("!".into());
+	h.keys("b");
+	assert_eq!(h.text(), "a.!ple");
+}
+
+#[test]
+fn only_puts_request_the_clipboard_including_dot_and_macros() {
+	let mut h = Harness::new("abc");
+	let p = KeyStroke::char('p');
+	assert!(!h.vim.needs_clipboard(p));
+	h.keys("\"+");
+	assert!(h.vim.needs_clipboard(p));
+	h.keys("<Esc>");
+	h.vim.set_clipboard(true);
+	h.keys("q");
+	assert!(!h.vim.can_map(p));
+	h.keys("a");
+	assert!(h.vim.can_map(p));
+	assert!(!h.vim.can_map(KeyStroke::char('q')));
+	h.ctx.clipboard = Some("X".into());
+	h.keys("Pq@");
+	assert!(h.vim.needs_clipboard(KeyStroke::char('a')));
+	h.ctx.clipboard = Some("Y".into());
+	h.keys("a");
+	assert!(h.vim.needs_clipboard(KeyStroke::char('.')));
+	h.ctx.clipboard = Some("Z".into());
+	h.keys(".");
+	assert_eq!(h.text(), "ZYXabc");
+	for prefix in ["f", "r", "\"", "m", "vF"] {
+		h.keys(prefix);
+		assert!(!h.vim.can_map(p), "{prefix}");
+		assert!(!h.vim.needs_clipboard(p), "{prefix}");
+		h.keys("<Esc>");
+	}
+	for prefix in ["i", "d", ":", "\"a", "v\"1"] {
+		h.keys(prefix);
+		assert!(!h.vim.needs_clipboard(p), "{prefix}");
+		h.keys("<Esc>");
+	}
+}
+
+#[test]
 fn marks_jump_exact_linewise_and_remap_through_edits() {
 	let mut h = Harness::new("first\n  second\nthird");
 	h.keys("jllma"); // mark 'a' on 's' of "  second" (offset 8)
@@ -482,6 +627,53 @@ fn macros_record_replay_and_count() {
 	assert_eq!(h.text(), "[a]\n[b]\n[c]\nd\n");
 	h.keys("@@");
 	assert_eq!(h.text(), "[a]\n[b]\n[c]\n[d]\n");
+}
+
+#[test]
+fn nested_macros_share_one_event_budget_per_replay() {
+	let mut h = Harness::new(&"x".repeat(128));
+	h.keys("qblq");
+	h.keys("qa100@b0q");
+	h.keys("100@a");
+	// Each iteration costs 106 events: `100@b`, 100 moves, then `0`.
+	// After 94 iterations only the prefix and 31 moves fit, not the `0`.
+	assert_eq!(h.head(), 31);
+	h.keys("@b");
+	assert_eq!(h.head(), 32);
+}
+
+#[test]
+fn macro_dot_repeats_keep_only_edits_within_the_shared_budget() {
+	// Each replay costs two events: `.` and the `x` it repeats. The initial
+	// `x` and recording the macro also delete one character each.
+	let edits = crate::MAX_MACRO_STEPS / 2;
+	let mut h = Harness::new(&format!("{}end", "x".repeat(edits + 2)));
+	h.keys("xqa.q");
+	h.keys(&format!("{}@a", edits + 1));
+	assert_eq!(h.text(), "end");
+}
+
+#[test]
+fn truncated_visual_macro_returns_a_normal_mode_caret() {
+	let mut h = Harness::new("abcdef");
+	h.keys("qa0vll<Esc>0q");
+	// Six events per iteration. The final `0vll` selects `abc` but the
+	// recorded Escape does not fit, so replay must cancel at the `c`.
+	h.keys("2000@a");
+	assert_eq!(h.vim.mode(), VimMode::Normal);
+	assert_eq!(h.sels.primary().range(), 2..2);
+}
+
+#[test]
+fn truncated_macro_does_not_consume_the_next_key() {
+	let mut h = Harness::new("abc");
+	h.keys("qblq");
+	h.keys("qa@bq");
+	// Three events per iteration (`@`, `b`, `l`), cut off after a lone `@`.
+	h.keys("4000@a");
+	assert_eq!(h.head(), 2);
+	h.keys("0");
+	assert_eq!(h.head(), 0);
 }
 
 #[test]

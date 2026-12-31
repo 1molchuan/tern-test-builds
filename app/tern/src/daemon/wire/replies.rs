@@ -211,6 +211,14 @@ pub enum Reply {
 		/// It waits for one.
 		on:   bool,
 	},
+	/// The program in front of pane `pane`'s terminal, past a shell waiting
+	/// on it, on sync and changes ([`FOREGROUND_LEVEL`]).
+	Foreground {
+		/// The pane.
+		pane:    u64,
+		/// Its name as the system has it; `None` when it cannot be told.
+		program: Option<String>,
+	},
 	/// What the tmux client running in pane `pane` shows, for the window to
 	/// draw over it; `None` once no tmux client runs there (level 32).
 	Tmux {
@@ -389,6 +397,13 @@ pub enum Reply {
 		catalog: String,
 		/// The one plugin reloaded (empty: all of them).
 		plugin:  String,
+	},
+	/// Receipt for one tracked [`Request::PluginUiInput`] on this link.
+	PluginUiAck {
+		/// The input's sequence number.
+		sequence: u64,
+		/// The live service accepted it, now or on an earlier connection.
+		accepted: bool,
 	},
 	/// A pane UI model and its keyed operations (binary).
 	UiFrame {

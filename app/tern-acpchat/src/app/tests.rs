@@ -17,7 +17,7 @@ use tern_sdk::ui::Node;
 use super::{
 	agent::{claude_meta, client_caps, thinking},
 	answers::advertised_name,
-	commands::{log_name, log_text, next_mode, next_value},
+	commands::{Ran, log_name, log_text, next_mode, next_value},
 	events::{owner, turn_is_ours},
 	input::{Escape, Shortcut, escape, plan_outcome, shortcut},
 	prompts::{
@@ -26,18 +26,19 @@ use super::{
 	render::{legacy_current, placeholder},
 	requests::{Cancel, Pending, Scope, Sheet, withdrawn_error},
 	session::{
-		Place, config_pick, legacy_find, list_request, mcp_for, merge_meta, place_of, saved_model,
-		usable_dirs,
+		By, Place, Preset, config_pick, legacy_find, list_request, mcp_for, merge_meta,
+		pi_model_pick, place_of, saved_model, usable_dirs,
 	},
 	sign_in::{AuthNeed, auth_need, merge_methods},
 	*,
 };
 use crate::{
-	model::{Block, Tone},
+	model::{Block, CardAction, Tone},
 	transcript::End,
 	view::dock::{self, Delivery, Dock},
 };
 
+mod btw;
 mod carry;
 mod diagnostics;
 mod modes;
@@ -45,10 +46,12 @@ mod news;
 mod notes;
 mod opencode;
 mod panels;
+mod picks;
 mod reference;
 mod restarts;
 mod rewind;
 mod secrets;
+mod selection;
 mod settings;
 mod sheets;
 mod shell;
@@ -692,6 +695,18 @@ fn text_and_image_only_drafts_still_send_from_the_composer() {
 	}
 }
 
+/// A steer of `prompt` out with the agent, `before` prompts queued ahead.
+fn steer(prompt: Queued, before: usize) -> Steer {
+	Steer {
+		prompt,
+		images: Vec::new(),
+		media: Vec::new(),
+		pastes: Vec::new(),
+		sent: Vec::new(),
+		before,
+	}
+}
+
 /// A queued prompt `text` without images, sent with Ctrl+Enter.
 fn queued(text: &str) -> Queued {
 	Queued {
@@ -717,8 +732,7 @@ fn prompts_that_interrupt_queue_ahead_of_follow_ups() {
 	enqueue(&mut queue, queued("B"));
 	assert_eq!(texts(&queue), ["A", "B", "X", "Y"]);
 	// A refused steer goes back among them, never behind a follow-up.
-	Steer { prompt: queued("S"), images: vec![], media: Vec::new(), pastes: Vec::new(), before: 4 }
-		.requeue(&mut queue);
+	steer(queued("S"), 4).requeue(&mut queue);
 	assert_eq!(texts(&queue), ["A", "B", "S", "X", "Y"]);
 }
 
@@ -731,18 +745,15 @@ fn texts(queue: &[Queued]) -> Vec<&str> {
 fn a_refused_steer_requeues_between_earlier_and_later_submissions() {
 	// X was queued before steer A; B and C while A was out.
 	let mut queue = vec![queued("X"), queued("B"), queued("C")];
-	Steer { prompt: queued("A"), images: vec![], media: Vec::new(), pastes: Vec::new(), before: 1 }
-		.requeue(&mut queue);
+	steer(queued("A"), 1).requeue(&mut queue);
 	assert_eq!(texts(&queue), ["X", "A", "B", "C"]);
 	// Nothing queued before it: it goes first.
 	let mut queue = vec![queued("B")];
-	Steer { prompt: queued("A"), images: vec![], media: Vec::new(), pastes: Vec::new(), before: 0 }
-		.requeue(&mut queue);
+	steer(queued("A"), 0).requeue(&mut queue);
 	assert_eq!(texts(&queue), ["A", "B"]);
 	// Earlier prompts pulled back out: it never lands past the end.
 	let mut queue = Vec::new();
-	Steer { prompt: queued("A"), images: vec![], media: Vec::new(), pastes: Vec::new(), before: 2 }
-		.requeue(&mut queue);
+	steer(queued("A"), 2).requeue(&mut queue);
 	assert_eq!(texts(&queue), ["A"]);
 }
 
@@ -1089,6 +1100,7 @@ fn a_custom_agent_without_a_name_takes_the_advertised_one() {
 		installed: None,
 		available: true,
 		typed: false,
+		host_tools: true,
 	};
 	let info = acp::Implementation::new("fast-agent", "0.3").title("Fast Agent".to_owned());
 	assert_eq!(
@@ -1106,12 +1118,30 @@ fn a_custom_agent_without_a_name_takes_the_advertised_one() {
 }
 
 #[test]
+fn restart_installs_a_missing_adapter_once() {
+	let mut chat = Chat::opened(json!({"protocolVersion": 1}));
+	chat.app.launch.agent.launch = Via::Npm {
+		package: "@scope/fake-acp".to_owned(),
+		version: "1.0.0".to_owned(),
+		cli_env: "FAKE_CLI",
+	};
+	chat.app.stop_agent();
+	chat.app.card(CardAction::Restart);
+	assert!(chat.app.agent.install.is_some());
+	let setup = chat.app.agent.setup;
+	// The card keeps its button while the install runs.
+	chat.app.card(CardAction::Restart);
+	assert_eq!(chat.app.agent.setup, setup);
+	// The session the chat had reopens once the adapter is there.
+	assert!(matches!(&chat.app.launch.start, crate::Start::Resume(id) if id == "s1"));
+}
+
+#[test]
 fn a_refused_steer_keeps_its_own_images() {
 	let image = crate::composer::Attachment::new(vec![1, 2], "image/png".to_owned());
 	let prompt = Queued { attachments: vec![image.clone()], ..queued("look") };
 	let mut queue = vec![queued("later")];
-	Steer { prompt, images: vec![None], media: Vec::new(), pastes: Vec::new(), before: 0 }
-		.requeue(&mut queue);
+	steer(prompt, 0).requeue(&mut queue);
 	assert_eq!(queue[0].attachments, [image]);
 	assert!(queue[1].attachments.is_empty());
 }
@@ -1309,8 +1339,13 @@ impl Chat {
 	/// opened as `s1`. A `quota/status` request stays pending.
 	fn opened(init: Value) -> Self {
 		let mut chat = Self::opening();
-		chat.app.answer(
-			&mut chat.ui,
+		chat.open_first(init);
+		chat
+	}
+
+	fn open_first(&mut self, init: Value) {
+		self.app.answer(
+			&mut self.ui,
 			Request {
 				what:   Pending::Initialize,
 				method: acp::AGENT_METHOD_NAMES.initialize,
@@ -1318,9 +1353,8 @@ impl Chat {
 			},
 			Ok(init),
 		);
-		assert_eq!(chat.sent(1), ["session/new"]);
-		chat.reply(|p| matches!(p, Pending::New(..)), Ok(json!({"sessionId": "s1"})));
-		chat
+		assert_eq!(self.sent(1), ["session/new"]);
+		self.reply(|p| matches!(p, Pending::New(..)), Ok(json!({"sessionId": "s1"})));
 	}
 
 	/// A chat connected to its scripted agent, before `initialize` answered
@@ -1329,21 +1363,22 @@ impl Chat {
 		let cwd = tempfile::tempdir().expect("cwd");
 		let dir = cwd.path();
 		let agent = stencil_acp::catalog::Agent {
-			id:        "agy".to_owned(),
-			name:      "Antigravity".to_owned(),
-			cli:       None,
-			cli_path:  None,
-			launch:    Via::Command {
+			id:         "agy".to_owned(),
+			name:       "Antigravity".to_owned(),
+			cli:        None,
+			cli_path:   None,
+			launch:     Via::Command {
 				program: "agy".to_owned(),
 				args:    vec!["acp".to_owned()],
 				env:     Vec::new(),
 			},
-			source:    Source::BuiltIn,
-			version:   None,
-			icon:      stencil_acp::catalog::AgentIcon::None,
-			installed: None,
-			available: true,
-			typed:     false,
+			source:     Source::BuiltIn,
+			version:    None,
+			icon:       stencil_acp::catalog::AgentIcon::None,
+			installed:  None,
+			available:  true,
+			typed:      false,
+			host_tools: true,
 		};
 		let launch = Launch {
 			agent,
@@ -1393,6 +1428,8 @@ impl Chat {
 			.expect("the surface");
 		let mut ui = Ui { tern, sf, focus: None };
 		let mut app = App::new(launch, Options::new().record(None), &mut ui);
+		// Not whatever Antigravity settings this machine has.
+		app.home = None;
 		let mut command = Command::new(std::env::current_exe().expect("this test binary"));
 		command
 			.args(["--exact", "app::tests::silent_agent_main", "--nocapture"])
@@ -2382,7 +2419,7 @@ fn a_long_new_prompt_leaves_antigravity_less_of_the_earlier_messages() {
 		chat.app.launch.agent.id = agent.to_owned();
 		let caps = acp::PromptCapabilities::new();
 		let new = crate::prompt::build(prompt, Path::new("."), &[], &caps);
-		match chat.app.earlier_messages(&new) {
+		match chat.app.earlier_messages(&new).into_iter().next() {
 			Some(acp::ContentBlock::Text(history)) => history.text,
 			other => panic!("no text: {other:?}"),
 		}
@@ -2489,9 +2526,9 @@ fn a_saved_antigravity_model_lands_before_the_launch_prompt() {
 	chat.app.launch.prompt = Some("hi".to_owned());
 	chat.app.session.legacy = legacy::Models::from_response(&session);
 	let id = acp::SessionId::new("s1");
-	chat
-		.app
-		.adopt(&mut chat.ui, id, None, Some(config), Some("Gemini 4 Neon (XHigh)"));
+	let preset =
+		Preset { configured: Some("Gemini 4 Neon (XHigh)".to_owned()), ..Preset::default() };
+	chat.app.adopt(&mut chat.ui, id, None, Some(config), preset);
 	// The model goes first, and the prompt waits for it and for the thinking
 	// level, which only goes once the model is set.
 	assert_eq!(chat.sent(1), ["session/set_config_option"]);
@@ -2733,7 +2770,6 @@ fn rewinding_an_antigravity_chat_forks_it_after_the_answer_before_the_prompt() {
 		.filter_map(|i| chat.app.transcript.user_text(i))
 		.collect();
 	assert_eq!(texts, ["first"]);
-	assert!(chat.app.transcript.rewind_context(usize::MAX).is_some());
 	assert!(
 		!chat
 			.app
@@ -2761,11 +2797,185 @@ fn rewinding_an_antigravity_chat_forks_it_after_the_answer_before_the_prompt() {
 	assert_eq!(rewound(false).wire(3)[2]["method"], "session/new");
 }
 
+/// The agent was stopped after a call: its last message is before the call,
+/// and only its session cursor is after it.
+#[test]
+fn rewinding_past_a_stopped_turn_keeps_the_call_it_made() {
+	let mut chat = Chat::with(json!({
+		"protocolVersion": 1,
+		"agentCapabilities": {"loadSession": true, "sessionCapabilities": {"fork": {}},
+			"promptCapabilities": {"image": true}},
+	}));
+	chat.app.launch.agent.id = "other".to_owned();
+	chat.submit("first", Delivery::Interrupt);
+	chat.update_in(
+		"s1",
+		json!({"sessionUpdate": "agent_message_chunk", "messageId": "msg_1",
+			"content": {"type": "text", "text": "Let me look."}}),
+	);
+	chat.update_in(
+		"s1",
+		json!({"sessionUpdate": "tool_call", "toolCallId": "call_1", "title": "Read notes",
+			"kind": "read", "status": "completed", "rawInput": {"file_path": "/notes"},
+			"content": [{"type": "content", "content": {"type": "text", "text": "the launch code"}}]}),
+	);
+	chat.answer(Some("first"), Ok(json!({"stopReason": "cancelled"})));
+	for session in ["s1", "another"] {
+		let anchor = ext::Anchor::AfterTool("call_1".to_owned());
+		let cursor = ext::Cursor { id: format!("after:{session}"), at: anchor };
+		let session_id = acp::SessionId::new(session);
+		chat
+			.app
+			.event(&mut chat.ui, Event::Cursor { session_id, cursor });
+	}
+	let second = chat.app.transcript.items().len();
+	chat.submit("second", Delivery::Interrupt);
+	chat.answer(Some("second"), Ok(json!({"stopReason": "end_turn"})));
+	chat.app.edit(second);
+	let fork = &chat.wire(3)[2];
+	assert_eq!(fork["method"], "session/fork");
+	assert_eq!(fork["params"]["cursorId"], "after:s1");
+
+	// Refused, the next prompt brings the call itself.
+	let refused = RpcError::new(RpcError::INVALID_PARAMS, "no such cursor");
+	chat.reply(|p| matches!(p, Pending::Fork), Err(refused));
+	chat.reply(|p| matches!(p, Pending::New(..)), Ok(json!({"sessionId": "s2"})));
+	chat.submit("edited", Delivery::Interrupt);
+	let ids = chat.app.requests.ids(|p| matches!(p, Pending::Prompt(_)));
+	assert_eq!(ids.len(), 1, "requests in flight");
+	let request = chat.app.requests.answered(ids[0]).expect("in flight");
+	let blocks = &request.params["prompt"];
+	let history = blocks[0]["text"].as_str().expect("the context block");
+	assert!(history.contains("Let me look.") && history.contains("the launch code"), "{history}");
+	assert_eq!(blocks[1]["text"], "edited");
+}
+
+#[test]
+fn a_launch_model_switches_with_its_effort_after_the_model_is_agreed() {
+	let config = |current_model: &str, current_level: &str, levels: &[&str]| {
+		let levels: Vec<_> = levels
+			.iter()
+			.map(|level| json!({"value": level, "name": level}))
+			.collect();
+		serde_json::from_value::<Vec<acp::SessionConfigOption>>(json!([
+			{"id": "model", "name": "Model", "category": "model", "type": "select",
+				"currentValue": current_model, "options": [
+					{"value": "ocgo/default", "name": "ocgo/default"},
+					{"value": "other/model", "name": "other/model"}]},
+			{"id": "thought_level", "name": "Thinking", "category": "thought_level", "type": "select",
+				"currentValue": current_level, "options": levels}
+		]))
+		.expect("options")
+	};
+	let mut chat = Chat::with(json!({
+		"protocolVersion": 1,
+		"agentInfo": {"name": "pi-acp", "title": "pi ACP adapter", "version": "0.0.36"},
+	}));
+	chat.app.launch.model = Some("other/model".to_owned());
+	chat.app.launch.effort = Some("high".to_owned());
+	chat.app.launch.prompt = Some("hi".to_owned());
+	let id = acp::SessionId::new("s1");
+	chat.app.adopt(
+		&mut chat.ui,
+		id,
+		None,
+		Some(config("ocgo/default", "low", &["low"])),
+		Preset::default(),
+	);
+	// The model goes first; the effort waits for the model it belongs to,
+	// and the prompt waits for both.
+	assert_eq!(chat.sent(1), ["session/set_config_option"]);
+	let model = &chat.wire(1)[0]["params"];
+	assert_eq!((&model["configId"], &model["value"]), (&json!("model"), &json!("other/model")));
+	assert_eq!(texts(&chat.app.prompts.queue), ["hi"]);
+	let new_config = config("other/model", "low", &["low", "high"]);
+	chat.reply(
+		|p| matches!(p, Pending::SetConfig { effort: Some(_), .. }),
+		Ok(json!({"configOptions": new_config})),
+	);
+	// Now `high` is matched against the new model's levels.
+	let level = &chat.wire(2)[1]["params"];
+	assert_eq!((&level["configId"], &level["value"]), (&json!("thought_level"), &json!("high")));
+	assert_eq!(texts(&chat.app.prompts.queue), ["hi"]);
+	let final_config = config("other/model", "high", &["low", "high"]);
+	chat.reply(
+		|p| matches!(p, Pending::SetConfig { effort: None, .. }),
+		Ok(json!({"configOptions": final_config})),
+	);
+	assert_eq!(chat.prompted(1), ["hi"]);
+}
+
+#[test]
+fn a_launch_model_pattern_resolves_uniquely_or_holds_the_prompt() {
+	let config: Vec<acp::SessionConfigOption> = serde_json::from_value(json!([
+		{"id": "model", "name": "Model", "category": "model", "type": "select",
+			"currentValue": "openai/gpt-5", "options": [
+				{"value": "openai/gpt-5", "name": "OpenAI GPT-5"},
+				{"value": "anthropic/claude-sonnet-4-5", "name": "Claude Sonnet 4.5"}]},
+	]))
+	.expect("options");
+	let mut chat = Chat::with(json!({"protocolVersion": 1, "agentInfo": {"name": "pi-acp"}}));
+	chat.app.launch.agent.id = "pi".to_owned();
+	chat.app.transcript.session.config = config.clone();
+	assert!(chat.app.apply_model("anthropic/sonnet", None, By::User));
+	let picked = &chat.wire(1)[0]["params"];
+	assert_eq!(
+		(&picked["configId"], &picked["value"]),
+		(&json!("model"), &json!("anthropic/claude-sonnet-4-5"))
+	);
+
+	let mut chat = Chat::with(json!({"protocolVersion": 1, "agentInfo": {"name": "pi-acp"}}));
+	chat.app.launch.agent.id = "pi".to_owned();
+	chat.app.draft.composer.set("typed", None);
+	chat.app.launch.model = Some("no-such-model".to_owned());
+	chat.app.launch.prompt = Some("hi".to_owned());
+	let id = acp::SessionId::new("s1");
+	chat
+		.app
+		.adopt(&mut chat.ui, id, None, Some(config), Preset::default());
+	assert!(chat.app.requests.ids(|_| true).is_empty(), "no model change");
+	assert_eq!(chat.app.draft.composer.text, "hi\ntyped");
+	assert!(chat.app.prompts.queue.is_empty());
+	let warned = chat.app.transcript.items().iter().any(|item| {
+		matches!(&item.entry, Entry::Notice { tone: Tone::Warning, text, .. } if text.contains("no-such-model"))
+	});
+	assert!(warned);
+}
+
+#[test]
+fn a_model_pattern_picks_the_model_pi_would() {
+	let models = |ids: &[&str]| -> Vec<acp::SessionConfigOption> {
+		let options: Vec<Value> = ids
+			.iter()
+			.map(|id| json!({"value": id, "name": id}))
+			.collect();
+		serde_json::from_value(json!([{"id": "model", "name": "Model", "category": "model",
+			"type": "select", "currentValue": ids[0], "options": options}]))
+		.expect("options")
+	};
+	let config = models(&[
+		"openai/gpt-5",
+		"openai/gpt-5-mini",
+		"anthropic/claude-sonnet-4",
+		"anthropic/claude-sonnet-4-5",
+		"anthropic/claude-sonnet-4-5-20250929",
+		"openrouter/gpt-5-mini",
+	]);
+	let picked =
+		|wanted: &str| pi_model_pick(&config, wanted).map(|(_, value, _)| value.0.to_string());
+	assert_eq!(picked("Sonnet").as_deref(), Some("anthropic/claude-sonnet-4-5"));
+	assert_eq!(picked("20250929").as_deref(), Some("anthropic/claude-sonnet-4-5-20250929"));
+	assert_eq!(picked("gpt-5").as_deref(), Some("openai/gpt-5"));
+	assert_eq!(picked("openai/mini").as_deref(), Some("openai/gpt-5-mini"));
+	assert_eq!(picked("mini"), None, "two providers have it");
+	assert_eq!(picked("gemini"), None);
+}
+
 #[test]
 fn only_antigravity_takes_a_model_name_for_the_id_it_spells() {
 	let mut agy = Chat::agy();
 	agy.app.session.legacy = legacy::Models::from_response(&agy_session());
-	agy.app.apply_model("Gemini 4 Neon (XHigh)");
+	agy.app.apply_model("Gemini 4 Neon (XHigh)", None, By::User);
 	assert_eq!(agy.wire(1)[0]["params"]["modelId"], "gemini-4-neon-xhigh");
 	// Grok lists `grok-4` as `Grok 4`: `grok/4` names neither.
 	let mut grok = Chat::agy();
@@ -2773,12 +2983,39 @@ fn only_antigravity_takes_a_model_name_for_the_id_it_spells() {
 	grok.app.session.legacy = legacy::Models::from_response(&json!({"sessionId": "s1", "models": {
 		"currentModelId": "grok-3", "availableModels": [
 			{"modelId": "grok-3", "name": "Grok 3"}, {"modelId": "grok-4", "name": "Grok 4"}]}}));
-	grok.app.apply_model("grok/4");
+	grok.app.apply_model("grok/4", None, By::User);
 	assert!(grok.app.requests.ids(|_| true).is_empty(), "no model change");
 	let warned = grok.app.transcript.items().iter().any(|item| {
 		matches!(&item.entry, Entry::Notice { tone: Tone::Warning, text, .. } if text.contains("grok/4"))
 	});
 	assert!(warned);
+}
+
+#[test]
+fn the_model_a_chat_opened_on_can_be_named_again_after_a_change() {
+	let neon =
+		|level| vec![agy_models("gemini-4-neon"), agy_levels(level, &["low", "high", "xhigh"])];
+	let pick =
+		|chat: &mut Chat, model| assert_eq!(chat.app.local(&mut chat.ui, "model", model), Ran::Done);
+	// agy opened the chat on Neon (High), and its `models` list still says so
+	// once its options tell another level or model.
+	for options in [neon("xhigh"), vec![agy_models("orchestrator-neon")]] {
+		let mut chat = agy_choosing(&options);
+		pick(&mut chat, "Gemini Neon (High)");
+		assert_eq!(chat.app.requests.ids(|_| true).len(), 1, "a model change");
+		let sent = &chat.wire(1)[0];
+		assert_eq!(sent["method"], "session/set_model");
+		assert_eq!(sent["params"]["modelId"], "gemini-4-neon-high");
+	}
+	// Nothing changes where the chat is still on it.
+	let mut chat = agy_choosing(&neon("high"));
+	pick(&mut chat, "Gemini Neon (High)");
+	assert!(!chat.app.settling());
+	// agy answers a change before its options tell it.
+	pick(&mut chat, "Gemini Neon (XHigh)");
+	chat.reply(|p| matches!(p, Pending::SetLegacyModel { .. }), Ok(json!({})));
+	pick(&mut chat, "Gemini Neon (High)");
+	assert!(chat.app.settling());
 }
 
 #[test]
@@ -2915,6 +3152,68 @@ fn turns_settle_the_program_status() {
 	);
 }
 
+fn claude_with_sessions() -> Chat {
+	let mut chat = Chat::with(json!({
+		"protocolVersion": 1,
+		"agentCapabilities": {"loadSession": true, "sessionCapabilities": {"list": {}, "resume": {}}}
+	}));
+	chat.app.launch.agent.id = CLAUDE.into();
+	chat
+}
+
+#[test]
+fn claude_resume_opens_the_current_folders_sessions() {
+	use crate::overlays::picker::SESSIONS;
+
+	let mut chat = claude_with_sessions();
+	chat.app.draft.composer.set("/resume", None);
+	chat.app.render(&mut chat.ui);
+	assert!(chat.app.draft.completion.is_open());
+	chat
+		.app
+		.input(&mut chat.ui, tern_sdk::Input::Key(chord("enter")));
+	let sent = chat.wire(1);
+	assert_eq!(sent[0]["method"], "session/list");
+	assert_eq!(sent[0]["params"]["cwd"], json!(chat.app.launch.cwd));
+	assert!(chat.app.overlays.contains(SESSIONS));
+}
+
+#[test]
+fn claude_resume_loads_a_locally_indexed_session() {
+	let mut chat = Chat::opening();
+	chat.app.launch.agent.id = CLAUDE.into();
+	chat.open_first(json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}}));
+	chat.submit("/new", Delivery::Interrupt);
+	chat.reply(|p| matches!(p, Pending::New(..)), Ok(json!({"sessionId": "s2"})));
+
+	let commands = chat.app.all_commands();
+	assert!(commands.iter().any(|c| c.name == "resume"));
+	chat.submit("/resume", Delivery::Interrupt);
+	chat
+		.app
+		.input(&mut chat.ui, tern_sdk::Input::Key(chord("enter")));
+	chat.reply(|p| matches!(p, Pending::Load(_)), Ok(json!({})));
+	assert_eq!(chat.sent(3), ["session/new", "session/new", "session/load"]);
+	assert_eq!(chat.app.session.id, Some(acp::SessionId::new("s1")));
+}
+
+#[test]
+fn an_agent_keeps_its_own_resume() {
+	let mut chat = claude_with_sessions();
+	chat.update_in(
+		"s1",
+		json!({
+			"sessionUpdate": "available_commands_update",
+			"availableCommands": [{"name": "resume", "description": "Agent resume"}]
+		}),
+	);
+	let commands = chat.app.all_commands();
+	let own: Vec<_> = commands.iter().filter(|c| c.name == "resume").collect();
+	assert!(matches!(own[..], [own] if own.detail == "Agent resume"));
+	chat.submit("/resume", Delivery::Interrupt);
+	assert_eq!(chat.wire(1)[0]["params"]["prompt"][0]["text"], "/resume");
+}
+
 #[test]
 fn sessions_from_elsewhere_open_in_their_own_folder() {
 	let here = Path::new("/work/app");
@@ -2941,6 +3240,7 @@ fn the_folder_chip_reopens_the_session_there_and_the_chat_follows_once_it_opens(
 		Chat::with(json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}}));
 	let here = chat.app.launch.cwd.clone();
 	let (there, elsewhere) = (here.join("there"), here.join("elsewhere"));
+	std::fs::create_dir(&there).expect("the folder");
 	chat.submit("hello", Delivery::Interrupt);
 	chat.answer(Some("hello"), Ok(json!({"stopReason": "end_turn"})));
 	chat.pick_folder(&there);
@@ -2959,6 +3259,27 @@ fn the_folder_chip_reopens_the_session_there_and_the_chat_follows_once_it_opens(
 	chat.reply(load, Ok(json!({})));
 	assert_eq!(chat.app.launch.cwd, there);
 	assert_eq!(chat.wire(3)[2]["params"]["cwd"], json!(there));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_move_to_a_folder_that_cannot_be_entered_says_so_and_stays() {
+	use std::os::unix::fs::PermissionsExt as _;
+
+	if stencil_os::user::is_elevated() {
+		return; // Root enters any folder.
+	}
+	let mut chat =
+		Chat::with(json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}}));
+	let here = chat.app.launch.cwd.clone();
+	let locked = here.join("locked");
+	std::fs::create_dir(&locked).expect("the folder");
+	std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+	chat.pick_folder(&locked);
+	assert_eq!(chat.app.launch.cwd, here);
+	assert!(!chat.app.opening_session(), "nothing is asked of the agent");
+	let hint = chat.app.screen.hint.as_ref().expect("a word on why");
+	assert!(hint.text.contains(&*locked.to_string_lossy()), "{}", hint.text);
 }
 
 #[test]
@@ -3009,12 +3330,16 @@ fn restore_open_code(folder: &str, capabilities: Value) -> (Chat, PathBuf, PathB
 	(chat, saved, pane)
 }
 
-/// The structured refusal `OpenCode` returns with its session's directory.
-fn cwd_mismatch(cwd: &Path, directory: &Path) -> RpcError {
+/// The structured refusal `OpenCode` returns for `session` under `cwd`, with
+/// the session's own directory.
+fn cwd_mismatch(session: &str, cwd: &Path, directory: &Path) -> RpcError {
 	RpcError {
 		code:    RpcError::INVALID_PARAMS,
-		message: format!("Invalid params: session saved does not belong to cwd: {}", cwd.display()),
-		data:    Some(json!({"sessionId": "saved", "cwd": cwd, "directory": directory})),
+		message: format!(
+			"Invalid params: session {session} does not belong to cwd: {}",
+			cwd.display()
+		),
+		data:    Some(json!({"sessionId": session, "cwd": cwd, "directory": directory})),
 	}
 }
 
@@ -3028,7 +3353,7 @@ fn opencode_startup_reopens_the_saved_session_in_its_own_directory() {
 			json!({"loadSession": load, "sessionCapabilities": {"resume": {}}}),
 		);
 		let reopening = |p: &Pending| matches!(p, Pending::Load(_) | Pending::Resume(_));
-		chat.reply(reopening, Err(cwd_mismatch(&pane, &saved)));
+		chat.reply(reopening, Err(cwd_mismatch("saved", &pane, &saved)));
 		let sent = chat.wire(2);
 		assert_eq!(sent[0]["method"], method);
 		assert_eq!(sent[0]["params"]["cwd"], json!(pane));
@@ -3047,14 +3372,97 @@ fn opencode_startup_reopens_the_saved_session_in_its_own_directory() {
 fn opencode_startup_does_not_follow_a_second_directory_refusal() {
 	let (mut chat, saved, pane) = restore_open_code("elsewhere", json!({"loadSession": true}));
 	let load = |p: &Pending| matches!(p, Pending::Load(_));
-	chat.reply(load, Err(cwd_mismatch(&pane, &saved)));
-	chat.reply(load, Err(cwd_mismatch(&saved, &pane)));
+	chat.reply(load, Err(cwd_mismatch("saved", &pane, &saved)));
+	chat.reply(load, Err(cwd_mismatch("saved", &saved, &pane)));
 	let sent = chat.wire(3);
 	assert_eq!(sent[2]["method"], "session/new");
 	assert_eq!(sent[2]["params"]["cwd"], json!(pane));
 	chat.reply(|p| matches!(p, Pending::New(..)), Ok(json!({"sessionId": "fresh"})));
 	chat.submit("continue", Delivery::Interrupt);
 	assert_eq!(chat.wire(4)[3]["params"]["sessionId"], "fresh");
+}
+
+/// The transcript's warnings, and the messages of its error cards.
+fn complaints(chat: &Chat) -> (Vec<&str>, Vec<&str>) {
+	let (mut warnings, mut errors) = (Vec::new(), Vec::new());
+	for item in chat.app.transcript.items() {
+		match &item.entry {
+			Entry::Notice { tone: Tone::Warning, text, .. } => warnings.push(text.as_str()),
+			Entry::Error { message, .. } => errors.push(message.as_str()),
+			_ => {},
+		}
+	}
+	(warnings, errors)
+}
+
+#[test]
+fn a_session_refused_outside_its_folder_gives_way_to_a_new_one_where_it_was_asked_for() {
+	let new = |p: &Pending| matches!(p, Pending::New(..));
+	let reopening = |p: &Pending| matches!(p, Pending::Load(_) | Pending::Resume(_));
+	let home = Path::new("/work/home");
+	for caps in [json!({"loadSession": true}), json!({"sessionCapabilities": {"resume": {}}})] {
+		// A restored pane whose folder changed.
+		let mut chat = Chat::with(json!({"protocolVersion": 1, "agentCapabilities": caps}));
+		let here = chat.app.launch.cwd.clone();
+		chat.app.session.id = None;
+		chat.app.reopen(acp::SessionId::new("saved"));
+		chat.reply(reopening, Err(cwd_mismatch("saved", &here, home)));
+		let sent = chat.wire(2);
+		assert_eq!(sent[1]["method"], "session/new");
+		assert_eq!(sent[1]["params"]["cwd"], json!(here));
+		chat.reply(new, Ok(json!({"sessionId": "fresh"})));
+		assert_eq!(chat.app.session.id, Some(acp::SessionId::new("fresh")));
+		let (warnings, errors) = complaints(&chat);
+		assert_eq!(errors, [""; 0]);
+		assert!(matches!(warnings.as_slice(), [why] if why.contains("/work/home")), "{warnings:?}");
+
+		// The folder chip: the chat follows the new session there.
+		let there = here.join("there");
+		std::fs::create_dir(&there).expect("there");
+		chat.pick_folder(&there);
+		chat.reply(reopening, Err(cwd_mismatch("fresh", &there, home)));
+		assert_eq!(chat.app.launch.cwd, here);
+		chat.reply(new, Ok(json!({"sessionId": "moved"})));
+		assert_eq!(chat.app.launch.cwd, there);
+		assert_eq!(chat.app.session.id, Some(acp::SessionId::new("moved")));
+	}
+}
+
+#[test]
+fn other_invalid_params_on_reopening_still_show_the_agents_error() {
+	let mut chat =
+		Chat::with(json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}}));
+	chat.app.reopen(acp::SessionId::new("gone"));
+	let missing = RpcError {
+		data: Some(json!({"sessionId": "gone"})),
+		..RpcError::new(RpcError::INVALID_PARAMS, "Invalid params: session not found: gone")
+	};
+	chat.reply(|p| matches!(p, Pending::Load(_)), Err(missing));
+	assert_eq!(complaints(&chat), (vec![], vec!["Invalid params: session not found: gone"]));
+	assert_eq!(chat.app.session.id, Some(acp::SessionId::new("s1")));
+}
+
+#[test]
+fn continuing_skips_subagents_sessions() {
+	let mut chat = Chat::with(json!({
+		"protocolVersion": 1,
+		"agentCapabilities": {"loadSession": true, "sessionCapabilities": {"list": {}}},
+	}));
+	chat.app.session.id = None;
+	chat.app.launch.start = crate::Start::Continue;
+	chat.app.open_start();
+	chat.reply(
+		|p| matches!(p, Pending::Newest),
+		Ok(json!({"sessions": [
+			{"sessionId": "child", "cwd": "/w", "updatedAt": "2026-12-22T15:21:00.000Z",
+				"_meta": {"opencode/child-session": {"id": "child", "parentID": "mine"}}},
+			{"sessionId": "mine", "cwd": "/w", "updatedAt": "2026-12-22T15:20:00.000Z"},
+			{"sessionId": "older", "cwd": "/w", "updatedAt": "2026-12-22T15:19:00.000Z"},
+		]})),
+	);
+	let sent = chat.wire(2);
+	assert_eq!(sent[1]["method"], "session/load");
+	assert_eq!(sent[1]["params"]["sessionId"], "mine");
 }
 
 #[test]
@@ -3176,6 +3584,7 @@ fn a_new_session_stands_in_for_one_the_agent_cant_reopen_once_it_opens() {
 	let mut chat = Chat::with(json!({"protocolVersion": 1}));
 	let here = chat.app.launch.cwd.clone();
 	let there = here.join("there");
+	std::fs::create_dir(&there).expect("the folder");
 	chat.pick_folder(&there);
 	let sent = chat.wire(1);
 	assert_eq!(sent[0]["method"], "session/new");
@@ -3196,6 +3605,46 @@ fn a_new_session_stands_in_for_one_the_agent_cant_reopen_once_it_opens() {
 		.iter()
 		.any(|item| matches!(item.entry, Entry::Notice { tone: Tone::Warning, .. }));
 	assert!(warned);
+}
+
+#[test]
+fn clear_starts_a_new_chat_when_the_agent_has_no_own() {
+	// Antigravity's own interface has it; no table tells of the other's.
+	for source in [Source::BuiltIn, Source::Custom] {
+		let mut chat = Chat::with(json!({"protocolVersion": 1}));
+		chat.app.launch.agent.source = source;
+		chat.app.draft.composer.set("/clear", None);
+		let offered = chat.app.completions();
+		assert_eq!(offered.iter().filter(|c| c.name == "clear").count(), 1);
+		chat.submit("/clear", Delivery::Interrupt);
+		assert_eq!(chat.sent(1), ["session/new"]);
+		chat.reply(|p| matches!(p, Pending::New(..)), Ok(json!({"sessionId": "s2"})));
+		assert_eq!(chat.app.session.id, Some(acp::SessionId::new("s2")));
+	}
+}
+
+#[test]
+fn clear_with_more_text_goes_to_the_agent() {
+	for draft in ["/clear the build folder", "/clear\n\nA pasted explanation\nof two lines"] {
+		let mut chat = Chat::with(json!({"protocolVersion": 1}));
+		chat.app.launch.agent.source = Source::Custom;
+		chat.submit(draft, Delivery::Interrupt);
+		assert_eq!(chat.sent(1), ["session/prompt"]);
+		assert_eq!(chat.prompted(1), [draft]);
+	}
+}
+
+#[test]
+fn an_agent_keeps_its_own_clear() {
+	let mut chat = Chat::with(json!({"protocolVersion": 1}));
+	chat.app.launch.agent.source = Source::Custom;
+	chat.app.transcript.session.commands =
+		vec![acp::AvailableCommand::new("clear", "The agent's own")];
+	let commands = chat.app.all_commands();
+	let own: Vec<_> = commands.iter().filter(|c| c.name == "clear").collect();
+	assert!(matches!(own[..], [own] if own.detail == "The agent's own"));
+	chat.submit("/clear", Delivery::Interrupt);
+	assert_eq!(chat.prompted(1), ["/clear"]);
 }
 
 /// A plan quota snapshot with the 5-hour and weekly windows used at
@@ -3313,6 +3762,18 @@ fn a_session_open_without_quota_capability_keeps_rate_limits() {
 }
 
 #[test]
+fn a_prompt_after_the_agent_exited_waits_for_a_restart() {
+	let mut chat = Chat::with(json!({"protocolVersion": 1}));
+	chat
+		.app
+		.event(&mut chat.ui, Event::Closed { status: None, stderr: Vec::new() });
+	chat.submit("one more", Delivery::Interrupt);
+	assert_eq!(chat.cards(), 0, "the prompt isn't shown as sent");
+	assert_eq!(chat.running(), None, "no turn is started");
+	assert_eq!(chat.app.prompts.queue.len(), 1, "the prompt waits for the agent");
+}
+
+#[test]
 fn a_refused_session_load_keeps_the_quota_snapshot_until_the_connection_ends() {
 	let mut chat = Chat::opened(json!({
 		"protocolVersion": 1,
@@ -3321,6 +3782,7 @@ fn a_refused_session_load_keeps_the_quota_snapshot_until_the_connection_ends() {
 	assert_eq!(chat.sent(2), ["session/new", "quota/status"]);
 	chat.reply(|p| matches!(p, Pending::QuotaStatus), Ok(quota_snapshot(41, 12)));
 	let there = chat.app.launch.cwd.join("there");
+	std::fs::create_dir(&there).expect("the folder");
 	chat.pick_folder(&there);
 	assert_eq!(chat.wire(3)[2]["method"], "session/load");
 
@@ -3428,7 +3890,7 @@ fn delegate_options_are_cached_on_session_open_and_config_update() {
 	chat.app.session.legacy = legacy::Models::from_response(&session);
 	chat
 		.app
-		.adopt(&mut chat.ui, acp::SessionId::new("s1"), None, Some(config), None);
+		.adopt(&mut chat.ui, acp::SessionId::new("s1"), None, Some(config), Preset::default());
 	let cached = crate::delegate_options::read_all(&chat.app.launch.state_dir);
 	assert!(cached["agy"].known);
 	assert!(!cached["agy"].model.is_empty());
@@ -3455,7 +3917,7 @@ fn delegate_options_stale_launch_selections_warn_and_prompt_uses_agent_default()
 	let config = serde_json::from_value(session["configOptions"].clone()).unwrap();
 	chat
 		.app
-		.adopt(&mut chat.ui, acp::SessionId::new("s1"), None, Some(config), None);
+		.adopt(&mut chat.ui, acp::SessionId::new("s1"), None, Some(config), Preset::default());
 	assert_eq!(chat.prompted(1), ["perform the task"]);
 	assert_eq!(chat.sent(1), ["session/prompt"]);
 	// Every missing selection leaves a visible transcript notice.
@@ -3490,8 +3952,11 @@ fn delegated_defaults_reach_agent_unchanged_through_acp() {
 			acp::SessionId::new("s1"),
 			None,
 			Some(serde_json::from_value(json!(config)).unwrap()),
-			None,
+			Preset::default(),
 		);
+		// The level goes once the agent is on the model it belongs to.
+		let model = |p: &Pending| matches!(p, Pending::SetConfig { effort: Some(_), .. });
+		chat.reply(model, Ok(json!({})));
 		let requests = chat.wire(3);
 		for id in ["model", "mode", "effort"] {
 			let request = requests
@@ -3529,7 +3994,7 @@ fn a_chat_another_agent_started_works_on_its_own_unless_told_how() {
 			acp::SessionId::new("s1"),
 			None,
 			Some(serde_json::from_value(config("ask")).unwrap()),
-			None,
+			Preset::default(),
 		);
 		let set = options.len() + usize::from(unattended);
 		chat
@@ -3558,7 +4023,7 @@ fn delegated_defaults_invalid_values_warn_and_allow_prompt() {
 		chat.app.launch.prompt = Some("task".into());
 		chat
 			.app
-			.adopt(&mut chat.ui, acp::SessionId::new("s1"), None, None, None);
+			.adopt(&mut chat.ui, acp::SessionId::new("s1"), None, None, Preset::default());
 		assert_eq!(chat.sent(1), ["session/prompt"]);
 		assert_eq!(chat.prompted(1), ["task"]);
 		assert_eq!(
@@ -4223,7 +4688,7 @@ fn a_branch_whose_agent_died_before_it_opened_is_cut_there_again() {
 	restartable(&mut chat);
 	chat.app.launch.start = crate::Start::Fork("s1".into());
 	chat.app.launch.branch.from =
-		crate::BranchFrom::Cut(crate::transcript::Cut::Turn("msg_1".into()));
+		crate::BranchFrom::Cut(crate::transcript::Fork::Prompt("msg_1".into()));
 	chat.app.agent.init = Some(serde_json::from_value(init()).expect("an initialize answer"));
 	chat.app.open_start();
 	chat
@@ -4250,13 +4715,14 @@ fn late_answers_about_the_old_session_leave_the_new_one_alone() {
 			.expect("a model option");
 		select.current_value.0.to_string()
 	};
+	let session = acp::SessionId::new("s1");
 	for what in [
 		Pending::Halt,
 		Pending::Reattach,
 		Pending::Report,
-		Pending::SetConfig { effort: None, before: None },
+		Pending::SetConfig { session, effort: None, before: None, picked: None },
 		Pending::SetMode(acp::SessionModeId::new("plan")),
-		Pending::SetLegacyModel { model: "b".into(), effort: None },
+		Pending::SetLegacyModel { model: "b".into(), effort: None, picked: None },
 	] {
 		let name = format!("{what:?}");
 		let mut chat = Chat::with(loads());
@@ -4297,7 +4763,12 @@ fn late_answers_about_the_old_session_leave_the_new_one_alone() {
 fn an_option_answered_while_another_session_loads_stays_with_its_own() {
 	let mut chat = Chat::with(loads());
 	chat.app.send(Request {
-		what:   Pending::SetConfig { effort: None, before: None },
+		what:   Pending::SetConfig {
+			session: acp::SessionId::new("s1"),
+			effort:  None,
+			before:  None,
+			picked:  None,
+		},
 		method: "test/late",
 		params: json!({"sessionId": "s1"}),
 	});
@@ -4327,4 +4798,159 @@ fn a_prompt_refused_for_a_sign_in_waits_beside_the_draft_begun_since() {
 	chat.sign_in();
 	assert_eq!(chat.prompted(3), ["first", "first", "first"]);
 	assert_eq!(texts(&chat.app.prompts.queue), ["second"]);
+}
+
+#[test]
+fn open_config_picker_refreshes_on_select_change_response_update_and_adopt() {
+	let options = |mode: &str, effort: &str, fast: bool| -> Value {
+		json!([
+			{"id": "model", "name": "Model", "category": "model", "type": "select",
+				"currentValue": "astra", "options": [
+					{"value": "astra", "name": "6.3 Astra"},
+					{"value": "nova", "name": "6.3 Nova"}]},
+			{"id": "effort", "name": "Reasoning effort", "category": "thought_level", "type": "select",
+				"currentValue": effort, "options": [
+					{"value": "low", "name": "Low"},
+					{"value": "max", "name": "Max"}]},
+			{"id": "fast", "name": "Fast mode", "type": "boolean", "currentValue": fast},
+			{"id": "mode", "name": "Mode", "category": "mode", "type": "select",
+				"currentValue": mode, "options": [
+					{"value": "read_only", "name": "Read-only"},
+					{"value": "workspace", "name": "Workspace access"},
+					{"value": "auto", "name": "Auto review"},
+					{"value": "full", "name": "Full access"}]},
+		])
+	};
+	let config_value = |chat: &mut Chat, id: &str| -> Option<String> {
+		chat.app.render(&mut chat.ui);
+		let nodes = chat.app.overlays.nodes();
+		let config = nodes.first().expect("config overlay");
+		config
+			.props()
+			.get("items")?
+			.as_array()?
+			.iter()
+			.find(|item| item["id"] == id)
+			.and_then(|item| item["facts"]["value"].as_str())
+			.map(str::to_owned)
+	};
+	let activate = |chat: &mut Chat, id: &str, item: &str| {
+		chat.app.render(&mut chat.ui);
+		let event = json!({"ev": "activate", "sf": SURFACE, "id": id, "item": item});
+		let bytes = format!("\x1b_tsp;e;{event}\x1b\\").into_bytes();
+		chat.input.send(bytes).expect("the terminal");
+		let input = chat
+			.ui
+			.tern
+			.next(Some(Duration::ZERO))
+			.expect("reading the terminal")
+			.expect("the activate event");
+		assert!(matches!(input, tern_sdk::Input::Msg(..)), "nothing on {id} activates {item}");
+		chat.app.input(&mut chat.ui, input);
+	};
+
+	let mut chat = Chat::agy();
+	chat.app.transcript.session.config =
+		serde_json::from_value(options("auto", "max", false)).expect("options");
+
+	// Open Settings and switch Mode from Auto review to Full access.
+	assert_eq!(chat.app.local(&mut chat.ui, "config", ""), Ran::Done);
+	assert_eq!(config_value(&mut chat, "mode").as_deref(), Some("Auto review"));
+
+	activate(&mut chat, "layer.config", "mode");
+	assert_eq!(chat.app.overlays.nodes().len(), 2);
+	assert_eq!(chat.app.overlays.nodes()[1].props().get("current"), Some(&json!(["auto"])));
+
+	activate(&mut chat, "layer.modes", "full");
+	assert_eq!(chat.app.overlays.nodes().len(), 1);
+	assert_eq!(chat.wire(1)[0]["method"], "session/set_config_option");
+	assert_eq!(chat.wire(1)[0]["params"]["value"], "full");
+	assert_eq!(
+		config_value(&mut chat, "mode").as_deref(),
+		Some("Full access"),
+		"optimistic change refreshes the still-open Settings menu"
+	);
+
+	// Reopening Mode from the same Settings menu checks Full access.
+	activate(&mut chat, "layer.config", "mode");
+	assert_eq!(chat.app.overlays.nodes()[1].props().get("current"), Some(&json!(["full"])));
+	chat
+		.app
+		.input(&mut chat.ui, tern_sdk::Input::Key(chord("escape")));
+
+	// An authoritative SetConfig answer updates every affected row.
+	chat.reply(
+		|p| matches!(p, Pending::SetConfig { .. }),
+		Ok(json!({"configOptions": options("workspace", "max", true)})),
+	);
+	assert_eq!(config_value(&mut chat, "mode").as_deref(), Some("Workspace access"));
+	assert_eq!(config_value(&mut chat, "fast").as_deref(), Some("on"));
+
+	// A pushed config_option_update refreshes values and the model's thinking
+	// slider.
+	let update: acp::SessionUpdate = serde_json::from_value(json!({
+		"sessionUpdate": "config_option_update",
+		"configOptions": options("read_only", "low", false),
+	}))
+	.expect("valid update");
+	let note = acp::SessionNotification::new(acp::SessionId::new("s1"), update);
+	chat.app.event(&mut chat.ui, Event::Update(note));
+	assert_eq!(config_value(&mut chat, "mode").as_deref(), Some("Read-only"));
+	assert_eq!(config_value(&mut chat, "effort").as_deref(), Some("Low"));
+	assert_eq!(config_value(&mut chat, "fast").as_deref(), Some("off"));
+	activate(&mut chat, "layer.config", "model");
+	assert_eq!(
+		chat.app.overlays.nodes()[1]
+			.props()
+			.get("level")
+			.and_then(|l| l.get("value")),
+		Some(&json!("low"))
+	);
+	chat
+		.app
+		.input(&mut chat.ui, tern_sdk::Input::Key(chord("escape")));
+
+	// Adopting a session's config options also refreshes an open Settings menu.
+	let adopted: Vec<acp::SessionConfigOption> =
+		serde_json::from_value(options("full", "max", true)).expect("options");
+	chat
+		.app
+		.adopt(&mut chat.ui, acp::SessionId::new("s2"), None, Some(adopted), Preset::default());
+	assert_eq!(config_value(&mut chat, "mode").as_deref(), Some("Full access"));
+	assert_eq!(config_value(&mut chat, "effort").as_deref(), Some("Max"));
+	assert_eq!(config_value(&mut chat, "fast").as_deref(), Some("on"));
+}
+
+#[test]
+fn the_command_list_shows_each_commands_own_icon() {
+	let mut chat = Chat::opened(json!({"protocolVersion": 1}));
+	chat.update_in(
+		"s1",
+		json!({
+			"sessionUpdate": "available_commands_update",
+			"availableCommands": [{"name": "triage", "description": "Sort the bugs"}],
+		}),
+	);
+	/// The icon of the item labelled `label` under `node`.
+	fn icon<'a>(node: &'a Value, label: &str) -> Option<&'a Value> {
+		if node["k"] == "item"
+			&& node["p"]["label"]
+				.to_string()
+				.contains(&format!("\"{label}\""))
+		{
+			return Some(&node["p"]["icon"]);
+		}
+		node["c"].as_array()?.iter().find_map(|c| icon(c, label))
+	}
+	let [new, rewind, triage] = ["new", "rewind", "triage"].map(|name| {
+		chat.app.draft.composer.set(format!("/{name}"), None);
+		chat.app.render(&mut chat.ui);
+		let list = chat.app.draft.completion.node("dock.composer.editor");
+		let list = list.expect("the open list").to_json();
+		icon(&list, name).expect("the command's row").clone()
+	});
+	assert_eq!(triage, "action", "an agent's own command");
+	assert_ne!(new, "slash");
+	assert_ne!(rewind, "slash");
+	assert_ne!(new, rewind);
 }

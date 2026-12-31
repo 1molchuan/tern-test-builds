@@ -172,7 +172,11 @@ fn a_side_question_is_asked_read_only_in_a_copy_that_is_deleted() {
 	);
 	assert_eq!(chat.prompted(1), ["hello"], "nothing is asked before it is read-only");
 	chat.reply(|p| matches!(p, Pending::SideMode(_)), Ok(json!({})));
-	assert!(chat.prompted(2)[1].ends_with("why?"));
+	let sent = chat.wire_until(|sent| sent.last().is_some_and(|m| m["method"] == "session/prompt"));
+	let prompt = &sent.last().expect("a message")["params"];
+	assert_eq!(prompt["sessionId"], "copy");
+	let asked = prompt["prompt"].as_array().expect("blocks").last();
+	assert_eq!(asked.expect("the question")["text"], "why?");
 
 	// The conversation goes on meanwhile, and the copy may not act.
 	chat.submit("go on", Delivery::Interrupt);

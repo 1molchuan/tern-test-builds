@@ -2,12 +2,13 @@
 //!
 //! **Out.** A primary press on a row arms ([`arm`]); past [`THRESHOLD`] px
 //! of travel the rows leave as a system drag carrying the selection when
-//! the pressed row is selected, else that row. A Files block's items leave
-//! the same way ([`arm_paths`]). A local root's drag carries
-//! the absolute paths as files and shell-quoted text; a
-//! remote root's only the text. [`DragState::session`] records what is
-//! dragged until `DragEnd`, so drops inside the window know a Files drag
-//! (and its host) from a Finder one.
+//! the pressed row is selected, else that row. A compact row pressed on one
+//! of its segments leaves as that segment's folder, else as its last. A
+//! Files block's items leave the same way ([`arm_paths`]). A local root's
+//! drag carries the absolute paths as files and shell-quoted text; a remote
+//! root's only the text. [`DragState::session`] records what is dragged
+//! until `DragEnd`, so drops inside the window know a Files drag (and its
+//! host) from a Finder one.
 //!
 //! **Into the tree.** A folder row (a file row: its folder; the empty area:
 //! the root) takes a Files drag of the same host (move, ⌥ copy) or files
@@ -394,9 +395,18 @@ pub fn attach(app: &mut Tern) {
 	app.ui.on(root, EventKind::Drop, tree_drop_event);
 }
 
-/// A primary press on row `row`: arms a drag of the selection (when the
-/// row is in it) or of the row.
-pub fn arm(app: &mut Tern, row: usize, button: PointerButton, mods: Modifiers, x: f32, y: f32) {
+/// A primary press on row `row` (on `segment` of its compact chain, if any):
+/// arms a drag of the selection (when the row is in it) or of the row, which
+/// goes as the pressed segment's folder.
+pub fn arm(
+	app: &mut Tern,
+	row: usize,
+	segment: Option<u16>,
+	button: PointerButton,
+	mods: Modifiers,
+	x: f32,
+	y: f32,
+) {
 	if button != PointerButton::Primary || mods.secondary {
 		return;
 	}
@@ -404,16 +414,28 @@ pub fn arm(app: &mut Tern, row: usize, button: PointerButton, mods: Modifiers, x
 		return;
 	};
 	let (tree, flat, sel) = root.shown();
-	let selected = flat.get(row).is_some_and(|r| sel.contains(&r.tail));
-	let rows = if selected {
-		filetree::top_most(root)
-	} else {
-		vec![row]
+	let Some(pressed) = flat.get(row) else {
+		return;
 	};
-	let paths = rows
+	let selected = sel.contains(&pressed.tail);
+	let source = segment.map_or(pressed.tail, |k| pressed.segment(tree, k));
+	let nodes: Vec<NodeIx> = if selected {
+		filetree::top_most(root)
+			.into_iter()
+			.map(|i| {
+				if i == row {
+					source
+				} else {
+					flat.rows()[i].tail
+				}
+			})
+			.collect()
+	} else {
+		vec![source]
+	};
+	let paths = nodes
 		.into_iter()
-		.filter_map(|i| flat.get(i))
-		.map(|r| (root.abs(&tree.rel(r.tail)), tree.kind(r.tail).is_dir()))
+		.map(|node| (root.abs(&tree.rel(node)), tree.kind(node).is_dir()))
 		.collect();
 	let restore = (selected && sel.len() > 1).then(|| -> Restore {
 		let (sel, key) = (sel.clone(), root.key.clone());

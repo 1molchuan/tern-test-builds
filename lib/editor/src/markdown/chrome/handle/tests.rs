@@ -8,7 +8,8 @@ use std::fmt::Write as _;
 
 use stencil_math::Vec2;
 use stencil_ui::{
-	Document, EditCommand, InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, gfx::Rect,
+	Document, EditCommand, InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton,
+	css::Property as P, gfx::Rect,
 };
 
 use super::{Op, TURNS, Turn, op_command, picked};
@@ -72,13 +73,59 @@ fn glide(app: &mut App, clock: &mut Clock, x: f32, from: f32, to: f32) -> f32 {
 fn grip_of(app: &mut App, clock: &mut Clock, pos: usize) -> Vec2 {
 	let el = dom_at(app, pos);
 	let r = rect(app, el);
-	pointer(app, "move", r.x + 8.0, r.y + 4.0);
+	pointer(app, "move", r.x + 8.0, r.y + 4.0_f32.min(r.h / 2.0));
 	clock.run(app, 16.0);
 	let h = &app.md().chrome.handle;
 	assert_eq!(h.block.map(|b| b.0), Some(pos), "the handle is beside the hovered block");
 	let grip = h.els.expect("mounted").grip;
 	let g = rect(app, grip);
 	g.center()
+}
+
+#[test]
+fn the_grip_aligns_at_each_zoom_with_or_without_a_text_line() {
+	let source = concat!(
+		"# Heading\n\nFirst line\\\nSecond line\n\n---\n\n",
+		"$$\n\\frac{\\frac{x}{y}}{\\frac{a}{b}}\n$$\n",
+	);
+	for font in [9.0, 13.0, 16.0, 20.0, 28.0] {
+		let mut app = app(source);
+		let zoom = font / 13.0;
+		app.ui.style(app.host).set(P::Zoom, zoom);
+		let mut clock = Clock(8.0);
+		clock.run(&mut app, 16.0);
+
+		for i in 0..3 {
+			let pos = pos_of(&mut app, i);
+			let expected_y = if i == 2 {
+				let divider = dom_at(&mut app, pos);
+				rect(&mut app, divider).center().y
+			} else {
+				app.with(|ed, ui, _| {
+					ed.editor
+						.coords_at_pos(ui, pos + 1, 1)
+						.expect("first line")
+						.center()
+						.y
+				})
+			};
+			let y = grip_of(&mut app, &mut clock, pos).y;
+			assert!(
+				(y - expected_y).abs() <= zoom / 2.0 + 0.02,
+				"font {font}, block {i}: grip center {y}, expected {expected_y}"
+			);
+		}
+
+		// With no text line and a tall block, the grip starts at the top.
+		let pos = pos_of(&mut app, 3);
+		let math = dom_at(&mut app, pos);
+		grip_of(&mut app, &mut clock, pos);
+		let grip = app.md().chrome.handle.els.expect("mounted").grip;
+		let m = rect(&mut app, math);
+		let g = rect(&mut app, grip);
+		assert!(m.h > g.h, "the display math is taller than the grip");
+		assert!((g.y - m.y).abs() <= zoom / 2.0 + 0.02, "font {font}: grip at {g:?}, math at {m:?}");
+	}
 }
 
 /// The texts of `els` in the order they show, top to bottom.
@@ -180,6 +227,15 @@ fn the_order_shown_while_dragging_is_the_order_dropped() {
 
 #[test]
 fn escape_cancels_and_everything_slides_back() {
+	assert_drag_cancelled(|app| app.key(Key::Escape));
+}
+
+#[test]
+fn turning_off_editing_mid_drag_restores_the_original_order() {
+	assert_drag_cancelled(|app| app.with(|md, ui, _| md.set_editable(ui, false)));
+}
+
+fn assert_drag_cancelled(cancel: impl FnOnce(&mut App)) {
 	let mut app = app(SIX);
 	let mut clock = Clock(16.0);
 	let els = blocks(&mut app);
@@ -191,7 +247,7 @@ fn escape_cancels_and_everything_slides_back() {
 	clock.run(&mut app, 300.0);
 	let shown = shown_order(&mut app, &els);
 	assert_eq!(shown[1], "P4 four", "{shown:?}");
-	app.key(Key::Escape);
+	cancel(&mut app);
 	clock.run(&mut app, 400.0);
 	pointer(&mut app, "up", gx, y);
 	clock.run(&mut app, 16.0);
@@ -294,6 +350,24 @@ fn the_grip_opens_the_block_menu_inside_the_pane() {
 	pointer(&mut app, "up", gx, gy);
 	clock.run(&mut app, 16.0);
 	assert!(!menu.is_open(&app.ui));
+}
+
+#[test]
+fn turning_off_editing_dismisses_the_open_block_menu_and_handle() {
+	let mut app = app(SIX);
+	let mut clock = Clock(16.0);
+	let Vec2 { x, y } = grip_of(&mut app, &mut clock, 0);
+	pointer(&mut app, "down", x, y);
+	pointer(&mut app, "up", x, y);
+	clock.run(&mut app, 16.0);
+	let handle = &app.md().chrome.handle;
+	let menu = handle.menu.expect("block menu");
+	let grip = handle.els.expect("handle").root;
+	assert!(menu.is_open(&app.ui) && app.ui.has_class(grip, "on"));
+	app.with(|md, ui, _| md.set_editable(ui, false));
+	clock.run(&mut app, 300.0);
+	assert!(!menu.is_open(&app.ui));
+	assert!(!app.ui.has_class(grip, "on"));
 }
 
 /// Asserts the open block menu (or Turn into menu) lies inside the pane

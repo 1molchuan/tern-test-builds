@@ -35,7 +35,7 @@
 use std::{cell::RefCell, num::NonZeroU8, rc::Rc};
 
 use stencil_math::Size;
-use stencil_term::{Config, Run, Screen, SelectionMode};
+use stencil_term::{CellUrl, Config, Run, Screen, SelectionMode};
 use stencil_ui::{
 	Document, InlineStyle, NodeId, PaintedText, Tag,
 	css::{Length, Property as P},
@@ -43,8 +43,9 @@ use stencil_ui::{
 };
 
 use crate::{
-	Metrics,
-	paint::{Frame, Row, Source},
+	BidiMode, Metrics,
+	paint::{Frame, Row, RowMode, Source},
+	pathlink::{self, Found, MAX_ROWS},
 	pointer::shown_scale,
 };
 
@@ -57,6 +58,26 @@ const HISTORY: usize = 100_000;
 /// The most empty lines in a row fed output shows; longer runs (a filtered
 /// build log's separators) collapse to this many.
 pub const BLANK_RUN: u8 = 2;
+
+/// A path under the pointer, as the terminal printed it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutputPath {
+	/// The unescaped path, without line or column.
+	pub written:  String,
+	/// One-based position in the file, when printed.
+	pub position: (Option<u32>, Option<u32>),
+	/// A range's last line.
+	pub end:      Option<u32>,
+}
+
+/// Alternatives under one cell; the host checks them in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutputPaths {
+	/// The path to try first, including any quoted or space-containing name.
+	pub first:    OutputPath,
+	/// The single token to try if the first path does not exist.
+	pub fallback: Option<OutputPath>,
+}
 
 /// One mounted mini terminal (see the module docs).
 pub struct Mini {
@@ -139,6 +160,8 @@ impl Blanks {
 struct Inner {
 	/// A mirrored screen has only a viewport; paint its changed rows by stamp.
 	mirrored: bool,
+	/// Whether the mirrored rows show right-to-left text in reading order.
+	reorder:  bool,
 	/// The output, parsed.
 	screen:   Screen,
 	/// The cell size, once set (the painted [`Frame`]'s too).
@@ -182,6 +205,7 @@ impl Mini {
 		let tab_width = NonZeroU8::new(tab_width).unwrap_or(NonZeroU8::MIN);
 		let inner = Rc::new(RefCell::new(Inner {
 			mirrored: false,
+			reorder: true,
 			screen: screen(80, tab_width),
 			metrics: None,
 			rows_el,
@@ -215,12 +239,14 @@ impl Mini {
 	}
 
 	/// Show a live terminal's current viewport without attaching an input
-	/// route. Its cells are mirrored; the selection belongs to this view.
-	pub fn mirror(&mut self, doc: &mut Document, source: &Screen) {
+	/// route. Its cells are mirrored, right-to-left text ordered as `bidi`
+	/// says for that terminal; the selection belongs to this view.
+	pub fn mirror(&mut self, doc: &mut Document, source: &Screen, bidi: BidiMode) {
 		{
 			let mut inner = self.inner.borrow_mut();
 			inner.screen.mirror_cells(source);
 			inner.mirrored = true;
+			inner.reorder = bidi.reorders(source);
 			inner.stale = true;
 			let recolor = doc
 				.painted_mut::<Frame>(inner.rows_el)
@@ -354,10 +380,54 @@ impl Mini {
 		self.inner.borrow().screen.scrollback_text()
 	}
 
-	/// The hyperlink (OSC 8) under px (`x`, `y`) of the element, if any.
-	pub fn link_at(&mut self, x: f32, y: f32) -> Option<String> {
-		let mut inner = self.inner.borrow_mut();
-		let m = inner.metrics()?;
+	/// The OSC 8 or printed URL under local px (`x`, `y`), including in
+	/// scrollback.
+	pub fn url_at(&self, x: f32, y: f32) -> Option<CellUrl> {
+		let inner = self.inner.borrow();
+		let (row, col) = inner.cell_at(x, y)?;
+		inner.screen.url_at_range(row, col)
+	}
+
+	/// Paths under local px (`x`, `y`). A plain click does not take a bare word.
+	pub fn paths_at(&self, x: f32, y: f32, plain: bool) -> Option<OutputPaths> {
+		let inner = self.inner.borrow();
+		let screen = &inner.screen;
+		let (row, col) = inner.cell_at(x, y)?;
+		let mut first = row;
+		while row - first + 1 < i64::from(MAX_ROWS) && screen.wrapped_at_range(first - 1) {
+			first -= 1;
+		}
+		let mut last = row;
+		while last - first + 1 < i64::from(MAX_ROWS) && screen.wrapped_at_range(last) {
+			last += 1;
+		}
+		let mut text = pathlink::Row::default();
+		text.read_at_range(screen, first, u16::try_from(last - first + 1).ok()?);
+		let cell = u32::try_from(row - first).ok()? * u32::from(screen.cols()) + u32::from(col);
+		let i = text.index(cell)?;
+		let path = |found: Found| OutputPath {
+			written:  text.chars[found.path].iter().collect(),
+			position: (found.line, found.col),
+			end:      found.end,
+		};
+		let token = text.token(i, plain);
+		if let Some(wider) = pathlink::expanded(&text.chars).find(|found| found.span.contains(&i)) {
+			Some(OutputPaths { first: path(wider), fallback: token.map(path) })
+		} else {
+			Some(OutputPaths { first: path(token?), fallback: None })
+		}
+	}
+}
+
+impl Inner {
+	/// The cell size, once set.
+	const fn metrics(&self) -> Option<Metrics> {
+		self.metrics
+	}
+
+	/// The range row and column under local output coordinates.
+	fn cell_at(&self, x: f32, y: f32) -> Option<(i64, u16)> {
+		let m = self.metrics()?;
 		if x < 0.0 || y < 0.0 || m.w <= 0.0 || m.h <= 0.0 {
 			return None;
 		}
@@ -367,23 +437,10 @@ impl Mini {
 			reason = "non-negative pixel offsets"
 		)]
 		let (line, col) = ((y / m.h) as usize, (x / m.w) as u16);
-		if line >= inner.lines() {
+		if line >= self.lines() || col >= self.screen.cols() {
 			return None;
 		}
-		let runs = inner.extract(line, 1).pop()?;
-		let run = runs
-			.iter()
-			.find(|r| (r.col..r.col + r.cols).contains(&col))?;
-		(run.link != 0)
-			.then(|| inner.screen.hyperlink(run.link).map(str::to_owned))
-			.flatten()
-	}
-}
-
-impl Inner {
-	/// The cell size, once set.
-	const fn metrics(&self) -> Option<Metrics> {
-		self.metrics
+		Some((i64::try_from(line).ok()? - i64::try_from(self.screen.history_len()).ok()?, col))
 	}
 
 	/// [`Mini::lines`].
@@ -411,6 +468,7 @@ impl Inner {
 		let (first, count) = self.window;
 		if self.mirrored {
 			let screen = self.screen.shown();
+			let mode = RowMode { reorder: self.reorder, input_start: None };
 			let changed = doc
 				.painted_mut::<Frame>(self.rows_el)
 				.is_some_and(|mut frame| {
@@ -418,8 +476,10 @@ impl Inner {
 					frame.rows.resize_with(count, Row::default);
 					for (i, row) in frame.rows.iter_mut().enumerate() {
 						let at = u16::try_from(first + i).expect("visible row");
-						changed |= row.set_from(
+						changed |= row.set_from_with(
 							Source { stamp: screen.row_stamp(at), abs: screen.abs_row(at) },
+							mode,
+							&[],
 							|| screen.runs(at),
 						);
 					}
@@ -715,9 +775,34 @@ mod tests {
 	fn link_at_past_output() {
 		let (_app, mut mini) = mounted();
 		mini.feed(b"\x1b]8;;https://stencil.so\x1b\\link\x1b]8;;\x1b\\\r\n");
-		assert_eq!(mini.link_at(5.0, 5.0).as_deref(), Some("https://stencil.so"));
-		assert_eq!(mini.link_at(5.0, 20.0 * 30.0), None);
+		assert_eq!(
+			mini.url_at(5.0, 5.0),
+			Some(CellUrl { url: "https://stencil.so".into(), hyperlink: true })
+		);
+		assert_eq!(mini.url_at(5.0, 20.0 * 30.0), None);
 		assert!(mini.inner.borrow_mut().extract(1_000, 5).is_empty());
+	}
+
+	#[test]
+	fn links_in_scrollback_join_soft_wrapped_cells() {
+		let (_app, mut mini) = mounted();
+		mini.fit(12, 3, |_| unreachable!());
+		mini.feed(b"https://stencil.so/example\r\n./src/long-name.rs:12:4\r\n");
+		for _ in 0..30 {
+			mini.feed(b"later\r\n");
+		}
+		assert_eq!(
+			mini.url_at(55.0, 5.0),
+			Some(CellUrl { url: "https://stencil.so/example".into(), hyperlink: false })
+		);
+		assert_eq!(
+			mini.paths_at(15.0, 85.0, true).map(|paths| paths.first),
+			Some(OutputPath {
+				written:  "./src/long-name.rs".into(),
+				position: (Some(12), Some(4)),
+				end:      None,
+			})
+		);
 	}
 
 	/// The cells of `mini` as the document's selection reads them.
@@ -762,7 +847,7 @@ mod tests {
 		let (mut doc, mut mini) = mounted();
 		let mut source = Screen::new(12, 3);
 		source.feed(b"alpha beta\r\nsecond");
-		mini.mirror(&mut doc, &source);
+		mini.mirror(&mut doc, &source, BidiMode::Auto);
 		let cells = cells(&mini);
 		let (from, to) = cells.word(at(12, 0, 7));
 		assert_eq!((from, to), (at(12, 0, 6), at(12, 0, 10)));

@@ -7,7 +7,8 @@
 //! - An aspect-ratio-preserving slide stage drawing the active slide's
 //!   background, basic shapes (CSS boxes and crisp vector SVGs), embedded
 //!   pictures, formatted text frames and tables at relative percentage
-//!   coordinates.
+//!   coordinates. Pinch to zoom, drag or scroll to pan, and change slides to
+//!   refit.
 //! - A collapsible speaker notes drawer beneath the stage when notes exist or
 //!   are toggled on.
 //! - Toolbar controls in `.ed-tools` (navigator toggle, prev/next slide
@@ -17,35 +18,40 @@
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use stencil_code::work;
-use stencil_color::{Rgba, Rgba8};
+use stencil_color::{Rgb8, Rgba, Rgba8};
 use stencil_hash::HashSet;
 use stencil_icons::Icon;
-use stencil_kit::IconButton;
+use stencil_kit::{IconButton, motion::fling::VelocityTracker};
 use stencil_markdown_view::Picture;
-use stencil_math::Size;
+use stencil_math::{Size, Vec2};
 use stencil_media::{Look, Svg};
 use stencil_thread::Wake;
 use stencil_ui::{
-	Document, Event, EventKind, ImageKey, Key, NodeId, PaintCx, Painted, Tag,
-	css::{GridLine, Keyword as K, Length, Property as P, TrackSize, Value},
+	Document, Event, EventKind, ImageKey, Key, NodeId, PaintCx, Painted, PointerButton, ScrollPhase,
+	Tag,
+	css::{GridLine, Keyword as K, Length, Property as P, TrackSize, Transform, Value},
 	gfx, ui,
 };
 
 use super::{
 	BoxPct, Bullet, Paragraph, PictureElement, Presentation, ShapeElement, ShapeKind, Slide,
-	SlideElement, TableElement, TextAlign, VerticalAlign, parse,
+	SlideElement, TableElement, TextAlign, TextRun, VerticalAlign, parse,
 };
-use crate::{host::with_state, pictures::Pictures};
+use crate::{
+	host::with_state,
+	media::camera::{Camera, Pose},
+	pictures::Pictures,
+};
 
-/// Padding around the aspect-fitted slide stage inside its viewport wrapper
-/// (CSS px).
-const STAGE_PAD: f32 = 24.0;
-/// Minimum fitted slide width in CSS px.
-const MIN_STAGE_PX: f32 = 120.0;
 /// Default body text font size in slide points when runs omit `sz`.
 const DEFAULT_BODY_PT: f32 = 16.0;
 /// Default title text font size in slide points when title runs omit `sz`.
 const DEFAULT_TITLE_PT: f32 = 32.0;
+/// Text color of runs that state none (`.ed-slides-page`'s `color`).
+const DEFAULT_INK: Rgb8 = Rgb8::from_u32(0x0f_17_2a);
+/// WCAG contrast [`DEFAULT_INK`] keeps with a slide or shape fill: near white
+/// on a dark one, as slide layouts color it.
+const INK_CONTRAST: f64 = 12.0;
 
 /// Painter for a raster or vector embedded slide picture inside
 /// `.ed-slides-pic`.
@@ -179,8 +185,14 @@ pub struct SlidesView {
 	notes_open:   bool,
 	/// Whether the user explicitly toggled notes (suppresses auto-open).
 	notes_pinned: bool,
-	/// Last fitted `(width_px, height_px)` applied to [`Self::page`].
-	fitted_size:  Option<(f32, f32)>,
+	/// Active deck's pan and zoom camera.
+	camera:       Option<Camera>,
+	/// Recent pan samples for the camera's fling.
+	velocity:     VelocityTracker,
+	/// CSS px per slide point at Fit, before gesture zoom.
+	fitted_scale: f32,
+	/// Last camera pose applied to the page at that fitted scale.
+	applied_pose: Option<Pose>,
 	/// Last font scale factor (`page_w / width_pt`) used when drawing the
 	/// current slide.
 	drawn_scale:  f32,
@@ -305,6 +317,19 @@ impl SlidesView {
 		});
 
 		ui.on_event(root, EventKind::KeyDown, move |ui, ev| keydown(ui, root, ev));
+		for kind in [
+			EventKind::Magnify,
+			EventKind::Wheel,
+			EventKind::PointerDown,
+			EventKind::PointerMove,
+			EventKind::PointerUp,
+			EventKind::PointerCancel,
+			EventKind::LostPointerCapture,
+		] {
+			ui.on_event(stage_wrap, kind, move |ui, ev| {
+				SlidesHandle::from_root(root).with(ui, |ui, view| view.stage_input(ui, ev));
+			});
+		}
 
 		let view = Self {
 			root,
@@ -328,7 +353,10 @@ impl SlidesView {
 			nav_open: true,
 			notes_open: false,
 			notes_pinned: false,
-			fitted_size: None,
+			camera: None,
+			velocity: VelocityTracker::default(),
+			fitted_scale: 0.0,
+			applied_pose: None,
 			drawn_scale: 1.0,
 			pictures: Rc::new(RefCell::new(Pictures::new(root, waker.clone(), &mut ui.fonts))),
 			pending_pics: HashSet::default(),
@@ -428,6 +456,10 @@ impl SlidesView {
 			return;
 		}
 		self.current = next;
+		if let Some(camera) = &mut self.camera {
+			camera.fit(true);
+			self.apply_pose(ui);
+		}
 		self.render_current_slide(ui);
 	}
 
@@ -452,7 +484,6 @@ impl SlidesView {
 		ui.toggle_class(self.nav, "ed-off", !self.nav_open);
 		ui.toggle_class(self.nav_btn, "on", self.nav_open);
 		ui.set_attr(self.nav_btn, "aria-pressed", if self.nav_open { "true" } else { "false" });
-		self.fitted_size = None;
 	}
 
 	/// Toggles the speaker notes drawer.
@@ -460,11 +491,10 @@ impl SlidesView {
 		self.notes_pinned = true;
 		self.notes_open = !self.notes_open;
 		self.sync_notes_visibility(ui);
-		self.fitted_size = None;
 	}
 
-	/// Per-frame tick: lands background parse results and decodes/paints
-	/// embedded slide pictures. Returns `true` while background work is active.
+	/// Lands background results and advances slide camera motion.
+	/// Returns `true` while more frames are needed.
 	pub fn tick(&mut self, ui: &mut Document) -> bool {
 		let mut busy = false;
 		if let Some(reading) = &self.reading {
@@ -510,43 +540,123 @@ impl SlidesView {
 			}
 			self.refresh_pictures(ui, &landed);
 		}
+		if let Some(camera) = &mut self.camera {
+			camera.set_elastic(ui.host_config().prefs.rubber_band);
+			if camera.moving() {
+				busy |= camera.tick(ui.now);
+				self.apply_pose(ui);
+			}
+		}
 		busy
 	}
 
-	/// Post-layout pass: resizes `.ed-slides-page` to preserve the
-	/// presentation's exact aspect ratio inside `.ed-slides-stage-wrap`.
+	/// Updates the camera and fitted page dimensions after layout.
 	pub fn fit(&mut self, ui: &mut Document) {
-		let Some(pres) = &self.presentation else {
+		let Some(camera) = &mut self.camera else {
 			return;
 		};
-		if pres.slides.is_empty() || !ui.node(self.stage_wrap).layout().has_box {
+		let zoom = ui.node(self.stage_wrap).style().computed.zoom();
+		let view = ui.box_size(self.stage_wrap) / zoom;
+		if view.w <= 0.0 || view.h <= 0.0 || view == camera.view() {
 			return;
 		}
-		let zoom = ui.node(self.stage_wrap).style().computed.zoom().max(0.01);
-		let box_sz = ui.box_size(self.stage_wrap);
-		let avail_w = (box_sz.w / zoom - STAGE_PAD * 2.0).max(MIN_STAGE_PX);
-		let avail_h = (box_sz.h / zoom - STAGE_PAD * 2.0).max(MIN_STAGE_PX * 0.5);
-		let aspect = (pres.width_pt / pres.height_pt).clamp(0.25, 4.0);
-		let (w, h) = if avail_w / avail_h > aspect {
-			(avail_h * aspect, avail_h)
-		} else {
-			(avail_w, avail_w / aspect)
+		camera.set_view(view);
+		let fit = camera.fit_k();
+		if fit != self.fitted_scale {
+			let size = camera.size() * fit;
+			self.fitted_scale = fit;
+			self.applied_pose = None;
+			ui.add_class(self.page, "placed");
+			ui.style(self.page)
+				.set(P::Width, size.w)
+				.set(P::Height, size.h);
+			let scale = fit.clamp(0.05, 4.0);
+			if (scale / self.drawn_scale - 1.0).abs() > 0.04 {
+				self.drawn_scale = scale;
+				self.render_current_slide(ui);
+			}
+		}
+		self.apply_pose(ui);
+	}
+
+	/// Lays out the retained slide at the current zoom without rebuilding its
+	/// contents. Translation lengths are themselves scaled by CSS zoom.
+	fn apply_pose(&mut self, ui: &mut Document) {
+		let Some(camera) = self.camera.as_ref().filter(|_| self.fitted_scale > 0.0) else {
+			return;
 		};
-		let w = w.round().max(MIN_STAGE_PX);
-		let h = h.round().max(MIN_STAGE_PX * 0.5);
-		if self
-			.fitted_size
-			.is_some_and(|(pw, ph)| (pw - w).abs() < 1.0 && (ph - h).abs() < 1.0)
-		{
+		let pose = camera.pose();
+		let zoom = pose.k / self.fitted_scale;
+		let mut style = ui.style(self.page);
+		if self.applied_pose.is_none_or(|old| old.k != pose.k) {
+			style.set(P::Zoom, zoom);
+		}
+		if self.applied_pose != Some(pose) {
+			let at = pose.origin / zoom;
+			style.set(P::Translate, Transform::translate(at.x, at.y));
+			self.applied_pose = Some(pose);
+		}
+	}
+
+	/// Routes stage gestures through the camera, leaving the navigator and
+	/// notes outside the gesture target.
+	fn stage_input(&mut self, ui: &mut Document, ev: &mut Event) {
+		let Some(camera) = self.camera.as_mut().filter(|_| self.fitted_scale > 0.0) else {
 			return;
+		};
+		let at = || {
+			let zoom = ui.node(self.stage_wrap).style().computed.zoom();
+			ui.to_local(self.stage_wrap, ev.x, ev.y).map(|p| p / zoom)
+		};
+		match ev.kind {
+			EventKind::Magnify => {
+				let Some(at) = at() else { return };
+				match ev.phase {
+					ScrollPhase::Began => camera.pinch(ev.scale, at),
+					ScrollPhase::Changed if camera.pinching() => camera.pinch(ev.scale, at),
+					ScrollPhase::Ended | ScrollPhase::Canceled if camera.pinching() => {
+						camera.pinch_end(at, false);
+					},
+					ScrollPhase::None => {
+						camera.pinch(ev.scale, at);
+						camera.pinch_end(at, true);
+					},
+					_ => return,
+				}
+			},
+			EventKind::PointerDown if ev.button == PointerButton::Primary && camera.pannable() => {
+				let Some(at) = at() else { return };
+				camera.drag_start(at);
+				self.velocity.reset();
+				self.velocity.add(ev.time, f64::from(at.x), f64::from(at.y));
+				ui.set_pointer_capture(self.stage_wrap);
+				// The claimed press skips its default focus, which the slide keys
+				// need.
+				ui.focus(self.root);
+			},
+			EventKind::PointerMove if camera.dragging() => {
+				let Some(at) = at() else { return };
+				camera.drag_to(at);
+				self.velocity.add(ev.time, f64::from(at.x), f64::from(at.y));
+			},
+			EventKind::PointerUp if camera.dragging() => {
+				camera.drag_end(self.velocity.velocity(ev.time).as_vec2());
+			},
+			EventKind::PointerCancel | EventKind::LostPointerCapture if camera.dragging() => {
+				camera.drag_end(Vec2::ZERO);
+			},
+			EventKind::Wheel if camera.pannable() && !(ev.mods.primary || ev.mods.secondary) => {
+				let delta = if ev.mods.shift && !ev.precise {
+					Vec2::new(ev.delta.y, ev.delta.x)
+				} else {
+					ev.delta
+				};
+				camera.wheel(delta, ev.time);
+			},
+			_ => return,
 		}
-		self.fitted_size = Some((w, h));
-		ui.style(self.page).set(P::Width, w).set(P::Height, h);
-		let new_scale = (w / pres.width_pt).clamp(0.2, 4.0);
-		if (new_scale - self.drawn_scale).abs() > 0.04 {
-			self.drawn_scale = new_scale;
-			self.render_current_slide(ui);
-		}
+		ev.prevent();
+		self.apply_pose(ui);
 	}
 
 	/// Releases uploaded GPU picture textures before unmounting.
@@ -564,7 +674,16 @@ impl SlidesView {
 		self.current = 0;
 		self.notes_open = false;
 		self.notes_pinned = false;
-		self.fitted_size = None;
+		self.camera = None;
+		self.fitted_scale = 0.0;
+		self.applied_pose = None;
+		self.drawn_scale = 1.0;
+		ui.remove_class(self.page, "placed");
+		ui.style(self.page)
+			.clear(P::Width)
+			.clear(P::Height)
+			.clear(P::Zoom)
+			.clear(P::Translate);
 		self.thumbs.clear();
 		clear_nav(ui, self.nav_list);
 		clear_page(ui, self.page);
@@ -608,9 +727,9 @@ impl SlidesView {
 			return;
 		}
 		self.build_navigator(ui, &pres);
+		self.camera = Some(Camera::for_page(Size::new(pres.width_pt, pres.height_pt)));
 		self.presentation = Some(pres);
 		self.current = 0;
-		self.fitted_size = None;
 		self.render_current_slide(ui);
 	}
 
@@ -652,7 +771,9 @@ impl SlidesView {
 					</button>
 				);
 				if let Some(bg) = background {
-					ui.style(card).set(P::BackgroundColor, Rgba::from(*bg));
+					ui.style(card)
+						.set(P::BackgroundColor, Rgba::from(*bg))
+						.set(P::Color, ink_on(*bg));
 				}
 				thumbs.push(btn);
 				btn
@@ -699,8 +820,11 @@ impl SlidesView {
 				.cloned()
 				.enumerate()
 				.map(|(i, el)| (page, (g, i), PageChild::Element(el))),
-			|ui, parent, _, item| match item {
-				PageChild::Element(SlideElement::Shape(shape)) => mount_shape(ui, parent, shape, scale),
+			|ui, parent, &(_, i), item| match item {
+				PageChild::Element(SlideElement::Shape(shape)) => {
+					let ground = ground_of(&slide, i, shape);
+					mount_shape(ui, parent, shape, ground, scale)
+				},
 				PageChild::Element(SlideElement::Picture(pic)) => {
 					let node = mount_picture(ui, parent, pic, &pictures, &mut pending_pics);
 					pic_nodes.push((node, pic.src.clone()));
@@ -868,12 +992,52 @@ fn clear_notes(ui: &mut Document, notes_body: NodeId) {
 	);
 }
 
-/// Mounts one [`ShapeElement`] onto `parent`.
-fn mount_shape(ui: &mut Document, parent: NodeId, shape: &ShapeElement, scale: f32) -> NodeId {
+/// [`DEFAULT_INK`], relit where needed to read on `ground`.
+fn ink_on(ground: Rgba8) -> Rgba {
+	Rgba::from(DEFAULT_INK.with_contrast(ground.rgb(), INK_CONTRAST))
+}
+
+/// Whether `fill` hides what is under it from the text on top.
+const fn is_ground(fill: Rgba8) -> bool {
+	fill.0[3] >= 128
+}
+
+/// Color behind the text of `shape`, the slide's element `index`: its own
+/// fill, else that of the topmost shape it lies on, else the slide's.
+fn ground_of(slide: &Slide, index: usize, shape: &ShapeElement) -> Option<Rgba8> {
+	let below = || {
+		slide.elements[..index]
+			.iter()
+			.rev()
+			.find_map(|el| match el {
+				SlideElement::Shape(under) if under.bounds.contains(shape.bounds) => {
+					under.fill.filter(|&fill| is_ground(fill))
+				},
+				_ => None,
+			})
+	};
+	shape
+		.fill
+		.filter(|&fill| is_ground(fill))
+		.or_else(below)
+		.or(slide.background)
+}
+
+/// Mounts one [`ShapeElement`] onto `parent`, its text to read on `ground`.
+fn mount_shape(
+	ui: &mut Document,
+	parent: NodeId,
+	shape: &ShapeElement,
+	ground: Option<Rgba8>,
+	scale: f32,
+) -> NodeId {
 	let shape_el = ui.create(Tag::Div);
 	ui.append(parent, shape_el);
 	ui!(patch ui, shape_el => <div class="ed-slides-shape"/>);
 	place_box(ui, shape_el, shape.bounds);
+	if let Some(ground) = ground {
+		ui.style(shape_el).set(P::Color, ink_on(ground));
+	}
 
 	let is_vector_shape =
 		!matches!(shape.kind, ShapeKind::Rect | ShapeKind::RoundRect | ShapeKind::Ellipse);
@@ -934,7 +1098,14 @@ fn mount_shape(ui: &mut Document, parent: NodeId, shape: &ShapeElement, scale: f
 		VerticalAlign::Middle => K::Center,
 		VerticalAlign::Bottom => K::FlexEnd,
 	};
-	ui.style(body).set(P::JustifyContent, justify);
+	// The format's default insets, which leave room for text at any size.
+	let (block, inline) = (3.6 * scale, 7.2 * scale);
+	ui.style(body)
+		.set(P::JustifyContent, justify)
+		.set(P::PaddingTop, block)
+		.set(P::PaddingRight, inline)
+		.set(P::PaddingBottom, block)
+		.set(P::PaddingLeft, inline);
 	let default_pt = if shape.is_title {
 		DEFAULT_TITLE_PT
 	} else {
@@ -964,7 +1135,7 @@ fn mount_picture(
 		ui.set_attr(pic_el, "title", pic.alt.clone());
 	}
 	let state = pictures.borrow_mut().picture(&pic.src);
-	let loading = matches!(state, Picture::Loading { .. });
+	let loading = matches!(state, Picture::Loading { .. } | Picture::Queued);
 	apply_picture_state(ui, pic_el, state);
 	if loading {
 		pending_pics.insert(pic.src.clone());
@@ -972,7 +1143,8 @@ fn mount_picture(
 	pic_el
 }
 
-/// Mounts one [`TableElement`] onto `parent` using CSS Grid.
+/// Mounts one [`TableElement`] onto `parent` using CSS Grid. A row is at least
+/// its stated height and grows with its text, and the table with its rows.
 fn mount_table(ui: &mut Document, parent: NodeId, tbl: &TableElement, scale: f32) -> NodeId {
 	let tbl_el = ui.create(Tag::Div);
 	ui.append(parent, tbl_el);
@@ -984,8 +1156,13 @@ fn mount_table(ui: &mut Document, parent: NodeId, tbl: &TableElement, scale: f32
 		.iter()
 		.map(|&w| TrackSize::Fr(w.max(0.1)))
 		.collect();
+	// Sized by its cells alone: an `auto` track stops growing at the page's end.
+	let rows = vec![TrackSize::MaxContent; tbl.rows.len()];
 	ui.style(tbl_el)
-		.set(P::GridTemplateColumns, Value::GridTracks(tracks.into()));
+		.set(P::GridTemplateColumns, Value::GridTracks(tracks.into()))
+		.set(P::GridTemplateRows, Value::GridTracks(rows.into()))
+		.set(P::Height, K::Auto)
+		.set(P::MinHeight, Length::Percent(tbl.bounds.h));
 
 	for row in &tbl.rows {
 		for cell in &row.cells {
@@ -1003,6 +1180,20 @@ fn mount_table(ui: &mut Document, parent: NodeId, tbl: &TableElement, scale: f32
 			}
 			if let Some(fill) = cell.fill {
 				ui.style(cell_el).set(P::BackgroundColor, Rgba::from(fill));
+				if is_ground(fill) {
+					ui.style(cell_el).set(P::Color, ink_on(fill));
+				}
+			}
+			let [top, right, bottom, left] = cell.margins_pt.map(|pt| pt * scale);
+			ui.style(cell_el)
+				.set(P::PaddingTop, top)
+				.set(P::PaddingRight, right)
+				.set(P::PaddingBottom, bottom)
+				.set(P::PaddingLeft, left)
+				.set(P::MinHeight, row.height_pt * scale);
+			// The cell merged into shows its own text; this one's stays hidden.
+			if cell.v_merge {
+				continue;
 			}
 			for para in &cell.paragraphs {
 				mount_paragraph(ui, cell_el, para, 13.0, scale);
@@ -1020,6 +1211,12 @@ fn place_box(ui: &mut Document, node: NodeId, bounds: BoxPct) {
 		.set(P::Top, Length::Percent(bounds.y))
 		.set(P::Width, Length::Percent(bounds.w))
 		.set(P::Height, Length::Percent(bounds.h));
+}
+
+/// Font size of `pt` slide points in px. Text keeps to the slide's scale even
+/// on a phone: held at a legible size, it would outgrow the shapes around it.
+fn text_px(pt: f32, scale: f32) -> f32 {
+	(pt * scale).clamp(1.0, 120.0)
 }
 
 /// Mounts one [`Paragraph`] inside a text body or table cell.
@@ -1052,25 +1249,27 @@ fn mount_paragraph(
 		let b_el = ui.create(Tag::Span);
 		ui.append(p, b_el);
 		ui!(patch ui, b_el => <span class="ed-slides-bullet">{marker}</span>);
-		let px = (default_pt * scale).clamp(8.0, 96.0);
+		let px = text_px(default_pt, scale);
 		ui.style(b_el).set(P::FontSize, px);
 	}
 	if para.runs.is_empty() {
 		let sp = ui.create(Tag::Span);
 		ui.append(p, sp);
 		ui!(patch ui, sp => <span class="ed-slides-run">"\u{a0}"</span>);
-		let px = (default_pt * scale).clamp(8.0, 96.0);
-		ui.style(sp).set(P::FontSize, px);
+		let px = text_px(para.end_pt.unwrap_or(default_pt), scale);
+		ui.style(p).set(P::FontSize, px);
 		return;
 	}
+	let size = |run: &TextRun| text_px(run.font_size_pt.unwrap_or(default_pt), scale);
+	// Lines are spaced for the runs on them, not for the page's own font size.
+	let least = para.runs.iter().map(size).fold(f32::INFINITY, f32::min);
+	ui.style(p).set(P::FontSize, least);
 	for run in &para.runs {
 		let span = ui.create(Tag::Span);
 		ui.append(p, span);
 		ui!(patch ui, span => <span class="ed-slides-run">{run.text.clone()}</span>);
-		let pt = run.font_size_pt.unwrap_or(default_pt);
-		let px = (pt * scale).clamp(7.0, 120.0);
 		let mut st = ui.style(span);
-		st.set(P::FontSize, px);
+		st.set(P::FontSize, size(run));
 		if run.bold {
 			st.set(P::FontWeight, 700.0_f32);
 		}
@@ -1108,8 +1307,8 @@ fn apply_picture_state(ui: &mut Document, node: NodeId, state: Picture) {
 			ui.remove_class(node, "missing");
 			ui.set_painted(node, SlidePicPaint { art: SlidePicArt::Vector(svg) });
 		},
-		Picture::Loading { .. } => {
-			ui.add_class(node, "loading");
+		Picture::Loading { .. } | Picture::Queued => {
+			ui.toggle_class(node, "loading", state != Picture::Queued);
 			ui.remove_class(node, "missing");
 		},
 		Picture::Missing => {
@@ -1257,8 +1456,12 @@ mod tests {
 	use std::time::Duration;
 
 	use stencil_code::{Kind, Mode};
+	use stencil_ui::{InputEvent, Modifiers, Pointer, PointerType};
 
-	use super::{super::tests::synthetic_pptx, *};
+	use super::{
+		super::tests::{one_slide_pptx, solid_bg, synthetic_pptx, table_frame},
+		*,
+	};
 	use crate::{EditorSource, FileHandle, FileView};
 
 	struct Harness {
@@ -1273,10 +1476,14 @@ mod tests {
 	}
 
 	fn mount_slides(bytes: Arc<[u8]>) -> Harness {
+		mount_slides_at(1000.0, bytes)
+	}
+
+	fn mount_slides_at(width: f32, bytes: Arc<[u8]>) -> Harness {
 		let mut doc = Document::new();
 		stencil_kit::install(&mut doc, &[&stencil_theme_geist::GEIST]);
 		stencil_kit::add_sheets(&mut doc, crate::SHEETS);
-		doc.set_viewport(1000.0, 700.0, 1.0);
+		doc.set_viewport(width, 700.0, 1.0);
 		let body = doc.body();
 		doc.style(body)
 			.set(P::Display, K::Flex)
@@ -1366,6 +1573,184 @@ mod tests {
 			slides.toggle_nav(doc);
 			assert!(!slides.nav_open());
 		});
+	}
+
+	#[test]
+	fn table_rows_keep_their_height_and_grow_with_their_text() {
+		// Twelve 36 pt rows, then one stated 1 pt tall whose text runs the table
+		// past the slide's end, all in a 72 pt frame.
+		let long = "Total ".repeat(120);
+		let mut rows = vec![(457_200, "Region"); 12];
+		rows.push((12_700, &long));
+		let deck = one_slide_pptx(&table_frame(&rows), "", "");
+		// A window, and about the width a phone gives a slide.
+		for width in [1000.0, 560.0] {
+			let mut app = mount_slides_at(width, Arc::from(deck.clone()));
+			let page = app.doc.query_all(".ed-slides-page").unwrap()[0];
+			let scale = app.doc.rect(page).raw().h / 540.0;
+			let cells = app.doc.query_all(".ed-slides-cell").unwrap();
+			assert_eq!(cells.len(), 13);
+			let mut bottom = f32::MIN;
+			for (i, cell) in cells.into_iter().enumerate() {
+				let row = app.doc.rect(cell).raw();
+				let text = app.doc.children(cell)[0];
+				let text = app.doc.rect(text).raw();
+				let (row_pt, text_pt) = (row.h / scale, text.h / scale);
+				assert!(
+					row.y >= bottom - 0.5,
+					"{width}: row {i} starts above the end of the one before"
+				);
+				assert!(text.y + text.h <= row.y + row.h + 0.5, "{width}: row {i} cuts its text");
+				if i < 12 {
+					// The drawn scale may trail the fitted page's by 4%.
+					assert!((row_pt - 36.0).abs() < 2.0, "{width}: row {i} is {row_pt} pt");
+					assert!((text_pt - 15.0).abs() < 1.5, "{width}: row {i} has a {text_pt} pt line");
+				}
+				bottom = row.y + row.h;
+			}
+		}
+	}
+
+	#[test]
+	fn blank_lines_take_the_size_the_file_gives_them() {
+		// 4 pt text in 16 pt rows, beside a blank cell, one merged into the cell
+		// above, and one with a line break, whose two lines need 17.2 pt. At the
+		// default size any of them would take its row past 23 pt.
+		let cell = |attrs: &str, text: &str| {
+			format!("<a:tc{attrs}><a:txBody><a:p>{text}</a:p></a:txBody></a:tc>")
+		};
+		let run = r#"<a:r><a:rPr sz="400"/><a:t>Region</a:t></a:r>"#;
+		let blank = cell("", r#"<a:endParaRPr sz="400"/>"#);
+		let merged = cell(r#" vMerge="1""#, "");
+		let broken = cell("", &format!(r#"{run}<a:br><a:rPr sz="400"/></a:br>{run}"#));
+		let rows: String = [&blank, &merged, &broken]
+			.map(|other| format!(r#"<a:tr h="203200">{}{other}</a:tr>"#, cell("", run)))
+			.concat();
+		let tree = format!(
+			r#"<p:graphicFrame><p:xfrm><a:off x="0" y="0"/><a:ext cx="6096000" cy="609600"/></p:xfrm><a:graphic><a:graphicData><a:tbl><a:tblGrid><a:gridCol w="3048000"/><a:gridCol w="3048000"/></a:tblGrid>{rows}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>"#
+		);
+		let deck = one_slide_pptx(&tree, "", "");
+		for width in [1000.0, 560.0] {
+			let mut app = mount_slides_at(width, Arc::from(deck.clone()));
+			let page = app.doc.query_all(".ed-slides-page").unwrap()[0];
+			let scale = app.doc.rect(page).raw().h / 540.0;
+			let cells = app.doc.query_all(".ed-slides-cell").unwrap();
+			assert_eq!(cells.len(), 6);
+			for row in 0..3 {
+				let row_pt = app.doc.rect(cells[row * 2]).raw().h / scale;
+				assert!((15.0..19.0).contains(&row_pt), "{width}: row {row} is {row_pt} pt");
+			}
+		}
+	}
+
+	#[test]
+	fn text_without_a_color_reads_on_what_is_behind_it() {
+		let shape = |y: u32, fill: &str| {
+			format!(
+				r#"<p:sp><p:spPr><a:xfrm><a:off x="0" y="{y}"/><a:ext cx="6096000" cy="914400"/></a:xfrm>{fill}</p:spPr><p:txBody><a:p><a:r><a:t>Text</a:t></a:r></a:p></p:txBody></p:sp>"#
+			)
+		};
+		let light = r#"<a:solidFill><a:srgbClr val="F1F5F9"/></a:solidFill>"#;
+		// The last text box has no fill, but lies on the light shape before it.
+		let boxes = shape(0, "") + &shape(1_828_800, light) + &shape(1_828_800, "");
+		let table = table_frame(&[(457_200, "a")]).replace(
+			r#"<a:tcPr marT="12700"/>"#,
+			r#"<a:tcPr><a:solidFill><a:srgbClr val="1B2A49"/></a:solidFill></a:tcPr>"#,
+		);
+		let tree = boxes + &table;
+		let app = mount_slides(Arc::from(one_slide_pptx(&tree, &solid_bg("1B2A49"), "")));
+		let runs = app.doc.query_all(".ed-slides-run").unwrap();
+		let thumb = app.doc.query_all(".ed-slides-thumb-preview").unwrap()[0];
+		for (node, ground) in [
+			(runs[0], 0x1b_2a_49),
+			(runs[1], 0xf1_f5_f9),
+			(runs[2], 0xf1_f5_f9),
+			(runs[3], 0x1b_2a_49),
+			(thumb, 0x1b_2a_49),
+		] {
+			let ink = app
+				.doc
+				.node(node)
+				.style()
+				.computed
+				.color(P::Color)
+				.to_rgba8()
+				.rgb();
+			let ratio = ink.contrast(Rgb8::from_u32(ground));
+			assert!(ratio >= 7.0, "{ink:?} on {ground:06x} has contrast {ratio}");
+		}
+	}
+
+	#[test]
+	fn slides_pinch_at_phone_width_enlarges_text_and_pans_then_navigation_refits() {
+		let mut app = mount_slides(Arc::from(synthetic_pptx()));
+		app.doc.set_viewport(390.0, 844.0, 3.0);
+		let body = app.doc.body();
+		app.doc.style(body).set(P::Height, 844.0);
+		let slides = app.slides().unwrap();
+		slides.with(&mut app.doc, |ui, view| view.toggle_notes(ui));
+		settle(&mut app);
+		let view = slides.get(&app.doc).unwrap();
+		let (page, stage) = (view.page, view.stage_wrap);
+		let text = app.doc.query_all(".ed-slides-run").unwrap()[0];
+		let font_size = |doc: &Document| doc.node(text).style().computed.font_size();
+		let fitted = app.doc.rect_now(page).raw();
+		let stage_rect = app.doc.rect_now(stage).raw();
+		let fitted_font = font_size(&app.doc);
+		let center = fitted.center() + Vec2::new(8.0, 0.0);
+		let touch = |app: &mut Harness, kind, id, x| {
+			let y = center.y;
+			let pointer = Pointer { kind: PointerType::Touch, id, ..Pointer::MOUSE };
+			let button = PointerButton::Primary;
+			let mods = Modifiers::default();
+			let event = match kind {
+				EventKind::PointerDown => {
+					InputEvent::PointerDown { x, y, pointer, button, mods, clicks: 1 }
+				},
+				EventKind::PointerMove => InputEvent::PointerMove { x, y, pointer, mods },
+				EventKind::PointerUp => InputEvent::PointerUp { x, y, pointer, button, mods },
+				_ => unreachable!(),
+			};
+			app.doc.handle_input(event);
+		};
+		let pinch = |app: &mut Harness, from, to| {
+			touch(app, EventKind::PointerDown, 1, center.x - from);
+			touch(app, EventKind::PointerDown, 2, center.x + from);
+			touch(app, EventKind::PointerMove, 1, center.x - to);
+			touch(app, EventKind::PointerMove, 2, center.x + to);
+			touch(app, EventKind::PointerUp, 2, center.x + to);
+			touch(app, EventKind::PointerUp, 1, center.x - to);
+			settle(app);
+		};
+
+		pinch(&mut app, 20.0, 60.0);
+		let enlarged = app.doc.rect_now(page).raw();
+		assert!((enlarged.w / fitted.w - 3.0).abs() < 0.02);
+		assert!((font_size(&app.doc) / fitted_font - 3.0).abs() < 0.02);
+		assert!(enlarged.x < fitted.x && enlarged.right() > fitted.right());
+
+		touch(&mut app, EventKind::PointerDown, 1, center.x);
+		touch(&mut app, EventKind::PointerMove, 1, center.x - 30.0);
+		settle(&mut app);
+		let panned = app.doc.rect_now(page).raw();
+		assert!((panned.x - enlarged.x + 30.0).abs() < 1.0);
+		assert_eq!(panned.w, enlarged.w);
+		assert_eq!(app.doc.rect_now(stage).raw(), stage_rect);
+		touch(&mut app, EventKind::PointerUp, 1, center.x - 30.0);
+
+		pinch(&mut app, 60.0, 10.0);
+		let refitted = app.doc.rect_now(page).raw();
+		assert!((refitted.w - fitted.w).abs() < 1.0);
+		assert!((refitted.x - fitted.x).abs() < 1.0);
+
+		pinch(&mut app, 5.0, 70.0);
+		assert!((app.doc.rect_now(page).raw().w / fitted.w - 8.0).abs() < 0.02);
+		slides.with(&mut app.doc, |ui, view| view.next_slide(ui));
+		settle(&mut app);
+		let next = app.doc.rect_now(page).raw();
+		assert_eq!(app.file.view(&app.doc).unwrap().summary(&app.doc), "2 / 3");
+		assert!((next.w - fitted.w).abs() < 1.0);
+		assert!((next.x - fitted.x).abs() < 1.0);
 	}
 
 	#[test]

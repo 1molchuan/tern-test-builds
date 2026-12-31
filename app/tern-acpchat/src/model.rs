@@ -177,7 +177,7 @@ pub enum Divider {
 pub struct Aside {
 	/// What was asked.
 	pub question: String,
-	/// The answer so far.
+	/// The answer so far (Markdown).
 	pub answer:   String,
 	/// Where it stands.
 	pub state:    AsideState,
@@ -187,6 +187,10 @@ pub struct Aside {
 	pub left:     Option<String>,
 	/// The `messageId` the answer's last chunk carried.
 	pub message:  Option<String>,
+	/// The call it runs: its id and title.
+	pub call:     Option<(String, String)>,
+	/// A call came after the last text: the next one is its own paragraph.
+	pub split:    bool,
 }
 
 impl Aside {
@@ -199,7 +203,32 @@ impl Aside {
 			folded: false,
 			left: None,
 			message: None,
+			call: None,
+			split: false,
 		}
+	}
+
+	/// Appends `text` of message `message` to the answer: another message's,
+	/// or one after a call, is a paragraph of its own.
+	pub fn say(&mut self, text: &str, message: Option<String>) {
+		let split = std::mem::take(&mut self.split) || self.message != message;
+		if split && !self.answer.is_empty() {
+			self.answer.truncate(self.answer.trim_end().len());
+			self.answer.push_str("\n\n");
+		}
+		self.message = message;
+		self.call = None;
+		self.answer.push_str(text);
+	}
+
+	/// Ends as `state`, unless it ended before: whether it did now.
+	pub fn end(&mut self, state: AsideState) -> bool {
+		let ends = self.state == AsideState::Asking;
+		if ends {
+			self.state = state;
+			self.call = None;
+		}
+		ends
 	}
 }
 
@@ -233,9 +262,15 @@ pub struct User {
 	pub pastes:      Vec<String>,
 	/// The images and media files that went with the text, to send again.
 	pub sent:        Vec<composer::Attachment>,
+	/// What went with the text, as the agent got it or replayed it: a rewind
+	/// the agent can't make brings it to a new session. Bounded across the
+	/// chat, the older ones going first.
+	pub files:       Vec<acp::ContentBlock>,
 	/// Its `messageId`, replayed or, from Claude, told soon after it was sent:
 	/// replayed chunks of another id start another card.
 	pub message:     Option<String>,
+	/// The id of the session cursor right before it, once the agent told.
+	pub cursor:      Option<String>,
 	/// When it was sent (wall-clock ms).
 	pub at:          u64,
 }
@@ -253,6 +288,15 @@ impl User {
 		}
 		self.text.push_str(text);
 		self.images += images;
+	}
+
+	/// Takes the next `piece` of the same message in.
+	pub fn join(&mut self, piece: Self) {
+		self.append_text(&piece.text, piece.images);
+		self.blobs.extend(piece.blobs);
+		self.attachments.extend(piece.attachments);
+		self.sent.extend(piece.sent);
+		self.files.extend(piece.files);
 	}
 
 	/// The user's words, with any agent-only routing instructions removed.
@@ -279,7 +323,9 @@ impl User {
 			attachments: Vec::new(),
 			pastes: Vec::new(),
 			sent: Vec::new(),
+			files: Vec::new(),
 			message: None,
+			cursor: None,
 			at,
 		}
 	}
@@ -526,6 +572,8 @@ pub struct Turn {
 	/// The `messageId` of the last text or thought block: a chunk of another
 	/// id starts a new block.
 	pub message:     Option<String>,
+	/// The session cursor after what the agent did last when it told it.
+	pub cursor:      Option<ext::Cursor>,
 }
 
 impl Turn {
@@ -549,7 +597,35 @@ impl Turn {
 			own: false,
 			status_line: None,
 			message: None,
+			cursor: None,
 		}
+	}
+
+	/// Whether `anchor` is right after the last thing the agent did in the
+	/// turn.
+	pub fn ends_at(&self, anchor: &ext::Anchor) -> bool {
+		use ext::Anchor::{AfterCompaction, AfterMessage, AfterThought, AfterTool};
+		self.blocks.iter().rev().find_map(|block| match block {
+			Block::Text(_, id) => {
+				Some(matches!((id, anchor), (Some(id), AfterMessage(at)) if id == at))
+			},
+			Block::Thinking(_) => {
+				Some(matches!((&self.message, anchor), (Some(id), AfterThought(at)) if id == at))
+			},
+			Block::Tool(tool) => Some(matches!(anchor, AfterTool(at) if tool.id == *at)),
+			Block::Compaction(c) => Some(matches!(anchor, AfterCompaction(at) if c.id == *at)),
+			_ => None,
+		}) == Some(true)
+	}
+
+	/// Whether the turn made calls after its last message with an id.
+	pub fn calls_after_message(&self) -> bool {
+		self
+			.blocks
+			.iter()
+			.rev()
+			.take_while(|block| !matches!(block, Block::Text(_, Some(_))))
+			.any(|block| matches!(block, Block::Tool(_)))
 	}
 
 	/// The `messageId` of the turn's last text block that has one: where a
@@ -895,6 +971,15 @@ impl Tool {
 			.map(|(_, blob)| blob.as_str())
 	}
 
+	/// Whether it is a command whose output the user keeps from the agent
+	/// (`!!command`).
+	pub fn private(&self) -> bool {
+		self
+			.raw_input
+			.as_ref()
+			.is_some_and(|input| input["private"] == true)
+	}
+
 	/// Whether this Bash or Monitor call settled while its process runs on: the
 	/// agent left its terminal open (a foreground command's result carries its
 	/// `terminal_exit`), and closes it when the process ends.
@@ -922,6 +1007,15 @@ impl Tool {
 	/// background.
 	pub fn runs_workflow(&self) -> bool {
 		self.given.as_deref() == Some("Workflow")
+	}
+
+	/// Whether its card lists the agents its calls stand for, each in a row of
+	/// its own: those of a workflow, or the threads of a Codex collab call.
+	pub fn lists_agents(&self) -> bool {
+		self.runs_workflow()
+			|| self.raw_input.as_ref().is_some_and(|input| {
+				input.get("receiverThreadIds").is_some() || input.get("agentThreadId").is_some()
+			})
 	}
 
 	/// What the workflow this call runs is called.

@@ -113,6 +113,10 @@ impl Daemon {
 				);
 				// The new image starts its own build's.
 				self.tray.stop();
+				// The process lives on without the threads that would let go of
+				// it. Should the `exec` fail, the loop's next wait takes it again.
+				#[cfg(desktop)]
+				self.remote_sleep.release();
 				// `exec` ends the log's writer thread with the lines it has
 				// not written yet (up to a second's): this image's last ones
 				// go out first.
@@ -309,6 +313,7 @@ impl Daemon {
 		}
 		self.defaults.looks.scrollback = usize::try_from(scrollback).unwrap_or(usize::MAX);
 		self.windows.layouts = state.layouts;
+		self.windows.showing = state.showing;
 		// The image before saved its state file too.
 		self.saves.hold();
 		let mut held: HashMap<u64, HandoffPane> = panes.into_iter().map(|p| (p.pane, p)).collect();
@@ -411,6 +416,8 @@ impl Daemon {
 				prompt: saved.prompt,
 				wrote_at: Instant::now(),
 				last_input_at: Instant::now(),
+				typist: None,
+				completion: None,
 				window: pane.window,
 				handles: HandleTracker { handle },
 				resume: saved.resume,
@@ -423,6 +430,8 @@ impl Daemon {
 				moved_to: None,
 				tmux: super::FollowedTmux::default(),
 				password: None,
+				front: None,
+				front_due: false,
 				shadow: None,
 				cc: None,
 				limits: saved.limits,

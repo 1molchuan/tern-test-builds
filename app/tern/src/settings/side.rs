@@ -139,7 +139,7 @@ mod tests {
 			let selections = json!({"model":value,"mode":value,"effort":value});
 			let patch = json!({"agents":{"delegate_defaults":{"codex":selections}}});
 			apply_host(&mut settings, patch.as_object().unwrap()).unwrap();
-			super::super::write(dir.path(), settings.changes().unwrap()).unwrap();
+			crate::settings::tests::write(dir.path(), settings.changes().unwrap()).unwrap();
 			let loaded = Settings::load_from(dir.path());
 			assert_eq!(host_part(&loaded)["agents"]["delegate_defaults"]["codex"], selections);
 		}
@@ -175,7 +175,7 @@ mod tests {
 			host_part(&target)["agents"]["delegate_defaults"],
 			json!({"codex":{"model":"gpt-5"}})
 		);
-		super::super::write(dir.path(), target.changes().unwrap()).unwrap();
+		crate::settings::tests::write(dir.path(), target.changes().unwrap()).unwrap();
 		let loaded = Settings::load_from(dir.path());
 		assert_eq!(loaded.agents.delegate_defaults["codex"], DelegateDefaults {
 			model: Some("gpt-5".into()),
@@ -186,7 +186,7 @@ mod tests {
 		assert_eq!(viewer.agents.delegate_defaults, loaded.agents.delegate_defaults);
 		let reset = json!({"agents":{"delegate_defaults":{}}});
 		apply_host(&mut target, reset.as_object().unwrap()).unwrap();
-		super::super::write(dir.path(), target.changes().unwrap()).unwrap();
+		crate::settings::tests::write(dir.path(), target.changes().unwrap()).unwrap();
 		assert!(
 			Settings::load_from(dir.path())
 				.agents

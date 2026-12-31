@@ -478,8 +478,9 @@ impl MenuItem {
 		Self { kind: Kind::Submenu(items), ..Self::new(label) }
 	}
 
-	/// A row of controls: `<div class="mi-row" role="group">[lead]Label<span
-	/// class="sub">controls</span></div>`, labeled `label`. The controls
+	/// A row of controls: `<div class="mi-row" role="group">[check][lead]Label
+	/// <span class="sub">controls</span></div>`, labeled `label`; the check's
+	/// column stays empty, there to align the label. The controls
 	/// (swatches, a segmented choice) handle their own clicks; a click on
 	/// one still closes the menu.
 	pub fn row(label: impl Into<String>, controls: impl IntoMenuChild + 'static) -> Self {
@@ -985,7 +986,9 @@ impl Menu<()> {
 	/// [`Menu::invoker`] closes it.
 	pub fn open(self, doc: &mut Document, x: f32, y: f32) -> MenuHandle {
 		let home = OverlayHome::window(doc);
-		self.mount_at(doc, home, Some((x, y)))
+		let handle = self.mount_at(doc, home, Some((x, y)));
+		put(doc, handle.root, x, y);
+		handle
 	}
 
 	/// Opens the menu under `owner` at viewport (`x`, `y`), or `None` when
@@ -999,7 +1002,9 @@ impl Menu<()> {
 		y: f32,
 	) -> Option<MenuHandle> {
 		let home = overlay_home(doc, owner)?;
-		Some(self.mount_at(doc, home, Some((x, y))))
+		let handle = self.mount_at(doc, home, Some((x, y)));
+		put(doc, handle.root, x, y);
+		Some(handle)
 	}
 
 	/// Mounts the menu under an already-resolved home through the canonical
@@ -1033,7 +1038,7 @@ impl Menu<()> {
 			// menu itself takes focus and the keys move the highlight.
 			highlight_first: false,
 		};
-		let root = super::popup::open_menu(
+		let root = super::popup::mount_menu(
 			doc,
 			PopupPlace {
 				owner: home.parent,
@@ -1045,6 +1050,7 @@ impl Menu<()> {
 				confine: home.confine,
 			},
 			&spec,
+			point.map(|(x, y)| [x, y].into()),
 		)
 		.root;
 		// One binding for the whole action stream the renderer emits at the
@@ -1079,9 +1085,6 @@ impl Menu<()> {
 			}
 			true
 		});
-		if let Some((x, y)) = point {
-			put(doc, root, x, y);
-		}
 		MenuHandle { root, restore }
 	}
 
@@ -1139,7 +1142,7 @@ impl Menu<()> {
 	}
 
 	fn at(self, doc: &mut Document, home: OverlayHome, x: f32, y: f32) -> MenuHandle {
-		let handle = self.mount_at(doc, home, None);
+		let handle = self.mount_at(doc, home, Some((x, y)));
 		place_at(doc, handle.root, x, y);
 		handle
 	}
@@ -1387,7 +1390,7 @@ mod tests {
 	use stencil_math::Vec2;
 	use stencil_ui::{
 		Document, Event, EventKind, InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton,
-		ScrollPhase, Tag,
+		ScrollPhase, Tag, TextPos,
 	};
 
 	use super::{
@@ -1439,23 +1442,165 @@ mod tests {
 			.copied()
 			.find(|&n| doc.text_content(n) == label)
 			.expect("row");
-		let r = doc.rect(row).raw();
-		let (x, y) = r.center().into();
+		let at = doc.rect(row).raw().center();
+		mouse_down(doc, at, PointerButton::Primary);
+		mouse_up(doc, at, PointerButton::Primary);
+	}
+
+	fn mouse_down(doc: &mut Document, at: Vec2, button: PointerButton) {
 		doc.handle_input(InputEvent::PointerDown {
-			x,
-			y,
-			button: PointerButton::Primary,
+			x: at.x,
+			y: at.y,
+			button,
 			clicks: 1,
 			pointer: Pointer::MOUSE,
 			mods: Modifiers::default(),
 		});
+	}
+
+	fn mouse_up(doc: &mut Document, at: Vec2, button: PointerButton) {
 		doc.handle_input(InputEvent::PointerUp {
-			x,
-			y,
-			button: PointerButton::Primary,
+			x: at.x,
+			y: at.y,
+			button,
 			pointer: Pointer::MOUSE,
 			mods: Modifiers::default(),
 		});
+	}
+
+	fn mouse_move(doc: &mut Document, at: Vec2) {
+		doc.handle_input(InputEvent::PointerMove {
+			x:       at.x,
+			y:       at.y,
+			pointer: Pointer::MOUSE,
+			mods:    Modifiers::default(),
+		});
+	}
+
+	/// Opens an anchored menu on the primary press, or a context menu on the
+	/// secondary press, with the opening button still held.
+	fn held(
+		menu: Menu,
+		log: &Rc<RefCell<Vec<String>>>,
+		button: PointerButton,
+	) -> (Document, MenuHandle, Vec2) {
+		let mut doc = Document::new();
+		crate::install(&mut doc, &[&crate::testing::GEIST]);
+		doc.set_viewport(800.0, 600.0, 1.0);
+		let opener = doc.create(Tag::Button);
+		doc.append(doc.body(), opener);
+		doc.set_style(opener, "position:fixed;left:40px;top:40px;width:40px;height:30px");
+		doc.focus(opener);
+		let menu = RefCell::new(Some(menu));
+		doc.on_event(opener, EventKind::PointerDown, move |doc: &mut Document, ev: &mut Event| {
+			let menu = menu.take().expect("opening press");
+			if ev.button == PointerButton::Primary {
+				menu.open_below(doc, opener);
+			} else {
+				menu.open_at(doc, ev.x, ev.y);
+			}
+		});
+		let log = Rc::clone(log);
+		doc.on_event(opener, EventKind::Click, move |_: &mut Document, _: &mut Event| {
+			log.borrow_mut().push("opener clicked".into());
+		});
+		doc.update(0.0);
+		let at = doc.rect(opener).raw().center();
+		mouse_down(&mut doc, at, button);
+		doc.update(1000.0);
+		let root = doc
+			.focused()
+			.filter(|&n| doc.has_class(n, "pop"))
+			.expect("menu opened on press");
+		(doc, MenuHandle { root, restore: Some(opener) }, at)
+	}
+
+	#[test]
+	fn an_opening_press_can_choose_a_row_once_on_release() {
+		for button in [PointerButton::Primary, PointerButton::Secondary] {
+			let log = Rc::default();
+			let menu = Menu::default()
+				.item(item("Copy", &log))
+				.item(item("Paste", &log).keep_open());
+			let (mut doc, menu, _) = held(menu, &log, button);
+			let rows = doc.children(menu.root);
+			let (copy, paste) = (rows[0], rows[1]);
+			let at = doc.rect(copy).raw().center();
+			mouse_move(&mut doc, at);
+			assert_eq!(doc.focused(), Some(copy));
+			assert!(log.borrow().is_empty(), "hover only previews");
+			let at = doc.rect(paste).raw().center();
+			mouse_up(&mut doc, at, button);
+			assert_eq!(*log.borrow(), ["Paste"], "release, not the last move, chooses");
+			assert!(menu.is_open(&doc));
+			click(&mut doc, menu, "Copy");
+			assert_eq!(*log.borrow(), ["Paste", "Copy"]);
+			assert!(!menu.is_open(&doc));
+		}
+	}
+
+	#[test]
+	fn a_held_opening_press_can_choose_from_a_submenu() {
+		let log = Rc::default();
+		let menu = Menu::default().item(MenuItem::submenu("Export", vec![item("CSV", &log)]));
+		let button = PointerButton::Secondary;
+		let (mut doc, menu, _) = held(menu, &log, button);
+		let row = doc.children(menu.root)[0];
+		let at = doc.rect(row).raw().center();
+		mouse_move(&mut doc, at);
+		doc.update(2000.0);
+		doc.run_callbacks();
+		doc.update(3000.0);
+		let submenu = doc.children(menu.root)[1];
+		let csv = doc.children(submenu)[0];
+		let at = doc.rect(csv).raw().center();
+		mouse_up(&mut doc, at, button);
+		assert_eq!(*log.borrow(), ["CSV"]);
+		assert!(!menu.is_open(&doc));
+	}
+
+	#[test]
+	fn a_stationary_disabled_outside_or_canceled_release_chooses_nothing() {
+		for case in ["stationary", "disabled", "outside", "canceled"] {
+			let log = Rc::default();
+			let menu = Menu::default()
+				.item(item("Unavailable", &log).disabled(true))
+				.item(item("Copy", &log));
+			let button = PointerButton::Secondary;
+			let (mut doc, menu, origin) = held(menu, &log, button);
+			let at = match case {
+				"stationary" => origin,
+				"outside" => Vec2::new(700.0, 500.0),
+				"disabled" => doc.rect(doc.children(menu.root)[0]).raw().center(),
+				_ => {
+					let at = doc.rect(doc.children(menu.root)[1]).raw().center();
+					mouse_move(&mut doc, at);
+					doc.handle_input(InputEvent::PointerCancel { id: Pointer::MOUSE.id });
+					at
+				},
+			};
+			mouse_up(&mut doc, at, button);
+			assert!(log.borrow().is_empty(), "{case}");
+			assert!(menu.is_open(&doc), "{case}");
+			click(&mut doc, menu, "Copy");
+			assert_eq!(*log.borrow(), ["Copy"], "{case}");
+		}
+	}
+
+	/// A menu too tall for either side of the press opens over it: the few px
+	/// a click wanders are no drag to the row under the pointer.
+	#[test]
+	fn a_jittery_click_under_a_tall_menu_chooses_nothing() {
+		let log = Rc::default();
+		let button = PointerButton::Secondary;
+		let (mut doc, menu, origin) = held(rows(40, "Copy", &log), &log, button);
+		// Past the menu's padding, within the slop.
+		let at = origin + Vec2::new(8.0, 0.0);
+		let hit = doc.hit_test(at.x, at.y).expect("the menu");
+		assert!(doc.closest(hit, ".mi").is_some(), "a row is under the pointer");
+		mouse_up(&mut doc, at, button);
+		assert!(log.borrow().is_empty());
+		assert!(menu.is_open(&doc));
 	}
 
 	/// A document with a `viewport` and a button at (`x`, `y`) opening `menu`
@@ -1676,6 +1821,49 @@ mod tests {
 		assert_eq!(attr(rows[2], "aria-checked"), None);
 		assert!(doc.has_class(rows[1], "sel"));
 		assert_eq!(focused(&doc), "Dark");
+	}
+
+	/// Items and control rows start their labels on one edge, whether or not
+	/// the menu has checks, and whichever kind of row has the icons. Icons only
+	/// control rows have take no column beside the checks'.
+	#[test]
+	fn control_row_labels_line_up_with_item_labels() {
+		let lead = |item: MenuItem, on| if on { item.lead(Icon::Folder) } else { item };
+		let label_edge = |checks, item_icons, control_icons| {
+			let mut awake = MenuItem::new("Keep awake");
+			if checks {
+				awake = awake.checked(true);
+			}
+			let menu = Menu::default()
+				.item(lead(MenuItem::new("Paste"), item_icons))
+				.item(lead(MenuItem::row("Split", "controls"), control_icons))
+				.item(MenuItem::row("Plain", "controls"))
+				.item(lead(awake, item_icons));
+			let (doc, _, handle) = open(menu, Rc::default());
+			let edges: Vec<f32> = doc
+				.children(handle.root)
+				.iter()
+				.map(|&row| {
+					let label = doc
+						.children(row)
+						.iter()
+						.copied()
+						.find(|&n| doc.node(n).is_text())
+						.expect("label");
+					let caret = doc.caret_rect(TextPos::new(&doc, label, 0));
+					caret.expect("laid out").x
+				})
+				.collect();
+			assert!(
+				edges.iter().all(|x| (x - edges[0]).abs() < 0.01),
+				"checks {checks}, item icons {item_icons}, control icons {control_icons}: {edges:?}"
+			);
+			edges[0]
+		};
+		for case in 0..8 {
+			label_edge(case & 1 != 0, case & 2 != 0, case & 4 != 0);
+		}
+		assert_eq!(label_edge(true, false, true), label_edge(true, false, false));
 	}
 
 	#[test]

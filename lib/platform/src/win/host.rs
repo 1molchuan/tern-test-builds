@@ -36,7 +36,8 @@ use crate::Tray;
 use crate::{
 	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, DSize, Decorations, DialogId,
 	Display, DragData, DragOps, DropOp, HostError, Image, KeepAwake, Menu, MessageBox, OpenDialog,
-	Progress, Rect, SaveDialog, Size, TextFieldFrame, TextInput, Vec2, WindowAnchor, WindowOptions,
+	PointerType, Progress, Rect, SaveDialog, Size, TextFieldFrame, TextInput, Vec2, WindowAnchor,
+	WindowOptions,
 };
 #[cfg(feature = "webview")]
 use crate::{EditCommand, WebNav, WebViewId};
@@ -118,9 +119,9 @@ impl Host {
 	}
 
 	/// Whether the user is moving or resizing the window (the system's
-	/// size/move loop).
+	/// size/move loop, or a pen or touch contact holding the window).
 	pub fn live_resizing(&self) -> bool {
-		self.shared.live_resizing.get()
+		self.shared.live_resizing.get() || self.shared.grip.get().is_some_and(|grip| grip.moving)
 	}
 
 	/// Whether the window is in full screen (F11).
@@ -204,11 +205,12 @@ impl Host {
 	}
 
 	/// The client size in points and the outer frame anchor to save on close.
-	/// A maximized window gives its normal bounds and sets the last field.
-	/// A minimized window has no visible place to save.
+	/// A maximized window gives its normal bounds and sets the last field; one
+	/// in full screen gives the bounds it leaves full screen to.
+	/// Any other minimized window has no visible place to save.
 	pub fn windowed_place(&self) -> Option<(DSize, WindowAnchor, bool)> {
 		// SAFETY: plain query of this window.
-		if unsafe { IsIconic(self.shared.hwnd()) } != 0 {
+		if !self.shared.is_fullscreen() && unsafe { IsIconic(self.shared.hwnd()) } != 0 {
 			return None;
 		}
 		let (size, frame, maximized) = self.shared.windowed_place();
@@ -226,6 +228,16 @@ impl Host {
 			.shared
 			.defer(Deferred::RestorePlace { size, at, scale });
 		true
+	}
+
+	/// While Windows has the window shrunk clear of the on-screen keyboard
+	/// ([`Self::tapped`]), its client size once that goes, which
+	/// [`Self::windowed_place`] saves; `None` otherwise.
+	pub fn size_off_keyboard(&self) -> Option<Size> {
+		self
+			.shared
+			.place_off_keyboard()
+			.map(|(size, _)| size.as_size())
 	}
 
 	/// Enters or leaves full screen (F11) after the current callback
@@ -295,9 +307,7 @@ impl Host {
 	/// [`Event::PointerDown`](crate::Event::PointerDown); runs after the
 	/// callback returns.
 	pub fn begin_window_drag(&mut self) {
-		if self.shared.pressing.get() {
-			self.shared.defer(Deferred::Drag);
-		}
+		self.shared.begin_window_drag();
 	}
 
 	/// Performs the title-bar double-click action (maximize or restore).
@@ -316,6 +326,18 @@ impl Host {
 		self
 			.shared
 			.set_text_input(input.map(|input| input.caret.as_drect()));
+	}
+
+	/// A finger or pen tapped (a press that clicked, reported after the text
+	/// input it focused): a finger's brings the on-screen keyboard up over a
+	/// focused field, where Windows shows it (not while a hardware keyboard is
+	/// at hand); a pan or long press reports none, so it brings none. Ignored
+	/// when the last press in the window was no finger's. Where Windows leaves
+	/// the window's foot under the keyboard (in full screen),
+	/// [`App::resized`](crate::App::resized) gives the height above it, and
+	/// [`Self::size`] stays the client area's.
+	pub fn tapped(&mut self, kind: PointerType) {
+		self.shared.tapped(kind);
 	}
 
 	/// Always `false`: the IME reads no field ([`TextInput::field`] stays
@@ -376,6 +398,11 @@ impl Host {
 	/// The Windows High Contrast setting.
 	pub fn increase_contrast(&self) -> bool {
 		self.shared.increase_contrast.get()
+	}
+
+	/// Whether Windows reports tablet posture on a device with integrated touch.
+	pub fn tablet_posture(&self) -> bool {
+		self.shared.tablet_posture.get()
 	}
 
 	/// Windows exposes no separate Differentiate Without Color preference here.
@@ -768,6 +795,18 @@ impl Host {
 		self.shared.taskbar.set_badge(self.shared.hwnd(), text);
 	}
 
+	/// Windows always supports runtime window and taskbar icon updates.
+	pub const fn app_icon_supported(&self) -> bool {
+		true
+	}
+
+	/// Sets the window's title-bar and taskbar icon to `choice` (`None`
+	/// restores the primary app icon).
+	pub fn set_app_icon(&mut self, choice: Option<&crate::AppIconChoice>) {
+		let png = choice.filter(|c| !c.png.is_empty()).map(|c| c.png);
+		self.shared.icons.set_override(self.shared.hwnd(), png);
+	}
+
 	/// Flashes the taskbar button while the window is not in the foreground
 	/// (`FlashWindowEx`): until it comes to the foreground (`critical`), or
 	/// three times, after which the button stays highlighted until the
@@ -958,6 +997,7 @@ impl Host {
 		if let wpe::Recovery::Moved(moved) = recovery {
 			let webviews = &shared.webviews;
 			webviews.create(id, shared, &moved.url, moved.rect);
+			webviews.set_popups(id, moved.popups);
 			webviews.update(shared, id, moved.rect, Some(moved.look));
 			webviews.restack(id, moved.above);
 			webviews.set_visible(shared, id, moved.visible);
@@ -1015,6 +1055,20 @@ impl Host {
 		self
 			.shared
 			.defer(Deferred::Web(WebMutation::Visible(id, visible)));
+	}
+
+	/// Lets web view `id`'s page open the popups the user asks it for (a
+	/// click that ends in a `window.open` with a size or position) in windows
+	/// of `WebView2`'s own, unreported, where they keep their
+	/// `window.opener`; off (the default), they are reported as any new window
+	/// is ([`WebViewEvent::NewWindow`](crate::WebViewEvent::NewWindow)). A
+	/// page WPE WebKit draws always reports them.
+	#[cfg(feature = "webview")]
+	pub fn set_webview_popups(&mut self, id: WebViewId, on: bool) {
+		if self.shared.wpe.has(id) {
+			return self.shared.wpe.set_popups(id, on);
+		}
+		self.shared.webviews.set_popups(id, on);
 	}
 
 	/// Loads `url` in web view `id`.

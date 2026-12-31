@@ -36,10 +36,12 @@
 			align-items: center;
 			gap: 4px;
 			padding: var(--tn-top, 0px) 4px 0 6px;
-			/* the pane's own surface (never darker than it), with iOS's
+			/* the pane's own surface (never darker than it), tinted softly while
+		   its session wears a color (html[data-sc], themes.css), with iOS's
 		   scroll-edge effect: a soft band under the bar fades in as content
 		   scrolls under it (the scroller names --ph-edge below) */
-			background: var(--bg-3);
+			background: var(--tn-sc-bar-solid, var(--bg-3));
+			transition: background-color 0.2s var(--ease);
 			&::after {
 				content: '';
 				position: absolute;
@@ -198,6 +200,8 @@
 			flex: 1000 1 120px;
 			min-width: 120px;
 			min-height: 44px;
+			max-height: 100%;
+			overflow: hidden;
 			display: flex;
 			flex-direction: column;
 			justify-content: center;
@@ -389,7 +393,10 @@
 			transform: translateX(calc(var(--ph-dw) * -0.3));
 			padding-top: var(--tn-top, 0px);
 			touch-action: pan-y;
+			/* it holds the keyboard for its rows, and rings none of its own: Android's Back
+		   reaches Hosts as Escape, a key, so the drawer it opens is `:focus-visible` */
 			outline: none;
+			box-shadow: none;
 			will-change: transform;
 			transition: transform 0.42s var(--out);
 			/* out of sight and out of reach once the window covered it again
@@ -630,8 +637,10 @@
 			/* Keep the session heading in view when revealing its first tab. */
 			--dw-heading: 44px;
 			scroll-padding-top: var(--dw-heading);
-			/* the list runs under the home indicator, its end scrolling clear */
+			/* the list runs under the home indicator, its end and a revealed tab
+			   scrolling clear */
 			padding: 8px 0 calc(var(--tn-home) + 12px);
+			scroll-padding-bottom: calc(var(--tn-home) + 12px);
 			overflow-y: auto;
 			scrollbar-width: none;
 			&[hidden] {
@@ -639,8 +648,7 @@
 			}
 		}
 
-		/* every session on the host, the current one first: its head, then its
-	   tabs */
+		/* every session on the host, in switcher order: its head, then its tabs */
 		.dw-spaces {
 			display: flex;
 			flex-direction: column;
@@ -979,6 +987,17 @@
 		}
 		.dw-big .tn-dk {
 			--dk: 40px;
+		}
+		/* a muted tab's crossed bell, after its title */
+		.dw-mute {
+			flex: none;
+			display: grid;
+			place-items: center;
+			color: var(--t3);
+			.ico {
+				width: 16px;
+				height: 16px;
+			}
 		}
 		/* a split tab's pane count, at the caption's end */
 		.dw-np {

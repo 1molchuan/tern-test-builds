@@ -15,7 +15,7 @@ use tern_sdk::wire;
 use super::{
 	App, CLAUDE, LogView, Ui,
 	lists::CODEX,
-	session::{Place, config_pick},
+	session::{By, Effort, Place, config_pick},
 };
 use crate::{
 	Exit,
@@ -49,6 +49,7 @@ const COMMANDS: &[(&str, &str)] = &[
 	("config", "commands.config"),
 	("sessions", "commands.sessions"),
 	("new", "commands.new"),
+	("clear", "commands.new"),
 	("fork", "commands.fork"),
 	("rewind", "commands.rewind"),
 	("retry", "commands.retry"),
@@ -95,10 +96,10 @@ pub(super) enum Ran {
 }
 
 /// The chat's commands an agent's own of the same name replaces: Copilot adds
-/// and removes folders without reopening the session, and the agent's
-/// changelog is its own. The agent's other commands of the chat's names are
-/// typed `//name`.
-const THEIRS: &[&str] = &["changelog", "add-dir", "remove-dir"];
+/// and removes folders without reopening the session, the agent's changelog is
+/// its own, and so is what it clears. The agent's other commands of the chat's
+/// names are typed `//name`.
+const THEIRS: &[&str] = &["changelog", "add-dir", "remove-dir", "clear"];
 
 /// What can follow the chat's own command `name`, as the composer shows it.
 fn args(name: &str) -> Cow<'static, str> {
@@ -199,8 +200,14 @@ fn write_log(path: &Path, text: &str) -> io::Result<()> {
 }
 
 impl App {
-	/// A local slash command; what is none goes to the agent as prompt text.
+	/// A local slash command of the user's; what is none goes to the agent as
+	/// prompt text.
 	pub(super) fn local(&mut self, ui: &mut Ui, name: &str, arg: &str) -> Ran {
+		self.local_by(ui, name, arg, By::User)
+	}
+
+	/// [`Self::local`], given `by` the user or by Tern.
+	pub(super) fn local_by(&mut self, ui: &mut Ui, name: &str, arg: &str, by: By) -> Ran {
 		if THEIRS.contains(&name) && self.agent_has(name) {
 			return Ran::Not;
 		}
@@ -219,7 +226,7 @@ impl App {
 		match name {
 			"agent" => self.overlays.open(Picker::agents(&self.launch)),
 			"model" if arg.is_empty() => self.open_model(),
-			"model" if self.apply_model(arg) => {},
+			"model" if self.apply_model(arg, None, by) => {},
 			"model" => return whole(),
 			"effort" if arg.is_empty() => self.open_effort(),
 			"effort" => {
@@ -236,7 +243,8 @@ impl App {
 						ran => ran,
 					};
 				}
-				if !self.apply_effort(arg) {
+				let level = acp::SessionConfigValueId::new(arg);
+				if !self.apply_effort(&Effort { level, by }) {
 					return whole();
 				}
 			},
@@ -279,7 +287,10 @@ impl App {
 				let current = self.session.id.as_ref().map(|s| s.0.to_string());
 				self.open_sessions(Picker::sessions(current.as_deref()));
 			},
-			"new" => {
+			// Words after it are the user's, and an agent Tern has a table of
+			// commands for says there what its own does ([`App::stand_in`]).
+			"clear" if !arg.is_empty() || !self.clears() => return Ran::Not,
+			"new" | "clear" => {
 				if self.prompts.turn.is_some() {
 					self.cancel_turn(ui);
 				}
@@ -422,7 +433,7 @@ impl App {
 			},
 		};
 		if let Some(value) = toggle.turn(on, &toggles) {
-			self.set_config(toggle.option.clone(), value);
+			self.set_config(toggle.option.clone(), value, By::User);
 		} else {
 			let state = super::picker_toggle(toggle.on);
 			self.hint(format!("{}: {state}", toggle.name));
@@ -470,6 +481,7 @@ impl App {
 						|| self.active_model().is_some()
 				},
 				"sessions" => list,
+				"clear" => self.clears(),
 				"fork" => fork,
 				"logout" => logout,
 				"changelog" => news,
@@ -516,6 +528,12 @@ impl App {
 	/// and has no command of that name itself.
 	fn has_news(&self) -> bool {
 		self.launch.agent.news().is_some() && !self.agent_has("changelog")
+	}
+
+	/// Whether `/clear` starts a new chat as `/new` does: the agent has none of
+	/// its own, and no table says what it is.
+	fn clears(&self) -> bool {
+		!self.agent_has("clear") && reference::find(self.table(), "/clear").is_none()
 	}
 
 	/// Whether the agent has a command `name` of its own.
@@ -1135,7 +1153,7 @@ impl App {
 			Some((option.id.clone(), choice.value.clone()))
 		});
 		if let Some((id, value)) = picked {
-			self.set_config(id, acp::SessionConfigOptionValue::value_id(value));
+			self.set_config(id, acp::SessionConfigOptionValue::value_id(value), By::User);
 		}
 	}
 
@@ -1147,7 +1165,7 @@ impl App {
 	/// Steps the select option of `category` to its next value.
 	fn cycle_option(&mut self, category: &acp::SessionConfigOptionCategory) {
 		if let Some((id, value)) = next_value(&self.transcript.session.config, category) {
-			self.set_config(id, acp::SessionConfigOptionValue::value_id(value));
+			self.set_config(id, acp::SessionConfigOptionValue::value_id(value), By::User);
 		}
 	}
 }

@@ -127,7 +127,7 @@ impl Errands {
 	}
 
 	/// `session` was asked in and is done with.
-	fn spend(&mut self, session: acp::SessionId) {
+	pub(super) fn spend(&mut self, session: acp::SessionId) {
 		if self.spent.len() == SPENT {
 			self.spent.pop_front();
 		}

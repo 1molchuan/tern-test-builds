@@ -1,8 +1,10 @@
 //! Hosts: whether this machine's sessions may be shared
-//! ([`crate::settings::Settings::share_sessions`]), which machine remote
+//! ([`crate::settings::Settings::share_sessions`]) and whether it may use
+//! Stencil's relay ([`crate::settings::Settings::relay`]), which machine remote
 //! panes' browser blocks reach at `localhost`
 //! ([`crate::settings::Settings::remote_localhost`]), the ports forwarded
-//! for the default browser ([`forwarding`]), this Mac and the remote
+//! for the default browser ([`forwarding`]), the STUN servers asked for
+//! direct connections ([`direct`]), this Mac and the remote
 //! hosts whose sessions join the window (connection, who acts there, rename /
 //! trust / retry / disconnect, and Update for one running an older Tern:
 //! [`crate::view::hosts::update`]), saved hosts not connected now (rename /
@@ -19,9 +21,9 @@ use std::path::PathBuf;
 
 use stencil_kit::prefs::{self as kit, actions, section};
 #[cfg(cloud)]
-use stencil_kit::prefs::{Steps, stepper, text};
+use stencil_kit::prefs::{Steps, stepper};
 #[cfg(native)]
-use stencil_kit::prefs::{segmented, switch};
+use stencil_kit::prefs::{segmented, switch, text};
 use stencil_ui::{Document, Event, Key, NodeId, Tag, ui};
 use tern_icons::Icon;
 
@@ -68,7 +70,8 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 		super::host_delegate::build_desktop_page(doc, prefs, model, &hosts[pos]);
 		return;
 	}
-	// Only a desktop serves its sessions: a browser tab and iOS are clients.
+	// Only a desktop serves its sessions and keeps the relay choice: a browser
+	// tab and iOS are clients.
 	#[cfg(desktop)]
 	{
 		let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.hosts.sharing"));
@@ -84,6 +87,20 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 			),
 			|s| s.share_sessions,
 			|s, v| s.share_sessions = v,
+		);
+		// Not tied to sharing: it also governs connecting to other hosts.
+		switch(
+			doc,
+			prefs,
+			model,
+			sec,
+			&stencil_i18n::tr!("prefs.hosts.relay"),
+			&stencil_i18n::tr!(
+				"prefs.hosts.relay_help",
+				machine = &crate::session::hosts::this_machine()
+			),
+			|s| s.relay,
+			|s, v| s.relay = v,
 		);
 	}
 	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.hosts.connected"));
@@ -116,6 +133,7 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 		);
 		#[cfg(desktop)]
 		forwarding(doc, prefs, model);
+		direct(doc, prefs, model);
 		let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.hosts.notices"));
 		switch(
 			doc,
@@ -469,13 +487,8 @@ fn icon_group(doc: &mut Document, acts: NodeId) -> NodeId {
 /// A remote host's Rename and Disconnect buttons, in `icons`.
 #[cfg(native)]
 fn remote_actions(doc: &mut Document, icons: NodeId, id: HostId, name: &str) {
-	let (label, icon_title) = (
-		stencil_i18n::tr!("prefs.hosts.disconnect_name", name = stencil_i18n::Arg::display(&(name))),
-		stencil_i18n::tr!(
-			"prefs.hosts.disconnect_name_and_forget_it",
-			name = stencil_i18n::Arg::display(&(name))
-		),
-	);
+	let label =
+		stencil_i18n::tr!("prefs.hosts.disconnect_name", name = stencil_i18n::Arg::display(&(name)));
 	let current = name.to_owned();
 	let rename_btn = doc.create(Tag::Button);
 	doc.append(icons, rename_btn);
@@ -491,7 +504,7 @@ fn remote_actions(doc: &mut Document, icons: NodeId, id: HostId, name: &str) {
 	let disc_btn = doc.create(Tag::Button);
 	doc.append(icons, disc_btn);
 	ui!(patch doc, disc_btn =>
-		<button class="icon-btn" aria-label={label} title={icon_title}
+		<button class="icon-btn" aria-label={label.clone()} title={label}
 			on:click={move |doc: &mut Document, ev: &mut Event| {
 				ev.stop();
 				crate::view::defer(doc, move |app| crate::view::hosts::disconnect(app, id));
@@ -503,8 +516,8 @@ fn remote_actions(doc: &mut Document, icons: NodeId, id: HostId, name: &str) {
 #[cfg(native)]
 const RENAME_TITLE: &str = "Rename: only what Tern shows; no reconnect, the key stays trusted";
 
-/// Hosts saved for relaunch but not in the window now (reconnecting at
-/// launch is off, or they were never reached), each with Rename, Connect and
+/// Hosts saved for relaunch but not in the window now (disconnected, never
+/// reached, or reconnecting at launch is off), each with Rename, Connect and
 /// Forget (which asks first: `crate::view::hosts::forget_saved`).
 #[cfg(native)]
 fn saved(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, list: NodeId) {
@@ -587,6 +600,42 @@ fn known_path(model: &TernPrefsModel) -> Option<PathBuf> {
 			.then(crate::daemon::remote::known_hosts_path)
 			.flatten()
 	})
+}
+
+/// Direct connections: whether the built-in STUN servers tell this device's
+/// public address, else which do (nobody when the list is empty).
+#[cfg(native)]
+fn direct(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	use stencil_i18n::tr;
+
+	let sec = section(doc, prefs, &tr!("prefs.hosts.direct_connections"));
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&tr!("prefs.hosts.built_in_stun_servers"),
+		&tr!("prefs.hosts.built_in_stun_servers_hint"),
+		|s| s.stun_servers.is_none(),
+		|s, v| s.stun_servers = (!v).then(Vec::new),
+	);
+	if model.settings.stun_servers.is_some() {
+		text(
+			doc,
+			prefs,
+			model,
+			sec,
+			&tr!("prefs.hosts.your_stun_servers"),
+			&tr!("prefs.hosts.your_stun_servers_hint"),
+			"stun.example.com stun.example.net:3479",
+			|s| {
+				s.stun_servers
+					.as_ref()
+					.map_or_default(|servers| servers.join(" "))
+			},
+			|s, v| s.stun_servers = Some(v.split_whitespace().map(str::to_owned).collect()),
+		);
+	}
 }
 
 /// Send to cloud: who runs the machine (and, self-hosted, where and with

@@ -19,6 +19,7 @@ use stencil_term::{
 	status::{Blocker, Record, Records, State, invisible},
 	surface::{Document, EpochId, Kind, Node},
 };
+use stencil_ui::text::{HiddenText, marked};
 
 use crate::{
 	agent_snapshot::{edit_stat, find_node, node_text, role, short_question, summarize_question},
@@ -1320,21 +1321,14 @@ fn once(told: Option<&Value>, action: &PromptAction) -> Vec<bool> {
 }
 
 /// `text` with every character that shows as nothing, or changes how those
-/// around it show, spelled out as `⟨U+202E⟩`. Line breaks and tabs stay.
+/// around it show, spelled out ([`marked`]). Line feeds and tabs stay; the
+/// other characters that end a line here, and none in a shell, are spelled out
+/// too.
 fn visible(text: &str) -> String {
-	let hidden = |c: char| {
-		(c.is_control() && !matches!(c, '\n' | '\t'))
-			|| matches!(c,
-				'\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
-				| '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
-				| '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}'
-				| '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{1d173}'..='\u{1d17a}'
-				| '\u{e0000}'..='\u{e0fff}')
-	};
 	let mut out = String::with_capacity(text.len());
-	for c in text.chars() {
-		if hidden(c) {
-			let _ = write!(out, "⟨U+{:04X}⟩", u32::from(c));
+	for c in marked(text, HiddenText::MarkAll).chars() {
+		if matches!(c, '\r' | '\u{2028}' | '\u{2029}') {
+			let _ = write!(out, "<U+{:04X}>", u32::from(c));
 		} else {
 			out.push(c);
 		}
@@ -1987,7 +1981,7 @@ mod tests {
 		lasting["once"] = json!([]);
 		lasting["lasting"] = json!("Yes, allow \u{202e}all");
 		let (request, glance) = named(lasting);
-		assert_eq!(request.lasting.as_deref(), Some("Yes, allow ⟨U+202E⟩all"));
+		assert_eq!(request.lasting.as_deref(), Some("Yes, allow <U+202E>all"));
 		assert_eq!((glance.text.as_str(), glance.detail.as_deref()), ("Ship it", Some("Build.")));
 		assert_eq!(glance.options, ["Deny"]);
 		assert_eq!(glance.answer(Answer::Option(0)), Some(Answer::Deny));

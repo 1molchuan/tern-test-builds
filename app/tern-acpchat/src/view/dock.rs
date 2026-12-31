@@ -732,8 +732,12 @@ fn composer(cx: &Dock<'_>) -> Node<Msg> {
 	if let Some((used, size)) = cx.context.filter(|(_, size)| *size > 0) {
 		let share = used as f64 / size as f64;
 		let percent = (share * 100.0).round();
-		let mut title =
-			format!("Context {percent}% used\n{} of {} tokens", compact(used), compact(size));
+		let mut title = stencil_i18n::tr!(
+			"view_dock.context_used",
+			percent = percent,
+			used = compact(used),
+			total = compact(size)
+		);
 		let mut meter = ui::meter()
 			.key("context")
 			.role("omp.composer.context")
@@ -1445,11 +1449,11 @@ fn limit_fact(limit: &RateLimit) -> Option<(String, &'static str)> {
 	if !crate::transcript::near_limit(limit) {
 		return None;
 	}
-	let text = match limit.utilization {
-		Some(u) => {
-			format!("{}% of {}", (u * 100.0).round(), named(&stencil_i18n::tr!("view_dock.limit")))
-		},
-		None => format!("Near {}", named(&stencil_i18n::tr!("view_dock.limit"))),
+	let limited = named(&stencil_i18n::tr!("view_dock.limit"));
+	let text = if let Some(u) = limit.utilization {
+		stencil_i18n::tr!("view_dock.limit_percent", percent = (u * 100.0).round(), limit = limited)
+	} else {
+		stencil_i18n::tr!("view_dock.near_limit", limit = limited)
 	};
 	Some((text, "warning"))
 }

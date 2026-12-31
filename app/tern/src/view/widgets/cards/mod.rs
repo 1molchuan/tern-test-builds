@@ -760,6 +760,9 @@ impl Card for Plain {
 				}
 			</div>
 		);
+		if matches!(self.placed.kind(), Some(Kind::Plugin { .. })) {
+			Slider::align_values(doc, body);
+		}
 	}
 }
 

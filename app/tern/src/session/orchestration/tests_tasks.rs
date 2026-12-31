@@ -1395,7 +1395,7 @@ fn a_long_request_reaches_every_reader_whole_with_what_it_hides() {
 		.unwrap()
 		.detail
 		.unwrap();
-	assert!(detail.ends_with("~/work\n⟨U+202E⟩txt.exe⟨U+001B⟩[2K⟨U+000D⟩⟨U+200B⟩"), "{detail}");
+	assert!(detail.ends_with("~/work\n<U+202E>txt.exe<U+001B>[2K<U+000D><U+200B>"), "{detail}");
 }
 
 #[test]
@@ -1706,6 +1706,24 @@ fn a_task_on_a_machine_that_drops_ends_once_it_is_back() {
 	r.s.poll();
 	assert!(texts(&r.log).is_empty(), "told once");
 	assert!(texts(&worker).is_empty(), "its prompt went out before");
+}
+
+/// Its machine back without the chat, as after a restart of its daemon, the
+/// task is over: nothing brings the chat back by itself.
+#[test]
+fn a_task_ends_when_its_machine_is_back_without_its_chat() {
+	let mut r = rig();
+	let (task, pane, _) = r.running("review");
+	disconnect(&mut r.s, r.devbox, pane);
+	r.s.poll();
+	assert_eq!(r.at(&task).state, State::Offline);
+	r.s.set_host_state(r.devbox, HostState::Connected);
+	let chat = r.s.pane_mut(pane).unwrap();
+	chat.end_gone(String::from("its daemon runs it no more"));
+	gather(&mut r.s);
+	let task = r.at(&task);
+	assert_eq!((task.state, task.reason), (State::Failed, Some(Reason::Gone)));
+	assert_eq!(texts(&r.log).len(), 1, "its parent hears");
 }
 
 #[test]

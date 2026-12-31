@@ -74,11 +74,10 @@
 //! the track as a minimap of ticks, the one being read lit, each naming
 //! itself in a tooltip and gliding the view to it when pressed; a finger
 //! held on them scrubs through the turns ([`Scrub`]). On a phone the back
-//! pill names the turn the program works on ([`Grid::set_live`]). A drag held
-//! past the top or bottom edge keeps selecting while the scrollback scrolls
-//! under it; double-click drags extend by words, triple-click drags by
-//! lines. Copying flashes the selection and raises a "Copied" chip from it
-//! in the same frame.
+//! pill is a bare arrow. A drag held past the top or bottom edge keeps
+//! selecting while the scrollback scrolls under it; double-click drags
+//! extend by words, triple-click drags by lines. Copying flashes the
+//! selection and raises a "Copied" chip from it in the same frame.
 //!
 //! Hosts tune the look through custom properties on an ancestor:
 //! `--tv-sel-a`/`--tv-sel-b` tint the selection with a vertical gradient
@@ -164,6 +163,7 @@
 //! input; hosts scale them with a CSS `transform`.
 
 mod a11y;
+mod bidi;
 mod blocks;
 mod boxdraw;
 mod branch;
@@ -199,7 +199,7 @@ mod track;
 mod typing;
 mod wheel;
 
-use std::{cell::RefCell, collections::VecDeque, fmt, rc::Rc};
+use std::{cell::RefCell, collections::VecDeque, fmt, rc::Rc, sync::Arc};
 
 use stencil_icons::{Icon, IconHandle};
 use stencil_kit::{
@@ -212,7 +212,7 @@ use stencil_kit::{
 use stencil_math::{Size, Vec2};
 use stencil_term::{
 	CellSize, CellUrl, CursorShape, Key as TermKey, MarkerClick, Mods, MouseAction, MouseButton,
-	MouseEvent, SelectionMode, SurfaceId, Terminal,
+	MouseEvent, PromptBar, SelectionMode, SurfaceId, Terminal,
 	prompt_bar::{BarLook, BarState},
 };
 use stencil_ui::{
@@ -231,17 +231,20 @@ pub use self::{
 	commands::CommandPart,
 	copy::{CopyOutcome, PagedCopy},
 	inline::Control,
-	keys::{Keyboard, OptionAsAlt},
+	keys::{Keyboard, OptionAsAlt, send_key, typed_char},
 	prompt::{PromptGlyphs, PromptSample},
 	rail::Scrub,
 	surfaces::Cover,
 	track::bar_down,
-	typing::{keydown, release_held, release_ready},
+	typing::{
+		finish_composition, keydown, keyup, press_key, press_unfocused, release_held, release_ready,
+	},
+	wheel::coasting,
 };
 use self::{
 	compose::Composition,
-	keys::{Press, page_scrollback, press, send_key, term_mods},
-	look::{cell_text, in_word},
+	keys::{Press, page_scrollback, press, term_mods},
+	look::cell_text,
 	paint::{Face, Frame, Row, Source},
 	pointer::{pointerdown, pointermove, pointerup},
 	segments::{Layout, Pos, Span},
@@ -272,7 +275,7 @@ const WHEEL_MAX: i32 = 24;
 /// How long the pointer rests on a URL before the host hears of it
 /// ([`TermAction::LinkRested`], ms): passing over a link is no rest.
 const LINK_REST_MS: f64 = 80.0;
-/// How long a glide to a mark takes (ms).
+/// How long a glide to a mark or a prompt takes (ms).
 const GLIDE_MS: f64 = 420.0;
 /// How long the scroll edge takes to follow rows coming or going over the
 /// dock's floor (ms, [`Rise`]).
@@ -426,6 +429,9 @@ pub struct TermPolicy {
 	/// Text typed, committed by an IME, or pasted into the grid before it
 	/// goes to the program: true when the host took it instead.
 	pub take_text:     Option<Rc<dyn Fn(&mut Document, NodeId, &str) -> bool>>,
+	/// Takes terminal-bound input that must wait behind an earlier operation.
+	/// Platform key handling and editor-owned text don't go through this hook.
+	pub queue_input:   Option<Rc<dyn Fn(&mut Document, NodeId, Sending<'_>) -> bool>>,
 	/// A key or text is about to go to the program: true when the host took
 	/// it instead.
 	pub sending:       Option<Rc<dyn Fn(&mut Document, NodeId, Sending<'_>) -> bool>>,
@@ -455,6 +461,7 @@ impl PartialEq for TermPolicy {
 			&& rc_eq(&self.pages, &other.pages)
 			&& rc_eq(&self.holds, &other.holds)
 			&& rc_eq(&self.take_text, &other.take_text)
+			&& rc_eq(&self.queue_input, &other.queue_input)
 			&& rc_eq(&self.sending, &other.sending)
 			&& rc_eq(&self.select_text, &other.select_text)
 			&& rc_eq(&self.hold_gesture, &other.hold_gesture)
@@ -472,6 +479,7 @@ impl fmt::Debug for TermPolicy {
 			.field("pages", &self.pages.as_ref().map(|_| ".."))
 			.field("holds", &self.holds.as_ref().map(|_| ".."))
 			.field("take_text", &self.take_text.as_ref().map(|_| ".."))
+			.field("queue_input", &self.queue_input.as_ref().map(|_| ".."))
 			.field("sending", &self.sending.as_ref().map(|_| ".."))
 			.field("select_text", &self.select_text.as_ref().map(|_| ".."))
 			.field("hold_gesture", &self.hold_gesture.as_ref().map(|_| ".."))
@@ -711,6 +719,9 @@ pub struct GridMenu {
 	/// ([`stencil_term::Screen::selection_url`]): offered like
 	/// [`GridMenu::link`] when the press is not on a link.
 	pub selection_url: Option<String>,
+	/// The shell command whose block the press landed in, for a host to set
+	/// ([`Grid::command_under`]).
+	pub command:       Option<Arc<PromptBar>>,
 }
 
 /// The link `node` is part of in surface content.
@@ -784,6 +795,9 @@ pub struct Options {
 	/// What a plain right-click over cells does on Windows
 	/// ([`Keyboard::Windows`]).
 	pub right_click:    RightClick,
+	/// Whether rows show right-to-left text in reading order
+	/// ([`BidiMode`]).
+	pub bidi:           BidiMode,
 	/// Each shell command and its output read as one block, a line dividing
 	/// it from the next and a toolbar on it under the pointer (see
 	/// `commands.rs`; off by default).
@@ -802,6 +816,10 @@ pub enum RightClick {
 	/// menu.
 	#[default]
 	Paste,
+	/// Copies the selection and clears it, even while a program tracks the
+	/// mouse. Without a selection, reports the click to a program tracking the
+	/// mouse, else as [`RightClick::Paste`].
+	CopyOrPaste,
 	/// Opens the context menu ([`TermAction::Menu`]), even while a program
 	/// tracks the mouse.
 	Menu,
@@ -817,6 +835,31 @@ pub enum Scrollbar {
 	Always,
 	/// Never; the wheel, keys and Find still scroll (`.tv-bar.never`).
 	Never,
+}
+
+/// Whether rows show right-to-left text in reading order
+/// ([`Options::bidi`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BidiMode {
+	/// Main-screen rows reorder; alternate-screen programs keep their drawn
+	/// order.
+	#[default]
+	Auto,
+	/// Every row reorders.
+	Always,
+	/// No row reorders.
+	Off,
+}
+
+impl BidiMode {
+	/// Whether the rows `screen` shows reorder.
+	const fn reorders(self, screen: &stencil_term::Screen) -> bool {
+		match self {
+			Self::Auto => !screen.alt_screen(),
+			Self::Always => true,
+			Self::Off => false,
+		}
+	}
 }
 
 /// The mouse pointer over a grid's cells ([`Options::pointer`]), kitty's
@@ -848,6 +891,7 @@ impl Default for Options {
 			pointer:        Pointer::Text,
 			scrollbar:      Scrollbar::Auto,
 			right_click:    RightClick::Paste,
+			bidi:           BidiMode::Auto,
 			command_blocks: false,
 		}
 	}
@@ -1066,6 +1110,9 @@ struct Cursor {
 	/// draws wider than its cell, shrunk as the cells shrink it
 	/// ([`paint::cell_fit`]); `None` keeps the grid's.
 	font:          Option<f32>,
+	/// The fill and ink the program gave it ([`look::cursor_tones`]), set on
+	/// its element and its effects over the theme's.
+	tones:         [Option<look::Tone>; 2],
 	/// `.tv-fx`: the cursor's trails and pulses, under the cursor
 	/// ([`Effects`]).
 	fx:            NodeId,
@@ -1160,6 +1207,8 @@ struct Typing {
 	/// The grid never takes keyboard focus nor reports focus to its
 	/// program ([`Grid::set_keyless`]).
 	keyless:   bool,
+	/// The program's prompt in the cells takes prose ([`Grid::set_prose`]).
+	prose:     bool,
 	/// The IME composition as last drawn: inline at the terminal cursor
 	/// ([`compose`]); at a surface caret the host draws it in the editor
 	/// ([`Grid::composition`]).
@@ -1171,6 +1220,10 @@ struct Typing {
 	selection: Option<typing::InputSelection>,
 	/// Predictive local echo for a far-away program ([`predict`]).
 	predict:   predict::Predictor,
+	/// The keys the program was told are down, whose releases it hears.
+	down:      Vec<typing::Down>,
+	/// The key press whose text the text input is about to commit.
+	struck:    Option<typing::Struck>,
 }
 
 /// What fits the cells to the element: font, cell and box.
@@ -1198,6 +1251,8 @@ struct Sizing {
 	/// The element's height as last fitted (px): the dock rides its bottom
 	/// edge, so the content above it moves with every px, not whole rows.
 	box_h:        f32,
+	/// Its bottom edge slides over the rows ([`Grid::fit_covered`]).
+	covered:      bool,
 	/// Requested width before clamping to the latest pane size.
 	aside_want:   Option<f32>,
 	/// Width reserved at the right edge for a sheet in the layer (px,
@@ -1251,9 +1306,12 @@ struct Viewport {
 	/// included) as last laid out: a cleared screen's first row, else the
 	/// row under the live prompt bar.
 	pin:       Option<i64>,
-	/// The cursor's range row as last laid out: the tail keeps it in view
-	/// before the pinned row.
+	/// The cursor's range row as last laid out, or the last one in use while
+	/// the pane's foot slides over the rows ([`Grid::fit_covered`]): the tail
+	/// keeps it in view before the pinned row.
 	cursor_at: i64,
+	/// That foot has reached the last row in use, which moves up with it.
+	on_foot:   bool,
 	/// The scroll position kept across draws.
 	pos:       Pos,
 	/// Content y of the viewport's top as last drawn (px).
@@ -1270,10 +1328,32 @@ struct Viewport {
 	/// the end ([`Grid::hold_place`]), and maintained by the UI engine across
 	/// layouts.
 	spot:      Option<Hold>,
+	/// Whether the owning chat was asleep at the last draw.
+	asleep:    Option<bool>,
+	resume:    Option<Resume>,
 	/// The last layout cut the position it wanted short at the content's
 	/// ends (the held content below what is laid out): the hold stays for
 	/// when the content is tall enough again.
 	clamped:   bool,
+}
+
+/// A line relative to one of an item's descendants, once mounted.
+#[derive(Clone, Copy)]
+pub struct ItemAnchor {
+	/// Which descendants form the sequence.
+	pub selector: &'static str,
+	/// The descendant's position in that sequence.
+	pub index:    usize,
+	/// Pixels from its top.
+	pub offset:   f32,
+}
+
+/// A new owner has no height until layout. Keep the target independent
+/// of the provisional scroll position until the grid can take a hold.
+#[derive(Clone, Copy)]
+enum Resume {
+	FromEnd(f64),
+	Item { main: NodeId, index: usize, offset: f32, within: Option<ItemAnchor> },
 }
 
 /// Scrolling under way: wheel travel, glides and the rubber band.
@@ -1290,7 +1370,7 @@ struct Scrolling {
 	/// [`Self::motion`] heads for the content's end: output arriving while
 	/// it glides moves its destination along, so it lands tail-locked.
 	wheel_end: bool,
-	/// A glide to a mark under way.
+	/// A glide to a mark or a prompt under way.
 	glide:     Option<Glide>,
 }
 
@@ -1364,26 +1444,16 @@ struct Track {
 	tick_at:    Vec<Tick>,
 }
 
-/// The back-to-live pill: how far back the view is and the live turn.
+/// The back-to-live pill: how far back the view is.
 #[derive(Default)]
 struct Pill {
 	/// "N lines below" in the back-to-live pill.
-	back:  NodeId,
+	back: NodeId,
 	/// `.tv-back`, the back-to-live pill (it floats above the dock).
-	el:    NodeId,
-	/// The pill's live turn ("turn 11"), shown while the program works
-	/// ([`Grid::set_live`]) on a phone.
-	turn:  NodeId,
-	/// The program works on its last mark's turn ([`Grid::set_live`]).
-	live:  bool,
-	/// The marks the live turn was last counted from (the pill's "turn N").
-	turns: usize,
-	/// The view is a screen or more back from the live end (`.far`): a
-	/// phone shows the back pill only from there.
-	far:   bool,
+	el:   NodeId,
 	/// Rows between the view and the live end, as the back pill counts
 	/// them (0: at the end, pill hidden).
-	up:    usize,
+	up:   usize,
 }
 
 /// The pointer on the cells: presses, links, drags and mouse reports.
@@ -1421,8 +1491,9 @@ struct Mouse {
 	pointer:       Option<Vec2>,
 	/// An auto-scroll tick is scheduled.
 	auto:          bool,
-	/// The button reported to the program as held (mouse tracking).
-	held:          Option<MouseButton>,
+	/// The buttons reported to the program as held (mouse tracking), in the
+	/// order they went down.
+	held:          Vec<MouseButton>,
 }
 
 /// Fingers on the grid: pans, flicks, touch selection and controls.
@@ -1542,21 +1613,43 @@ struct Tick {
 	label: Rc<str>,
 }
 
-/// A glide to a mark: the view eases from where it was to the mark, which
-/// is found again every frame so it follows the content settling under it
-/// (blocks measured on the way).
+/// A glide to a mark or a prompt: the view eases from where it was to its
+/// aim, which is found again every frame so it follows the content settling
+/// under it (blocks measured, output arriving on the way).
 #[derive(Clone, Copy, Debug)]
 struct Glide {
 	/// The scroll position it started from (content y).
 	from:  f64,
-	/// The mark's block.
-	key:   SurfaceId,
-	/// The mark's index in the block's marks.
-	index: usize,
-	/// It heads for the reply after the mark ([`Grid::scroll_to_reply`]).
-	reply: bool,
+	/// Where it heads.
+	aim:   Aim,
 	/// Document time it started.
 	start: f64,
+}
+
+/// What a [`Glide`] heads for.
+#[derive(Clone, Copy, Debug)]
+enum Aim {
+	/// A mark of a surface block.
+	Mark {
+		/// The mark's block.
+		key:   SurfaceId,
+		/// The mark's index in the block's marks.
+		index: usize,
+		/// The reply after the mark instead ([`Grid::scroll_to_reply`]).
+		reply: bool,
+	},
+	/// A shell prompt.
+	Prompt {
+		/// The absolute line it starts on.
+		line:       u64,
+		/// [`stencil_term::Screen::history_generation`] at the glide's last
+		/// step: `line` is the prompt's while the lines through it kept their
+		/// numbers since.
+		generation: u64,
+		/// The screen's width when it started: rewrapped to another, the
+		/// line is no longer the prompt's.
+		cols:       u16,
+	},
 }
 
 /// One surface block: the host element of a surface's `main` region, drawn
@@ -1741,7 +1834,6 @@ impl Grid {
 			mut input,
 			mut pill,
 			mut back,
-			mut turn,
 			mut dock,
 			mut fx_top,
 			mut cover,
@@ -1750,7 +1842,7 @@ impl Grid {
 			mut grip,
 			mut grip_title,
 			mut grip_sub,
-		] = [NodeId::default(); 21];
+		] = [NodeId::default(); 20];
 		let root = doc.create(Tag::Div);
 		doc.append(parent, root);
 		ui!(patch doc, root =>
@@ -1770,8 +1862,6 @@ impl Grid {
 				</div>
 				<button ref={&mut pill} class="tv-back" aria-label={stencil_i18n::tr!("grid.back_to_live")}>
 					<span ref={&mut back} class="lbl"/>
-					<span class="latest">{stencil_i18n::tr!("grid.latest")}</span>
-					<span ref={&mut turn} class="turn"/>
 				</button>
 				<div ref={&mut dock} class="tv-dock"/>
 				<div ref={&mut fx_top} class="tv-fx top" aria-hidden="true"/>
@@ -1795,6 +1885,7 @@ impl Grid {
 		doc.on_event(root, EventKind::PointerUp, move |doc, ev| pointerup(doc, root, ev));
 		doc.on_event(root, EventKind::Wheel, move |doc, ev| wheel(doc, root, ev));
 		doc.on_event(input, EventKind::KeyDown, move |doc, ev| keydown(doc, root, ev));
+		doc.on_event(input, EventKind::KeyUp, move |doc, ev| keyup(doc, root, ev));
 		doc.on_event(input, EventKind::Input, move |doc, ev| typing::input(doc, root, ev));
 		// A finger on the pill catches a coasting flick, as one on the cells
 		// does ([`pointerdown`]), which this press never reaches.
@@ -1830,10 +1921,11 @@ impl Grid {
 			}
 		});
 		// A contact the system took away (a pinch, an OS gesture) ends the
-		// finger's pan.
+		// finger's pan, and its press selected nothing.
 		doc.on_event(root, EventKind::PointerCancel, move |doc, _| {
 			run_bare(doc, root, |grid, doc| {
 				grid.fingers.touch = None;
+				grid.mouse.surface_press = false;
 				touchsel::cancel(doc, grid);
 			});
 		});
@@ -1883,12 +1975,13 @@ impl Grid {
 				grip: rail::Grip { el: grip, title: grip_title, sub: grip_sub },
 				..Track::default()
 			},
-			pill: Pill { el: pill, back, turn, ..Pill::default() },
+			pill: Pill { el: pill, back, ..Pill::default() },
 			mouse: Mouse::default(),
 			fingers: Fingers::default(),
 			flash: Flash { flashes, chip, pulse, ..Flash::default() },
 		};
 		grid.set_options(doc, Options::default());
+		grid.sync_text_traits(doc);
 		grid
 	}
 
@@ -1914,18 +2007,25 @@ impl Grid {
 			});
 			self.repaint(ui);
 		}
+		if options.bidi != self.options.bidi {
+			ui.update_painted::<Cells, _>(self.drawn.rows_el, |cells| {
+				cells.frame.invalidate();
+			});
+			self.repaint(ui);
+		}
 		let sizing = |o: &Options| (o.line_height, o.cell_width, o.cell_height);
 		if sizing(&options) != sizing(&self.options) {
 			self.sizing.metrics = None;
 		}
-		ui.set_ime(self.typing.input, options.ime);
 		ui.toggle_class(self.root, "smooth-blink", options.cursor.smooth_blink);
 		ui.toggle_class(self.root, "arrow", options.pointer == Pointer::Arrow);
 		ui.toggle_class(self.track.bar, "always", options.scrollbar == Scrollbar::Always);
 		ui.toggle_class(self.track.bar, "never", options.scrollbar == Scrollbar::Never);
 		if options.command_blocks != self.commands.is_some() {
 			if let Some(commands) = self.commands.take() {
-				commands.unmount(ui);
+				if commands.unmount(ui) {
+					self.focus(ui);
+				}
 			} else {
 				self.commands = Some(commands::Commands::mount(ui, self.body, self.surfaces.blocks_el));
 			}
@@ -1933,11 +2033,8 @@ impl Grid {
 		let (old, new) = (self.options.cursor, options.cursor);
 		self.cursor.restyled |=
 			(old.shape, old.programs, old.blink) != (new.shape, new.programs, new.blink);
-		let respell = options.autocorrect != self.options.autocorrect;
 		self.options = options;
-		if respell {
-			self.spellcheck(ui);
-		}
+		self.sync_text_traits(ui);
 		self.style_composer(ui);
 		self.font_style(ui);
 	}

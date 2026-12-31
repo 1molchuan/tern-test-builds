@@ -40,7 +40,7 @@ use std::{
 	},
 };
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use stencil_hash::{HashMap as FastHashMap, HashSet as FastHashSet};
 use xutf::Text as _;
 
@@ -262,7 +262,7 @@ impl SubtreeCounts {
 /// collected in the same pass as applying or pre-building the frame.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FrameNamed {
-	/// Blob ids named by `image` nodes and `editor`/`input` `decor` ranges.
+	/// The ids of the blobs those nodes draw ([`super::drawn_blobs`]).
 	pub(crate) blobs: Vec<String>,
 	/// Ids of `media` nodes added or whose `path`/`rev` was set.
 	pub(crate) media: Vec<Arc<str>>,
@@ -1131,6 +1131,14 @@ impl Document {
 		node.version <= self.restored
 	}
 
+	/// Whether this node came with a restored snapshot, however it changed
+	/// since: the program that drew it goes on. False for one the program
+	/// added as the host watched, or in a document it opened anew.
+	#[must_use]
+	pub const fn born_in_snapshot(&self, node: &Node) -> bool {
+		node.born <= self.restored
+	}
+
 	/// Records the snapshot provenance of the just-replayed nodes.
 	pub(crate) const fn mark_restored(&mut self) {
 		self.restored = self.version;
@@ -1467,6 +1475,67 @@ impl Document {
 		}
 	}
 
+	/// The program is unreachable and the window keeps what it showed: what
+	/// `dock` and `layer` hold joins the end of `main`, overlays as cards, so
+	/// all of it scrolls, copies and is found as transcript. Toasts, the
+	/// focus and the text of secret fields go, and so do pickers and settings
+	/// pages: they size to what holds them, so in `main` they would cover or
+	/// stretch the transcript, and only the program closes them.
+	pub(crate) fn keep_lost(&mut self) {
+		self.focus = None;
+		self.reveal = None;
+		self.scroll = None;
+		self.suspended = false;
+		self.bump_doc();
+		let gone: Vec<Arc<str>> = self
+			.nodes
+			.values()
+			.filter(|node| matches!(node.kind, Kind::Toast | Kind::Picker | Kind::Prefs))
+			.map(|node| Arc::clone(&node.id))
+			.collect();
+		for id in gone {
+			self.apply_frame(&[json!(["del", &*id])], 0);
+		}
+		for region in ["dock", "layer"] {
+			let Some(node) = self
+				.nodes
+				.get(region)
+				.filter(|n| n.parent.as_deref() == Some(&*self.root))
+			else {
+				continue;
+			};
+			let mut ops = Vec::new();
+			if !node.children.is_empty() && !self.nodes.contains_key("main") {
+				ops.push(json!(["add", "main", &*self.root, null, {"id": "main", "k": "col"}]));
+			}
+			ops.extend(
+				node
+					.children
+					.iter()
+					.map(|id| json!(["move", &**id, "main", null])),
+			);
+			ops.push(json!(["del", region]));
+			self.apply_frame(&ops, 0);
+		}
+		let secrets: Vec<Value> = self
+			.nodes
+			.values()
+			.filter(|node| secret(node) && node.has_text())
+			.map(|node| json!(["set", &*node.id, {"text": null}]))
+			.collect();
+		self.apply_frame(&secrets, 0);
+		let overlays: Vec<Arc<str>> = self
+			.nodes
+			.values()
+			.filter(|node| node.kind == Kind::Overlay)
+			.map(|node| Arc::clone(&node.id))
+			.collect();
+		for id in overlays {
+			self.nodes.get_mut(&id).expect("listed").kind = Kind::Card;
+			self.touch(&id);
+		}
+	}
+
 	/// Hibernation: drops `layer` and any toast or overlay elsewhere outside
 	/// `main` (none would ever be answered), the pending `reveal` and
 	/// `scroll` requests and the suspension. Unlike [`Document::close`],
@@ -1764,16 +1833,7 @@ impl Document {
 		let mut card_dirty = false;
 		let mut media_touched = false;
 		for (key, value) in entries {
-			if kind == Kind::Image
-				&& key == "blob"
-				&& let Some(blob) = value.as_str()
-			{
-				named.blobs.push(blob.to_owned());
-			} else if matches!(kind, Kind::Editor | Kind::Input) && key == "decor" {
-				named
-					.blobs
-					.extend(super::decor_blobs(Some(&value)).map(str::to_owned));
-			} else if kind == Kind::Media && (key == "path" || key == "rev") {
+			if kind == Kind::Media && (key == "path" || key == "rev") {
 				media_touched = true;
 			}
 			if key == "role" || key == "composerPart" {
@@ -1813,6 +1873,9 @@ impl Document {
 				}
 			}
 		}
+		named
+			.blobs
+			.extend(super::drawn_blobs(kind, &node.props).map(str::to_owned));
 		if media_touched {
 			named.media.push(Arc::clone(&id));
 		}
@@ -2812,6 +2875,11 @@ impl Document {
 	}
 }
 
+/// Whether `node` is a field that masks what is typed.
+fn secret(node: &Node) -> bool {
+	node.prop("secret").and_then(Value::as_bool) == Some(true)
+}
+
 /// What the last snapshot serialized of a document's blocks (the children
 /// of its root's children: `main`'s transcript blocks, the dock's rows) by
 /// id, for the next one to copy those whose stamps have not moved
@@ -3150,19 +3218,12 @@ fn push_built_node(
 		if value.get("age").is_some_and(Value::is_number) {
 			nested.push((key.clone(), now));
 		}
-		if kind == Kind::Image
-			&& key == "blob"
-			&& let Some(blob) = value.as_str()
-		{
-			sink.named.blobs.push(blob.to_owned());
-		} else if matches!(kind, Kind::Editor | Kind::Input) && key == "decor" {
-			sink
-				.named
-				.blobs
-				.extend(super::decor_blobs(Some(value)).map(str::to_owned));
-		}
 		props_weight += key.len() + value_weight(value);
 	}
+	sink
+		.named
+		.blobs
+		.extend(super::drawn_blobs(kind, &props).map(str::to_owned));
 	if kind == Kind::Media {
 		sink.named.media.push(Arc::clone(&id));
 	}

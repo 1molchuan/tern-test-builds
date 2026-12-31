@@ -37,8 +37,8 @@ pub(crate) const CONFIG: Config<'static> = Config {
 };
 
 /// The product a distribution replaces.
-#[cfg(desktop)]
-const PRODUCT: &str = "tern";
+#[cfg(native)]
+pub(crate) const PRODUCT: &str = "tern";
 
 impl Config<'_> {
 	/// Whether this is a distribution of one's own.
@@ -63,17 +63,18 @@ impl Config<'_> {
 	}
 }
 
-#[cfg(desktop)]
+#[cfg(native)]
 impl<'a> Config<'a> {
 	/// The build service `product` comes from.
 	pub(crate) fn origin(self, product: &str) -> &'a str {
 		match self.own {
 			Some((origin, _)) if product == PRODUCT => origin,
-			_ => crate::update::DEFAULT_BUILD_URL,
+			_ => crate::service::DEFAULT_BUILD_URL,
 		}
 	}
 
 	/// The one key `product`'s manifests count with; `None`: Stencil's.
+	#[cfg(desktop)]
 	pub(crate) fn key(self, product: &str) -> Option<&'a str> {
 		self.own.filter(|_| product == PRODUCT).map(|(_, key)| key)
 	}

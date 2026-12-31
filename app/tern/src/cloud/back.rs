@@ -830,6 +830,9 @@ fn return_run(
 	};
 	let check = || check(cancel);
 	check()?;
+	// The machine is reached through the relay alone: it is not resumed
+	// while the setting is off.
+	remote::cloud_gate()?;
 	emit(Event::Step(stencil_i18n::tr!("daemon.cloud_back.resuming_machine").into_owned()));
 	if order
 		.provider
@@ -995,6 +998,7 @@ fn return_run(
 		plugin: None,
 		limits: None,
 		reopens: None,
+		folder_of: None,
 	});
 	loop {
 		check()?;

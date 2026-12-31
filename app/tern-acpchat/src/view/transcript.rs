@@ -34,33 +34,36 @@ use crate::{
 /// agent node (`<parent>/agent`), which for the thread of a Codex collab
 /// call or an agent of a workflow is all there is of its card, a child of any
 /// other call (fast-agent's `parentToolCallId`) directly in its parent's card.
+/// A call nested past `MAX_NESTING` sits in the innermost card that nests.
 /// `None` for an unknown call.
 pub fn tool_node(transcript: &Transcript, id: &str) -> Option<String> {
-	let tool = transcript.tool(id)?;
-	if let Some(parent) = &tool.parent {
-		let card = tool_node(transcript, parent)?;
-		let parent = transcript.tool(parent)?;
-		if parent.name != "task" {
-			// Other calls draw their children after their own body.
-			return Some(format!("{card}.{}", tools::key(id)));
-		}
-		let collab = |call: &Tool| {
-			let input = call.raw_input.as_ref();
-			call.runs_workflow()
-				|| input.is_some_and(|i| {
-					i.get("receiverThreadIds").is_some() || i.get("agentThreadId").is_some()
-				})
-		};
-		if collab(parent) {
-			return Some(format!("{card}.{id}/agent"));
-		}
-		let owner = parent.parent.as_deref().and_then(|id| transcript.tool(id));
-		return Some(if owner.is_some_and(collab) {
-			format!("{card}.{}", tools::key(id))
+	let path = transcript.card_path(id);
+	let mut node = block_node(transcript, &path.first()?.id)?;
+	// Whether `node` is an agent's own, with no card around it.
+	let mut bare = false;
+	for [parent, call] in path.array_windows() {
+		let task = parent.name == "task";
+		let listed = task && parent.lists_agents();
+		node.push('.');
+		if listed {
+			node.push_str(&call.id);
+			node.push_str("/agent");
 		} else {
-			format!("{card}.{}/agent.{}", parent.id, tools::key(id))
-		});
+			// Calls other than an agent's draw their children after their own
+			// body.
+			if task && !bare {
+				node.push_str(&parent.id);
+				node.push_str("/agent.");
+			}
+			node.push_str(&tools::key(&call.id));
+		}
+		bare = listed;
 	}
+	Some(node)
+}
+
+/// The node id of the block drawing top-level call `id`.
+fn block_node(transcript: &Transcript, id: &str) -> Option<String> {
 	transcript.items().iter().find_map(|item| {
 		let Entry::Turn(turn) = &item.entry else {
 			return None;
@@ -137,7 +140,7 @@ pub fn entry(
 		// folds.
 		Entry::Shell(tool) => ui::col()
 			.key(key)
-			.child(tools::node(tool, &tools::Cx { view: cx, transcript, folds: &transcript.folds }))
+			.child(tools::node(tool, &tools::Cx::new(cx, transcript, &transcript.folds)))
 			.into(),
 		Entry::Notice { tone, text, href } => {
 			let mut span = Span::new(text.as_str());
@@ -498,7 +501,7 @@ fn turn(
 	assignments: impl Iterator<Item = (usize, Node<Msg>)>,
 ) -> Vec<Node<Msg>> {
 	let live = turn.status == TurnStatus::Live;
-	let tcx = tools::Cx { view: cx, transcript, folds: &transcript.folds };
+	let tcx = tools::Cx::new(cx, transcript, &transcript.folds);
 	let mut out = Layout {
 		turn:   key,
 		blocks: Vec::with_capacity(turn.blocks.len() + 2),

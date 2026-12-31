@@ -24,6 +24,9 @@
 //! their text. Enter moves to the next field, or submits on the last; it
 //! passes by omp's Other answer to a question it just picked an answer to
 //! (`<key>__other`), so one Enter answers a one-question omp ask.
+//!
+//! A heading that already asks the first question (Codex's async questions)
+//! stands in for that field's title, so the question reads once.
 
 use std::{
 	collections::{BTreeMap, BTreeSet},
@@ -1118,7 +1121,7 @@ impl Ask {
 		for i in self.questions() {
 			let field = &self.fields[i];
 			let question = field.question().to_owned();
-			let question = if self.titled() && !generic(&self.message) {
+			let question = if self.titled() && !self.announces() {
 				self.message.clone()
 			} else {
 				question
@@ -1161,7 +1164,7 @@ impl Ask {
 			.map(|i| {
 				let field = &self.fields[i];
 				let question = field.question();
-				let titled = self.titled() && !generic(&self.message);
+				let titled = self.titled() && !self.announces();
 				Asked {
 					question: if titled { &self.message } else { question },
 					note:     field.note.as_deref().filter(|note| *note != question),
@@ -1353,20 +1356,46 @@ impl Ask {
 			.collect()
 	}
 
+	/// Whether the heading already asks the first field's question: it is that
+	/// field's title, or the title and the count of the other questions, as
+	/// codex-acp words a batch (`Which environment? (+1 more)`).
+	fn heading_asks_first(&self) -> bool {
+		let Some(rest) = self
+			.fields
+			.first()
+			.and_then(|first| self.message.trim().strip_prefix(first.label.trim()))
+		else {
+			return false;
+		};
+		rest.is_empty()
+			|| rest
+				.strip_circumfix(" (+", " more)")
+				.and_then(|count| count.parse::<usize>().ok())
+				.is_some_and(|more| more + 1 == self.questions().len())
+	}
+
+	/// Whether the agent's message says nothing the questions don't.
+	fn announces(&self) -> bool {
+		generic(&self.message) || self.heading_asks_first()
+	}
+
 	/// Whether the sheet's title is the question: one alone, or the one in
 	/// view.
 	fn titled(&self) -> bool {
 		let questions = self.questions();
 		match questions.as_slice() {
-			[one] => !self.fields[*one].typed() && (generic(&self.message) || asks(&self.message)),
-			_ => generic(&self.message) && !self.steps().is_empty(),
+			[one] => {
+				self.heading_asks_first()
+					|| !self.fields[*one].typed() && (generic(&self.message) || asks(&self.message))
+			},
+			_ => self.announces() && !self.steps().is_empty(),
 		}
 	}
 
 	/// What the sheet asks now: the agent's message, or the question in view
 	/// when the message only announces it.
 	pub fn title(&self) -> &str {
-		if generic(&self.message) && self.titled() {
+		if self.announces() && self.titled() {
 			let at = self.in_view(&self.steps()).start;
 			self.fields[at].question()
 		} else {
@@ -1523,7 +1552,8 @@ impl Ask {
 		} else {
 			("omp.ask.field", "omp.ask.heading")
 		};
-		let titled = field.companion.is_none() && self.titled();
+		let titled =
+			field.companion.is_none() && (self.titled() || i == 0 && self.heading_asks_first());
 		let question = field.question();
 		let mut col = ui::col().role(role).gap("sm").key(key.as_str());
 		if !titled {
@@ -1949,7 +1979,10 @@ impl Overlay for Ask {
 				if key == REVIEW {
 					self.review = true;
 					self.draft = None;
-				} else if let Some(i) = Self::field_of(&key) {
+				} else if let Some(i) = Self::field_of(&key)
+					// A focus event can still name a field from the previous Ask.
+					&& i < self.fields.len()
+				{
 					self.go_to(i);
 				}
 				Step::Stay
@@ -1986,6 +2019,76 @@ mod tests {
 		}))
 		.expect("a valid form");
 		Ask::new(json!(7), "Questions".into(), &form)
+	}
+
+	/// The heading and the field titles on the sheet, in order.
+	fn titles(ask: &Ask) -> Vec<String> {
+		let sheet = ask.node("dock.composer.dialog.ask");
+		let heading = all(&sheet, "md")
+			.into_iter()
+			.filter_map(|node| node.props().get("text")?.as_str().map(str::to_owned));
+		let labels = all(&sheet, "text")
+			.into_iter()
+			.filter(|node| {
+				node
+					.props()
+					.get("role")
+					.is_some_and(|role| role == "omp.ask.heading" || role == "omp.ask.label")
+			})
+			.filter_map(|node| node.props()["spans"][0]["t"].as_str().map(str::to_owned));
+		heading.chain(labels).collect()
+	}
+
+	/// The sheet codex-acp's async questions open: `message` over a choice
+	/// with its note, and `more`.
+	fn codex_async(message: &str, more: Option<Value>) -> Ask {
+		let mut properties = json!({
+			"question_0": {"type": "string", "title": "Which environment?", "oneOf": [
+				{"const": "Staging", "title": "Staging"},
+				{"const": "None of the above", "title": "None of the above"},
+			], "_meta": {"codex": {"isOther": true}}},
+			"question_0_note": {"type": "string", "title": "Additional answer or note", "_meta": {"codex": {"questionId": "question_0", "role": "user_note"}}},
+		});
+		if let Some(more) = more {
+			properties["question_1"] = more;
+		}
+		let form: acp::ElicitationFormMode = serde_json::from_value(json!({
+			"sessionId": "s1",
+			"requestedSchema": {"type": "object", "properties": properties},
+		}))
+		.expect("a valid form");
+		Ask::new(json!(7), message.into(), &form)
+	}
+
+	#[test]
+	fn a_heading_that_asks_the_first_question_is_its_title() {
+		const NOTE: &str = "Additional answer or note";
+		assert_eq!(titles(&codex_async("Which environment?", None)), ["Which environment?", NOTE]);
+		assert_eq!(titles(&codex_async(" Which environment?\n", None))[1..], [NOTE]);
+
+		// Several come one at a time, each its sheet's title.
+		let second = json!({"type": "string", "title": "Anything else?"});
+		let mut batch = codex_async("Which environment? (+1 more)", Some(second));
+		assert_eq!(titles(&batch), ["Which environment?", NOTE]);
+		batch.action(Action::Focus("f2".into()));
+		assert_eq!(titles(&batch), ["Anything else?"]);
+	}
+
+	#[test]
+	fn a_heading_that_asks_something_else_leaves_every_title() {
+		const NOTE: &str = "Additional answer or note";
+		for message in
+			["Codex has a question", "Which environment? Pick one", "Which environment? (+4 more)"]
+		{
+			assert_eq!(titles(&codex_async(message, None)), [message, "Which environment?", NOTE]);
+		}
+		// Another question's title is not this one's.
+		let second = Some(json!({"type": "string", "title": "Anything else?"}));
+		assert_eq!(titles(&codex_async("Anything else?", second)), [
+			"Anything else?",
+			"Which environment?",
+			NOTE
+		]);
 	}
 
 	/// A key that types `c`.
@@ -2178,6 +2281,19 @@ mod tests {
 			},
 			_ => panic!("the sheet submits"),
 		}
+	}
+
+	#[test]
+	fn stale_focus_keeps_typing_in_the_current_ask_field() {
+		let mut ask = form(json!({
+			"type": "object",
+			"properties": {"city": {"type": "string"}, "country": {"type": "string"}},
+		}));
+		ask.action(Action::Focus("f1".into()));
+		type_text(&mut ask, "Ja");
+		ask.action(Action::Focus("f2".into()));
+		type_text(&mut ask, "pan");
+		assert_eq!(accepted(ask.key_press(&Key::named("enter"))), json!({"country": "Japan"}));
 	}
 
 	#[test]

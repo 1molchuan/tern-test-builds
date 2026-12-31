@@ -20,6 +20,10 @@ use objc2::{
 	runtime::{AnyObject, Bool, ProtocolObject, Sel},
 	sel,
 };
+#[cfg(feature = "tray")]
+use objc2_app_kit::{
+	NSAccessibility, NSCellImagePosition, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
+};
 use objc2_app_kit::{
 	NSAllRomanInputSourcesLocaleIdentifier, NSAppearanceCustomization, NSAppearanceNameAqua,
 	NSAppearanceNameDarkAqua, NSApplication, NSCursor, NSDragOperation, NSDraggingContext,
@@ -27,10 +31,8 @@ use objc2_app_kit::{
 	NSMenu, NSMenuItem, NSResponder, NSScreen, NSTextCursorAccessoryPlacement, NSTextInputClient,
 	NSTouch, NSTouchPhase, NSTouchTypeMask, NSTrackingArea, NSTrackingAreaOptions, NSView,
 	NSViewFrameDidChangeNotification, NSViewLayerContentsPlacement, NSViewLayerContentsRedrawPolicy,
-	NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
+	NSWindowStyleMask, NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
 };
-#[cfg(feature = "tray")]
-use objc2_app_kit::{NSCellImagePosition, NSStatusBar, NSStatusItem, NSVariableStatusItemLength};
 use objc2_foundation::{
 	MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey, NSDate, NSNotification,
 	NSNotificationCenter, NSObject, NSObjectProtocol, NSPoint, NSRange, NSRangePointer, NSRect,
@@ -48,8 +50,8 @@ use super::{
 	drag::{self, DropTarget, Outgoing, Source},
 	host::Host,
 	input::{
-		self, edit_command, key_event, modifier_key_down, modifiers, pc_command, scroll_delta,
-		scroll_phase, swipe_direction, unbound_command, utf16_len,
+		self, edit_command, key_event, modifiers, pc_command, scroll_delta, scroll_phase,
+		swipe_direction, unbound_command, utf16_len,
 	},
 	menu::{self, Built, Mode},
 	system, window,
@@ -84,6 +86,37 @@ pub struct ViewConfig {
 	pub text_accessories: bool,
 }
 
+/// A window's full screen. macOS refuses the second of two transitions at
+/// once, as when a relaunch reopens several full-screen windows, so a toggle
+/// waits until no window is entering or leaving it.
+#[derive(Default)]
+struct FullScreen {
+	/// Entering or in full screen.
+	on:    Cell<bool>,
+	/// Entering or leaving it.
+	moves: Cell<bool>,
+	/// Asked to toggle, not started yet.
+	waits: Cell<bool>,
+}
+
+impl FullScreen {
+	/// Asks to toggle, or takes back a toggle that waits.
+	fn toggle(&self) {
+		self.waits.set(!self.waits.get());
+	}
+
+	/// Whether the window is in full screen once the toggle that waits ran.
+	const fn wanted(&self) -> bool {
+		self.on.get() != self.waits.get()
+	}
+
+	/// Whether to start the toggle that waits, given that a window is
+	/// `moving`; once.
+	fn starts(&self, moving: bool) -> bool {
+		!moving && self.waits.take()
+	}
+}
+
 /// The app together with the host handle it is called with.
 pub struct Client {
 	/// The application.
@@ -105,7 +138,8 @@ pub enum Deferred {
 	Zoom,
 	/// `zoom:` unless zoomed or in full screen.
 	Maximize,
-	/// `toggleFullScreen:`.
+	/// `toggleFullScreen:` if the toggle still waits and no window's
+	/// transition runs.
 	ToggleFullScreen,
 	/// Close the window (`close`, which skips `windowShouldClose:`).
 	Close,
@@ -249,6 +283,8 @@ impl Clock {
 enum Queued {
 	/// An event to deliver.
 	Event(Event),
+	/// A replacement needs the app's answer before falling back to keys.
+	Replace { suffix: String, text: String },
 	/// A resize (+ synchronous frame) to run; `coalesce` as passed to
 	/// [`StencilView::notify_resize`].
 	Resize { coalesce: bool },
@@ -272,6 +308,8 @@ pub struct ViewIvars {
 	/// Inside the `attach` of a window that shows once attached: its frames
 	/// draw and present as on screen ([`StencilView::opening`]).
 	opening: Cell<bool>,
+	/// AppKit is ordering the window front ([`StencilView::while_showing`]).
+	showing: Cell<bool>,
 	/// Events and resizes that arrived re-entrantly.
 	queued: RefCell<Vec<Queued>>,
 	/// A [`Proxy::wake`](crate::Proxy::wake) waits on the main queue; shared
@@ -281,6 +319,9 @@ pub struct ViewIvars {
 	clock: RefCell<Option<Clock>>,
 	/// The cap the app asked the clock for ([`StencilView::set_frame_rate`]).
 	frame_rate: Cell<Option<f64>>,
+	/// Ambient cap actually applied to a built-in display link, not a
+	/// requested rate on an external screen or a fallback timer.
+	link_rate: Cell<Option<f64>>,
 	/// User frame cap, independent of the preferred display-link range.
 	frame_gate: crate::FrameGate,
 	/// Frames run unpaced ([`StencilView::set_paced`]): a
@@ -338,6 +379,11 @@ pub struct ViewIvars {
 	ime: Cell<bool>,
 	/// Keys' editing commands are what PCs bind them to (`set_pc_keys`).
 	pc_keys: Cell<bool>,
+	/// Held keys type again instead of going to the input system
+	/// (`set_key_repeat`).
+	key_repeat: Cell<bool>,
+	/// Right Option supplies the Control role instead of Option.
+	right_option_as_control: Cell<bool>,
 	/// Current IME marked text.
 	marked: RefCell<String>,
 	/// IME selection inside `marked`, in UTF-16 units.
@@ -348,11 +394,14 @@ pub struct ViewIvars {
 	typed: RefCell<String>,
 	/// Inside `viewWillStartLiveResize` / `viewDidEndLiveResize`.
 	live_resizing: Cell<bool>,
-	/// Entering or in full screen.
-	fullscreen: Cell<bool>,
+	/// Whether the window is in full screen, moving or waiting to.
+	fullscreen: FullScreen,
 	/// The window's frame (screen coordinates) before `zoom:` last zoomed
 	/// it, until it zooms back.
 	unzoomed: Cell<Option<NSRect>>,
+	/// The window's frame (screen coordinates) before it last entered full
+	/// screen.
+	windowed: Cell<NSRect>,
 	/// Last reported dark appearance.
 	dark: Cell<bool>,
 	/// Last reported Reduce Motion setting.
@@ -430,10 +479,12 @@ impl ViewIvars {
 			client: RefCell::new(None),
 			attached: Cell::new(false),
 			opening: Cell::new(false),
+			showing: Cell::new(false),
 			queued: RefCell::new(Vec::new()),
 			wake_queued: Arc::new(AtomicBool::new(false)),
 			clock: RefCell::new(None),
 			frame_rate: Cell::new(None),
+			link_rate: Cell::new(None),
 			frame_gate: crate::FrameGate::default(),
 			unpaced: Cell::new(false),
 			unpaced_gate: crate::Unpaced::default(),
@@ -458,12 +509,15 @@ impl ViewIvars {
 			caret: Cell::new(None),
 			ime: Cell::new(true),
 			pc_keys: Cell::new(false),
+			key_repeat: Cell::new(false),
+			right_option_as_control: Cell::new(false),
 			marked: RefCell::new(String::new()),
 			marked_selection: Cell::new(NSRange::new(0, 0)),
 			typed: RefCell::new(String::new()),
 			live_resizing: Cell::new(false),
-			fullscreen: Cell::new(false),
+			fullscreen: FullScreen::default(),
 			unzoomed: Cell::new(None),
+			windowed: Cell::new(NSRect::ZERO),
 			dark: Cell::new(false),
 			reduce_motion: Cell::new(false),
 			reduce_transparency: Cell::new(false),
@@ -700,7 +754,7 @@ define_class!(
 				precise,
 				phase: scroll_phase(event.phase()),
 				momentum: scroll_phase(event.momentumPhase()),
-				mods: modifiers(event.modifierFlags()),
+				mods: self.modifiers(event.modifierFlags()),
 			};
 			self.dispatch_ns(event, scroll);
 		}
@@ -795,6 +849,8 @@ define_class!(
 			if super::webinput::stray(event) {
 				return Bool::YES;
 			}
+			let remapped = self.remapped_key_event(event);
+			let event = remapped.as_deref().unwrap_or(event);
 			let iv = self.ivars();
 			// AppKit may ask again for the same key-down (unclaimed ⌘ keys come
 			// back up to three times); the app sees it once.
@@ -824,9 +880,27 @@ define_class!(
 			if super::webinput::stray(event) {
 				return;
 			}
+			let remapped = self.remapped_key_event(event);
+			let event = remapped.as_deref().unwrap_or(event);
 			if !self.passed_equivalent(event) && self.dispatch_ns(event, key_event(event, true)) {
 				// The app moved on from what the input system typed.
 				self.ivars().typed.borrow_mut().clear();
+				return;
+			}
+			// A held key types again. The input system would read the repeats as
+			// press-and-hold; a composition still gets them, and so does a key
+			// the input method typed as other text (full-width `，` for `,`).
+			if event.isARepeat()
+				&& self.ivars().key_repeat.get()
+				&& self.ivars().marked.borrow().is_empty()
+				&& self.is_first_responder()
+				&& let Some(text) = input::repeated_text(
+					event.modifierFlags(),
+					event.characters().map_or_default(|chars| chars.to_string()),
+				)
+				&& *self.ivars().typed.borrow() == text
+			{
+				self.dispatch_ns(event, Event::Text(text));
 				return;
 			}
 			// A key a web view left unhandled comes up the responder chain
@@ -845,6 +919,8 @@ define_class!(
 			if super::webinput::stray(event) {
 				return;
 			}
+			let remapped = self.remapped_key_event(event);
+			let event = remapped.as_deref().unwrap_or(event);
 			if !self.dispatch_ns(event, key_event(event, false)) {
 				// SAFETY: forwarding the same selector and argument to NSView.
 				let _: () = unsafe { msg_send![super(self), keyUp: event] };
@@ -856,18 +932,17 @@ define_class!(
 			if super::webinput::stray(event) {
 				return;
 			}
-			let code = event.keyCode();
-			let flags = event.modifierFlags();
-			let at = crate::keycodes::from_mac(code);
-			let key = Event::Key {
-				key: Key::from(at),
-				code: at,
-				unshifted: None,
-				chars: String::new(),
-				mods: modifiers(flags),
-				repeat: false,
-				down: modifier_key_down(code, flags),
-			};
+			let iv = self.ivars();
+			// Direction comes from the physical key, not the combined target
+			// flags: releasing right Option must release its key even while
+			// physical Control (or left Option) stays held.
+			let key = input::modifier_event(
+				event,
+				iv.right_option_as_control.get(),
+				iv.pc_keys.get(),
+			);
+			let remapped = self.remapped_key_event(event);
+			let event = remapped.as_deref().unwrap_or(event);
 			if !self.dispatch_ns(event, key) {
 				// SAFETY: forwarding the same selector and argument to NSView.
 				let _: () = unsafe { msg_send![super(self), flagsChanged: event] };
@@ -1004,23 +1079,12 @@ define_class!(
 
 		#[unsafe(method(draggingEntered:))]
 		fn dragging_entered(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
-			self.drag_entered(info)
+			self.drag_entered(info, false)
 		}
 
 		#[unsafe(method(draggingUpdated:))]
 		fn dragging_updated(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
-			let target = &self.ivars().drop_target;
-			if !target.inside() {
-				return self.drag_entered(info);
-			}
-			let mask = info.draggingSourceOperationMask();
-			target.update(mask);
-			self.dispatch(Event::DragOver {
-				pos:     self.drag_pos(info),
-				allowed: drag::ops(mask),
-				mods:    modifiers(NSEvent::modifierFlags_class()),
-			});
-			target.reply()
+			self.drag_updated(info, false)
 		}
 
 		#[unsafe(method(draggingExited:))]
@@ -1030,25 +1094,12 @@ define_class!(
 
 		#[unsafe(method(prepareForDragOperation:))]
 		fn prepare_for_drag_operation(&self, _info: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
-			let accepted = self.ivars().drop_target.accepted().is_some();
-			if !accepted {
-				self.drag_left();
-			}
-			accepted
+			self.accepts_drop()
 		}
 
 		#[unsafe(method(performDragOperation:))]
 		fn perform_drag_operation(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
-			let target = &self.ivars().drop_target;
-			let accepted = target.accepted();
-			if let Some(op) = accepted {
-				target.leave();
-				let data = drag::read(&info.draggingPasteboard());
-				self.dispatch(Event::Drop { pos: self.drag_pos(info), data, op });
-			} else {
-				self.drag_left();
-			}
-			accepted.is_some()
+			self.perform_drop(info)
 		}
 
 		#[unsafe(method(concludeDragOperation:))]
@@ -1113,27 +1164,16 @@ define_class!(
 		fn insert_text(&self, string: &AnyObject, replacement: NSRange) {
 			let text = ns_text(string);
 			let iv = self.ivars();
-			// A composition's commit replaces the marked text; otherwise the
-			// range is in what was typed before (the press-and-hold accent
-			// menu replacing the `e` typed as the key went down with `é`),
-			// which Backspace takes back as typing would.
-			let replaced = if iv.marked.borrow().is_empty() {
-				input::typed_replaced(&iv.typed.borrow(), replacement)
+			// A composition replaces the marked text. Otherwise the accent
+			// menu, for example, replaces a suffix of the previous commit.
+			let suffix = if iv.marked.borrow().is_empty() {
+				input::typed_replaced(&iv.typed.borrow(), replacement).to_owned()
 			} else {
-				0
+				String::new()
 			};
 			self.end_composition();
-			for _ in 0..replaced {
-				self.tap_backspace();
-			}
-			{
-				let mut typed = iv.typed.borrow_mut();
-				typed.clear();
-				typed.push_str(&text);
-			}
-			if !text.is_empty() {
-				self.dispatch(Event::Text(text));
-			}
+			iv.typed.borrow_mut().clone_from(&text);
+			self.commit_text(suffix, text);
 		}
 
 		#[unsafe(method(doCommandBySelector:))]
@@ -1347,8 +1387,36 @@ impl StencilView {
 		iv.accessibility.attached(self);
 	}
 
+	/// Runs `frame` now for a window its app shows right after: the view
+	/// counts as visible meanwhile ([`Self::opening`]), so the frame presents
+	/// ahead of the window, as [`Self::attach`]'s does. A shown window's
+	/// display link takes several refreshes to start, and the window would
+	/// stay empty until its first tick.
+	pub(crate) fn frame_before_showing(&self, frame: impl FnOnce(FrameTime)) {
+		let iv = self.ivars();
+		let now = CACurrentMediaTime();
+		iv.frame_requested.set(false);
+		iv.frame_gate.ran(now);
+		iv.opening.set(true);
+		frame(FrameTime { now, target: now });
+		iv.opening.set(false);
+	}
+
+	/// Runs `show`, which orders the window front: the events AppKit sends
+	/// the app from inside it are not yet the run loop's.
+	pub(crate) fn while_showing(&self, show: impl FnOnce()) {
+		let outer = self.ivars().showing.replace(true);
+		show();
+		self.ivars().showing.set(outer);
+	}
+
+	/// Whether [`Self::while_showing`] runs.
+	pub(crate) fn showing(&self) -> bool {
+		self.ivars().showing.get()
+	}
+
 	/// Whether the view is inside the `attach` of a window that shows once
-	/// attached ([`Host::visible`]).
+	/// attached, or the frame before a window shows ([`Host::visible`]).
 	pub(crate) fn opening(&self) -> bool {
 		self.ivars().opening.get()
 	}
@@ -1423,7 +1491,7 @@ impl StencilView {
 			return;
 		}
 		if let Some(window) = self.window() {
-			let fullscreen = iv.fullscreen.get();
+			let fullscreen = iv.fullscreen.on.get();
 			let native = fullscreen || iv.decorations.get() == Decorations::Server;
 			window::show_traffic_lights(&window, native);
 			if native && !fullscreen {
@@ -1471,7 +1539,7 @@ impl StencilView {
 	pub(crate) fn traffic_lights_inset(&self) -> f64 {
 		let iv = self.ivars();
 		if !iv.config.chrome.is_switchable()
-			|| iv.fullscreen.get()
+			|| iv.fullscreen.on.get()
 			|| iv.decorations.get() == Decorations::Client
 		{
 			return 0.0;
@@ -1490,7 +1558,7 @@ impl StencilView {
 		let iv = self.ivars();
 		if iv.config.chrome.is_frameless() {
 			Decorations::Client
-		} else if iv.fullscreen.get() || iv.config.chrome == Chrome::System {
+		} else if iv.fullscreen.on.get() || iv.config.chrome == Chrome::System {
 			Decorations::Server
 		} else {
 			iv.decorations.get()
@@ -1513,15 +1581,54 @@ impl StencilView {
 	/// full-screen titlebar shows the native traffic lights even where the
 	/// app draws its own.
 	pub(crate) fn set_fullscreen(&self, on: bool) {
-		if self.ivars().fullscreen.replace(on) != on {
+		if self.ivars().fullscreen.on.replace(on) != on {
+			// Already in full screen when it failed to leave it.
+			if on
+				&& let Some(window) = self.window()
+				&& !window.styleMask().contains(NSWindowStyleMask::FullScreen)
+			{
+				self.ivars().windowed.set(window.frame());
+			}
 			self.dispatch(Event::Fullscreen(on));
 		}
 		self.layout_traffic_lights();
 	}
 
+	/// Toggles full screen after the current callback returns and any
+	/// window's transition ended; a second call before that takes it back.
+	pub(crate) fn toggle_fullscreen(&self) {
+		self.ivars().fullscreen.toggle();
+		self.defer(Deferred::ToggleFullScreen);
+	}
+
+	/// Notes that a full-screen transition began or ended.
+	pub(crate) fn set_fullscreen_moves(&self, on: bool) {
+		self.ivars().fullscreen.moves.set(on);
+		if !on {
+			// macOS ignores a toggle of the window whose end it is telling.
+			DispatchQueue::main().post(start_waiting_fullscreen);
+		}
+	}
+
 	/// Entering or in full screen.
 	pub(crate) fn is_fullscreen(&self) -> bool {
-		self.ivars().fullscreen.get()
+		self.ivars().fullscreen.on.get()
+	}
+
+	/// Whether the window is in full screen once a toggle that waits ran.
+	pub(crate) fn wants_fullscreen(&self) -> bool {
+		self.ivars().fullscreen.wanted()
+	}
+
+	/// The frame (screen coordinates) the window had before full screen,
+	/// moved onto the display its Space is on now (Mission Control moves a
+	/// full-screen Space between displays).
+	pub(crate) fn windowed(&self) -> NSRect {
+		let frame = self.ivars().windowed.get();
+		self
+			.window()
+			.and_then(|window| window.screen())
+			.map_or(frame, |screen| window::within(frame, screen.visibleFrame()))
 	}
 
 	/// Notes the frame the window is about to zoom from
@@ -1675,8 +1782,21 @@ impl StencilView {
 				(Some(a), Some(b)) => Some(a.min(b)),
 				(a, b) => a.or(b),
 			};
-			clock.set_rate(rate.filter(|_| builtin));
+			let rate = rate.filter(|_| builtin);
+			clock.set_rate(rate);
+			iv.link_rate
+				.set(rate.filter(|_| ambient.is_some() && matches!(clock, Clock::Link(_))));
 		}
+	}
+
+	/// Whether the link already spaces ambient frames by at least `wait`.
+	pub(crate) fn link_paces(&self, wait: f64) -> bool {
+		let iv = self.ivars();
+		!iv.unpaced.get()
+			&& iv
+				.link_rate
+				.get()
+				.is_some_and(|hz| wait <= hz.recip() + 1e-6)
 	}
 
 	/// Requests a display-link frame, or while unpaced one from the main
@@ -1921,23 +2041,76 @@ impl StencilView {
 		}
 	}
 
-	/// A drag entered the view: asks the app about it.
-	fn drag_entered(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+	/// A drag entered the view. Over a native page, offer the app only
+	/// potential links from other apps, never files or a page's own drags.
+	fn drag_entered(
+		&self,
+		info: &ProtocolObject<dyn NSDraggingInfo>,
+		over_page: bool,
+	) -> NSDragOperation {
+		if over_page && info.draggingSource().is_some() {
+			return NSDragOperation::None;
+		}
+		let kinds = drag::kinds(&info.draggingPasteboard());
+		if over_page && (kinds.files != 0 || !(kinds.urls || kinds.text)) {
+			return NSDragOperation::None;
+		}
 		let target = &self.ivars().drop_target;
 		let mask = info.draggingSourceOperationMask();
 		target.enter(mask);
 		self.dispatch(Event::DragEnter {
-			pos:     self.drag_pos(info),
-			kinds:   drag::kinds(&info.draggingPasteboard()),
+			pos: self.drag_pos(info),
+			kinds,
 			allowed: drag::ops(mask),
-			mods:    modifiers(NSEvent::modifierFlags_class()),
+			mods: self.modifiers(NSEvent::modifierFlags_class()),
 		});
 		target.reply()
 	}
 
+	/// Asks the app again, entering on the first query from a native page.
+	pub(super) fn drag_updated(
+		&self,
+		info: &ProtocolObject<dyn NSDraggingInfo>,
+		over_page: bool,
+	) -> NSDragOperation {
+		let target = &self.ivars().drop_target;
+		if !target.inside() {
+			return self.drag_entered(info, over_page);
+		}
+		let mask = info.draggingSourceOperationMask();
+		target.update(mask);
+		self.dispatch(Event::DragOver {
+			pos:     self.drag_pos(info),
+			allowed: drag::ops(mask),
+			mods:    self.modifiers(NSEvent::modifierFlags_class()),
+		});
+		target.reply()
+	}
+
+	/// Whether the app takes this drop, ending the drag if not.
+	fn accepts_drop(&self) -> bool {
+		let accepted = self.ivars().drop_target.accepted().is_some();
+		if !accepted {
+			self.drag_left();
+		}
+		accepted
+	}
+
+	/// The app can still reject the drop once it sees the pasteboard data.
+	fn perform_drop(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
+		let target = &self.ivars().drop_target;
+		let Some(op) = target.accepted() else {
+			self.drag_left();
+			return false;
+		};
+		target.leave();
+		let data = drag::read(&info.draggingPasteboard());
+		self.dispatch(Event::Drop { pos: self.drag_pos(info), data, op })
+	}
+
 	/// The drag over the view left, was canceled or rejected: forgets it
 	/// and tells the app once.
-	fn drag_left(&self) {
+	pub(super) fn drag_left(&self) {
 		if self.ivars().drop_target.leave() {
 			self.dispatch(Event::DragLeave);
 		}
@@ -1979,7 +2152,7 @@ impl StencilView {
 				pos: DVec2 { x: p.x, y: p.y }.as_vec2(),
 				button,
 				pointer: Pointer { pressure: 0.0, ..source.pointer },
-				mods: modifiers(NSEvent::modifierFlags_class()),
+				mods: self.modifiers(NSEvent::modifierFlags_class()),
 			});
 		}
 		self.dispatch(Event::DragEnded(drag::performed(operation)));
@@ -2019,6 +2192,16 @@ impl StencilView {
 	/// ([`Host::set_pc_keys`]).
 	pub(crate) fn set_pc_keys(&self, on: bool) {
 		self.ivars().pc_keys.set(on);
+	}
+
+	/// See [`Host::set_key_repeat`](super::host::Host::set_key_repeat).
+	pub(crate) fn set_key_repeat(&self, on: bool) {
+		self.ivars().key_repeat.set(on);
+	}
+
+	/// See [`Host::set_right_option_as_control`].
+	pub(crate) fn set_right_option_as_control(&self, on: bool) {
+		self.ivars().right_option_as_control.set(on);
 	}
 
 	/// Turns input methods on (the default) or off in focused text fields.
@@ -2200,13 +2383,9 @@ impl StencilView {
 			(true, true) => NSCellImagePosition::ImageOnly,
 			(false, _) => NSCellImagePosition::NoImage,
 		});
-		// Setting a tool tip, even the same, has AppKit drop the one it
-		// shows without hiding its window: from a menu bar item of an app
-		// in the background that window then floats above every app.
-		let shown = button.toolTip().map(|t| t.to_string());
-		if shown.as_deref() != tray.tooltip.as_deref() {
-			button.setToolTip(tray.tooltip.as_deref().map(NSString::from_str).as_deref());
-		}
+		// VoiceOver's name for the icon, not a tool tip: on macOS 27 AppKit
+		// can leave a status item's floating above every app.
+		button.setAccessibilityLabel(tray.tooltip.as_deref().map(NSString::from_str).as_deref());
 		let built = tray
 			.menu
 			.as_ref()
@@ -2258,6 +2437,8 @@ impl StencilView {
 	/// comes back up to does not deliver it again.
 	#[cfg(feature = "webview")]
 	pub(super) fn page_escape(&self, event: &NSEvent) -> bool {
+		let remapped = self.remapped_key_event(event);
+		let event = remapped.as_deref().unwrap_or(event);
 		if self.dispatch_ns(event, key_event(event, true)) {
 			return true;
 		}
@@ -2274,6 +2455,25 @@ impl StencilView {
 	/// key-down the menu bar gets next.
 	pub(crate) fn hold_key(&self) {
 		self.ivars().key_held.set(self.menus_next());
+	}
+
+	/// The modifiers of `flags`, right Option taken for Control where it acts
+	/// as one, so a click or a scroll agrees with the keys.
+	fn modifiers(&self, flags: NSEventModifierFlags) -> Modifiers {
+		let iv = self.ivars();
+		modifiers(input::right_option_flags(
+			flags,
+			iv.right_option_as_control.get(),
+			iv.pc_keys.get(),
+		))
+	}
+
+	/// A converted native event only when this key uses right Option.
+	/// Keep its timestamp, code and type so key-equivalent deduplication
+	/// recognizes both the original and the converted key-down.
+	fn remapped_key_event(&self, event: &NSEvent) -> Option<Retained<NSEvent>> {
+		let iv = self.ivars();
+		input::right_option_event(event, iv.right_option_as_control.get(), iv.pc_keys.get())
 	}
 
 	/// Whether `event` is the key-down `performKeyEquivalent:` already
@@ -2435,11 +2635,16 @@ impl StencilView {
 			self.pause_clock(!self.streaming(refresh + 1));
 			return;
 		}
+		let requested = iv.frame_requested.get();
 		let target = iv.clock.borrow().as_ref().map(Clock::target_timestamp);
 		if let Some(target) = target {
 			self.draw_requested(refresh, target);
 		}
-		self.pause_clock(!iv.frame_requested.get() && !self.streaming(refresh + 1));
+		// Give streaming output until the next capped tick to request it.
+		// Suspending and restarting the link between writes can skip that
+		// tick. Without a request it runs no app frame and pauses here.
+		let coast = requested && iv.link_rate.get().is_some();
+		self.pause_clock(!coast && !iv.frame_requested.get() && !self.streaming(refresh + 1));
 	}
 
 	/// Whether resizes stream at refresh `refresh`: a synchronous resize
@@ -2570,6 +2775,7 @@ impl StencilView {
 					Queued::Event(event) => {
 						self.dispatch(event);
 					},
+					Queued::Replace { suffix, text } => self.commit_text(suffix, text),
 					Queued::Resize { coalesce } => self.notify_resize(coalesce),
 					Queued::Wake => self.wake(),
 					Queued::Terminate => {
@@ -2616,7 +2822,12 @@ impl StencilView {
 				}
 			},
 			Deferred::ToggleFullScreen => {
-				if let Some(window) = self.window() {
+				let moving = window::open_views()
+					.iter()
+					.any(|view| view.ivars().fullscreen.moves.get());
+				if self.ivars().fullscreen.starts(moving)
+					&& let Some(window) = self.window()
+				{
 					window.toggleFullScreen(None);
 				}
 			},
@@ -2798,7 +3009,7 @@ impl StencilView {
 	fn pointer_button(&self, event: &NSEvent, button: PointerButton, down: bool) {
 		let pos = self.event_pos(event);
 		let mut pointer = input::pointer(event);
-		let mods = modifiers(event.modifierFlags());
+		let mods = self.modifiers(event.modifierFlags());
 		let translated = if down {
 			let activate = self.ivars().click_activates_window.get();
 			if !activate {
@@ -2823,7 +3034,7 @@ impl StencilView {
 			let delta = Event::PointerDelta {
 				dx:   event.deltaX(),
 				dy:   event.deltaY(),
-				mods: modifiers(event.modifierFlags()),
+				mods: self.modifiers(event.modifierFlags()),
 			};
 			self.dispatch_ns(event, delta);
 			return;
@@ -2837,7 +3048,7 @@ impl StencilView {
 			pos:     self.event_pos(event),
 			pressed: NSEvent::pressedMouseButtons() & 0b111 != 0,
 			pointer: input::pointer(event),
-			mods:    modifiers(event.modifierFlags()),
+			mods:    self.modifiers(event.modifierFlags()),
 		};
 		self.dispatch_ns(event, moved);
 	}
@@ -2867,6 +3078,30 @@ impl StencilView {
 			)
 		};
 		self.addTrackingArea(&area);
+	}
+
+	/// Fields can replace the exact suffix. Opaque clients such as a PTY
+	/// still get one Backspace per Unicode scalar followed by the commit.
+	fn commit_text(&self, suffix: String, text: String) {
+		if !suffix.is_empty() {
+			if self.is_busy() {
+				let iv = self.ivars();
+				iv.queued
+					.borrow_mut()
+					.push(Queued::Replace { suffix, text });
+				return;
+			}
+			let erase = suffix.chars().count();
+			if self.dispatch(Event::ReplaceText { suffix, text: text.clone() }) {
+				return;
+			}
+			for _ in 0..erase {
+				self.tap_backspace();
+			}
+		}
+		if !text.is_empty() {
+			self.dispatch(Event::Text(text));
+		}
 	}
 
 	/// A Backspace press and release as the app gets typing one: the key,
@@ -2920,6 +3155,16 @@ pub(super) fn ns_text(object: &AnyObject) -> String {
 	}
 }
 
+/// Starts the full-screen toggles that waited for a window's transition; its
+/// own then holds back those after the first.
+fn start_waiting_fullscreen() {
+	for view in window::open_views() {
+		if view.ivars().fullscreen.waits.get() {
+			view.defer(Deferred::ToggleFullScreen);
+		}
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use std::ptr::NonNull;
@@ -2933,6 +3178,24 @@ mod tests {
 	thread_local! {
 		static FRAME_PENDING: Cell<bool> = const { Cell::new(false) };
 		static DELIVERED_INTERVAL: Cell<Option<f64>> = const { Cell::new(None) };
+	}
+
+	/// A screen block asks for full screen while another window's transition
+	/// runs and ends before that does: its window must not enter afterwards.
+	#[test]
+	fn full_screen_taken_back_while_it_waits_never_starts() {
+		let window = FullScreen::default();
+		window.toggle();
+		assert!(!window.starts(true));
+		assert!(window.wanted(), "the block's end sees full screen to leave");
+		window.toggle();
+		assert!(!window.wanted());
+		assert!(!window.starts(false));
+
+		window.toggle();
+		assert!(!window.starts(true));
+		assert!(window.starts(false), "one still wanted starts");
+		assert!(!window.starts(false), "once");
 	}
 
 	#[test]

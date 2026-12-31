@@ -19,6 +19,10 @@
 //! A client or host from before the bound login still logs in with a
 //! current one.
 //!
+//! With the relay setting off neither side contacts the relay, and a running
+//! service follows the setting by starting again in place. What a relay saw is
+//! asserted on one of the test's own, which needs a process per test (nextest).
+//!
 //! The system service (root: a real login with PAM, `utmpx` and the user's
 //! uid) has its own test, ignored by default because it needs root:
 //! `sudo -E cargo test -p tern --test it remote:: -- --ignored`.
@@ -28,17 +32,17 @@ use std::{
 	io::{BufRead as _, BufReader, Read as _, Write as _},
 	os::unix::fs::PermissionsExt as _,
 	path::{Path, PathBuf},
-	process::{Child, Command, Stdio},
+	process::{Child, ChildStdout, Command, Stdio},
 	sync::{
 		Arc, LazyLock,
-		atomic::{AtomicUsize, Ordering},
+		atomic::{AtomicBool, AtomicUsize, Ordering},
 	},
 	thread,
 	time::{Duration, Instant},
 };
 
 use stencil_color::Rgba8;
-use stencil_net::{pins::KnownHosts, testing::relay::LoopbackRelay};
+use stencil_net::{NodeId, pins::KnownHosts, testing::relay::LoopbackRelay};
 use stencil_sshkey::PrivateKey;
 use stencil_term::{Config, SurfaceEnv, SurfaceMode, Terminal, Theme};
 use stencil_window::{ClipboardData, Doc, Image};
@@ -47,8 +51,11 @@ use tern::{
 	daemon::{
 		client::{Client, LinkState, Update},
 		identity::Method,
-		remote::{Auth, ConnectError, HostSpec, Options, Unreachable, Way, connect_with, use_relay},
-		wire::Spawn,
+		remote::{
+			Auth, ConnectError, HostSpec, Options, Unreachable, Way, connect_with, use_relay,
+			use_settings, warm_relay,
+		},
+		wire::{PluginLaunch, Spawn},
 	},
 	layout::Axis,
 	profile,
@@ -56,7 +63,7 @@ use tern::{
 		Session, Tab,
 		hosts::{self, HostId, host_of},
 	},
-	settings::Settings,
+	settings::{NewBlocks, Settings},
 	view::{self, Tern, file::Where},
 };
 
@@ -93,6 +100,10 @@ struct Server {
 	logins:      Arc<AtomicUsize>,
 	/// Every line of its log so far.
 	log:         Arc<parking_lot::Mutex<Vec<String>>>,
+	/// Where it says, one JSON line per start, how it serves.
+	stdout:      BufReader<ChildStdout>,
+	/// The relay it said it links to when it first started.
+	relay:       serde_json::Value,
 }
 
 impl Server {
@@ -107,6 +118,14 @@ impl Server {
 			}
 			thread::sleep(Duration::from_millis(20));
 		}
+	}
+
+	/// The line it says on standard output when it starts again in place.
+	fn started_again(&mut self) -> serde_json::Value {
+		let mut line = String::new();
+		self.stdout.read_line(&mut line).expect("it starts again");
+		assert!(self.child.try_wait().expect("asks").is_none(), "the same process");
+		serde_json::from_str(&line).unwrap_or_else(|e| panic!("{line:?}: {e}"))
 	}
 
 	/// The first line of its log that `wanted` accepts, once there is one.
@@ -154,7 +173,8 @@ fn launch(command: &mut Command) -> Server {
 		})
 		.expect("spawn");
 	let mut line = String::new();
-	BufReader::new(child.stdout.take().expect("stdout"))
+	let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
+	stdout
 		.read_line(&mut line)
 		.expect("it says where it listens");
 	let said: serde_json::Value =
@@ -177,6 +197,8 @@ fn launch(command: &mut Command) -> Server {
 			.to_owned(),
 		logins,
 		log,
+		stdout,
+		relay: said["relay"].clone(),
 	}
 }
 
@@ -238,6 +260,9 @@ const DAEMON_SOCKET: &str = "daemon.sock";
 fn scratch() -> (Scratch, PathBuf) {
 	let tmp = tempfile::tempdir().expect("tmp");
 	let dir = tmp.path().canonicalize().expect("real path");
+	let config = dir.join("server");
+	std::fs::create_dir(&config).expect("service config directory");
+	crate::english_settings(&config);
 	(Scratch { _tmp: tmp, socket: dir.join(DAEMON_SOCKET) }, dir)
 }
 
@@ -405,6 +430,7 @@ fn spawn(pane: u64, cwd: &Path, program: &str, args: &[&str]) -> Spawn {
 		plugin: None,
 		limits: None,
 		reopens: None,
+		folder_of: None,
 	}
 }
 
@@ -436,6 +462,8 @@ static RELAY: LazyLock<SharedRelay> = LazyLock::new(|| {
 		.expect("spawn");
 	let relay = rx.recv().expect("the relay starts");
 	use_relay(&relay.url, None).expect("the client dials through the relay");
+	// The relay setting is the default (no file), not the developer's.
+	use_settings(Path::new("/nonexistent/tern-remote-tests"));
 	relay
 });
 
@@ -784,6 +812,312 @@ fn a_host_behind_a_proxy_is_reached_by_endpoint_id_through_the_relay() {
 	);
 }
 
+/// A relay of one test's own, the client told to dial through it and to
+/// read its setting from a `client` directory of the test's: what the relay
+/// saw is this test's alone.
+struct OwnRelay {
+	/// Serves it.
+	_runtime: tokio::runtime::Runtime,
+	relay:    LoopbackRelay,
+	/// Its URL.
+	url:      String,
+	/// The client's `settings.json`.
+	settings: PathBuf,
+}
+
+/// Starts an [`OwnRelay`] for the test in `dir`.
+fn own_relay(dir: &Path) -> OwnRelay {
+	let runtime = tokio::runtime::Runtime::new().expect("runtime");
+	let relay = runtime
+		.block_on(LoopbackRelay::start())
+		.expect("the relay starts");
+	let url = relay.url().to_string();
+	use_relay(&url, None).expect("the client dials through the relay");
+	std::fs::create_dir_all(dir.join("client")).expect("config directory");
+	use_settings(&dir.join("client"));
+	OwnRelay { _runtime: runtime, relay, url, settings: dir.join("client/settings.json") }
+}
+
+/// Writes the relay setting of the `settings.json` at `file`.
+fn set_relay(file: &Path, on: bool) {
+	std::fs::create_dir_all(file.parent().expect("a directory")).expect("config directory");
+	std::fs::write(file, format!(r#"{{"relay":{on}}}"#)).expect("settings");
+}
+
+/// Waits until `done`.
+fn eventually(what: &str, done: impl Fn() -> bool) {
+	let deadline = Instant::now() + WAIT;
+	while !done() {
+		assert!(Instant::now() < deadline, "waited for {what}");
+		thread::sleep(Duration::from_millis(20));
+	}
+}
+
+/// A UDP forwarder on loopback to port `to` that drops everything until
+/// opened: a direct way to a host that answers only from then on.
+fn gated(to: u16) -> (u16, Arc<AtomicBool>) {
+	let front = Arc::new(std::net::UdpSocket::bind("127.0.0.1:0").expect("bind"));
+	let port = front.local_addr().expect("address").port();
+	let open = Arc::new(AtomicBool::new(false));
+	let gate = Arc::clone(&open);
+	stencil_thread::Builder::new("udp-gate", stencil_thread::Qos::User)
+		.spawn(move || {
+			let mut backs = std::collections::HashMap::new();
+			let mut buf = vec![0; 1 << 16];
+			while let Ok((n, from)) = front.recv_from(&mut buf) {
+				if !gate.load(Ordering::SeqCst) {
+					continue;
+				}
+				let back = backs.entry(from).or_insert_with(|| {
+					let back = Arc::new(std::net::UdpSocket::bind("127.0.0.1:0").expect("bind"));
+					back.connect(("127.0.0.1", to)).expect("connect");
+					let (replies, front) = (Arc::clone(&back), Arc::clone(&front));
+					stencil_thread::Builder::new("udp-gate-back", stencil_thread::Qos::User)
+						.spawn(move || {
+							let mut buf = vec![0; 1 << 16];
+							while let Ok(n) = replies.recv(&mut buf) {
+								let _ = front.send_to(&buf[..n], from);
+							}
+						})
+						.expect("spawn");
+					back
+				});
+				let _ = back.send(&buf[..n]);
+			}
+		})
+		.expect("spawn");
+	(port, open)
+}
+
+/// A pane on `client` that answers each line typed into it.
+fn answering_pane(client: &Client, pane: u64, dir: &Path) -> Terminal {
+	let script = "echo ready; while read x; do echo got $x; done";
+	let mut term = client.spawn(spawn(pane, dir, "/bin/sh", &["-c", script]), Config::default());
+	wait_for(&mut term, "the pane", |t| t.contains("ready"));
+	term
+}
+
+/// Waits for `client` to lose its link and have it back, then types `word`
+/// into `term`, whose program still runs.
+fn comes_back_with_its_pane(client: &Client, pane: u64, term: &mut Terminal, word: &str) {
+	wait_update(client, "the link coming back", |u| *u == Update::Link(LinkState::Connected));
+	eventually("the pane in sync", || client.in_sync(pane));
+	term.write(format!("{word}\r").as_bytes());
+	let got = format!("got {word}");
+	wait_for(term, "the pane answering", |t| t.contains(&got));
+}
+
+/// A service whose user turned the relay off starts with none, asking
+/// nobody; it refuses a relay named on its command line, and takes `--relay
+/// none`.
+#[test]
+fn a_service_whose_setting_is_off_has_no_relay_and_refuses_one() {
+	let (_tmp, dir) = scratch();
+	authorize(&dir, &[&key(&dir.join("id_me"))]);
+	set_relay(&dir.join("server/settings.json"), false);
+	// Anything the default relay were asked would come through here.
+	let proxy = proxy();
+	let server = serve_env(&dir, 0, &[], &[("HTTPS_PROXY", &proxy.url), ("NO_PROXY", "")]);
+	assert_eq!(server.relay, serde_json::Value::Null);
+	drop(server);
+	assert!(proxy.seen.lock().is_empty(), "{:?}", proxy.seen.lock());
+	assert_eq!(serve(&dir, 0).relay, serde_json::Value::Null);
+
+	let refused = Command::new(checkout::tern())
+		.args(["remote", "serve", "--user", "--listen", "127.0.0.1:0"])
+		.args(["--relay", "http://127.0.0.1:9"])
+		.env("TERN_CONFIG_DIR", dir.join("server"))
+		.env("TERN_DAEMON_SOCKET", dir.join(DAEMON_SOCKET))
+		.output()
+		.expect("tern remote serve");
+	assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+	let said = String::from_utf8_lossy(&refused.stderr);
+	assert!(said.contains("the relay is off in Settings"), "{said}");
+	assert!(said.contains("tern remote serve --help"), "{said}");
+}
+
+/// A proxy that only notes what was asked of it and hangs up: what would
+/// have gone to Stencil's relay, without going there.
+fn trap() -> (String, Arc<parking_lot::Mutex<Vec<String>>>) {
+	let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+	let url = format!("http://{}", listener.local_addr().expect("address"));
+	let asked = Arc::new(parking_lot::Mutex::new(Vec::new()));
+	let noted = Arc::clone(&asked);
+	stencil_thread::Builder::new("proxy-trap", stencil_thread::Qos::User)
+		.spawn(move || {
+			for stream in listener.incoming().map_while(Result::ok) {
+				let mut line = String::new();
+				if BufReader::new(stream).read_line(&mut line).is_ok() {
+					noted.lock().push(line);
+				}
+			}
+		})
+		.expect("spawn");
+	(url, asked)
+}
+
+/// A running service whose setting changes starts again in place, to use the
+/// relay as the setting says now; its client comes back directly each time,
+/// its pane running. A switch turned back at once restarts nothing, and a
+/// burst of writes restarts it once.
+#[test]
+fn a_running_service_follows_its_relay_setting() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let settings = dir.join("server/settings.json");
+	set_relay(&settings, false);
+	// A port of its own: the service listens on it again each start.
+	let port = std::net::UdpSocket::bind("127.0.0.1:0")
+		.and_then(|s| s.local_addr())
+		.expect("a free port")
+		.port();
+	// Its own arguments name no relay, so on it is Stencil's: the proxy keeps
+	// what it says to it here.
+	let (proxy, asked) = trap();
+	let env = [
+		("HTTPS_PROXY", proxy.as_str()),
+		("https_proxy", proxy.as_str()),
+		("NO_PROXY", ""),
+		("no_proxy", ""),
+	];
+	let mut server = serve_env(&dir, port, &["--no-stun", "--no-portmap"], &env);
+	assert_eq!(server.relay, serde_json::Value::Null);
+	let direct = pinned(&dir, &server, None);
+	let (client, welcome) =
+		connect_with(&direct, &options(&dir, &dir.join("id_me"))).expect("logs in");
+	let pane = welcome.ids + 1;
+	let mut term = answering_pane(&client, pane, &dir);
+	assert!(asked.lock().is_empty(), "{:?}", asked.lock());
+
+	set_relay(&settings, true);
+	let said = server.started_again();
+	assert!(
+		said["relay"]
+			.as_str()
+			.is_some_and(|url| url.contains("my.omp.sh")),
+		"{said}"
+	);
+	eventually("the host asking for its relay", || {
+		asked
+			.lock()
+			.iter()
+			.any(|line| line.starts_with("CONNECT my.omp.sh:443"))
+	});
+	comes_back_with_its_pane(&client, pane, &mut term, "on");
+
+	set_relay(&settings, false);
+	assert_eq!(server.started_again()["relay"], serde_json::Value::Null);
+	comes_back_with_its_pane(&client, pane, &mut term, "off");
+
+	let restarts = |server: &Server| {
+		let log = server.log.lock();
+		log.iter()
+			.filter(|line| line.contains("the relay setting changed"))
+			.count()
+	};
+	assert_eq!(restarts(&server), 2);
+	set_relay(&settings, true);
+	set_relay(&settings, false);
+	thread::sleep(Duration::from_secs(2));
+	assert_eq!(restarts(&server), 2, "it ended where it began");
+	set_relay(&settings, true);
+	set_relay(&settings, false);
+	set_relay(&settings, true);
+	assert!(server.started_again()["relay"].is_string());
+	thread::sleep(Duration::from_secs(2));
+	assert_eq!(restarts(&server), 3, "one restart for the burst");
+	client.detach();
+}
+
+/// The refusal of a `--relay` URL holds when a running service starts again:
+/// it leaves the relay and stops, saying why.
+#[test]
+fn a_service_given_a_relay_url_stops_with_the_refusal_when_the_setting_turns_off() {
+	let (_tmp, dir) = scratch();
+	authorize(&dir, &[&key(&dir.join("id_me"))]);
+	let relay = own_relay(&dir);
+	let mut server = serve_env(&dir, 0, &["--relay", &relay.url], &[]);
+	server.logged("its relay link up", |l| l.contains("relay link up"));
+	set_relay(&dir.join("server/settings.json"), false);
+	server.logged("the refusal", |l| l.contains("the relay is off in Settings"));
+	assert_eq!(server.child.wait().expect("it stops").code(), Some(2));
+	eventually("the host leaving the relay", || relay.relay.links() == 0);
+}
+
+/// A client whose own setting turns off drops its relay link and its
+/// sessions go on directly; on again, it may link again with no restart.
+#[test]
+fn a_client_turning_the_setting_off_drops_its_relay_link_and_goes_direct() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let relay = own_relay(&dir);
+	let server = serve_env(&dir, 0, &["--relay", &relay.url], &[]);
+	server.logged("its relay link up", |l| l.contains("relay link up"));
+	// A direct way that answers only once the setting is off, so the first
+	// login goes through the relay.
+	let (front, open) = gated(server.port);
+	KnownHosts::at(dir.join("known_hosts"))
+		.trust(&format!("127.0.0.1:{front}"), &server.fingerprint)
+		.expect("pin");
+	let spec: HostSpec = server.endpoint_id.parse().expect("an endpoint id");
+	let opts = options(&dir, &dir.join("id_me"));
+	let (client, welcome) = connect_with(&spec, &opts).expect("logs in through the relay");
+	assert_eq!(welcome.identity.acting().from, "relay");
+	let pane = welcome.ids + 1;
+	let mut term = answering_pane(&client, pane, &dir);
+	assert_eq!(relay.relay.links(), 2, "the host's link and this client's");
+
+	open.store(true, Ordering::SeqCst);
+	set_relay(&relay.settings, false);
+	eventually("the client leaving the relay", || relay.relay.links() == 1);
+	comes_back_with_its_pane(&client, pane, &mut term, "again");
+	assert_eq!(relay.relay.links(), 1);
+
+	set_relay(&relay.settings, true);
+	warm_relay(&spec, &opts);
+	eventually("the client linking again", || relay.relay.links() == 2);
+	client.detach();
+}
+
+/// With the setting off, an endpoint id with no way but the relay says so,
+/// and a remembered direct address, the only way back then, outlives a failed
+/// dial.
+#[test]
+fn a_host_with_no_way_but_the_relay_says_it_is_off_and_keeps_its_address() {
+	let (_tmp, dir) = scratch();
+	key(&dir.join("id_me"));
+	let relay = own_relay(&dir);
+	let id = NodeId::from_seed(&[9; 32]).to_string();
+	let spec: HostSpec = id.parse().expect("an endpoint id");
+	let mut opts = options(&dir, &dir.join("id_me"));
+	opts.timeout = Duration::from_secs(2);
+	let why = |opts: &Options| connect_with(&spec, opts).expect_err("no way").to_string();
+
+	set_relay(&relay.settings, false);
+	let said = why(&opts);
+	assert!(said.contains("the relay is off in Settings"), "{said}");
+	assert!(said.contains("no direct address"), "{said}");
+
+	// A client of its own: a process reads each address memo once. TEST-NET-1:
+	// datagrams to it go nowhere.
+	let (_later_tmp, later) = scratch();
+	let stale = "192.0.2.1:9";
+	std::fs::write(later.join("direct_addresses"), format!("{id} {stale}\n")).expect("remembered");
+	let mut opts = options(&later, &dir.join("id_me"));
+	opts.timeout = Duration::from_secs(2);
+	let said = why(&opts);
+	assert!(said.contains("over UDP to 192.0.2.1:9"), "{said}");
+	// The relay is the other way there, and the message says why it is not
+	// taken.
+	assert!(said.contains("Use Stencil's relay is on in Settings › Hosts"), "{said}");
+	thread::sleep(Duration::from_millis(200));
+	let memo = std::fs::read_to_string(later.join("direct_addresses")).expect("memo");
+	assert!(memo.contains(stale), "{memo}");
+	assert_eq!(relay.relay.accepted(), 0);
+}
+
 /// The bound login is negotiated: a current client logs in to a host that
 /// offers only the challenged login (as builds before it), and a client
 /// that offers only that logs in to a current host.
@@ -977,6 +1311,71 @@ fn closing_the_last_remote_tab_removes_it_from_the_other_window() {
 	});
 }
 
+/// `tern park` and `tern unpark` on a host no window runs on move a block
+/// in the window attached from elsewhere, its program running on;
+/// `--no-focus` leaves what that window shows alone.
+#[test]
+fn park_and_unpark_run_on_the_host_move_the_block_in_the_attached_window() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let server = serve(&dir, 0);
+	let mut app = window(&dir);
+	attach(&mut app, &dir, &server);
+	let main = app.session.focus_id().expect("the host's shell");
+	app.session.split(Axis::Row);
+	let worker = app.session.focus_id().expect("the split");
+	type_into(&mut app.session, worker, "kept=pid$$\r");
+	app.session.focus(main);
+	app.session.publish();
+	app.session
+		.screen_client(host_of(worker))
+		.expect("remote connection")
+		.inspect()
+		.expect("the host has the split");
+
+	let id = hosts::native(worker).to_string();
+	let tern = |args: &[&str]| {
+		let output = Command::new(checkout::tern())
+			.args(args)
+			.env("TERN_DAEMON_SOCKET", dir.join(DAEMON_SOCKET))
+			.env_remove("TERN_PANE_SOCKET")
+			.env_remove("TERN_WINDOW_SOCKET")
+			.env_remove("TERN_WINDOW_KEY")
+			.output()
+			.expect("tern runs");
+		assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+		let printed: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+		assert_eq!(printed["block"].to_string(), id);
+	};
+	let shows = |app: &Tern| (app.session.tab().map(|t| t.id), app.session.focus_id());
+	let shown = shows(&app);
+
+	tern(&["park", &id, "--json"]);
+	view_until(&mut app, "the parked block", |app| app.session.parked(worker).then_some(()));
+	assert_eq!(shows(&app), shown);
+	// What the window sends next keeps the block parked.
+	app.session.publish();
+
+	tern(&["unpark", &id, "--no-focus", "--json"]);
+	view_until(&mut app, "the block back in a tab", |app| {
+		app.session
+			.tab_of(worker)
+			.filter(|_| !app.session.parked(worker))
+	});
+	assert_eq!(shows(&app), shown);
+
+	tern(&["park", &id, "--json"]);
+	tern(&["unpark", &id, "--json"]);
+	view_until(&mut app, "the block shown", |app| {
+		(app.session.focus_id() == Some(worker)).then_some(())
+	});
+	type_into(&mut app.session, worker, "echo \"$kept\" | tr p P; echo $((40+2))end\r");
+	wait_pane(&mut app.session, worker, "the same shell", |t| {
+		t.contains("Pid") && t.contains("42end")
+	});
+}
+
 /// A phone asking for every window, through the network service, is
 /// welcomed with every window's sessions together, and its edit of one
 /// window's session reaches that window's structure alone.
@@ -1097,10 +1496,9 @@ fn a_remote_shell_starting_as_its_window_attaches_gets_the_windows_lens_and_comp
 	authorize(&dir, &[&me]);
 	// The host's own settings have both off: the shell's environment comes
 	// from the window that starts it, whose settings have both on.
-	std::fs::create_dir_all(dir.join("server")).expect("config directory");
 	std::fs::write(
 		dir.join("server/settings.json"),
-		r#"{"command_lenses": false, "native_completion": false}"#,
+		r#"{"language": "en", "command_lenses": false, "native_completion": false}"#,
 	)
 	.expect("settings");
 	let server = serve(&dir, 0);
@@ -1335,6 +1733,105 @@ fn view_until<T>(app: &mut Tern, what: &str, mut probe: impl FnMut(&mut Tern) ->
 			panic!("waited for {what}; notebooks: {}; toasts: {toasts:?}", view::notebook::state(app));
 		}
 		thread::sleep(Duration::from_millis(20));
+	}
+}
+
+fn desktop_key(app: &mut Tern, key: stencil_ui::Key) {
+	app.ui.handle_input(stencil_ui::InputEvent::KeyDown {
+		key,
+		mods: Default::default(),
+		repeat: false,
+		physical: Default::default(),
+	});
+	let now = app.ui.now;
+	stencil_window::update(app, now);
+}
+
+fn expect_remote_start_folder(app: &mut Tern, host: HostId, expected: &Path) {
+	let previous = app.session.focus_id();
+	app.session.new_tab();
+	let pane = app.session.focus_id().expect("new tab");
+	assert_ne!(Some(pane), previous);
+	view_until(app, "the new tab's shell", |app| app.session.pane(pane)?.term.as_ref().map(|_| ()));
+	assert_eq!(host_of(pane), host, "the new shell runs on the target host");
+	// The login shell's HOME can differ from the test daemon's home.
+	let path = tern::browse::quote(expected.to_str().expect("UTF-8 test directory"));
+	type_into(
+		&mut app.session,
+		pane,
+		&format!(
+			"if [ \"$PWD\" = {path} ]; then d=ok; else d=wrong; fi; printf 'tern-start-dir:%s\\n' \
+			 \"$d\"\r"
+		),
+	);
+	let output = wait_pane(&mut app.session, pane, "the shell's cwd check", |text| {
+		text.contains("tern-start-dir:ok") || text.contains("tern-start-dir:wrong")
+	});
+	assert!(output.contains("tern-start-dir:ok"), "expected {expected:?}: {output}");
+}
+
+#[test]
+fn desktop_remote_session_start_folder() {
+	use stencil_ui::{EditCommand, InputEvent, Key};
+	use tern::settings::TabDir;
+
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let home = dir.join("home");
+	let global = home.join("global");
+	let project = home.join("project folder");
+	let literal = home.join(r"one\two");
+	for folder in [&global, &project, &literal] {
+		std::fs::create_dir_all(folder).unwrap();
+	}
+	std::fs::write(
+		dir.join("server/settings.json"),
+		r#"{"language": "en", "start_folder": "~/global"}"#,
+	)
+	.expect("host settings");
+	let (server, _) = serve_home(&dir);
+	let mut app = window(&dir);
+	app.session.settings.new_tabs = TabDir::Home;
+	app.session.settings.new_blocks = NewBlocks::Shell;
+	let host = attach(&mut app, &dir, &server);
+	expect_remote_start_folder(&mut app, host, &global);
+	for (input, expected) in
+		[("~/proj", &project), (r"one\two", &literal), ("~", &home), ("   ", &global)]
+	{
+		view::commands::Command::SetSessionStartFolder.run(&mut app);
+		let editor = app.ui.top_layer().expect("folder editor");
+		app.ui
+			.handle_input(InputEvent::Command(EditCommand::SelectAll));
+		app.ui.handle_input(InputEvent::Text(input.into()));
+		let now = app.ui.now;
+		stencil_window::update(&mut app, now);
+		if input == "~/proj" {
+			view_until(&mut app, "remote completion", |app| {
+				let rows = app
+					.ui
+					.query_all(".tn-session-start-folder:not(.closing) .pp-item")
+					.unwrap();
+				rows
+					.iter()
+					.any(|&row| app.ui.text_content(row) == "project folder")
+					.then_some(())
+			});
+			desktop_key(&mut app, Key::Down);
+			desktop_key(&mut app, Key::Enter);
+			let input = app.ui.focused().expect("completion keeps editing");
+			assert_eq!(app.ui.input_value(input), "~/project folder/");
+		}
+		desktop_key(&mut app, Key::Enter);
+		// Launch immediately; waiting for a sync first would mask a stale layout.
+		expect_remote_start_folder(&mut app, host, expected);
+		// Finish the exit on the virtual clock before reopening the editor.
+		let deadline = app.ui.now + 1000.0;
+		while app.ui.contains(editor) {
+			let now = app.ui.now + 1000.0 / 60.0;
+			assert!(now < deadline, "folder editor did not close");
+			stencil_window::update(&mut app, now);
+		}
 	}
 }
 
@@ -1800,6 +2297,442 @@ fn the_devices_own_key_logs_in_without_an_agent_or_key_files() {
 	client.detach();
 }
 
+/// A UDP path to a service that can lose every packet, either way.
+struct Outage {
+	/// Where clients dial it.
+	port: u16,
+	/// What it drops.
+	gate: Arc<Gate>,
+}
+
+/// What an [`Outage`] drops.
+#[derive(Default)]
+struct Gate {
+	/// Packets to the service.
+	up:   AtomicBool,
+	/// Packets to the client.
+	down: AtomicBool,
+	/// The path is gone: its threads end.
+	gone: AtomicBool,
+}
+
+impl Outage {
+	/// A working path to the service on localhost's `port`.
+	fn to(port: u16) -> Self {
+		let front = Arc::new(Self::socket());
+		let gate = Arc::new(Gate::default());
+		let path =
+			Self { port: front.local_addr().expect("address").port(), gate: Arc::clone(&gate) };
+		stencil_thread::Builder::new("outage-up", stencil_thread::Qos::User)
+			.spawn(move || {
+				// A client that moves to a fresh socket reaches the service
+				// from another address too.
+				let mut backs: Vec<(std::net::SocketAddr, Arc<std::net::UdpSocket>)> = Vec::new();
+				let mut packet = [0; 1 << 16];
+				while !gate.gone.load(Ordering::SeqCst) {
+					let Ok((len, client)) = front.recv_from(&mut packet) else {
+						continue;
+					};
+					if gate.up.load(Ordering::SeqCst) {
+						continue;
+					}
+					let known = backs.iter().position(|(from, _)| *from == client);
+					let at = known.unwrap_or_else(|| {
+						let back = Arc::new(Self::socket());
+						back.connect(("127.0.0.1", port)).expect("connect");
+						Self::answer(client, Arc::clone(&back), Arc::clone(&front), Arc::clone(&gate));
+						backs.push((client, back));
+						backs.len() - 1
+					});
+					let _ = backs[at].1.send(&packet[..len]);
+				}
+			})
+			.expect("spawn");
+		path
+	}
+
+	/// Carries what the service answers on `back` to `client`.
+	fn answer(
+		client: std::net::SocketAddr,
+		back: Arc<std::net::UdpSocket>,
+		front: Arc<std::net::UdpSocket>,
+		gate: Arc<Gate>,
+	) {
+		stencil_thread::Builder::new("outage-down", stencil_thread::Qos::User)
+			.spawn(move || {
+				let mut packet = [0; 1 << 16];
+				while !gate.gone.load(Ordering::SeqCst) {
+					if let Ok(len) = back.recv(&mut packet)
+						&& !gate.down.load(Ordering::SeqCst)
+					{
+						let _ = front.send_to(&packet[..len], client);
+					}
+				}
+			})
+			.expect("spawn");
+	}
+
+	/// A loopback socket whose reads give up often enough to notice the
+	/// path is gone.
+	fn socket() -> std::net::UdpSocket {
+		let socket = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind");
+		socket
+			.set_read_timeout(Some(Duration::from_millis(50)))
+			.expect("a timeout");
+		socket
+	}
+
+	/// Drops every packet to the service (`up`) and to the client (`down`)
+	/// from now on.
+	fn lose(&self, up: bool, down: bool) {
+		self.gate.up.store(up, Ordering::SeqCst);
+		self.gate.down.store(down, Ordering::SeqCst);
+	}
+}
+
+impl Drop for Outage {
+	fn drop(&mut self) {
+		self.gate.gone.store(true, Ordering::SeqCst);
+	}
+}
+
+/// Types `a` into a plugin's block on a host, `b` as an outage begins (one
+/// that spares the packets to the host when `heard`), `c` once the link
+/// stalled, `d` while it reconnects and `e` once it is back; returns all
+/// the plugin's service heard.
+fn typed_through_an_outage(heard: bool) -> String {
+	use tern_plugins::replica::{Frame, UiEvent, UiInput};
+
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let plugin = dir.join("server/plugins/field");
+	std::fs::create_dir_all(&plugin).expect("the plugin's directory");
+	for (file, text) in [
+		(
+			"plugin.toml",
+			"schema = 1\nid = 'field'\nname = 'Field'\nversion = '1'\nservice = \
+			 'host.luau'\n[ui.main]\nentry = 'ui.luau'\n[[blocks]]\nid = 'field'\ntitle = 'Field'\n",
+		),
+		(
+			"host.luau",
+			"tern.block.define('field', { init = function() return { log = '' } end, model = \
+			 function(s) return s.log end, event = function(s, ev) s.log ..= ev.value end })",
+		),
+		("ui.luau", "return { mount = function(ui) ui.el('field', '', 'textarea') end }"),
+	] {
+		std::fs::write(plugin.join(file), text).expect("a plugin file");
+	}
+	let server = serve(&dir, 0);
+	let path = Outage::to(server.port);
+	let spec = HostSpec { host: String::from("127.0.0.1"), port: path.port, user: None };
+	KnownHosts::at(dir.join("known_hosts"))
+		.trust(&spec.authority(), &server.fingerprint)
+		.expect("pin");
+	let (client, welcome) =
+		connect_with(&spec, &options(&dir, &dir.join("id_me"))).expect("logs in");
+	let pane = welcome.ids + 1;
+	let launch = PluginLaunch { kind: String::from("field.field"), args: Vec::new(), state: None };
+	let _term =
+		client.spawn(Spawn { plugin: Some(launch), ..spawn(pane, &dir, "", &[]) }, Config::default());
+
+	// The block's first frame whose text ends in `last`, and that text.
+	let shown = |last: &str| {
+		let deadline = Instant::now() + WAIT;
+		loop {
+			let frame = client.updates().into_iter().find_map(|update| {
+				let Update::UiFrame { packet, .. } = update else {
+					return None;
+				};
+				let frame = Frame::decode(&packet).expect("a frame");
+				let text = frame.data.as_str()?.to_owned();
+				text.ends_with(last).then_some((frame.epoch, text))
+			});
+			if let Some(frame) = frame {
+				return frame;
+			}
+			assert!(Instant::now() < deadline, "the block never showed {last:?}");
+			thread::sleep(Duration::from_millis(20));
+		}
+	};
+	let (epoch, _) = shown("");
+	let type_in = |text: &str| {
+		client
+			.plugin_ui_input(pane, UiInput::new(epoch, false, UiEvent::named("field", "input", text)));
+	};
+	type_in("a");
+	shown("a");
+	path.lose(!heard, true);
+	type_in("b");
+	wait_update(&client, "the link stalling", |u| *u == Update::Link(LinkState::Stalled));
+	type_in("c");
+	wait_update(&client, "the link reconnecting", |u| {
+		matches!(u, Update::Link(LinkState::Reconnecting { .. }))
+	});
+	type_in("d");
+	path.lose(false, false);
+	wait_update(&client, "the link coming back", |u| *u == Update::Link(LinkState::Connected));
+	type_in("e");
+	let (_, text) = shown("e");
+	client.detach();
+	text
+}
+
+#[test]
+fn what_is_typed_into_a_plugin_block_during_an_outage_reaches_the_host_after_the_reconnect() {
+	assert_eq!(typed_through_an_outage(false), "abcde");
+}
+
+#[test]
+fn what_the_host_heard_of_a_plugin_block_before_an_outage_is_not_heard_twice() {
+	assert_eq!(typed_through_an_outage(true), "abcde");
+}
+
+/// Setup saves a machine under the spec it found, often not the one typed:
+/// once that connects, the saved host that failed is not a second entry for
+/// the machine, whether the dialog still shows or Esc closed it.
+#[test]
+fn a_host_set_up_over_ssh_replaces_the_saved_one_that_failed_once_it_connects() {
+	use tern::{
+		daemon::remote::{SetupDone, SetupEvent},
+		session::hosts::HostState,
+		view::hosts as dialog,
+	};
+
+	use crate::cancel_add_host::{fail_and_set_up, press_escape, saved};
+
+	let Some(config) = crate::cancel_add_host::profile(true) else {
+		return;
+	};
+	let (_tmp, dir) = scratch();
+	let device = key(&dir.join("id_device"));
+	tern::device::import(&stencil_secrets::secrets(), &dir.join("id_device"))
+		.expect("the device key");
+	authorize(&dir, &[&device]);
+	let server = serve(&dir, 0);
+	let spec = pinned(&config, &server, None);
+	// The setup the button starts gets nowhere: the test plays its news.
+	let ssh = config.join("ssh");
+	std::fs::write(&ssh, "#!/bin/sh\nexit 255\n").expect("an ssh");
+	std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+	for escape in [false, true] {
+		std::fs::write(config.join("hosts"), "devbox\n").expect("a hosts file");
+		let mut app = Tern::new(Session::new(Settings::default(), dir.clone(), false));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		fail_and_set_up(&mut app, "devbox");
+		let done = SetupDone { spec: spec.clone(), name: String::from("devbox") };
+		dialog::setup_events(&mut app, vec![SetupEvent::Done(done)]);
+		assert_eq!(saved(), [String::from("devbox"), spec.to_string()], "not connected yet");
+		if escape {
+			press_escape(&mut app);
+			assert!(!dialog::dialog_open(&app), "Esc closed the dialog");
+		}
+		view_until(&mut app, "the host set up to connect", |app| {
+			app.session
+				.hosts()
+				.iter()
+				.any(|h| h.address() == spec.to_string() && h.link.state == HostState::Connected)
+				.then_some(())
+		});
+		assert_eq!(saved(), [spec.to_string()], "one entry for the machine (Esc: {escape})");
+	}
+}
+
+/// The threads connecting to a host right now. One ends after it left its
+/// result for the window.
+#[cfg(target_os = "linux")]
+fn attempts() -> Vec<std::ffi::OsString> {
+	std::fs::read_dir("/proc/self/task")
+		.expect("the threads")
+		.flatten()
+		.filter(|task| {
+			std::fs::read_to_string(task.path().join("comm")).is_ok_and(|n| n.trim() == "tern-connect")
+		})
+		.map(|task| task.file_name())
+		.collect()
+}
+
+/// Asks `probe` until it finds something.
+#[cfg(target_os = "linux")]
+fn until<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
+	let deadline = Instant::now() + WAIT;
+	loop {
+		if let Some(found) = probe() {
+			return found;
+		}
+		assert!(Instant::now() < deadline, "waited for {what}");
+		thread::sleep(Duration::from_millis(5));
+	}
+}
+
+/// Holds back what a client sends `server` until released, so that a
+/// connection attempt ends when the test wants it to.
+#[cfg(target_os = "linux")]
+struct Holdback {
+	/// Where the client connects to.
+	port:      u16,
+	/// Lets everything through from now on.
+	release:   flume::Sender<()>,
+	/// The server's first reply reached the client's socket.
+	forwarded: flume::Receiver<()>,
+}
+
+#[cfg(target_os = "linux")]
+impl Holdback {
+	fn before(server: &Server) -> Self {
+		let front = Arc::new(std::net::UdpSocket::bind("127.0.0.1:0").expect("a port"));
+		let back = Arc::new(std::net::UdpSocket::bind("127.0.0.1:0").expect("a port"));
+		back
+			.connect(("127.0.0.1", server.port))
+			.expect("the server");
+		let port = front.local_addr().expect("its address").port();
+		let (release, released) = flume::bounded(1);
+		let (reply, forwarded) = flume::bounded(1);
+		stencil_thread::Builder::new("gate", stencil_thread::Qos::User)
+			.spawn(move || {
+				// The system keeps what arrives meanwhile.
+				if released.recv().is_err() {
+					return;
+				}
+				let mut packet = vec![0; 65536];
+				let (len, client) = front.recv_from(&mut packet).expect("a packet");
+				let _ = back.send(&packet[..len]);
+				let (answers, to) = (Arc::clone(&back), Arc::clone(&front));
+				stencil_thread::Builder::new("gate-back", stencil_thread::Qos::User)
+					.spawn(move || {
+						let mut packet = vec![0; 65536];
+						let mut first = Some(reply);
+						while let Ok(len) = answers.recv(&mut packet) {
+							if to.send_to(&packet[..len], client).is_ok()
+								&& let Some(reply) = first.take()
+							{
+								let _ = reply.send(());
+							}
+						}
+					})
+					.expect("spawn");
+				while let Ok((len, _)) = front.recv_from(&mut packet) {
+					let _ = back.send(&packet[..len]);
+				}
+			})
+			.expect("spawn");
+		Self { port, release, forwarded }
+	}
+}
+
+/// Gives up on a first address, by Cancel or (`replace`) by connecting to
+/// others in the same dialog, and connects to one that never answers, which
+/// takes the first one's place in the window. Only then does the first
+/// machine answer: its key is not known yet, or (`pinned`) it logs in.
+/// Nothing of that may show at the address connected to now.
+#[cfg(target_os = "linux")]
+fn answer_after_giving_up(replace: bool, pinned: bool) {
+	use stencil_ui::Key;
+	use tern::{session::hosts::HostState, view::hosts as dialog};
+
+	use crate::cancel_add_host::{press, press_escape, saved};
+
+	let Some(config) = crate::cancel_add_host::profile(true) else {
+		return;
+	};
+	if !pinned {
+		stencil_trace::init(stencil_trace::Config::new("tern", "test").without_file());
+	}
+	let (_tmp, dir) = scratch();
+	let device = key(&dir.join("id_device"));
+	tern::device::import(&stencil_secrets::secrets(), &dir.join("id_device"))
+		.expect("the device key");
+	authorize(&dir, &[&device]);
+	let server = serve(&dir, 0);
+	let gate = Holdback::before(&server);
+	if pinned {
+		KnownHosts::at(config.join("known_hosts"))
+			.trust(&format!("127.0.0.1:{}", gate.port), &server.fingerprint)
+			.expect("pin");
+	}
+	let mut app = Tern::new(Session::new(Settings::default(), dir, false));
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	let silent: Vec<_> = (0..2)
+		.map(|_| std::net::UdpSocket::bind("127.0.0.1:0").expect("a port"))
+		.collect();
+	let quiet = |i: usize| silent[i].local_addr().expect("its address").to_string();
+	let connect = |app: &mut Tern, address: &str| {
+		if dialog::dialog_open(app) {
+			let field = app.ui.query_all(".tn-hd input").expect("a selector")[0];
+			app.ui.set_input_value(field, address);
+		} else {
+			dialog::open_dialog(app, address);
+		}
+		press(app, Key::Enter);
+		app.session
+			.hosts()
+			.iter()
+			.find(|h| h.address() == address)
+			.expect("the address is being connected to")
+			.id
+	};
+	let first = connect(&mut app, &format!("127.0.0.1:{}", gate.port));
+	let attempt = until("the first attempt to start", || attempts().pop());
+	if replace {
+		connect(&mut app, &quiet(1));
+	} else {
+		press_escape(&mut app);
+	}
+	assert!(app.session.host(first).is_none(), "the first address is given up");
+	let now = connect(&mut app, &quiet(0));
+	assert_eq!(now, first, "the last address takes the first one's place");
+
+	gate.release.send(()).expect("the gate");
+	gate
+		.forwarded
+		.recv_timeout(WAIT)
+		.expect("a reply went through the gate");
+	until("the first attempt to end", || (!attempts().contains(&attempt)).then_some(()));
+	app.poll();
+	app.render();
+	if pinned {
+		assert_eq!(server.logged_in(1), 1, "the late attempt logged in");
+	} else {
+		assert!(
+			stencil_trace::ring::recent(0).iter().any(|event| {
+				event
+					.fields
+					.iter()
+					.any(|(key, value)| *key == "fingerprint" && value == &server.fingerprint)
+			}),
+			"the late attempt returned the server's untrusted key"
+		);
+	}
+	assert_eq!(
+		app.session.host(now).expect("the host").link.state,
+		HostState::Connecting,
+		"only {} may answer for itself",
+		quiet(0)
+	);
+	assert!(dialog::dialog_open(&app), "the dialog still waits");
+	assert!(saved().is_empty(), "nothing connected, so nothing is saved");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_canceled_host_that_logs_in_late_is_not_taken_for_the_next_address() {
+	answer_after_giving_up(false, true);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_canceled_hosts_key_is_not_asked_about_for_the_next_address() {
+	answer_after_giving_up(false, false);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_replaced_address_that_logs_in_late_is_not_taken_for_a_later_one() {
+	answer_after_giving_up(true, true);
+}
+
 /// The system service as root, for real (ignored by default: it needs
 /// root), where Tern keeps `utmpx` records.
 #[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
@@ -2209,7 +3142,7 @@ fn switch_host_uses_the_keyboard_for_saved_and_attached_hosts() {
 
 #[test]
 fn phone_renames_connected_and_saved_hosts_sharing_an_ip_without_reconnecting() {
-	use stencil_ui::{InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton};
+	use stencil_ui::{InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, PointerType};
 	use stencil_window::App as _;
 	use tern::{daemon::remote, session::hosts::HostState, settings};
 
@@ -2278,7 +3211,9 @@ fn phone_renames_connected_and_saved_hosts_sharing_an_ip_without_reconnecting() 
 		}
 	};
 
-	let mut app = Tern::new(Session::new(Settings::default(), dir.clone(), false));
+	let settings =
+		|| Settings { language: stencil_i18n::LanguagePref::parse("en"), ..Settings::default() };
+	let mut app = Tern::new(Session::new(settings(), dir.clone(), false));
 	app.ui.set_viewport(390.0, 844.0, 3.0);
 	view::phone::Script::Phone(None)
 		.run(&mut app)
@@ -2305,27 +3240,32 @@ fn phone_renames_connected_and_saved_hosts_sharing_an_ip_without_reconnecting() 
 	let click = |app: &mut Tern, node: NodeId, button: PointerButton, now: &mut f64| {
 		let at = app.ui.rect(node).raw().center();
 		let mods = Modifiers::default();
+		let pointer = if button == PointerButton::Primary {
+			Pointer { kind: PointerType::Touch, id: 1, pressure: 0.5, primary: true, ..Pointer::MOUSE }
+		} else {
+			Pointer::MOUSE
+		};
 		app.ui.handle_input(InputEvent::PointerDown {
 			x: at.x,
 			y: at.y,
 			button,
 			clicks: 1,
-			pointer: Pointer::MOUSE,
+			pointer,
 			mods,
 		});
 		if button == PointerButton::Primary {
-			app.ui.handle_input(InputEvent::PointerUp {
-				x: at.x,
-				y: at.y,
-				button,
-				pointer: Pointer::MOUSE,
-				mods,
-			});
+			app.ui
+				.handle_input(InputEvent::PointerUp { x: at.x, y: at.y, button, pointer, mods });
 		}
 		pump(app, now);
 	};
 	let commit_rename = |app: &mut Tern, expected_current: &str, next_name: &str, now: &mut f64| {
 		assert!(view::menus::editing(app), "rename popover opened");
+		// Start and settle the phSheetUp entrance (500ms) so rect_now reflects
+		// the resting box even when opened directly (without a preceding click).
+		pump(app, now);
+		*now += 600.0;
+		pump(app, now);
 		let pops = app.ui.query_all(".pop.tn-rename").expect("selector");
 		assert_eq!(pops.len(), 1, "one rename popover");
 		let pop = pops[0];
@@ -2336,10 +3276,12 @@ fn phone_renames_connected_and_saved_hosts_sharing_an_ip_without_reconnecting() 
 				r.w > 0.0
 					&& r.h > 0.0
 					&& r.x >= 0.0
-					&& r.y >= 0.0
+					&& r.y >= 62.0
 					&& r.x + r.w <= vp.w + 0.5
-					&& r.y + r.h <= vp.h + 0.5,
-				"{label}: rename popover {r:?} out of viewport {vp:?}"
+					&& r.y + r.h <= vp.h + 0.5
+					&& (vp.h - (r.y + r.h)) <= 46.0
+					&& (r.w - (vp.w - 16.0)).abs() <= 1.0,
+				"{label}: rename popover {r:?} not docked at bottom of viewport {vp:?}"
 			);
 		};
 		check_in_bounds(app, "full phone viewport");
@@ -2579,7 +3521,7 @@ fn phone_renames_connected_and_saved_hosts_sharing_an_ip_without_reconnecting() 
 	// 4. Reload in a fresh phone window: distinct names persist for both entries
 	//    sharing 10.0.0.5.
 	drop(app);
-	let mut reloaded = Tern::new(Session::new(Settings::default(), dir, false));
+	let mut reloaded = Tern::new(Session::new(settings(), dir, false));
 	reloaded.ui.set_viewport(390.0, 844.0, 3.0);
 	view::phone::Script::Phone(None)
 		.run(&mut reloaded)
@@ -2597,6 +3539,25 @@ fn phone_renames_connected_and_saved_hosts_sharing_an_ip_without_reconnecting() 
 		app_row_name(&reloaded, reloaded_saved).contains("Production"),
 		"reloaded Production name persisted"
 	);
+
+	// 5. Tab rename on phone with hidden desktop tabbar and 62pt Dynamic Island
+	//    status-bar inset (#656) docks at the bottom, never at y=56.
+	view::phone_hosts::close(&mut reloaded);
+	view::window::set_status_bar(&mut reloaded, 62.0);
+	pump(&mut reloaded, &mut now);
+	let initial_tab = reloaded
+		.session
+		.tab()
+		.map(|t| reloaded.session.tab_title(t))
+		.expect("phone window has an active tab");
+	view::menus::rename(&mut reloaded);
+	commit_rename(&mut reloaded, &initial_tab, "Ops", &mut now);
+	let renamed_tab = reloaded
+		.session
+		.tab()
+		.map(|t| reloaded.session.tab_title(t))
+		.expect("active tab");
+	assert_eq!(renamed_tab, "Ops");
 }
 
 fn app_row_name(app: &Tern, node: stencil_ui::NodeId) -> String {
@@ -2718,6 +3679,104 @@ fn a_page_of_the_hosts_localhost_reaches_the_default_browser() {
 	assert!(page.fresh);
 	app.session.detach_host(host);
 	closes(page.local);
+}
+
+#[test]
+fn remote_pair_addr_flag_advertises_explicit_addresses_and_pairs_directly() {
+	use tern::daemon::remote::pair;
+
+	let (_tmp, dir) = scratch();
+	let config_dir = dir.join("server");
+	std::fs::create_dir_all(&config_dir).expect("config dir");
+
+	// `--help` documents the repeatable `--addr IP:PORT` option.
+	let help = Command::new(checkout::tern())
+		.args(["remote", "pair", "--help"])
+		.env("TERN_CONFIG_DIR", &config_dir)
+		.output()
+		.expect("run help");
+	assert!(help.status.success(), "{}", String::from_utf8_lossy(&help.stderr));
+	let help_out = String::from_utf8_lossy(&help.stdout);
+	assert!(help_out.contains("tern remote pair [--addr IP:PORT]..."), "{help_out}");
+
+	// Invalid `--addr` invocations exit with code 2 before touching the service
+	// or minting any offer.
+	for bad in [
+		&["--addr"][..],
+		&["--addr="][..],
+		&["--addr", "192.0.2.10"][..],
+		&["--addr", "[2001:db8::10]"][..],
+		&["--addr", "192.0.2.10:0"][..],
+		&["--addr", "0.0.0.0:8376"][..],
+		&["--addr", "[::ffff:0.0.0.0]:8376"][..],
+		&["--addr", "[fe80::1%3]:8376"][..],
+		&[
+			"--addr",
+			"192.0.2.1:8376",
+			"--addr",
+			"192.0.2.2:8376",
+			"--addr",
+			"192.0.2.3:8376",
+			"--addr",
+			"192.0.2.4:8376",
+			"--addr",
+			"192.0.2.5:8376",
+		][..],
+		&["--bogus"][..],
+	] {
+		let out = Command::new(checkout::tern())
+			.args(["remote", "pair"])
+			.args(bad)
+			.env("TERN_CONFIG_DIR", &config_dir)
+			.output()
+			.expect("run invalid pair");
+		assert_eq!(out.status.code(), Some(2), "{bad:?}: {:?}", out.status);
+		let stderr = String::from_utf8_lossy(&out.stderr);
+		assert!(
+			stderr.contains("tern remote pair [--addr IP:PORT]..."),
+			"{bad:?} missing usage: {stderr}"
+		);
+		assert!(!config_dir.join(pair::OFFERS).exists(), "{bad:?} minted an offer");
+	}
+
+	// End-to-end against an isolated `tern remote serve --user`: mint through
+	// `pair::code` with explicit addresses (avoiding host service discovery),
+	// verify the emitted link keeps the supplied order and endpoint id, and
+	// pair directly via `link.addrs[0]` with the one-time secret.
+	let phone_key = dir.join("id_phone");
+	let _phone = key(&phone_key);
+	authorize(&dir, &[]);
+	let server = serve(&dir, 0);
+	let primary = std::net::SocketAddr::from(([127, 0, 0, 1], server.port));
+	let secondary: std::net::SocketAddr = "[2001:db8::10]:9000".parse().unwrap();
+
+	let (minted, _) =
+		pair::code(&config_dir, jiff::Timestamp::now().as_second(), vec![primary, secondary])
+			.expect("mint pairing code with explicit addrs");
+	let url = minted.to_url();
+	assert!(
+		url.contains(&format!(
+			"&addr=127.0.0.1%3A{}&alt=%5B2001%3Adb8%3A%3A10%5D%3A9000",
+			server.port
+		)),
+		"{url}"
+	);
+	let link = pair::Link::parse(&url).expect("valid pairing link");
+	assert_eq!(link.addrs, vec![primary, secondary]);
+	assert_eq!(link.id.to_string(), server.endpoint_id);
+	assert_eq!(link.fingerprint, server.fingerprint);
+
+	// Pin the fingerprint from the link and pair directly via `link.addrs[0]`
+	// using the one-time secret (the phone key was not pre-authorized).
+	let direct = link.addr_specs().next().expect("primary direct spec");
+	KnownHosts::at(dir.join("known_hosts"))
+		.trust(&direct.authority(), &link.fingerprint)
+		.expect("pin host key");
+	let mut opts = options(&dir, &phone_key);
+	opts.pair = Some(link.secret);
+	let (client, _welcome) =
+		connect_with(&direct, &opts).expect("pair directly over advertised --addr");
+	client.detach();
 }
 
 #[cfg(all(feature = "screen-bench", target_os = "macos"))]

@@ -30,6 +30,13 @@ const CTRL_G: &str = if stencil_termview::Keyboard::HOST.is_pc() {
 	"key Control+g"
 };
 
+/// Find as this host's keyboard reports it: ⌘F, or Ctrl+Shift+F on PCs.
+const FIND: &str = if stencil_termview::Keyboard::HOST.is_pc() {
+	"key Meta+Shift+f"
+} else {
+	"key Meta+f"
+};
+
 /// Runs control line `line`; panics on an error.
 fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 	let (result, _) = session.control(line);
@@ -127,6 +134,37 @@ fn keys_typed_as_ctrl_g_opens_the_editor_land_at_the_caret() {
 }
 
 #[test]
+fn the_composer_recovers_unclaimed_keys_but_leaves_find_in_focus() {
+	let mut session = open_draft("draft-focus");
+	for line in [FIND, "window-focus off", "window-focus on", "wait 100"] {
+		run(&mut session, line);
+	}
+	let ui = &session.app().ui;
+	assert!(ui.focused().is_some_and(|f| ui.has_class(f, "find-in")));
+
+	run(&mut session, "key Escape");
+	// An input can let go without another control taking focus or the pane
+	// changing.
+	session.app().ui.blur();
+	run(&mut session, "wait 50");
+	let ui = &session.app().ui;
+	assert!(
+		ui.focused().is_some_and(|f| ui.has_class(f, "tv-input")),
+		"the composer has the keys again"
+	);
+	for line in ["key Meta+a", "type \"x\""] {
+		run(&mut session, line);
+	}
+	let events = &state(&mut session)["focused"]["surface_events"];
+	assert!(
+		events.as_array().unwrap().iter().any(|e| {
+			e["ev"] == "edit" && e["from"] == 0 && e["to"] == DRAFT.len() && e["text"] == "x"
+		}),
+		"the first key replaces the draft: {events}"
+	);
+}
+
+#[test]
 fn typing_right_after_select_all_replaces_the_whole_draft() {
 	let mut session = open_draft("select-all");
 	// No frame passes between ⌘A and the first typed key but the one ⌘A
@@ -145,6 +183,111 @@ fn typing_right_after_select_all_replaces_the_whole_draft() {
 	assert_eq!(edit["to"], DRAFT.len(), "{edit}");
 	assert_eq!(edit["len"], DRAFT.len(), "no key reached the program ahead of it: {edit}");
 	assert_eq!(edit["text"], "k", "the first key replaces the selection: {edit}");
+}
+
+/// What reached the chat program, distinguishing a paste from a key or
+/// submission.
+#[derive(Debug, PartialEq, Eq)]
+enum ReplyInput {
+	Key(Vec<u8>),
+	Paste(String),
+}
+
+struct ReplyRecorder(flume::Sender<ReplyInput>);
+
+impl stencil_term::DeferredInput for ReplyRecorder {
+	fn write(&mut self, bytes: &[u8]) {
+		self.0.send(ReplyInput::Key(bytes.to_vec())).unwrap();
+	}
+
+	fn paste(&mut self, text: &str, _: Vec<(String, Vec<u8>)>) {
+		self.0.send(ReplyInput::Paste(text.to_owned())).unwrap();
+	}
+}
+
+#[test]
+fn reply_with_selection_from_a_recorded_shortcut_and_the_palette() {
+	let mut session = open_draft("reply-with-selection");
+	for line in [
+		r#"prefs search "Reply with Selection""#,
+		r#"click ".pf-key[data-q*='reply_with_selection'] .pf-add""#,
+		"key F8",
+		"key Enter",
+		"prefs close",
+	] {
+		run(&mut session, line);
+	}
+
+	let (send, input) = flume::unbounded();
+	let app = session.app();
+	let pane = app.session.focus_id().unwrap();
+	app.stage
+		.grid_handle(pane)
+		.unwrap()
+		.with(&mut app.ui, |_, _, term| {
+			term
+				.unwrap()
+				.defer_input(Some(Box::new(ReplyRecorder(send))));
+		})
+		.unwrap();
+
+	// Double-click the first word of the fixture's message, not a fixed screen
+	// position.
+	let paragraph = app.ui.query_all(".md p").unwrap()[0];
+	let rect = app.ui.rect_now(paragraph).raw();
+	let select = format!("dblclick {:.0} {:.0}", rect.x + 12.0, rect.y + 9.0);
+	let quote = ReplyInput::Paste("> Tighten\n\n".into());
+	for steps in [&["key F8"][..], &["palette", r#"type ">Reply with Selection""#, "key Enter"]] {
+		run(&mut session, &select);
+		// Headless clicks lay out without the frame that publishes shortcut
+		// context.
+		run(&mut session, "wait 9");
+		assert_eq!(stencil_ui::input::selection_text(&session.app().ui), "Tighten");
+		for step in steps {
+			run(&mut session, step);
+		}
+		assert_eq!(input.try_recv().as_ref(), Ok(&quote), "{steps:?}");
+		assert!(input.is_empty(), "{steps:?} must not paste twice or submit");
+		let focused = state(&mut session)["focused_element"].to_string();
+		assert!(focused.contains("tv-input"), "the chat has the keys: {focused}");
+	}
+
+	// Neither an empty selection nor the draft itself is a transcript selection.
+	for step in ["click .sf-editor", "key Meta+a"] {
+		run(&mut session, step);
+		run(&mut session, "wait 9");
+		run(&mut session, "key F8");
+		assert_eq!(input.try_recv(), Ok(ReplyInput::Key(b"\x1b[19~".to_vec())), "{step}");
+		assert!(input.is_empty(), "only F8 reaches the program after {step}");
+	}
+}
+
+#[test]
+fn ime_commit_replaces_the_selected_composer_text() {
+	let composition = ["preedit \"に\"", "preedit \"にほん\"", "commit \"日本\""];
+	for (name, keys, from, to) in [
+		("ime-select-all", &["key Meta+a"][..], 0, DRAFT.len()),
+		("ime-select-part", &["key Shift+ArrowLeft"; 2][..], CARET - 2, CARET),
+	] {
+		let mut session = open_draft(name);
+		for line in keys.iter().copied().chain(composition) {
+			run(&mut session, line);
+		}
+		let state = state(&mut session);
+		let mut edits = state["focused"]["surface_events"]
+			.as_array()
+			.into_iter()
+			.flatten()
+			.filter(|e| e["ev"] == "edit");
+		let edit = edits
+			.next()
+			.unwrap_or_else(|| panic!("{name}: the commit did not reach the composer as an edit"));
+		assert_eq!(edit["from"], from, "{name}: {edit}");
+		assert_eq!(edit["to"], to, "{name}: {edit}");
+		assert_eq!(edit["len"], DRAFT.len(), "{name}: {edit}");
+		assert_eq!(edit["text"], "日本", "{name}: {edit}");
+		assert_eq!(edits.next(), None, "{name}: only the commit should send an edit");
+	}
 }
 
 #[test]

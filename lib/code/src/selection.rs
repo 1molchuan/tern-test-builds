@@ -3,11 +3,11 @@
 
 use std::{ops::Range, sync::Arc};
 
-use stencil_textbuf::{ChangeSet, EditKind, Selections, Transaction};
+use stencil_textbuf::{ChangeSet, EditKind, Selection, Selections, Transaction};
 
 use crate::{
-	A11Y_MS, BRACKET_SCAN, COPIED_MS, CodeView, Document, Facts, Layout, comments, edit, eol_str,
-	expand, language_name, snippet,
+	A11Y_MS, BRACKET_SCAN, COPIED_MS, CodeView, Document, Facts, Layout, LineRange, comments, edit,
+	eol_str, expand, language_name, snippet,
 };
 
 impl CodeView {
@@ -71,13 +71,7 @@ impl CodeView {
 		let prev = std::mem::replace(&mut self.sels, sels);
 		self.sels.clamp(&doc.text);
 		self.snap_selections(Some(&prev));
-		if self.ghost.active.as_ref().is_some_and(|g| {
-			self.sels.len() != 1
-				|| !self.sels.primary().is_empty()
-				|| self.sels.primary().head != g.anchor
-		}) {
-			self.drop_ghost_quiet();
-		}
+		self.drop_ghost_if_detached();
 		if let Some(session) = &self.snippet
 			&& !session.contains_selections(&self.sels)
 		{
@@ -134,12 +128,33 @@ impl CodeView {
 		self.land_at(ui, doc, line, at);
 	}
 
+	/// Selects `lines` whole, line breaks included as ⌘L does (clamped to the
+	/// text), and centers them. The caret is at their start, where a range
+	/// taller than the view shows from ([`Self::centered`]).
+	pub fn goto_lines(&mut self, ui: &mut stencil_ui::Document, doc: &Document, lines: LineRange) {
+		self.catch_up(doc);
+		let count = doc.text.len_lines();
+		let first = (lines.first as usize).clamp(1, count) - 1;
+		let last = (lines.last as usize).clamp(1, count) - 1;
+		self.unfold_hiding(last);
+		self.unfold_hiding(first);
+		let start = doc.text.line_to_byte(first);
+		let end = doc.text.line_to_byte(last + 1);
+		self.land(ui, doc, Selection::new(end, start));
+	}
+
 	fn land_at(&mut self, ui: &mut stencil_ui::Document, doc: &Document, line: usize, at: usize) {
-		self.sels = Selections::caret(at);
-		self.snap_selections(None);
-		self.carets.epoch = ui.now;
 		self.rows.frame.borrow_mut().flash = Some((line, ui.now));
-		self.reveal(ui, doc, at, true);
+		self.land(ui, doc, Selection::caret(at));
+	}
+
+	/// Makes `sel` the only selection and centers its caret.
+	fn land(&mut self, ui: &mut stencil_ui::Document, doc: &Document, sel: Selection) {
+		self.sels = Selections::single(sel);
+		self.snap_selections(None);
+		self.drop_ghost_if_detached();
+		self.carets.epoch = ui.now;
+		self.reveal(ui, doc, sel.head, true);
 		self.work.a11y_due = ui.now + A11Y_MS;
 	}
 
@@ -216,11 +231,20 @@ impl CodeView {
 	/// transaction's `after`), the caret stays visible. The caller tells
 	/// the host ([`CodeAction::Edited`](crate::CodeAction::Edited)).
 	pub fn apply(&mut self, ui: &mut stencil_ui::Document, doc: &mut Document, tx: &Transaction) {
-		let _span = tracing::trace_span!("code_edit").entered();
-		doc.apply(tx);
 		if let Some(session) = &mut self.snippet {
 			session.map_changes(&tx.changes);
 		}
+		self.apply_with_snippet_mapped(ui, doc, tx);
+	}
+
+	fn apply_with_snippet_mapped(
+		&mut self,
+		ui: &mut stencil_ui::Document,
+		doc: &mut Document,
+		tx: &Transaction,
+	) {
+		let _span = tracing::trace_span!("code_edit").entered();
+		doc.apply(tx);
 		self.follow(doc);
 		self.sels = tx.after.clone();
 		self.sels.clamp(&doc.text);
@@ -387,8 +411,7 @@ impl CodeView {
 		ui: &mut stencil_ui::Document,
 		doc: &mut Document,
 	) -> Option<Transaction> {
-		let session = self.snippet.as_ref()?;
-		let (changes, after) = session.cycle_choice(&doc.text)?;
+		let (changes, after) = self.snippet.as_mut()?.cycle_choice(&doc.text)?;
 		let tx = Transaction {
 			changes,
 			before: self.sels.clone(),
@@ -396,7 +419,7 @@ impl CodeView {
 			kind: EditKind::Other,
 			at_ms: ui.now,
 		};
-		self.apply(ui, doc, &tx);
+		self.apply_with_snippet_mapped(ui, doc, &tx);
 		Some(tx)
 	}
 

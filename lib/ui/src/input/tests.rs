@@ -1586,6 +1586,23 @@ fn the_window_activating_click_leaves_a_fields_caret() {
 }
 
 #[test]
+fn replacement_matches_the_committed_suffix_across_grapheme_boundaries() {
+	for (first, last, suffix, expected) in
+		[("🇦", "🇧🇨", "🇨", "🇦🇧X"), ("a", "👍🏽", "👍🏽", "aX"), ("a", "e\u{301}", "\u{301}", "aeX")]
+	{
+		let (mut app, input) = field_app();
+		send(&mut app, InputEvent::Text(first.into()), None);
+		send(&mut app, InputEvent::Text(last.into()), None);
+		let edit = InputEvent::ReplaceText { suffix: suffix.into(), text: "X".into() };
+		assert!(send(&mut app, edit, None));
+		assert_eq!(app.ui.input_value(input), expected);
+		assert_eq!(caret(&app, input), (expected.len(), expected.len()));
+		command(&mut app, EditCommand::Undo);
+		assert_eq!(app.ui.input_value(input), format!("{first}{last}"));
+	}
+}
+
+#[test]
 fn field_typing_word_motion_and_grapheme_deletion() {
 	let (mut app, input) = field_app();
 	assert!(send(&mut app, InputEvent::Text("hello world".into()), None));
@@ -3701,6 +3718,72 @@ fn rerender(app: &mut App, node: NodeId) {
 	app.ui.append_text(node, &text);
 }
 
+#[test]
+fn a_drag_selection_follows_its_endpoints_when_paragraphs_trade_places() {
+	let (mut app, first, second) = paragraphs_app();
+	let body = app.ui.body();
+	let tail = el(&mut app, body, Tag::Div);
+	app.ui.set_copy_text(tail, Some("outside".into()));
+	app.ui.update(1.0);
+	let a = app.ui.children(first)[0];
+	let b = app.ui.children(second)[0];
+	let anchor = TextPos::new(&app.ui, a, 2);
+	let focus = TextPos::new(&app.ui, b, 3);
+	let start = app.ui.caret_rect(anchor).unwrap().center();
+	let end = app.ui.caret_rect(focus).unwrap().center();
+	send_real(&mut app, InputEvent::PointerDown {
+		x:       start.x,
+		y:       start.y,
+		button:  PointerButton::Primary,
+		clicks:  1,
+		pointer: Pointer::MOUSE,
+		mods:    Modifiers::default(),
+	});
+	send_real(&mut app, move_at(end.x, end.y));
+	send_real(&mut app, InputEvent::PointerUp {
+		x:       end.x,
+		y:       end.y,
+		button:  PointerButton::Primary,
+		pointer: Pointer::MOUSE,
+		mods:    Modifiers::default(),
+	});
+	assert_eq!(selection_text(&app.ui), "rst\nsec");
+
+	app.ui.insert_before(body, first, Some(tail));
+	app.ui.update(16.0);
+	assert_eq!(app.ui.input.selection(), Some(Selection { anchor, focus }));
+	assert_eq!(selection_range(&app.ui, b), Some((3, 6)));
+	assert_eq!(selection_range(&app.ui, a), Some((0, 2)));
+	assert_eq!(selection_text(&app.ui), "ond\nfi");
+	assert_eq!(selection_source(&app.ui), "ond\nfi");
+	assert!(send_real(&mut app, InputEvent::Command(EditCommand::Copy)));
+	assert_eq!(app.ui.copied(), Some("ond\nfi"));
+
+	app.ui.lift(second);
+	assert!(selection_text(&app.ui).is_empty());
+	app.ui.insert_before(body, second, Some(tail));
+	app.ui.update(32.0);
+	assert_eq!(selection_text(&app.ui), "rst\nsec");
+}
+
+#[test]
+fn detaching_an_endpoint_clears_the_selection_even_if_the_subtree_returns() {
+	let (mut app, first, second) = paragraphs_app();
+	let body = app.ui.body();
+	let tail = el(&mut app, body, Tag::Div);
+	app.ui.set_copy_text(tail, Some("outside".into()));
+	select_between(&mut app, first, second);
+	assert_eq!(selection_text(&app.ui), "first\nsecond");
+	app.ui.detach(second);
+	assert_eq!(app.ui.input.selection(), None);
+	assert_eq!(selection_range(&app.ui, app.ui.children(first)[0]), None);
+	assert!(selection_text(&app.ui).is_empty());
+	assert!(selection_rects(&app.ui).is_empty());
+	app.ui.append(body, second);
+	app.ui.update(16.0);
+	assert!(selection_source(&app.ui).is_empty());
+}
+
 /// [`select::Bounds::excludes_subtree`]: a subtree wholly before the
 /// selection's start or after its end holds nothing selectable, while one
 /// containing an endpoint or lying between the endpoints does.
@@ -4243,6 +4326,56 @@ fn copying_across_a_collapsed_list_skips_its_stored_rows() {
 	assert_eq!(selection_source(&app.ui), "intro\noutro");
 }
 
+/// The stored text of a list's unmounted rows copies where its mounted rows'
+/// text does: only while the nearest `user-select` around them allows it.
+#[test]
+fn stored_rows_copy_only_from_a_selectable_list() {
+	for (outer, list, copied) in [
+		("", "", true),
+		("", "user-select:none", false),
+		("user-select:none", "", false),
+		("user-select:none", "user-select:text", true),
+		("user-select:text", "user-select:none", false),
+	] {
+		let mut app = app();
+		let body = app.ui.body();
+		let before = el(&mut app, body, Tag::P);
+		app.ui.append_text(before, "intro");
+		let wrapper = el(&mut app, body, Tag::Div);
+		app.ui.set_style(wrapper, outer);
+		let rows = el(&mut app, wrapper, Tag::Div);
+		app.ui.set_style(rows, list);
+		app.ui
+			.set_uniform_items(rows, crate::ItemSelection::Stored, 300, 24.0);
+		let mounted: Vec<_> = (0..2)
+			.map(|i| {
+				let row = el(&mut app, rows, Tag::Div);
+				app.ui.append_text(row, &format!("row {i}"));
+				row
+			})
+			.collect();
+		app.ui.set_mounted_items(rows, 0, &mounted);
+		let after = el(&mut app, body, Tag::P);
+		app.ui.append_text(after, "outro");
+		app.ui.update(0.0);
+		select_between(&mut app, before, after);
+		app.ui.update(0.0);
+		let missing = app.ui.missing_item_texts(rows);
+		assert!(missing.contains(&299), "{missing:?}");
+		for i in missing {
+			app.ui
+				.set_item_text(rows, i, Rc::from(format!("row {i}")), false);
+		}
+		let expected = if copied {
+			let rows: Vec<_> = (0..300).map(|i| format!("row {i}")).collect();
+			format!("intro\n{}\noutro", rows.join("\n"))
+		} else {
+			"intro\noutro".to_owned()
+		};
+		assert_eq!(selection_text(&app.ui), expected, "{outer:?} around {list:?}");
+	}
+}
+
 /// A selection covering a typeset formula (an `svg` with no text) copies
 /// its copy text in place: inline within its line, a block formula on a
 /// line of its own; one covering an element with text copies its copy text
@@ -4278,6 +4411,87 @@ fn a_copied_formula_is_its_source() {
 	);
 	app.ui.set_copy_text(display, Some("[formula]".into()));
 	assert_eq!(selection_text(&app.ui), "area $\\pi r^2$ here\n[formula]\ndone");
+}
+
+/// Selecting a whole element or paragraph takes the formulas at its ends,
+/// inline or a block of their own, with a handle beside them; and a paragraph
+/// the chips at its ends, from inside one too.
+#[test]
+fn selecting_the_whole_takes_the_formulas_at_its_ends() {
+	let mut app = app();
+	let sheet = ".block{ display:block } .chip{ display:inline-block }";
+	let errors = app.ui.add_sheet("math.css", sheet);
+	assert!(errors.is_empty(), "{errors:?}");
+	let formula = |app: &mut App, parent: NodeId, tex: &str| {
+		let svg = el(app, parent, Tag::Svg);
+		app.ui.set_copy_text(svg, Some(tex.into()));
+		app.ui.set_style(svg, "width:20px;height:10px");
+		svg
+	};
+	let body = app.ui.body();
+	let message = el(&mut app, body, Tag::Div);
+	let p = el(&mut app, message, Tag::P);
+	formula(&mut app, p, "$r$");
+	let text = app.ui.append_text(p, " gives the area ");
+	formula(&mut app, p, "$\\pi r^2$");
+	let display = el(&mut app, message, Tag::Div);
+	let block = formula(&mut app, display, "$$E = mc^2$$");
+	app.ui.add_class(block, "block");
+	app.ui.host.caps.selection_handles = crate::SelectionHandles::Lollipop;
+	app.ui.update(0.0);
+	super::handles::pressed(&mut app.ui, true);
+	app.ui
+		.select_text(TextPos::new(&app.ui, text, 1), TextPos::new(&app.ui, text, 6));
+	assert_eq!(selection_text(&app.ui), "gives");
+
+	let paragraph = "$r$ gives the area $\\pi r^2$";
+	for _ in 0..2 {
+		app.ui.select_paragraphs();
+		assert_eq!(selection_text(&app.ui), paragraph);
+		assert_eq!(super::handles::ends_shown(&app.ui), [true, true]);
+	}
+	let all = format!("{paragraph}\n$$E = mc^2$$");
+	app.ui.select_all_in(message);
+	assert_eq!(selection_text(&app.ui), all);
+	assert_eq!(super::handles::ends_shown(&app.ui), [true, true]);
+	app.ui.select_paragraphs();
+	assert_eq!(selection_text(&app.ui), all, "the block formula is a paragraph of its own");
+
+	let p = el(&mut app, body, Tag::P);
+	let text = app.ui.append_text(p, "see ");
+	let chip = el(&mut app, p, Tag::Code);
+	app.ui.add_class(chip, "chip");
+	let name = app.ui.append_text(chip, "main.rs");
+	app.ui.update(16.0);
+	for node in [text, name] {
+		app.ui
+			.select_text(TextPos::new(&app.ui, node, 0), TextPos::new(&app.ui, node, 2));
+		app.ui.select_paragraphs();
+		assert_eq!(selection_text(&app.ui), "see main.rs");
+	}
+}
+
+/// Selecting a whole element starts and ends at displayed text, with a
+/// handle at both ends, whatever a closed fold holds before or after it.
+#[test]
+fn selecting_the_whole_leaves_out_undisplayed_ends() {
+	let mut app = app();
+	let body = app.ui.body();
+	let message = el(&mut app, body, Tag::Div);
+	for (text, folded) in [("before", true), ("one", false), ("two", false), ("after", true)] {
+		let block = el(&mut app, message, Tag::Div);
+		if folded {
+			app.ui.set_style(block, "display:none");
+		}
+		let p = el(&mut app, block, Tag::P);
+		app.ui.append_text(p, text);
+	}
+	app.ui.host.caps.selection_handles = crate::SelectionHandles::Lollipop;
+	app.ui.update(0.0);
+	super::handles::pressed(&mut app.ui, true);
+	app.ui.select_all_in(message);
+	assert_eq!(selection_text(&app.ui), "one\ntwo");
+	assert_eq!(super::handles::ends_shown(&app.ui), [true, true]);
 }
 
 /// An element's marks copy around all of its text, wherever the selection
@@ -5067,6 +5281,28 @@ fn three_fingers_swipe_vertically_over_a_scroller_and_swallow_the_discrete_repea
 		send(&mut app, fingers(dx, 0.0, phase), Some(item));
 	}
 	assert_eq!(app.log, ["Fingers Left Began 0.00"]);
+}
+
+#[test]
+fn an_ended_three_finger_swipe_is_claimed_only_by_a_handler_preventing_it() {
+	use ScrollPhase::{Began, Changed, Ended};
+	let discrete = |direction| InputEvent::Swipe { x: 1.0, y: 1.0, direction };
+	let (mut app, _, item) = swipe_app(true);
+	let body = app.ui.body();
+	app.ui
+		.on(body, EventKind::Swipe, |_: &mut Document, e: &mut Event| {
+			if e.swipe == Some(SwipeDirection::Left) {
+				e.prevent();
+			}
+		});
+	send(&mut app, discrete(SwipeDirection::Left), Some(item));
+	assert!(app.ui.input().swipe_claimed());
+	send(&mut app, discrete(SwipeDirection::Up), Some(item));
+	assert!(!app.ui.input().swipe_claimed(), "nobody acted on it");
+	for (dy, phase) in [(0.0, Began), (200.0, Changed), (0.0, Ended)] {
+		send(&mut app, InputEvent::FingerSwipe { x: 1.0, y: 1.0, dx: 0.0, dy, phase }, Some(item));
+	}
+	assert!(app.ui.input().swipe_claimed(), "its `Began` was");
 }
 
 #[test]
@@ -6156,6 +6392,304 @@ fn a_long_press_on_text_selects_its_word_and_offers_copy() {
 	assert_eq!(app.ui.input.edit_menu, None);
 }
 
+/// An end scrolled out of its scroll container shows no handle over what is
+/// beside it, and takes no press there; scrolled back, it does.
+#[test]
+fn a_handle_scrolled_out_of_its_container_is_gone() {
+	let mut app = app();
+	let errors = app.ui.add_sheet(
+		"select.css",
+		"html,body,p{ margin:0 } .bar{ height:50px } .list{ height:100px; overflow-y:auto } .tail{ \
+		 height:400px }",
+	);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let bar = el(&mut app, body, Tag::Div);
+	app.ui.add_class(bar, "bar");
+	let list = el(&mut app, body, Tag::Div);
+	app.ui.add_class(list, "list");
+	let p = el(&mut app, list, Tag::P);
+	let text = app.ui.append_text(p, "hello brave new world");
+	let tail = el(&mut app, list, Tag::Div);
+	app.ui.add_class(tail, "tail");
+	app.ui.host.caps.selection_handles = crate::SelectionHandles::Lollipop;
+	app.ui.update(0.0);
+	app.ui
+		.select_text(super::TextPos::new(&app.ui, text, 0), super::TextPos::new(&app.ui, text, 5));
+	super::handles::pressed(&mut app.ui, true);
+	let shown = |app: &App| super::handles::ends_shown(&app.ui);
+	assert_eq!(shown(&app), [true, true]);
+	app.ui.node_mut(list).scroll[1] = 30.0;
+	app.ui.update(16.0);
+	assert_eq!(shown(&app), [false, false]);
+}
+
+/// Chrome at opacity 0 over a scroll container (a toolbar only hover shows)
+/// covers no text: a selection's end under it keeps its handle, until the
+/// chrome shows or something painted lies under it.
+#[test]
+fn a_handle_shows_under_transparent_chrome() {
+	for buttons in [true, false] {
+		let mut app = app();
+		let errors = app.ui.add_sheet(
+			"select.css",
+			"html,body,p{ margin:0 } .list{ height:100px; overflow:auto } .over{ position:absolute; \
+			 left:0; top:0; width:300px; height:50px; background:#fff } .head{ z-index:1; opacity:0 \
+			 } .head.shown{ opacity:1 } .button{ height:50px }",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let body = app.ui.body();
+		let list = el(&mut app, body, Tag::Div);
+		app.ui.add_class(list, "list");
+		let p = el(&mut app, list, Tag::P);
+		let text = app.ui.append_text(p, "hello brave new world");
+		let head = el(&mut app, body, Tag::Div);
+		app.ui.add_class(head, "over");
+		app.ui.add_class(head, "head");
+		if buttons {
+			let button = el(&mut app, head, Tag::Div);
+			app.ui.add_class(button, "button");
+		}
+		app.ui.host.caps.selection_handles = crate::SelectionHandles::Lollipop;
+		app.ui.update(0.0);
+		let [from, to] = [0, 5].map(|at| super::TextPos::new(&app.ui, text, at));
+		app.ui.select_text(from, to);
+		super::handles::pressed(&mut app.ui, true);
+		let at = app.ui.text_rects(from, to)[0].center();
+		let hit = app.ui.hit_test(at.x, at.y).expect("a hit");
+		assert!(app.ui.inclusive_ancestors(hit).any(|n| n == head), "the chrome is on top");
+		let shown = |app: &App| super::handles::ends_shown(&app.ui);
+		assert_eq!(shown(&app), [true, true], "buttons {buttons}: transparent");
+		app.ui.add_class(head, "shown");
+		app.ui.update(16.0);
+		assert_eq!(shown(&app), [false, false], "buttons {buttons}: shown");
+		app.ui.remove_class(head, "shown");
+		let bar = el(&mut app, body, Tag::Div);
+		app.ui.add_class(bar, "over");
+		app.ui.update(32.0);
+		assert_eq!(shown(&app), [false, false], "buttons {buttons}: over a bar");
+	}
+}
+
+/// A gesture edge painting nothing (a strip a drawer is pulled in from, the
+/// room around a drag handle) covers no text: a selection's end under it keeps
+/// its handle, which takes the finger's press, until the edge is painted or a
+/// bar lies there.
+#[test]
+fn a_handle_shows_under_an_unpainted_gesture_edge() {
+	for (value, class) in [("right", "strip"), ("left", "strip"), ("outset", "knob")] {
+		let mut app = app();
+		let errors = app.ui.add_sheet(
+			"select.css",
+			"html,body,p{ margin:0 } .list{ height:100px; overflow:auto } .strip{ position:fixed; \
+			 left:0; top:0; bottom:0; width:20px; z-index:2 } .knob{ position:fixed; left:0; top:0; \
+			 width:20px; height:2px; z-index:2 } .knob::before{ content:''; position:absolute; \
+			 left:0; top:0; width:20px; height:44px } .strip.solid, .knob.solid::before, .bar{ \
+			 background:#fff } .bar{ position:absolute; left:0; top:0; width:20px; height:50px }",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let body = app.ui.body();
+		let list = el(&mut app, body, Tag::Div);
+		app.ui.add_class(list, "list");
+		let p = el(&mut app, list, Tag::P);
+		let text = app.ui.append_text(p, "hello brave new world");
+		let edge = el(&mut app, body, Tag::Div);
+		app.ui.add_class(edge, class);
+		app.ui.set_attr(edge, "data-gesture-edge", value);
+		app.ui.host.caps.selection_handles = crate::SelectionHandles::Lollipop;
+		app.ui.update(0.0);
+		let [from, to] = [0, 11].map(|at| super::TextPos::new(&app.ui, text, at));
+		app.ui.select_text(from, to);
+		super::handles::pressed(&mut app.ui, true);
+		let start = app.ui.caret_rect(from).expect("laid out").center();
+		let hit = app.ui.hit_test(start.x, start.y).expect("a hit");
+		assert!(app.ui.inclusive_ancestors(hit).any(|n| n == edge), "{value}: the edge is on top");
+		let shown = |app: &App| super::handles::ends_shown(&app.ui);
+		assert_eq!(shown(&app), [true, true], "{value}: unpainted");
+		app.ui.add_class(edge, "solid");
+		app.ui.update(16.0);
+		assert_eq!(shown(&app), [false, true], "{value}: painted");
+		app.ui.remove_class(edge, "solid");
+		let bar = el(&mut app, body, Tag::Div);
+		app.ui.add_class(bar, "bar");
+		app.ui.update(32.0);
+		assert_eq!(shown(&app), [false, true], "{value}: over a bar");
+		app.ui.remove(bar);
+		app.ui.update(48.0);
+		assert!(super::handles::grab(&mut app.ui, 1, start), "{value}: grabbed");
+		let to = app
+			.ui
+			.caret_rect(super::TextPos::new(&app.ui, text, 6))
+			.expect("laid out");
+		super::handles::moved(&mut app.ui, 1, to.center());
+		assert_eq!(super::selection_text(&app.ui), "brave", "{value}: dragged");
+	}
+}
+
+/// Text overflowing a box that clips only the other axis is painted, and
+/// keeps its handles; an end past the clipped edge has none.
+#[test]
+fn a_handle_shows_where_a_box_clips_only_the_other_axis() {
+	let mut app = app();
+	let errors = app.ui.add_sheet(
+		"select.css",
+		"html,body,p{ margin:0 } p{ white-space:nowrap } .tail{ height:100px } .box{ width:300px; \
+		 height:2px; overflow-x:clip; overflow-y:visible } .moved{ transform:translate(40px, 30px) \
+		 } .narrow{ width:10px }",
+	);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let clip = el(&mut app, body, Tag::Div);
+	app.ui.add_class(clip, "box");
+	let p = el(&mut app, clip, Tag::P);
+	let text = app.ui.append_text(p, "hello brave new world");
+	let tail = el(&mut app, body, Tag::Div);
+	app.ui.add_class(tail, "tail");
+	app.ui.host.caps.selection_handles = crate::SelectionHandles::Lollipop;
+	app.ui.update(0.0);
+	app.ui
+		.select_text(super::TextPos::new(&app.ui, text, 0), super::TextPos::new(&app.ui, text, 5));
+	super::handles::pressed(&mut app.ui, true);
+	let shown = |app: &App| super::handles::ends_shown(&app.ui);
+	assert_eq!(shown(&app), [true, true], "below the box");
+	app.ui.add_class(clip, "moved");
+	app.ui.update(16.0);
+	assert_eq!(shown(&app), [true, true], "below the moved box");
+	app.ui.add_class(clip, "narrow");
+	app.ui.update(32.0);
+	assert_eq!(shown(&app), [true, false], "past its side");
+}
+
+/// Handles stand where the text is painted: a window's top layer reaches past
+/// the clipping box it was opened in, a layer scoped to a box ends at that
+/// box, and a fixed box that is no layer at the clipping one.
+#[test]
+fn handles_follow_a_top_layer_out_of_the_box_that_opened_it() {
+	use crate::top_layer::{InputTrap, LayerTier};
+	for (layer, shows) in [("window", true), ("wide", true), ("narrow", false), ("none", false)] {
+		let mut app = app();
+		let errors = app.ui.add_sheet(
+			"select.css",
+			"html,body,p{ margin:0 } .pane{ width:100px; height:100px } .wide{ width:400px } .box{ \
+			 width:100px; height:50px; overflow:hidden } .card{ position:fixed; left:150px; \
+			 top:10px; width:200px }",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let body = app.ui.body();
+		let pane = el(&mut app, body, Tag::Div);
+		app.ui.add_class(pane, "pane");
+		app.ui.toggle_class(pane, "wide", layer == "wide");
+		let clip = el(&mut app, pane, Tag::Div);
+		app.ui.add_class(clip, "box");
+		let card = el(&mut app, clip, Tag::Div);
+		app.ui.add_class(card, "card");
+		let p = el(&mut app, card, Tag::P);
+		let text = app.ui.append_text(p, "hello brave new world");
+		match layer {
+			"window" => app
+				.ui
+				.show_top_layer(card, LayerTier::Popover, InputTrap::None),
+			"none" => {},
+			_ => app.ui.show_scoped_layer(card, pane, LayerTier::Popover),
+		}
+		app.ui.host.caps.selection_handles = crate::SelectionHandles::Lollipop;
+		app.ui.update(0.0);
+		let [from, to] = [0, 5].map(|at| super::TextPos::new(&app.ui, text, at));
+		app.ui.select_text(from, to);
+		super::handles::pressed(&mut app.ui, true);
+		let at = app.ui.text_rects(from, to)[0].center();
+		let hit = app.ui.hit_test(at.x, at.y);
+		assert_eq!(hit == Some(p), shows, "{layer}: painted");
+		assert_eq!(super::handles::ends_shown(&app.ui), [shows; 2], "{layer}");
+	}
+}
+
+/// Text redrawn under a dragged handle clears the selection; selected again,
+/// the drag goes on moving the same end, from the other one.
+#[test]
+fn a_dragged_handle_goes_on_in_redrawn_text() {
+	let mut app = app();
+	let errors = app.ui.add_sheet("select.css", "html,body,p{ margin:0 }");
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let p = el(&mut app, body, Tag::P);
+	let text = app.ui.append_text(p, "hello brave new world");
+	app.ui.host.caps.selection_handles = crate::SelectionHandles::Lollipop;
+	app.ui.update(0.0);
+	let at = |app: &App, offset| super::TextPos::new(&app.ui, text, offset);
+	let x = |app: &App, offset| app.ui.caret_rect(at(app, offset)).expect("laid out").x;
+	app.ui.select_text(at(&app, 6), at(&app, 11));
+	super::handles::pressed(&mut app.ui, true);
+	let start = app.ui.caret_rect(at(&app, 6)).expect("laid out");
+	let grip = gfx::Vec2::new(start.x, start.y - 5.0);
+	send(&mut app, touch_down(1, grip[0], grip[1]), Some(p));
+	let to = x(&app, 0);
+	send(&mut app, touch_move(1, to, grip[1]), Some(p));
+	assert_eq!(selection_text(&app.ui), "hello brave");
+
+	app.ui.commit_text(text, "hello brave new world again");
+	app.ui.update(16.0);
+	assert_eq!(selection_text(&app.ui), "");
+	send(&mut app, touch_move(1, to + 1.0, grip[1]), Some(p));
+	assert_eq!(selection_text(&app.ui), "", "nothing to move an end of");
+	app.ui.select_text(at(&app, 11), at(&app, 0));
+	let to = x(&app, 6);
+	send(&mut app, touch_move(1, to, grip[1]), Some(p));
+	assert_eq!(selection_text(&app.ui), "brave");
+	send(&mut app, touch_up(1, to, grip[1]), Some(p));
+	let to = x(&app, 0);
+	send(&mut app, touch_move(1, to, grip[1]), Some(p));
+	assert_eq!(selection_text(&app.ui), "brave", "let go");
+}
+
+/// A view that takes the touch selection's moments shows its own menu: the
+/// lift asks the host for none, a handle's drag tells it twice, and chrome
+/// over the text (`data-preserve-focus`) keeps presses from the handles.
+#[test]
+fn a_view_can_answer_a_touch_selection_with_its_own_menu() {
+	#[derive(Default)]
+	struct Told(Vec<super::TouchText>);
+	let mut app = app();
+	let errors = app.ui.add_sheet(
+		"select.css",
+		"html,body,p{ margin:0 } div{ position:absolute; left:0; top:0; width:300px; height:200px }",
+	);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let p = el(&mut app, body, Tag::P);
+	app.ui.append_text(p, "hello brave new world");
+	app.ui.set_state(p, Told::default());
+	app.ui
+		.receive_action::<super::TouchText>(p, |doc, node, what| {
+			doc.state_mut::<Told>(node).expect("told").0.push(*what);
+			true
+		});
+	app.ui.update(0.0);
+	app.ui.host.caps.edit_menus = true;
+	app.ui.host.caps.selection_handles = crate::SelectionHandles::Lollipop;
+	send(&mut app, touch_down(1, 2.0, 5.0), Some(p));
+	app.ui.update(tuning().long_press_ms);
+	app.ui.run_callbacks();
+	send(&mut app, touch_up(1, 2.0, 5.0), Some(p));
+	assert_eq!(app.ui.input.edit_menu, None);
+	let end = app.ui.input.selection().expect("a selection").focus;
+	let caret = app.ui.caret_rect(end).expect("laid out");
+	let grip = gfx::Vec2::new(caret.x, caret.bottom() + 5.0);
+	send(&mut app, touch_down(2, grip[0], grip[1]), Some(p));
+	send(&mut app, touch_up(2, grip[0], grip[1]), Some(p));
+	assert_eq!(app.ui.input.edit_menu, None);
+	use super::TouchText::{Grabbed, Offered, Selected};
+	assert_eq!(app.ui.state::<Told>(p).expect("told").0, [Selected, Offered, Grabbed, Offered]);
+
+	let chrome = el(&mut app, body, Tag::Div);
+	app.ui.set_attr(chrome, "data-preserve-focus", "");
+	app.ui.update(tuning().long_press_ms * 2.0);
+	send(&mut app, touch_down(3, grip[0], grip[1]), Some(chrome));
+	send(&mut app, touch_up(3, grip[0], grip[1]), Some(chrome));
+	assert_eq!(app.ui.state::<Told>(p).expect("told").0.len(), 4, "the press is the chrome's");
+	assert_eq!(selection_text(&app.ui), "hello");
+}
+
 /// Dragging the end handle of a selection a long press made moves that end
 /// to the text the handle aims at and keeps the start; the press reaches
 /// nothing under the handle, the loupe follows the drag and goes with the
@@ -6315,6 +6849,170 @@ fn a_long_press_in_a_field_selects_its_word_where_handles_show() {
 	assert_eq!(caret(&app, input), (0, 5));
 }
 
+/// Programmatic `focus` + `select_input_range` after tapping another control
+/// (e.g. a Rename menu item) keeps Android teardrop handles hidden, while
+/// touch double-tap and touch-active Select All show draggable handles.
+#[test]
+fn programmatic_field_selection_hides_handles_until_touch_selects() {
+	let (mut app, input) = field_app();
+	let body = app.ui.body();
+	let button = el(&mut app, body, Tag::Button);
+	app.ui.set_input_value(input, "218 extra");
+	app.ui.blur();
+	app.ui.update(0.0);
+	app.ui.host.caps.edit_menus = true;
+	app.ui.host.caps.selection_handles = crate::SelectionHandles::Teardrop;
+	app.ui.host.caps.text_interaction = false;
+
+	// (a) Tap a button, then programmatically focus and select the field.
+	send(&mut app, touch_down(1, 2.0, 60.0), Some(button));
+	send(&mut app, touch_up(1, 2.0, 60.0), Some(button));
+	app.ui.focus(input);
+	app.ui.select_input_range(input, 0, 3);
+	app.ui.update(16.0);
+	assert_eq!(caret(&app, input), (0, 3));
+
+	let lines = app.ui.field_lines(input);
+	let end_x = lines[0]
+		.stops
+		.iter()
+		.find(|&&(at, _)| at == 3)
+		.expect("stop at 3")
+		.1;
+	let grip = gfx::Vec2::new(end_x + 11.0, lines[0].rect.bottom() + 11.0);
+	app.ui.input.loupe = super::Loupe::Unchanged;
+	send(&mut app, touch_down(2, grip.x, grip.y), None);
+	assert_eq!(
+		app.ui.input.loupe,
+		super::Loupe::Unchanged,
+		"programmatic selection must not show or grab teardrop handles"
+	);
+	send(&mut app, touch_up(2, grip.x, grip.y), None);
+
+	// (b) Touch double-tap inside the field selects the first word and shows
+	// draggable teardrop handles.
+	let word_at = gfx::Vec2::new(lines[0].rect.x + 2.0, lines[0].rect.center().y);
+	send(
+		&mut app,
+		InputEvent::PointerDown {
+			x:       word_at.x,
+			y:       word_at.y,
+			button:  PointerButton::Primary,
+			clicks:  2,
+			pointer: Pointer { kind: PointerType::Touch, id: 3, primary: true, ..Pointer::MOUSE },
+			mods:    Modifiers::default(),
+		},
+		Some(input),
+	);
+	send(&mut app, touch_up(3, word_at.x, word_at.y), Some(input));
+	assert_eq!(caret(&app, input), (0, 3));
+	app.ui.input.loupe = super::Loupe::Unchanged;
+	send(&mut app, touch_down(4, grip.x, grip.y), None);
+	assert!(
+		matches!(std::mem::take(&mut app.ui.input.loupe), super::Loupe::Show(_)),
+		"touch double-tap arms the teardrop handle"
+	);
+	send(&mut app, touch_move(4, grip.x + 200.0, grip.y), None);
+	send(&mut app, touch_up(4, grip.x + 200.0, grip.y), None);
+	assert_eq!(caret(&app, input), (0, 9), "dragging the armed handle extends selection");
+
+	// (c) EditCommand::SelectAll while touch-active also arms handles.
+	app.ui.select_input_range(input, 0, 3);
+	app.ui.update(32.0);
+	send(&mut app, InputEvent::Command(EditCommand::SelectAll), None);
+	assert_eq!(caret(&app, input), (0, 9));
+	let all_end_x = lines[0].stops.last().expect("end stop").1;
+	let all_grip = gfx::Vec2::new(all_end_x + 11.0, lines[0].rect.bottom() + 11.0);
+	app.ui.input.loupe = super::Loupe::Unchanged;
+	send(&mut app, touch_down(5, all_grip.x, all_grip.y), None);
+	assert!(
+		matches!(std::mem::take(&mut app.ui.input.loupe), super::Loupe::Show(_)),
+		"touch-active SelectAll arms teardrop handles"
+	);
+	send(&mut app, touch_up(5, all_grip.x, all_grip.y), None);
+
+	// (d) A PointerMove handler during a touch drag in `input` that moves
+	// focus and programmatically selects `other` must not arm handles on
+	// `other`.
+	let other = el(&mut app, body, Tag::Input);
+	app.ui.set_style(other, "margin-top:40px");
+	app.ui.set_input_value(other, "other box");
+	app.ui.update(48.0);
+	let redirected = std::rc::Rc::new(std::cell::Cell::new(false));
+	let redirected_flag = std::rc::Rc::clone(&redirected);
+	app.ui
+		.on(body, EventKind::PointerMove, move |doc: &mut Document, _: &mut Event| {
+			if !redirected_flag.replace(true) {
+				doc.focus(other);
+				doc.select_input_range(other, 0, 5);
+			}
+		});
+	send(
+		&mut app,
+		InputEvent::PointerDown {
+			x:       word_at.x,
+			y:       word_at.y,
+			button:  PointerButton::Primary,
+			clicks:  2,
+			pointer: Pointer { kind: PointerType::Touch, id: 6, primary: true, ..Pointer::MOUSE },
+			mods:    Modifiers::default(),
+		},
+		Some(input),
+	);
+	send(&mut app, touch_move(6, word_at.x + 40.0, word_at.y), Some(input));
+	send(&mut app, touch_up(6, word_at.x + 40.0, word_at.y), Some(input));
+	assert_eq!(app.ui.focused(), Some(other));
+	assert_eq!(caret(&app, other), (0, 5));
+	let other_lines = app.ui.field_lines(other);
+	let other_end_x = other_lines[0]
+		.stops
+		.iter()
+		.find(|&&(at, _)| at == 5)
+		.expect("stop at 5")
+		.1;
+	let other_grip = gfx::Vec2::new(other_end_x + 11.0, other_lines[0].rect.bottom() + 11.0);
+	app.ui.input.loupe = super::Loupe::Unchanged;
+	send(&mut app, touch_down(7, other_grip.x, other_grip.y), None);
+	assert_eq!(
+		app.ui.input.loupe,
+		super::Loupe::Unchanged,
+		"drag in input must not arm handles on another field focused during PointerMove"
+	);
+	send(&mut app, touch_up(7, other_grip.x, other_grip.y), None);
+}
+
+/// A field inside an accessory (an address capsule, `data-preserve-focus`)
+/// keeps its handles over the capsule; an accessory beside it takes its own
+/// presses.
+#[test]
+fn a_field_in_an_accessory_keeps_its_handles() {
+	let mut app = app();
+	let body = app.ui.body();
+	let capsule = el(&mut app, body, Tag::Div);
+	app.ui.set_attr(capsule, "data-preserve-focus", "");
+	let input = el(&mut app, capsule, Tag::Input);
+	let chrome = el(&mut app, body, Tag::Div);
+	app.ui.set_attr(chrome, "data-preserve-focus", "");
+	app.ui.set_input_value(input, "hello brave");
+	app.ui.update(0.0);
+	app.ui.host.caps.selection_handles = crate::SelectionHandles::Teardrop;
+	send(&mut app, touch_down(1, 2.0, 5.0), Some(input));
+	app.ui.update(tuning().long_press_ms);
+	app.ui.run_callbacks();
+	send(&mut app, touch_up(1, 2.0, 5.0), Some(input));
+	assert_eq!(caret(&app, input), (0, 5));
+	let end = app.ui.input.caret().expect("the caret");
+	let grip = gfx::Vec2::new(end.x + 11.0, end.bottom() + 11.0);
+	send(&mut app, touch_down(2, grip[0], grip[1]), Some(chrome));
+	assert_eq!(app.ui.input.loupe, super::Loupe::Unchanged, "the chrome's press");
+	send(&mut app, touch_up(2, grip[0], grip[1]), Some(chrome));
+	send(&mut app, touch_down(3, grip[0], grip[1]), Some(capsule));
+	assert!(matches!(app.ui.input.loupe, super::Loupe::Show(_)), "the handle is grabbed");
+	send(&mut app, touch_move(3, 600.0, grip[1]), Some(capsule));
+	send(&mut app, touch_up(3, 600.0, grip[1]), Some(capsule));
+	assert_eq!(caret(&app, input), (0, 11), "its end moved");
+}
+
 /// Where the host's text interaction edits the focused field (iOS), a
 /// finger's press on it leaves the caret alone and arms no long press, and
 /// the document paints no caret (no blink wakeups); the mouse still places
@@ -6335,6 +7033,43 @@ fn under_text_interaction_a_finger_leaves_the_fields_caret_to_the_host() {
 	send(&mut app, down(1), Some(input));
 	send(&mut app, up(), Some(input));
 	assert_eq!(caret(&app, input), (0, 0), "the mouse places the caret");
+}
+
+/// The host's text interaction exists only once a field is focused, so it
+/// never sees the touch that focuses one: that press places the caret, and
+/// the next one on the field is the host's.
+#[test]
+fn under_text_interaction_the_tap_that_focuses_a_field_places_its_caret() {
+	let (mut app, input) = field_app();
+	app.ui.set_input_value(input, "hello");
+	app.ui.blur();
+	app.ui.update(0.0);
+	app.ui.host.caps.text_interaction = true;
+	send(&mut app, touch_down(1, 1.0, 5.0), Some(input));
+	send(&mut app, touch_up(1, 1.0, 5.0), Some(input));
+	assert_eq!(app.ui.focused(), Some(input));
+	assert_eq!(caret(&app, input), (0, 0), "where the finger went down");
+	send(&mut app, touch_down(2, 500.0, 5.0), Some(input));
+	send(&mut app, touch_up(2, 500.0, 5.0), Some(input));
+	assert_eq!(caret(&app, input), (0, 0), "the second tap is the host's");
+}
+
+/// A `PointerDown` handler focusing the field itself is still the touch
+/// that focuses it: the host has not seen it either.
+#[test]
+fn under_text_interaction_a_handler_focusing_the_field_leaves_the_caret_to_the_press() {
+	let (mut app, input) = field_app();
+	app.ui.set_input_value(input, "hello");
+	app.ui.blur();
+	app.ui.update(0.0);
+	app.ui.host.caps.text_interaction = true;
+	app.ui
+		.on(input, EventKind::PointerDown, move |doc: &mut Document, _: &mut Event| {
+			doc.focus(input);
+		});
+	send(&mut app, touch_down(1, 1.0, 5.0), Some(input));
+	send(&mut app, touch_up(1, 1.0, 5.0), Some(input));
+	assert_eq!(caret(&app, input), (0, 0), "where the finger went down");
 }
 
 /// Dragging a handle of the focused input's host text tells the app the
@@ -6360,6 +7095,7 @@ fn a_host_text_handle_drag_delivers_select() {
 	app.ui.set_host_text(
 		area,
 		Some(HostText {
+			element: area,
 			text: text.into(),
 			live: false,
 			selection: (0, 5),
@@ -6413,6 +7149,7 @@ fn a_long_press_in_host_text_offers_paste() {
 	app.ui.set_host_text(
 		area,
 		Some(HostText {
+			element:   composer,
 			text:      "hello".into(),
 			live:      false,
 			selection: (5, 5),
@@ -6428,6 +7165,67 @@ fn a_long_press_in_host_text_offers_paste() {
 	assert_eq!(app.ui.focused(), Some(area));
 	let menu = app.ui.input.edit_menu.take().expect("the edit menu");
 	assert!(menu.paste && menu.select_all && !menu.copy && !menu.cut, "{menu:?}");
+}
+
+/// A menu over a composer the app edits itself takes the touches on it: the
+/// host's text interaction leaves them (iOS), and a hold on a row selects no
+/// word of the text beneath (Android). Beside the menu both go to the text.
+#[test]
+fn a_menu_over_host_text_takes_its_touches() {
+	let mut app = app();
+	let body = app.ui.body();
+	let area = el(&mut app, body, Tag::Textarea);
+	let composer = el(&mut app, body, Tag::Div);
+	let menu = el(&mut app, body, Tag::Div);
+	app.ui
+		.set_style(composer, "position:fixed;left:0;top:0;width:110px;height:100px");
+	app.ui
+		.set_style(menu, "position:fixed;left:0;top:0;width:110px;height:50px");
+	for node in [composer, menu] {
+		app.ui
+			.on(node, EventKind::PointerDown, |_: &mut Document, e: &mut Event| e.keep_focus());
+	}
+	app.ui.focus(area);
+	app.ui.update(0.0);
+	app.ui.host.caps.selection_handles = crate::SelectionHandles::Teardrop;
+	let line = |y| FieldLine {
+		rect:     gfx::Rect::new(0.0, y, 110.0, 50.0),
+		vertical: false,
+		stops:    vec![(0, 0.0), (5, 110.0)],
+	};
+	app.ui.set_host_text(
+		area,
+		Some(HostText {
+			element:   composer,
+			text:      "hello".into(),
+			live:      false,
+			selection: (5, 5),
+			frame:     gfx::Rect::new(0.0, 0.0, 110.0, 100.0),
+			caret:     gfx::Rect::new(110.0, 50.0, 2.0, 50.0),
+			lines:     vec![line(50.0)],
+		}),
+	);
+	app.ui
+		.on(area, EventKind::BeforeInput, |doc: &mut Document, _: &mut Event| {
+			push_log(doc, "select")
+		});
+	let (row, text) = (gfx::Vec2::new(20.0, 25.0), gfx::Vec2::new(20.0, 75.0));
+	let mut now = 0.0;
+	for (at, target, selects) in [(row, menu, false), (text, composer, true)] {
+		send(&mut app, touch_down(1, at.x, at.y), Some(target));
+		now += tuning().long_press_ms;
+		app.ui.update(now);
+		app.ui.run_callbacks();
+		send(&mut app, touch_up(1, at.x, at.y), Some(target));
+		assert_eq!(!app.log.is_empty(), selects, "a hold at {at:?}");
+	}
+
+	assert!(!app.ui.host_takes_touch(text), "a host without text interaction takes none");
+	app.ui.host.caps.text_interaction = true;
+	assert!(!app.ui.host_takes_touch(row), "the menu's");
+	assert!(app.ui.host_takes_touch(text), "the text's");
+	app.ui.remove(menu);
+	assert!(app.ui.host_takes_touch(row), "the text's again");
 }
 
 /// Copy with a text field holding the keys but nothing selected in it (a
@@ -7435,4 +8233,197 @@ fn an_unfocused_input_ends_in_an_ellipsis_and_a_focused_one_scrolls() {
 	app.ui.set_style(input, "text-overflow:clip");
 	app.ui.update(64.0);
 	assert!(!shown_line(&app, input).0, "clip: no ellipsis");
+}
+
+/// A scroller app on a host with middle-button scrolling, scrolled to 300,
+/// and the scroller, an item in it and the time.
+fn middle_app() -> (App, NodeId, NodeId, f64) {
+	let (mut app, s, items) = scroller_app("");
+	app.ui.host.caps.middle_scroll = true;
+	app.ui.set_scroll(s, 0.0, 300.0);
+	(app, s, items[3], 0.0)
+}
+
+fn middle_down(y: f32) -> InputEvent {
+	button_down(y, PointerButton::Auxiliary)
+}
+
+fn button_down(y: f32, button: PointerButton) -> InputEvent {
+	InputEvent::PointerDown {
+		x: 50.0,
+		y,
+		button,
+		clicks: 1,
+		pointer: Pointer::MOUSE,
+		mods: Modifiers::default(),
+	}
+}
+
+fn middle_up(y: f32) -> InputEvent {
+	InputEvent::PointerUp {
+		x: 50.0,
+		y,
+		button: PointerButton::Auxiliary,
+		pointer: Pointer::MOUSE,
+		mods: Modifiers::default(),
+	}
+}
+
+fn mouse_to(y: f32) -> InputEvent {
+	InputEvent::PointerMove { x: 50.0, y, pointer: Pointer::MOUSE, mods: Modifiers::default() }
+}
+
+/// Plays `n` 16 ms frames from `t`; how far `s` scrolled in them.
+fn play(app: &mut App, s: NodeId, t: &mut f64, n: usize) -> f32 {
+	let from = scroll_top(app, s);
+	for _ in 0..n {
+		*t += 16.0;
+		app.ui.update(*t);
+		app.ui.run_callbacks();
+	}
+	scroll_top(app, s) - from
+}
+
+#[test]
+fn a_middle_click_scrolls_toward_the_pointer_until_the_next_press() {
+	let (mut app, s, item, mut t) = middle_app();
+	log(&mut app, item, EventKind::PointerDown, "down");
+	log(&mut app, item, EventKind::PointerMove, "move");
+	send(&mut app, middle_down(50.0), Some(item));
+	send(&mut app, middle_up(50.0), Some(item));
+	assert_eq!(app.ui.input.cursor(), Cursor::AllScroll);
+	send(&mut app, mouse_to(60.0), Some(item));
+	// Past the fade of the scrollbar the pointer flashed.
+	assert_eq!(play(&mut app, s, &mut t, 100), 0.0, "rests near the origin");
+	assert!(!app.ui.update(t + 16.0), "and asks for no frames there");
+	t += 16.0;
+
+	send(&mut app, mouse_to(110.0), Some(item));
+	assert_eq!(app.ui.input.cursor(), Cursor::SResize);
+	let near = play(&mut app, s, &mut t, 20);
+	send(&mut app, mouse_to(170.0), Some(item));
+	let far = play(&mut app, s, &mut t, 20);
+	assert!(near > 0.0 && far > 2.0 * near, "faster farther out: {near}, {far}");
+	send(&mut app, mouse_to(-70.0), Some(item));
+	assert_eq!(app.ui.input.cursor(), Cursor::NResize);
+	assert!(play(&mut app, s, &mut t, 10) < 0.0, "back above the origin");
+
+	app.log.clear();
+	assert!(send(&mut app, button_down(-70.0, PointerButton::Primary), Some(item)));
+	assert!(app.log.is_empty(), "the press only ends it: {:?}", app.log);
+	assert_eq!(app.ui.input.cursor(), Cursor::Default);
+	assert_eq!(play(&mut app, s, &mut t, 10), 0.0);
+	send(&mut app, mouse_to(60.0), Some(item));
+	assert_eq!(app.log, ["move"], "the pointer is the content's again");
+}
+
+#[test]
+fn a_middle_button_held_while_scrolling_ends_with_its_release() {
+	let (mut app, s, item, mut t) = middle_app();
+	send(&mut app, middle_down(50.0), Some(item));
+	send(&mut app, mouse_to(150.0), Some(item));
+	assert!(play(&mut app, s, &mut t, 10) > 0.0);
+	// Back at the origin, it was still a drag.
+	send(&mut app, mouse_to(50.0), Some(item));
+	send(&mut app, middle_up(50.0), Some(item));
+	assert!(!app.ui.middle_scrolling());
+	send(&mut app, mouse_to(150.0), Some(item));
+	assert_eq!(play(&mut app, s, &mut t, 10), 0.0);
+}
+
+#[test]
+fn a_rest_at_the_origin_does_not_make_up_for_its_time() {
+	let (mut app, s, item, mut t) = middle_app();
+	send(&mut app, middle_down(50.0), Some(item));
+	send(&mut app, middle_up(50.0), Some(item));
+	send(&mut app, mouse_to(110.0), Some(item));
+	let moving = play(&mut app, s, &mut t, 10);
+	send(&mut app, mouse_to(50.0), Some(item));
+	t += 5000.0;
+	send(&mut app, mouse_to(110.0), Some(item));
+	let resumed = play(&mut app, s, &mut t, 10);
+	assert!(resumed > 0.0 && resumed <= moving + 1.0, "{resumed} after {moving}");
+}
+
+#[test]
+fn keys_the_wheel_and_a_blurred_window_end_a_middle_scroll_and_only_escape_is_taken() {
+	let key = |key| InputEvent::KeyDown {
+		key,
+		mods: Modifiers::default(),
+		repeat: false,
+		physical: Physical::default(),
+	};
+	let cases = [
+		(key(Key::Escape), 0),
+		(key(Key::Char('a')), 1),
+		(wheel(10.0, ScrollPhase::None, ScrollPhase::None), 1),
+		(InputEvent::WindowFocus(false), 0),
+	];
+	for (event, seen) in cases {
+		let (mut app, s, item, mut t) = middle_app();
+		let body = app.ui.body();
+		send(&mut app, middle_down(50.0), Some(item));
+		send(&mut app, middle_up(50.0), Some(item));
+		send(&mut app, mouse_to(110.0), Some(item));
+		assert!(play(&mut app, s, &mut t, 5) > 0.0);
+		log(&mut app, body, EventKind::KeyDown, "event");
+		log_with(&mut app, body, EventKind::Wheel, "event", |e| {
+			assert!(e.momentum == ScrollPhase::Ended || e.momentum == ScrollPhase::None);
+			format!("{:?}", e.momentum)
+		});
+		let what = format!("{event:?}");
+		let taken = send(&mut app, event, Some(item));
+		assert!(!app.ui.middle_scrolling(), "{what}");
+		let others = app
+			.log
+			.borrow()
+			.iter()
+			.filter(|l| *l != "event Ended")
+			.count();
+		assert_eq!(others, seen, "{what}: {:?}", app.log);
+		assert!(taken || !what.contains("Escape"), "Escape is taken");
+	}
+}
+
+#[test]
+fn a_middle_press_scrolls_only_where_the_host_the_content_and_its_handlers_allow() {
+	// The host has no such gesture.
+	let (mut app, _, item, _) = middle_app();
+	app.ui.host.caps.middle_scroll = false;
+	send(&mut app, middle_down(50.0), Some(item));
+	assert!(!app.ui.middle_scrolling());
+	// Nothing around the press scrolls.
+	let (mut app, ..) = middle_app();
+	let body = app.ui.body();
+	send(&mut app, middle_down(50.0), Some(body));
+	assert!(!app.ui.middle_scrolling());
+	// A handler takes the press (a tab closing).
+	let (mut app, _, item, _) = middle_app();
+	app.ui
+		.on(item, EventKind::PointerDown, |_: &mut Document, ev: &mut Event| ev.prevent());
+	send(&mut app, middle_down(50.0), Some(item));
+	assert!(!app.ui.middle_scrolling());
+	// The primary button never starts it.
+	let (mut app, _, item, _) = middle_app();
+	send(&mut app, button_down(50.0, PointerButton::Primary), Some(item));
+	assert!(!app.ui.middle_scrolling());
+}
+
+#[test]
+fn a_middle_scroll_outlives_its_element_and_ends_when_its_scroller_leaves() {
+	let (mut app, s, item, mut t) = middle_app();
+	send(&mut app, middle_down(50.0), Some(item));
+	send(&mut app, middle_up(50.0), Some(item));
+	send(&mut app, mouse_to(110.0), Some(item));
+	play(&mut app, s, &mut t, 5);
+	// As a virtual list unmounts a row scrolled out of view.
+	app.ui.remove(item);
+	play(&mut app, s, &mut t, 1);
+	assert!(play(&mut app, s, &mut t, 5) > 0.0);
+	assert!(app.ui.middle_scrolling());
+	app.ui.remove(s);
+	t += 16.0;
+	app.ui.update(t);
+	app.ui.run_callbacks();
+	assert!(!app.ui.middle_scrolling());
 }

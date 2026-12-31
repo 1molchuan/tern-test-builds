@@ -413,6 +413,37 @@ fn the_mode_toggle_anchor_round_trips_to_the_pixel() {
 }
 
 #[test]
+fn a_jump_ends_where_its_line_centers_between_two_pixels() {
+	let text = corpus(8 << 10);
+	let at = text.find("Paragraph 46 ").expect("a paragraph");
+	let mut app = app(&text);
+	let root = app.md().root();
+	app.ui
+		.set_style(app.host, "position:absolute;inset:0;display:flex;flex-direction:column");
+	let mut now = 16.0;
+	let mut caret = |app: &mut App| {
+		frame(app, now);
+		now += 16.0;
+		app.caret().expect("a caret")
+	};
+	// A pixel of height moves the center by half of one: at one of these two,
+	// the line centers over a quarter pixel away from any whole one.
+	for h in [800.0, 801.0] {
+		app.ui.set_viewport(1280.0, h, 1.0);
+		goto(&mut app, at);
+		caret(&mut app);
+		let line = caret(&mut app);
+		let off = line.y + line.h / 2.0 - h / 2.0;
+		assert!(off.abs() <= 0.5, "{h} px tall: {off} px off the center");
+		// A scroll after the jump is the user's.
+		let top = app.ui.node(root).scroll.y;
+		app.ui.set_scroll(root, 0.0, top - 200.0);
+		let moved = caret(&mut app).y - line.y;
+		assert_eq!(moved, 200.0, "{h} px tall: the jump takes the scroll back");
+	}
+}
+
+#[test]
 fn scrolling_away_and_back_finds_the_same_text() {
 	let text = corpus(40 << 10);
 	let mut app = app(&text);
@@ -541,6 +572,51 @@ fn raw_html_is_text_the_caret_goes_into() {
 	let doc = app.md().editor.state().doc.clone();
 	assert_eq!(doc.child(1).kind(), NodeType::HtmlBlock);
 	assert_eq!(doc.child(1).text_content(), "<setXtings>");
+}
+
+/// Numbered and bulleted items read down one text column, and numbers of
+/// several digits widen their list instead of leaving its box, also when
+/// typing brings the second digit.
+#[test]
+fn numbered_and_bulleted_lists_share_a_text_column() {
+	let left = |app: &mut App, node| app.ui.rect(node).raw().x;
+	let texts = |app: &mut App| -> Vec<f32> {
+		let items = app.ui.query_all(".mde .li-t").expect("selector");
+		items.into_iter().map(|t| left(app, t)).collect()
+	};
+	let marker = |app: &mut App, item: usize| {
+		let li = app.ui.query_all(".mde ol > li").expect("selector")[item];
+		let marker = app.ui.children(li)[0];
+		left(app, marker)
+	};
+	let list = |app: &mut App| {
+		let ol = app.ui.query_all(".mde ol").expect("selector")[0];
+		left(app, ol)
+	};
+
+	let mut short = app("1. one\n2. two\n\n- one\n- two\n");
+	let columns = texts(&mut short);
+	assert_eq!(columns.len(), 4);
+	assert!(columns.iter().all(|&x| x == columns[0]), "{columns:?}");
+	assert!(marker(&mut short, 0) >= list(&mut short), "a single digit stays in the list");
+
+	for (text, last) in
+		[("9. nine\n10. ten\n", 1), ("99. a\n100. b\n", 1), ("9999. a\n10000. b\n", 1)]
+	{
+		let mut wide = app(text);
+		assert!(marker(&mut wide, last) >= list(&mut wide), "{text:?} leaves its list");
+	}
+
+	let text = "8. eight\n9. nine\n";
+	let mut grown = app(text);
+	let narrow = texts(&mut grown)[0];
+	goto(&mut grown, text.trim_end().len());
+	grown.key(Key::Enter);
+	grown.type_text("ten");
+	frame(&mut grown, 16.0);
+	assert_eq!(grown.text(), "8. eight\n9. nine\n10. ten\n");
+	assert!(texts(&mut grown)[0] > narrow, "the new digit widens the list");
+	assert!(marker(&mut grown, 2) >= list(&mut grown), "10 stays in the list");
 }
 
 #[test]
@@ -978,6 +1054,29 @@ mod find {
 	}
 
 	#[test]
+	fn turning_off_editing_keeps_find_but_hides_the_open_replace_row() {
+		let mut app = app(SRC);
+		replacing(&mut app, "bold", "new");
+		let bar = app.md().find.nodes();
+		let more = app.ui.query_all(".find-more").expect("selector")[0];
+		app.with(|md, ui, _| md.set_editable(ui, false));
+		frame(&mut app, 50.0);
+		assert_eq!(app.ui.focused(), Some(bar.query));
+		assert_eq!(app.ui.rect(bar.replace_row).raw().h, 0.0);
+		assert_eq!(app.ui.rect(more).raw().w, 0.0);
+		replace_all(&mut app);
+		assert_eq!(app.text(), SRC);
+		app.key(Key::Enter);
+		assert_eq!(selected(&mut app), drawn()[1]);
+
+		app.with(|md, ui, _| md.set_editable(ui, true));
+		frame(&mut app, 100.0);
+		click(&mut app, more);
+		app.key(Key::Enter);
+		assert_eq!(app.text(), SRC.replacen("[bold]", "[new]", 1));
+	}
+
+	#[test]
 	fn a_match_stays_selected_in_source_mode() {
 		let mut app = app(SRC);
 		let m = drawn();
@@ -1067,8 +1166,22 @@ fn a_link_to_another_files_heading_names_it() {
 		super::input::target_of("guide.md#setup-guide"),
 		path("guide.md", None, Some("setup-guide"))
 	);
-	assert_eq!(super::input::target_of("guide.md#L3"), path("guide.md", Some(3), None));
+	assert_eq!(super::input::target_of("guide.md#3-setup"), path("guide.md", None, Some("3-setup")));
+	assert_eq!(super::input::target_of("guide.md#L3"), path("guide.md", Some(3.into()), None));
 	assert_eq!(super::input::target_of("guide.md"), path("guide.md", None, None));
+}
+
+/// The lines a link names are selected as they render, from the first.
+#[test]
+fn a_range_of_source_lines_is_selected_as_it_renders() {
+	let text = "# One\n\nFirst para.\n\nSecond *para*.\n\nThird.\n";
+	let mut app = app(text);
+	frame(&mut app, 16.0);
+	let at = |s: &str| text.find(s).expect("in the text");
+	app.with(|md, ui, doc| md.goto_range(ui, doc, at("First")..at("\n\nThird")));
+	let sel = app.md().selection();
+	assert_eq!((sel.head, sel.anchor), (at("First"), at("\n\nThird")));
+	assert_eq!(app.md().editor.copy_text().as_deref(), Some("First para.\n\nSecond para."));
 }
 
 /// GitHub's `<details><summary>…</summary>`, Markdown, `</details>` draws

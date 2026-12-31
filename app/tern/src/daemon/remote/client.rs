@@ -9,12 +9,13 @@
 //! link's own first ([`Link::race`]).
 
 use std::{
+	collections::VecDeque,
 	fmt, io,
 	net::SocketAddr,
 	path::PathBuf,
 	sync::{
 		Arc, LazyLock, Weak,
-		atomic::{AtomicU64, Ordering},
+		atomic::{AtomicBool, AtomicU64, Ordering},
 	},
 	time::Duration,
 };
@@ -30,7 +31,7 @@ use stencil_hash::HashMap;
 use stencil_net::PathKind;
 use stencil_net::{
 	Conn, Interfaces, Network, NodeId, NodeIdKind,
-	frame::{read_frame, write_frame},
+	frame::{read_frame, read_frame_or_eof, write_frame},
 	live::{self, Liveness, Watchdog},
 	pins::KnownHosts,
 	proof::{
@@ -48,7 +49,7 @@ use tokio::{sync::mpsc, time::Instant};
 #[cfg(desktop)]
 use super::proto::Build;
 use super::{
-	HostSpec, addresses,
+	HostSpec, addresses, media_route,
 	pages::{PageProxy, Tunnels},
 	profile,
 	proto::{self, ClientMsg, ServerMsg},
@@ -168,6 +169,8 @@ pub enum ConnectError {
 	},
 	/// The host did not answer (name, network, timeout).
 	Unreachable(Unreachable),
+	/// The only way was the relay, which the setting keeps off.
+	RelayOff,
 	/// The host answered with something unexpected.
 	Protocol(String),
 	/// The host's pinned key is a legacy Ed25519 one, accepted no longer
@@ -242,11 +245,13 @@ pub enum DenialStage {
 pub struct Unreachable {
 	/// The ways it went, in the order it took them (none: it failed before
 	/// dialing).
-	pub ways:    Vec<Way>,
+	pub ways:      Vec<Way>,
 	/// How long it waited, when it ran out of time.
-	pub timeout: Option<Duration>,
+	pub timeout:   Option<Duration>,
 	/// What went wrong (the first way's, when several went unanswered).
-	pub why:     String,
+	pub why:       String,
+	/// A way through the relay was not taken: the setting keeps it off.
+	pub relay_off: bool,
 }
 
 /// A way to a host: every authority `known_hosts` pins to the host's key is
@@ -289,6 +294,11 @@ impl fmt::Display for ConnectError {
 				timeout.as_secs_f32()
 			),
 			Self::Unreachable(unreachable) => write!(f, "The host did not answer: {unreachable}"),
+			Self::RelayOff => write!(
+				f,
+				"The host did not answer: {}",
+				stencil_i18n::tr!("daemon.remote_relay.off_no_address")
+			),
 			Self::Protocol(why) => write!(f, "The host answered unexpectedly: {why}"),
 			Self::LegacyHost { authority } => write!(
 				f,
@@ -412,8 +422,12 @@ impl fmt::Display for Unreachable {
 				f,
 				" (UDP {noun} {ports} must reach the host and its replies come back; SSH and TCP \
 				 tunnels don't carry it. A host that only SSH reaches can be reached by its endpoint \
-				 id through the relay instead)"
+				 id through the relay instead"
 			)?;
+			if self.relay_off {
+				f.write_str(", once Use Stencil's relay is on in Settings › Hosts")?;
+			}
+			f.write_str(")")?;
 		}
 		// A host older than 0.9.9 answers only the transport this client no
 		// longer dials, and nothing says its version before it answers.
@@ -444,7 +458,7 @@ impl fmt::Display for Way {
 impl Unreachable {
 	/// No answer, for `why`, before the way is known.
 	fn new(why: impl fmt::Display) -> Self {
-		Self { ways: Vec::new(), timeout: None, why: why.to_string() }
+		Self { ways: Vec::new(), timeout: None, why: why.to_string(), relay_off: false }
 	}
 }
 
@@ -471,8 +485,8 @@ impl ConnectError {
 	/// [`Self::Unreachable`] and says nothing of its ways.
 	fn via(self, ways: &[Way]) -> Self {
 		match self {
-			Self::Unreachable(Unreachable { ways: none, timeout, why }) if none.is_empty() => {
-				Self::Unreachable(Unreachable { ways: ways.to_vec(), timeout, why })
+			Self::Unreachable(unreachable) if unreachable.ways.is_empty() => {
+				Self::Unreachable(Unreachable { ways: ways.to_vec(), ..unreachable })
 			},
 			other => other,
 		}
@@ -581,7 +595,7 @@ pub fn connect_with(spec: &HostSpec, options: &Options) -> Result<(Client, Welco
 					return;
 				},
 			};
-			runtime.block_on(link.run(weak, Pending { control: rx, screen }, retries, first_tx));
+			runtime.block_on(link.run(weak, rx, screen, retries, first_tx));
 		})
 		.map_err(ConnectError::unreachable)?;
 	match first_rx.recv() {
@@ -797,6 +811,11 @@ pub(super) fn update_service(
 	let download = crate::update::package_url(&build.download);
 	update_login(spec, options, async |login: &mut Login| {
 		let service = login.service.clone().unwrap_or_default();
+		// Another window may have updated the service since we resolved the
+		// build.
+		if !service.commit.is_empty() && service.commit == build.commit {
+			return Ok(false);
+		}
 		let asked = if let Some(blocked) = service.blocked() {
 			return Err(blocked.describe().into_owned());
 		} else if service.updates {
@@ -882,6 +901,12 @@ fn legacy_accepted(until: u64) -> bool {
 enum Outgoing {
 	/// An encoded daemon request.
 	Frame(Vec<u8>),
+	/// Native, instance-pinned input; numbered in the order it goes out.
+	Plugin {
+		input:  wire::PluginInput,
+		/// Only a lost user action warrants a warning, not e.g. a hover.
+		intent: bool,
+	},
 	/// An encoded git request ([`Request::Git`]) and the git epoch it was
 	/// made in ([`Shared::git_current`]): once the link dropped since, it
 	/// is dropped instead of reaching the next connection.
@@ -906,10 +931,11 @@ enum Outgoing {
 }
 
 impl Outgoing {
-	/// Encoded byte length accounted against [`BoundedQueue`].
-	const fn len(&self) -> usize {
+	/// Bytes reserved against [`BoundedQueue`].
+	fn len(&self) -> usize {
 		match self {
 			Self::Frame(frame) | Self::Git { frame, .. } | Self::Pull { frame, .. } => frame.len(),
+			Self::Plugin { input, .. } => input.reservation(),
 			Self::Close => 0,
 		}
 	}
@@ -918,10 +944,13 @@ impl Outgoing {
 	/// [`Outgoing::Close`], and for a git request from before the link last
 	/// dropped (its engine or find ended with that connection; the reopen
 	/// asks again what still matters, and a mutation's failure was
-	/// reported) or a sync or screen request from before then.
+	/// reported) or a sync or screen request from before then. Plugin input
+	/// goes without a number, for a host that sends no receipts
+	/// ([`Requests::next`] numbers it for the others).
 	fn current(self, shared: &Weak<Shared>) -> Option<Vec<u8>> {
 		match self {
 			Self::Frame(frame) => Some(frame),
+			Self::Plugin { input, .. } => Some(input.encode(0, 0)),
 			Self::Git { frame, epoch } => shared
 				.upgrade()
 				.is_some_and(|state| state.git_current(epoch))
@@ -932,6 +961,183 @@ impl Outgoing {
 				.then_some(frame),
 			Self::Close => None,
 		}
+	}
+}
+
+/// An issued input stays charged to the send budget until its receipt,
+/// not just until QUIC accepts its bytes locally.
+struct PendingInput {
+	sequence: u64,
+	reserved: usize,
+	frame:    Bytes,
+	intent:   bool,
+}
+
+/// The last user action on a link without receipts. A slow write can
+/// outlive many replies, so start looking for progress only once it ends.
+#[derive(Default)]
+enum LegacyInput {
+	#[default]
+	Idle,
+	Writing,
+	Written {
+		received: u64,
+		at:       Instant,
+	},
+}
+
+/// The link's request stream outlives individual connections. The daemon
+/// sees each connection in order, and returns receipts on control in that
+/// same order. On a fresh connection the unanswered suffix goes first.
+struct Requests<'a> {
+	rx:       mpsc::UnboundedReceiver<Outgoing>,
+	queued:   &'a BoundedQueue,
+	writer:   u64,
+	sequence: u64,
+	pending:  VecDeque<PendingInput>,
+	/// How many at the front have gone to this connection's writer.
+	sent:     usize,
+	tracked:  bool,
+	legacy:   LegacyInput,
+	/// Report a run of refused inputs (e.g. after a plugin reload) once.
+	refused:  bool,
+}
+
+impl<'a> Requests<'a> {
+	fn new(rx: mpsc::UnboundedReceiver<Outgoing>, queued: &'a BoundedQueue) -> Self {
+		use std::hash::{BuildHasher as _, Hasher as _};
+		let writer = std::collections::hash_map::RandomState::new()
+			.build_hasher()
+			.finish();
+		Self {
+			rx,
+			queued,
+			writer,
+			sequence: 0,
+			pending: VecDeque::new(),
+			sent: 0,
+			tracked: false,
+			legacy: LegacyInput::Idle,
+			refused: false,
+		}
+	}
+
+	/// A new welcome, not a stalled connection answering again. A downgrade
+	/// cannot safely replay what the previous daemon may have applied.
+	fn connected(&mut self, state: &Shared) {
+		self.sent = 0;
+		self.refused = false;
+		self.tracked = state.level() >= wire::PLUGIN_UI_ACK_LEVEL;
+		if !self.tracked {
+			let mut lost = false;
+			for input in self.pending.drain(..) {
+				self.queued.took(input.reserved);
+				lost |= input.intent;
+			}
+			if lost {
+				state.push(Update::InputLost);
+				state.wake();
+			}
+		}
+	}
+
+	fn written(&mut self, sample: impl FnOnce() -> (u64, Instant)) {
+		if matches!(self.legacy, LegacyInput::Writing) {
+			let (received, at) = sample();
+			self.legacy = LegacyInput::Written { received, at };
+		}
+	}
+
+	/// A legacy host cannot confirm delivery. Once it has answered beyond
+	/// a round trip after the write, no longer warn on a later disconnect.
+	fn heard(&mut self, received: u64, now: Instant, rtt: Option<Duration>) {
+		if let LegacyInput::Written { received: before, at } = self.legacy
+			&& received != before
+			&& now.duration_since(at) >= rtt.unwrap_or(TICK)
+		{
+			self.legacy = LegacyInput::Idle;
+		}
+	}
+
+	fn disconnected(&mut self, state: &Shared) {
+		if !matches!(std::mem::take(&mut self.legacy), LegacyInput::Idle) {
+			state.push(Update::InputLost);
+		}
+	}
+
+	/// Cancel-safe for the pump's select: once a live frame is taken there
+	/// is no await before it is handed to the writer.
+	async fn next(&mut self, shared: &Weak<Shared>) -> Option<Bytes> {
+		if let Some(input) = self.pending.get(self.sent) {
+			self.sent += 1;
+			return Some(input.frame.clone());
+		}
+		loop {
+			let outgoing = self.rx.recv().await?;
+			let reserved = outgoing.len();
+			let frame = match outgoing {
+				Outgoing::Plugin { input, intent } if self.tracked => {
+					self.sequence += 1;
+					let sequence = self.sequence;
+					let frame = Bytes::from(input.encode(self.writer, sequence));
+					self.pending.push_back(PendingInput {
+						sequence,
+						reserved,
+						frame: frame.clone(),
+						intent,
+					});
+					self.sent += 1;
+					return Some(frame);
+				},
+				Outgoing::Close => return None,
+				outgoing => {
+					if matches!(outgoing, Outgoing::Plugin { intent: true, .. }) {
+						self.legacy = LegacyInput::Writing;
+					}
+					outgoing.current(shared)
+				},
+			};
+			self.queued.took(reserved);
+			if let Some(frame) = frame {
+				return Some(frame.into());
+			}
+		}
+	}
+
+	fn ack(&mut self, sequence: u64, accepted: bool, state: &Shared) {
+		if self.sent != 0
+			&& let Some(input) = self.pending.pop_front_if(|i| i.sequence == sequence)
+		{
+			self.queued.took(input.reserved);
+			self.sent -= 1;
+			if input.intent {
+				if !accepted && !self.refused {
+					state.push(Update::InputLost);
+				}
+				self.refused = !accepted;
+			}
+		}
+	}
+
+	/// Reopen an overflowed queue. Its budget includes unanswered input;
+	/// the frame that triggered overflow was itself refused by the sender.
+	fn drain_overflow(&mut self, shared: &Weak<Shared>) -> bool {
+		if !self.queued.is_closed() {
+			return true;
+		}
+		while let Ok(item) = self.rx.try_recv() {
+			if matches!(item, Outgoing::Close) {
+				return false;
+			}
+		}
+		self.pending.clear();
+		self.sent = 0;
+		self.queued.reopen();
+		if let Some(state) = shared.upgrade() {
+			state.push(Update::InputLost);
+			state.wake();
+		}
+		true
 	}
 }
 
@@ -983,13 +1189,39 @@ impl Remote {
 
 impl Transport for Remote {
 	fn send(&self, request: &Request) {
-		let frame = request.encode();
-		self.enqueue(&self.tx, Outgoing::Frame(frame));
+		match request {
+			Request::PluginUiInput { pane, input, writer, sequence } => {
+				let packed = match wire::PluginInput::new(*pane, input) {
+					Ok(packed) => packed,
+					Err(error) => {
+						tracing::warn!(%error, "dropping invalid plugin input");
+						return;
+					},
+				};
+				if input.headless {
+					self.enqueue(&self.tx, Outgoing::Frame(packed.encode(*writer, *sequence)));
+				} else {
+					let intent = matches!(
+						input.event.name.as_str(),
+						"input"
+							| "change"
+							| "click"
+							| "dblclick"
+							| "submit"
+							| "keydown"
+							| "keyup"
+							| "shortcut"
+							| "drop"
+					);
+					self.enqueue(&self.tx, Outgoing::Plugin { input: packed, intent });
+				}
+			},
+			_ => self.enqueue(&self.tx, Outgoing::Frame(request.encode())),
+		}
 	}
 
 	fn send_git(&self, request: &Request, epoch: u64) {
-		let frame = request.encode();
-		self.enqueue(&self.tx, Outgoing::Git { frame, epoch });
+		self.enqueue(&self.tx, Outgoing::Git { frame: request.encode(), epoch });
 	}
 
 	fn send_pull(&self, request: &Request, generation: u64) {
@@ -1082,7 +1314,7 @@ struct Session {
 	/// The QUIC connection.
 	conn:            Conn,
 	/// Frames for the control stream's writer ([`write_control`]).
-	frames:          mpsc::UnboundedSender<Vec<u8>>,
+	frames:          mpsc::UnboundedSender<Bytes>,
 	/// How each frame handed to the writer went, in order.
 	written:         mpsc::UnboundedReceiver<io::Result<()>>,
 	/// Replies from the control and pane streams, in stream order.
@@ -1125,8 +1357,8 @@ impl Session {
 /// the connection.
 fn write_control(
 	mut control: SendStream,
-) -> (mpsc::UnboundedSender<Vec<u8>>, mpsc::UnboundedReceiver<io::Result<()>>) {
-	let (frames, mut queue) = mpsc::unbounded_channel::<Vec<u8>>();
+) -> (mpsc::UnboundedSender<Bytes>, mpsc::UnboundedReceiver<io::Result<()>>) {
+	let (frames, mut queue) = mpsc::unbounded_channel::<Bytes>();
 	let (done, written) = mpsc::unbounded_channel();
 	tokio::spawn(tracing::Instrument::instrument(
 		async move {
@@ -1144,22 +1376,42 @@ fn write_control(
 }
 
 /// Both lanes share the link's nonblocking byte budget.
-struct Pending {
-	control: mpsc::UnboundedReceiver<Outgoing>,
+struct Pending<'a> {
+	control: Requests<'a>,
 	screen:  mpsc::UnboundedReceiver<Outgoing>,
 }
 
-/// A legacy host takes both queues on the control stream.
+impl Pending<'_> {
+	/// If the send queue overflowed, drains the stale frames of both lanes and
+	/// reopens the budget for the next connection; returns `false` if
+	/// [`Outgoing::Close`] was queued so the link exits cleanly.
+	fn drain_overflow(&mut self, shared: &Weak<Shared>) -> bool {
+		if self.control.queued.is_closed() {
+			while self.screen.try_recv().is_ok() {}
+		}
+		self.control.drain_overflow(shared)
+	}
+}
+
+/// The next frame for the control stream; `None` once the client left. A
+/// legacy host takes both queues on it.
 async fn next_control(
-	control: &mut mpsc::UnboundedReceiver<Outgoing>,
+	control: &mut Requests<'_>,
 	legacy: Option<&mut mpsc::UnboundedReceiver<Outgoing>>,
-) -> Option<Outgoing> {
+	shared: &Weak<Shared>,
+) -> Option<Bytes> {
 	let Some(screen) = legacy else {
-		return control.recv().await;
+		return control.next(shared).await;
 	};
-	tokio::select! {
-		item = screen.recv() => item,
-		item = control.recv() => item,
+	loop {
+		let item = tokio::select! {
+			Some(item) = screen.recv() => item,
+			frame = control.next(shared) => return frame,
+		};
+		control.queued.took(item.len());
+		if let Some(frame) = item.current(shared) {
+			return Some(frame.into());
+		}
 	}
 }
 
@@ -1262,9 +1514,6 @@ struct Dialer {
 	/// What direct lanes dial from: the IPv4 endpoint and the IPv6 one,
 	/// each made when a way first needs it.
 	endpoints: race::Dialer,
-	/// What relay lanes dial through: the process's shared relay client,
-	/// once a lane needed it.
-	relay:     Mutex<Option<relay::Client>>,
 }
 
 /// A way to the host, and what dialing it keeps between attempts.
@@ -1298,15 +1547,20 @@ enum Leg {
 #[derive(Default)]
 struct Progress {
 	/// The ways dialed so far, in order; only the winner's once one won.
-	tried:   Mutex<Vec<Way>>,
+	tried:     Mutex<Vec<Way>>,
 	/// The key signing now.
-	signing: Mutex<Option<OfferedKey>>,
+	signing:   Mutex<Option<OfferedKey>>,
+	/// A way through the relay was not taken: the setting keeps it off.
+	relay_off: AtomicBool,
 }
 
 /// What the lanes of one connection attempt share.
 struct Attempt<'a> {
 	/// The ways dialed so far ([`Progress::tried`]).
 	tried:       &'a Mutex<Vec<Way>>,
+	/// Where to say a way through the relay was not taken
+	/// ([`Progress::relay_off`]).
+	relay_off:   &'a AtomicBool,
 	/// The round trip direct handshakes start from: a reconnect's last
 	/// measured one ([`tls::client_transport`]).
 	rtt:         Option<Duration>,
@@ -1500,27 +1754,13 @@ impl Watch {
 	}
 }
 
-impl Dialer {
-	/// The process's relay client, made on first use (off the loop: making
-	/// it blocks until it is bound).
-	async fn relay(&self) -> Result<relay::Client, ConnectError> {
-		let made = self.relay.lock().clone();
-		if let Some(client) = made {
-			return Ok(client);
-		}
-		let made = match stencil_os::unblock(stencil_thread::Qos::User, relay::client).await {
-			Ok(made) => made.map_err(|e| ConnectError::unreachable(format!("relay: {e}")))?,
-			Err(e) => return Err(ConnectError::unreachable(e)),
-		};
-		*self.relay.lock() = Some(made.clone());
-		Ok(made)
-	}
-
-	/// Asks the process's relay client, if initialised, to prove its link now.
-	fn check_relay(&self) {
-		if let Some(client) = &*self.relay.lock() {
-			client.link.check();
-		}
+/// The process's relay client, made on first use (off the loop: making it
+/// blocks until it is bound). Asked for each time: turning the setting off
+/// stops it.
+async fn relay_client() -> Result<relay::Client, ConnectError> {
+	match stencil_os::unblock(stencil_thread::Qos::User, relay::client).await {
+		Ok(made) => made.map_err(|e| ConnectError::unreachable(format!("relay: {e}"))),
+		Err(e) => Err(ConnectError::unreachable(e)),
 	}
 }
 
@@ -1612,7 +1852,8 @@ impl Link {
 	async fn run(
 		self,
 		shared: Weak<Shared>,
-		mut requests: Pending,
+		control: mpsc::UnboundedReceiver<Outgoing>,
+		screen: mpsc::UnboundedReceiver<Outgoing>,
 		mut retry: mpsc::UnboundedReceiver<Ask>,
 		first: Sender<Result<Welcome, ConnectError>>,
 	) {
@@ -1638,7 +1879,13 @@ impl Link {
 				return;
 			},
 		};
+		let mut requests = Pending { control: Requests::new(control, &self.queued), screen };
 		loop {
+			let Some(state) = shared.upgrade() else {
+				return;
+			};
+			requests.control.connected(&state);
+			drop(state);
 			let lost = match self
 				.pump(&dialer, &mut session, &shared, &mut requests, &mut retry)
 				.await
@@ -1661,9 +1908,10 @@ impl Link {
 			let Some(state) = shared.upgrade() else {
 				return;
 			};
+			requests.control.disconnected(&state);
 			state.end_pending("the connection dropped");
 			drop(state);
-			if !self.drain_overflow(&mut requests) {
+			if !requests.drain_overflow(&shared) {
 				return;
 			}
 			match self
@@ -1744,14 +1992,7 @@ impl Link {
 		}
 		let (ways, raced, early) = layout_lanes(&lanes);
 		tracing::debug!(ways = lanes.len(), "remote dialer ready");
-		Ok(Dialer {
-			lanes,
-			ways,
-			raced,
-			early,
-			endpoints: race::Dialer::new(),
-			relay: Mutex::new(None),
-		})
+		Ok(Dialer { lanes, ways, raced, early, endpoints: race::Dialer::new() })
 	}
 
 	/// Refreshes remembered direct lanes on `dialer` between reconnect
@@ -1830,33 +2071,12 @@ impl Link {
 	/// away; then, silent for [`WAKE_STALL`], it is stalled, and silent
 	/// for [`live::stall_after`] its round trip, it reconnects without
 	/// waiting out the idle timeout ([`Options::timeout`]).
-	/// If the send queue overflowed, drains stale queued frames and reopens
-	/// the budget for the next connection; returns `false` if
-	/// [`Outgoing::Close`] was queued so the link exits cleanly.
-	fn drain_overflow(&self, requests: &mut Pending) -> bool {
-		if !self.queued.is_closed() {
-			return true;
-		}
-		let mut closed = false;
-		while requests.screen.try_recv().is_ok() {}
-		while let Ok(item) = requests.control.try_recv() {
-			if matches!(item, Outgoing::Close) {
-				closed = true;
-			}
-		}
-		if closed {
-			return false;
-		}
-		self.queued.reopen();
-		true
-	}
-
 	async fn pump(
 		&self,
 		dialer: &Dialer,
 		session: &mut Session,
 		shared: &Weak<Shared>,
-		requests: &mut Pending,
+		requests: &mut Pending<'_>,
 		retry: &mut mpsc::UnboundedReceiver<Ask>,
 	) -> Pumped {
 		// The first look is immediate; each look schedules the next
@@ -1869,11 +2089,14 @@ impl Link {
 		let mut woke = false;
 		// A frame is with the writer: the next request waits in the queue.
 		let mut writing = false;
+		// The client left, as the end of its screen requests said.
+		let mut left = false;
 		let gone = || String::from("the control stream closed");
+		let Pending { control: requests, screen } = requests;
 		let (dedicated, mut legacy) = if session.screen_input {
-			(Some(&mut requests.screen), None)
+			(Some(screen), None)
 		} else {
-			(None, Some(&mut requests.screen))
+			(None, Some(screen))
 		};
 		let conn = session.conn.clone();
 		let mut input = std::pin::pin!(write_input(
@@ -1906,30 +2129,36 @@ impl Link {
 					let Some(state) = shared.upgrade() else {
 						return Pumped::Done;
 					};
-					session.apply(&state, reply);
-					while let Ok(more) = session.replies.try_recv() {
-						session.apply(&state, more);
+					let mut next = Some(reply);
+					while let Some(received) = next {
+						match received.reply {
+							Reply::PluginUiAck { sequence, accepted } => {
+								requests.ack(sequence, accepted, &state);
+							},
+							_ => session.apply(&state, received),
+						}
+						next = session.replies.try_recv().ok();
 					}
 					state.wake();
 				},
-				result = &mut input => return match result {
-					Ok(()) => Pumped::Done,
-					Err(error) => Pumped::Lost(error.to_string()),
+				result = &mut input, if !left => match result {
+					// The client is gone. What it asked for last still goes out
+					// on control, which ends the link.
+					Ok(()) => left = true,
+					Err(error) => return Pumped::Lost(error.to_string()),
 				},
-				outgoing = next_control(&mut requests.control, legacy.as_deref_mut()), if !writing => match outgoing {
-					Some(Outgoing::Close) | None => return Pumped::Done,
-					Some(outgoing) => {
-						self.queued.took(outgoing.len());
-						if let Some(frame) = outgoing.current(shared) {
-							if session.frames.send(frame).is_err() {
-								return Pumped::Lost(gone());
-							}
-							writing = true;
-						}
-					},
+				frame = next_control(requests, legacy.as_deref_mut(), shared), if !writing => {
+					let Some(frame) = frame else { return Pumped::Done };
+					if session.frames.send(frame).is_err() {
+						return Pumped::Lost(gone());
+					}
+					writing = true;
 				},
 				written = session.written.recv(), if writing => match written {
-					Some(Ok(())) => writing = false,
+					Some(Ok(())) => {
+						requests.written(|| (session.conn.received(), Instant::now()));
+						writing = false;
+					},
 					Some(Err(error)) => return Pumped::Lost(error.to_string()),
 					None => return Pumped::Lost(gone()),
 				},
@@ -1949,7 +2178,7 @@ impl Link {
 						woke = true;
 						watch.reset(session.conn.received(), Instant::now());
 						dialer.endpoints.rebind();
-						dialer.check_relay();
+						relay::check();
 						look.as_mut().reset(tokio::time::Instant::now() + look_after(WAKE_STALL));
 					}
 				},
@@ -1967,6 +2196,7 @@ impl Link {
 					let quiet = if woke { WAKE_STALL } else { live::stall_after(rtt) };
 					look.as_mut().reset(tokio::time::Instant::now() + look_after(quiet));
 					if watch.moved(received) {
+						requests.heard(received, now, rtt);
 						woke = false;
 					} else if woke && watch.silent(now) >= live::stall_after(rtt) {
 						tracing::info!(
@@ -1993,7 +2223,7 @@ impl Link {
 							// A relayed path recovers with the relay link,
 							// which is asked to prove itself (and redialed
 							// when it cannot).
-							dialer.check_relay();
+							relay::check();
 						},
 						None => {},
 					}
@@ -2018,7 +2248,7 @@ impl Link {
 		&self,
 		dialer: &mut Dialer,
 		shared: &Weak<Shared>,
-		requests: &mut Pending,
+		requests: &mut Pending<'_>,
 		retry: &mut mpsc::UnboundedReceiver<Ask>,
 		mut error: String,
 	) -> Option<Session> {
@@ -2044,14 +2274,14 @@ impl Link {
 				retries.restart();
 				continue;
 			}
-			if requests.control.is_closed() || shared.strong_count() == 0 {
+			if requests.control.rx.is_closed() || shared.strong_count() == 0 {
 				return None;
 			}
-			if !self.drain_overflow(requests) {
+			if !requests.drain_overflow(shared) {
 				return None;
 			}
 			dialer.endpoints.rebind();
-			dialer.check_relay();
+			relay::check();
 			self.refresh_remembered(dialer);
 			let deadline = self
 				.options
@@ -2064,7 +2294,7 @@ impl Link {
 			};
 			match outcome {
 				Ok((session, welcome, timing)) => {
-					if !self.drain_overflow(requests) {
+					if !requests.drain_overflow(shared) {
 						session.conn.close(0, b"bye");
 						return None;
 					}
@@ -2091,6 +2321,14 @@ impl Link {
 				Err(failure) if failure.fatal() => {
 					let state = shared.upgrade()?;
 					tracing::warn!(kind = ?std::mem::discriminant(&failure), "remote reconnect refused");
+					let requests = &mut requests.control;
+					requests.rx.close();
+					if requests.pending.iter().any(|input| input.intent)
+						|| std::iter::from_fn(|| requests.rx.try_recv().ok())
+							.any(|item| matches!(item, Outgoing::Plugin { intent: true, .. }))
+					{
+						state.push(Update::InputLost);
+					}
 					state.push(Update::Link(LinkState::Failed(failure.to_string())));
 					state.end_feed();
 					state.push(Update::Lost);
@@ -2219,6 +2457,7 @@ impl Link {
 	) -> Result<Login, ConnectError> {
 		let attempt = Attempt {
 			tried: &progress.tried,
+			relay_off: &progress.relay_off,
 			rtt,
 			credentials: tokio::sync::OnceCell::new(),
 			interfaces: LazyLock::new(Interfaces::current),
@@ -2381,6 +2620,10 @@ impl Link {
 				};
 				(Way::Udp(addr), Some(addr), offers && network == Some(Network::Tailscale))
 			},
+			Leg::Relay(..) if !relay::allowed() => {
+				attempt.relay_off.store(true, Ordering::Relaxed);
+				return Err(ConnectError::RelayOff);
+			},
 			// Tailscale identities never reach a host through the relay.
 			Leg::Relay(..) if self.options.auth == Auth::Tailscale => {
 				return Err(ConnectError::NoCredentials(String::from(
@@ -2459,16 +2702,17 @@ impl Link {
 				// usual sign of UDP that does not get through.
 				let conn = connecting.await.map_err(|e| match e {
 					noq::ConnectionError::TimedOut => ConnectError::Unreachable(Unreachable {
-						ways:    Vec::new(),
-						timeout: Some(self.options.timeout),
-						why:     e.to_string(),
+						ways:      Vec::new(),
+						timeout:   Some(self.options.timeout),
+						why:       e.to_string(),
+						relay_off: false,
 					}),
 					e => unreachable(&e),
 				})?;
 				Ok((Conn::from(conn), None))
 			},
 			Leg::Relay(id, config) => {
-				let client = dialer.relay().await?;
+				let client = relay_client().await?;
 				let memo = self.memo.clone();
 				let (conn, up) =
 					relay::connect(&client, *id, config.clone(), self.options.timeout, memo)
@@ -2540,9 +2784,12 @@ impl Link {
 	}
 
 	/// Forgets the direct address remembered for host `id` immediately in
-	/// memory and persists the removal off the loop.
+	/// memory and persists the removal off the loop, unless the relay is off:
+	/// the address may then be the only way back.
 	fn forget(&self, id: NodeId) {
-		addresses::forget_in_background(&self.memo, id);
+		if relay::allowed() {
+			addresses::forget_in_background(&self.memo, id);
+		}
 	}
 
 	/// A failed handshake as the user should see it, `seen` holding the key
@@ -2624,13 +2871,23 @@ fn settle<T>(
 			Err(match signing {
 				Some(key) => ConnectError::Unsigned { key, timeout: deadline },
 				None => ConnectError::Unreachable(Unreachable {
-					ways:    Vec::new(),
-					timeout: Some(deadline),
-					why:     String::from("timed out"),
+					ways:      Vec::new(),
+					timeout:   Some(deadline),
+					why:       String::from("timed out"),
+					relay_off: false,
 				}),
 			})
 		})
-		.map_err(|error| error.via(&progress.tried.lock()))
+		.map_err(|error| {
+			let error = error.via(&progress.tried.lock());
+			match error {
+				ConnectError::Unreachable(unreachable) => ConnectError::Unreachable(Unreachable {
+					relay_off: progress.relay_off.load(Ordering::Relaxed),
+					..unreachable
+				}),
+				other => other,
+			}
+		})
 }
 
 /// Opens the control stream on `conn` and says `hello` on it: as early data
@@ -2672,6 +2929,12 @@ fn failed(mut failures: Vec<ConnectError>) -> ConnectError {
 	};
 	if let Some(at) = mismatch.or_else(unknown) {
 		return failures.swap_remove(at);
+	}
+	// A relay lane that may not be taken says nothing another way's failure
+	// does not say better.
+	let off = |error: &ConnectError| matches!(error, ConnectError::RelayOff);
+	if !failures.iter().all(off) {
+		failures.retain(|error| !off(error));
 	}
 	let mut unanswered = failures.iter().filter_map(|error| match error {
 		ConnectError::Unreachable(unreachable) if !unreachable.ways.is_empty() => Some(unreachable),
@@ -2972,45 +3235,66 @@ fn receive(
 				let shared = shared.clone();
 				let tx = tx.clone();
 				let tally = Arc::clone(&tally);
+				let conn = conn.clone();
 				tokio::spawn(tracing::Instrument::instrument(
 					async move {
-						let Ok(codec) = encoding.read_header(&mut stream).await else {
-							return;
-						};
-						let mut stream = match proto::Reader::new(stream, codec, tally) {
-							Ok(stream) => stream,
-							Err(error) => {
-								tracing::warn!(error = %error, "cannot read a remote stream");
-								return;
-							},
-						};
-						while let Ok(payload) = read_frame(&mut stream, wire::MAX_FRAME).await {
-							let bytes = payload.len();
-							match Reply::decode(Bytes::from(payload)) {
-								Ok(reply) => {
-									#[cfg(feature = "screen-bench")]
-									if let Reply::Screen {
-										event: stencil_screen::proto::Event::Frame { seq, tiles },
-										..
-									} = &reply
-									{
-										stencil_screen::bench::mark("receive", *seq, bytes);
-										if tiles.iter().any(|tile| {
-											matches!(tile.data, stencil_screen::proto::TileData::H264 { .. })
-										}) {
-											stencil_screen::bench::mark("video", *seq, 1);
+						let stream_id = stream.id();
+						let mut id = None;
+						let mut route = None;
+						let read: io::Result<()> = async {
+							let header = encoding.read_header(&mut stream).await?;
+							id = Some(header.id);
+							route = header.route;
+							let mut stream = proto::Reader::new(stream, header.codec, tally)?;
+							while let Some(payload) =
+								read_frame_or_eof(&mut stream, wire::MAX_FRAME).await?
+							{
+								#[cfg(feature = "screen-bench")]
+								let bytes = payload.len();
+								match Reply::decode(Bytes::from(payload)) {
+									Ok(reply) => {
+										// An older host's header names only an id, not
+										// its route.
+										route = route.or_else(|| reply.route());
+										#[cfg(feature = "screen-bench")]
+										if let Reply::Screen {
+											event: stencil_screen::proto::Event::Frame { seq, tiles },
+											..
+										} = &reply
+										{
+											stencil_screen::bench::mark("receive", *seq, bytes);
+											if tiles.iter().any(|tile| {
+												matches!(
+													tile.data,
+													stencil_screen::proto::TileData::H264 { .. }
+												)
+											}) {
+												stencil_screen::bench::mark("video", *seq, 1);
+											}
 										}
-									}
-									if !forward(&tx, &shared, reply).await {
-										return;
-									}
-								},
-								Err(DecodeError::Unknown) => {
-									tracing::debug!("reply of a newer protocol ignored");
-								},
-								Err(error @ DecodeError::Malformed) => {
-									tracing::warn!(error = %error, bytes, "malformed remote stream reply");
-								},
+										if !forward(&tx, &shared, reply).await {
+											break;
+										}
+									},
+									Err(DecodeError::Unknown) => {
+										tracing::debug!("reply of a newer protocol ignored");
+									},
+									Err(error @ DecodeError::Malformed) => {
+										return Err(io::Error::new(io::ErrorKind::InvalidData, error));
+									},
+								}
+							}
+							Ok(())
+						}
+						.await;
+						if let Err(error) = read
+							&& conn.close_reason().is_none()
+						{
+							tracing::warn!(%stream_id, ?id, ?route, %error, "remote reply stream failed");
+							// Until we know it's media, it could carry ordered pane
+							// data.
+							if !route.is_some_and(media_route) {
+								conn.close(1, b"reply stream failed");
 							}
 						}
 					},
@@ -3082,12 +3366,15 @@ mod tests {
 	#[tokio::test(flavor = "current_thread")]
 	async fn remote_screen_permits_bound_ingress_and_queued_acks_expire() {
 		use stencil_screen::proto::{Event, Request as Ask};
+		let budget = Arc::new(BoundedQueue::new(SEND_BUDGET));
 		let (input, mut outgoing) = mpsc::unbounded_channel();
-		let (tx, mut control) = mpsc::unbounded_channel();
+		let (tx, control) = mpsc::unbounded_channel();
+		let mut control = Requests::new(control, &budget);
+		let again = input.clone();
 		let shared = Arc::new(Shared::new(Remote {
 			input,
 			tx,
-			queued: Arc::new(BoundedQueue::new(SEND_BUDGET)),
+			queued: Arc::clone(&budget),
 			rtt: Arc::default(),
 			retry: mpsc::unbounded_channel().0,
 			tunnels: Arc::default(),
@@ -3103,16 +3390,19 @@ mod tests {
 			audio: std::num::NonZeroU32::new(96),
 			..Default::default()
 		}));
-		assert!(control.try_recv().is_err());
-		let input = next_control(&mut control, Some(&mut outgoing))
-			.await
-			.unwrap();
-		let Outgoing::Pull { audio_epoch, .. } = input else {
+		assert!(control.rx.try_recv().is_err());
+		let opened = outgoing.try_recv().unwrap();
+		let Outgoing::Pull { audio_epoch, .. } = opened else {
 			panic!("expected screen input");
 		};
 		assert_ne!(audio_epoch, 0);
-		let open = input.current(&weak).unwrap();
-		let Request::Screen { id, .. } = Request::decode(Bytes::from(open)).unwrap() else {
+		// A host without a stream for them takes screen requests on control.
+		assert!(again.send(opened).is_ok());
+		let open = next_control(&mut control, Some(&mut outgoing), &weak)
+			.await
+			.unwrap();
+		assert_eq!(budget.waiting(), Some(0));
+		let Request::Screen { id, .. } = Request::decode(open).unwrap() else {
 			panic!("expected open");
 		};
 		let (tx, mut rx) = mpsc::unbounded_channel();
@@ -3191,40 +3481,372 @@ mod tests {
 		assert!(message.contains("`--authorized-keys`"));
 	}
 
-	/// The git requests the link writes from what its queue holds, in
-	/// order, as its pump would on the current connection.
-	fn written(rx: &mut mpsc::UnboundedReceiver<Outgoing>, shared: &Arc<Shared>) -> Vec<GitRequest> {
-		let weak = Arc::downgrade(shared);
-		let mut sent = Vec::new();
-		while let Ok(outgoing) = rx.try_recv() {
-			let Some(frame) = outgoing.current(&weak) else {
-				continue;
-			};
-			if let Ok(Request::Git { json, .. }) = Request::decode(Bytes::from(frame)) {
-				sent.push(serde_json::from_str(&json).expect("git request JSON"));
-			}
+	/// A host's connection, its control stream and what a client given
+	/// `encoding` reads of it.
+	#[cfg(desktop)]
+	async fn reply_link(
+		encoding: proto::Encoding,
+	) -> (Conn, SendStream, mpsc::UnboundedReceiver<Received>) {
+		let (host, peer) = super::super::loopback_link().await;
+		let (mut opening, control) = peer.open_bi().await.expect("control stream");
+		opening.write_all(b"!").await.expect("opens control");
+		let (send, _recv) = host.accept_bi().await.expect("server control");
+		let replies =
+			receive(&peer, control, encoding, &Arc::default(), Weak::new()).expect("start readers");
+		(host, send, replies)
+	}
+
+	/// How a host before handshake 10 sends: every stream in `codec`, its
+	/// header an id alone.
+	#[cfg(desktop)]
+	fn untyped(codec: proto::Codec) -> proto::Encoding {
+		let offered = match codec {
+			proto::Codec::None => Vec::new(),
+			proto::Codec::Zstd => proto::Codec::offers(),
+		};
+		proto::Encoding::pick(9, &offered)
+	}
+
+	/// The reply that came next.
+	#[cfg(desktop)]
+	async fn replied(replies: &mut mpsc::UnboundedReceiver<Received>) -> Option<Reply> {
+		replies.recv().await.map(|received| received.reply)
+	}
+
+	#[cfg(desktop)]
+	#[tokio::test]
+	async fn a_failed_reply_reader_closes_the_connection_for_resync() {
+		let oversized = (u32::try_from(wire::MAX_FRAME).expect("wire limit") + 1).to_le_bytes();
+		let cases: &[(&str, proto::Codec, &[u8])] = &[
+			("reset", proto::Codec::None, &[]),
+			("truncated stream header", proto::Codec::None, &[7]),
+			("truncated prefix", proto::Codec::None, &[1, 0]),
+			("truncated payload", proto::Codec::None, &[2, 0, 0, 0, 1]),
+			("oversize", proto::Codec::None, &oversized),
+			("malformed protobuf", proto::Codec::None, &[1, 0, 0, 0, 0]),
+			("invalid Zstd data", proto::Codec::Zstd, &[0; 8]),
+		];
+		for &(case, codec, bytes) in cases {
+			tokio::time::timeout(Duration::from_secs(3), async {
+				let (host, _control, mut replies) = reply_link(untyped(codec)).await;
+				let mut pane = host.open_uni().await.expect("pane stream");
+				if case != "truncated stream header" {
+					pane
+						.write_all(&7u64.to_le_bytes())
+						.await
+						.expect("stream header");
+				}
+				if case == "reset" {
+					let frame = Reply::Output { pane: 7, seq: 1, bytes: Bytes::new(), credit: 0 };
+					write_frame(&mut pane, &frame.encode())
+						.await
+						.expect("output frame");
+					assert!(matches!(replied(&mut replies).await, Some(Reply::Output { pane: 7, .. })));
+					pane.reset(9u32.into()).expect("reset pane stream");
+				} else {
+					pane.write_all(bytes).await.expect("bad frame");
+					pane.finish().expect("FIN");
+				}
+				assert!(replies.recv().await.is_none(), "the pump must see the reply inbox close");
+				assert!(matches!(
+					host.closed().await,
+					noq::ConnectionError::ApplicationClosed(close) if close.reason == b"reply stream failed"[..]
+				));
+			})
+			.await
+			.unwrap_or_else(|_| panic!("failed stream case {case} left the reply inbox open"));
 		}
-		sent
+	}
+
+	#[cfg(desktop)]
+	#[tokio::test]
+	async fn pane_eof_and_a_failed_media_reader_leave_sibling_replies_live() {
+		tokio::time::timeout(Duration::from_secs(3), async {
+			let (host, _control, mut replies) = reply_link(untyped(proto::Codec::None)).await;
+			let mut pane = host.open_uni().await.expect("pane stream");
+			pane
+				.write_all(&7u64.to_le_bytes())
+				.await
+				.expect("pane header");
+			let output = |pane| Reply::Output { pane, seq: 1, bytes: Bytes::new(), credit: 0 };
+			write_frame(&mut pane, &output(7).encode())
+				.await
+				.expect("pane output");
+			pane.finish().expect("orderly pane EOF");
+			assert!(matches!(replied(&mut replies).await, Some(Reply::Output { pane: 7, .. })));
+
+			let mut media = host.open_uni().await.expect("screen stream");
+			media
+				.write_all(&7u64.to_le_bytes())
+				.await
+				.expect("screen header");
+			let screen = Reply::Screen { id: 7, event: stencil_screen::proto::Event::Cursor(None) };
+			write_frame(&mut media, &screen.encode())
+				.await
+				.expect("screen reply");
+			assert!(matches!(replied(&mut replies).await, Some(Reply::Screen { id: 7, .. })));
+			write_frame(&mut media, &[0])
+				.await
+				.expect("malformed reply");
+			assert!(
+				media
+					.stopped()
+					.await
+					.expect("connection stays open")
+					.is_some()
+			);
+
+			let mut sibling = host.open_uni().await.expect("sibling stream");
+			sibling
+				.write_all(&8u64.to_le_bytes())
+				.await
+				.expect("sibling header");
+			write_frame(&mut sibling, &output(8).encode())
+				.await
+				.expect("sibling output");
+			assert!(matches!(replied(&mut replies).await, Some(Reply::Output { pane: 8, .. })));
+		})
+		.await
+		.expect("media failure must not stop sibling output");
+	}
+
+	/// A typed header names the route before any reply does: a screen stream
+	/// whose first frame is broken costs only itself, a pane's still the
+	/// connection, whose mirror would miss output.
+	#[cfg(desktop)]
+	#[tokio::test]
+	async fn a_typed_stream_header_tells_media_from_panes_before_the_first_reply() {
+		tokio::time::timeout(Duration::from_secs(3), async {
+			let encoding = proto::Encoding::pick(proto::VERSION, &[]);
+			let (host, _control, mut replies) = reply_link(encoding).await;
+			let open = async |route| {
+				let mut stream = host.open_uni().await.expect("reply stream");
+				let codec = encoding
+					.write_header(&mut stream, route)
+					.await
+					.expect("header");
+				assert_eq!(codec, proto::Codec::None);
+				stream
+			};
+			let mut media = open(wire::Route::Screen(7)).await;
+			write_frame(&mut media, &[0])
+				.await
+				.expect("malformed reply");
+			let stopped = media.stopped().await.expect("connection stays open");
+			assert!(stopped.is_some());
+
+			let mut pane = open(wire::Route::Pane(8)).await;
+			let output = Reply::Output { pane: 8, seq: 1, bytes: Bytes::new(), credit: 0 };
+			write_frame(&mut pane, &output.encode())
+				.await
+				.expect("pane output");
+			assert_eq!(replied(&mut replies).await, Some(output));
+
+			let mut broken = open(wire::Route::Pane(9)).await;
+			write_frame(&mut broken, &[0])
+				.await
+				.expect("malformed reply");
+			assert_eq!(replied(&mut replies).await, None);
+		})
+		.await
+		.expect("the broken pane stream ends the connection");
+	}
+
+	fn input(value: &str) -> tern_plugins::replica::UiInput {
+		tern_plugins::replica::UiInput::new(
+			42,
+			false,
+			tern_plugins::replica::UiEvent::named("field", "input", value),
+		)
+	}
+
+	fn input_link(queued: &Arc<BoundedQueue>) -> (Arc<Shared>, Client, Requests<'_>) {
+		let (tx, rx) = mpsc::unbounded_channel();
+		let (retry, _) = mpsc::unbounded_channel();
+		let state = Arc::new(Shared::new(Remote {
+			input: tx.clone(),
+			tx,
+			queued: Arc::clone(queued),
+			rtt: Arc::new(AtomicU64::new(0)),
+			retry,
+			tunnels: Arc::default(),
+		}));
+		state.welcomed(1, wire::VERSION, None);
+		let mut requests = Requests::new(rx, queued);
+		requests.connected(&state);
+		let client = Client::from_shared(Arc::clone(&state));
+		(state, client, requests)
+	}
+
+	#[tokio::test(flavor = "current_thread")]
+	async fn plugin_input_reconnect_retries_only_unanswered_events_before_new_input() {
+		let budget = Arc::new(BoundedQueue::new(SEND_BUDGET));
+		let (state, client, mut requests) = input_link(&budget);
+		let weak = Arc::downgrade(&state);
+		let mut sent = Vec::new();
+		for value in ["a", "ab", "abc"] {
+			client.plugin_ui_input(1, input(value));
+			sent.push(requests.next(&weak).await.unwrap());
+		}
+		let sequence = |frame: &Bytes, value: &str| {
+			let Request::PluginUiInput { input: event, writer, sequence, .. } =
+				Request::decode(frame.clone()).unwrap()
+			else {
+				panic!("expected plugin input");
+			};
+			assert_eq!(event, input(value));
+			(writer, sequence)
+		};
+		let (writer, first) = sequence(&sent[0], "a");
+		assert_ne!(first, 0);
+		requests.ack(first, true, &state);
+		// No fresh welcome on a short stall: no reissue on this stream.
+		client.plugin_ui_input(1, input("abcd"));
+		let d = requests.next(&weak).await.unwrap();
+		assert_eq!(sequence(&d, "abcd"), (writer, first + 3));
+		state.end_pending("the connection dropped");
+		client.plugin_ui_input(1, input("abcde"));
+		state.welcomed(2, wire::PLUGIN_UI_ACK_LEVEL, None);
+		requests.connected(&state);
+		assert_eq!(requests.next(&weak).await.unwrap(), sent[1]);
+		requests.ack(first + 1, true, &state);
+		// The second connection fails before finishing the replay.
+		requests.connected(&state);
+		assert_eq!(requests.next(&weak).await.unwrap(), sent[2]);
+		assert_eq!(requests.next(&weak).await.unwrap(), d);
+		let e = requests.next(&weak).await.unwrap();
+		assert_eq!(sequence(&e, "abcde"), (writer, first + 4));
+		for seq in first + 2..=first + 4 {
+			requests.ack(seq, true, &state);
+		}
+		requests.connected(&state);
+		requests.rx.close();
+		assert!(requests.next(&weak).await.is_none());
+		assert!(!client.updates().contains(&Update::InputLost));
+	}
+
+	#[tokio::test(flavor = "current_thread")]
+	async fn plugin_input_reconnect_reports_rejection_and_never_replays_to_an_older_host() {
+		let budget = Arc::new(BoundedQueue::new(SEND_BUDGET));
+		let (state, client, mut requests) = input_link(&budget);
+		let weak = Arc::downgrade(&state);
+		client.plugin_ui_input(1, input("old instance"));
+		let frame = requests.next(&weak).await.unwrap();
+		let Request::PluginUiInput { sequence, .. } = Request::decode(frame).unwrap() else {
+			panic!("expected plugin input");
+		};
+		requests.ack(sequence, false, &state);
+		assert!(client.updates().contains(&Update::InputLost));
+		client.plugin_ui_input(1, input("no receipt"));
+		requests.next(&weak).await.unwrap();
+		// Level 103 shipped surface chunks, but never sends plugin receipts.
+		state.welcomed(2, 103, None);
+		requests.connected(&state);
+		assert!(client.updates().contains(&Update::InputLost));
+		client.plugin_ui_input(1, input("legacy"));
+		let frame = requests.next(&weak).await.unwrap();
+		assert_eq!(Request::decode(frame).unwrap(), Request::PluginUiInput {
+			pane:     1,
+			input:    input("legacy"),
+			writer:   0,
+			sequence: 0,
+		});
+		requests.disconnected(&state);
+		assert!(client.updates().contains(&Update::InputLost));
+		requests.connected(&state);
+		requests.rx.close();
+		assert!(requests.next(&weak).await.is_none());
+	}
+
+	#[tokio::test(flavor = "current_thread")]
+	async fn plugin_input_oversized_paste_cannot_block_or_replay_a_later_edit() {
+		let budget = Arc::new(BoundedQueue::new(128));
+		let (state, client, mut requests) = input_link(&budget);
+		let weak = Arc::downgrade(&state);
+		for headless in [false, true] {
+			let mut paste = input("");
+			paste.headless = headless;
+			paste.event.value = "x".repeat(tern_plugins::replica::MAX_PACKET / 2 + 1);
+			client.plugin_ui_input(1, paste);
+		}
+		client.plugin_ui_input(1, input("edited"));
+		requests.rx.close();
+		let frame = requests.next(&weak).await.unwrap();
+		let Request::PluginUiInput { input: edit, sequence, .. } = Request::decode(frame).unwrap()
+		else {
+			panic!("expected plugin input");
+		};
+		assert_eq!(edit, input("edited"));
+		requests.ack(sequence, true, &state);
+		requests.connected(&state);
+		assert!(requests.next(&weak).await.is_none());
+		assert!(!budget.is_closed());
+	}
+
+	#[tokio::test(flavor = "current_thread")]
+	async fn plugin_input_refused_passive_events_release_budget_without_masking_a_lost_click() {
+		let budget = Arc::new(BoundedQueue::new(128));
+		let (state, client, mut requests) = input_link(&budget);
+		let weak = Arc::downgrade(&state);
+		for name in ["pointermove", "pointerleave", "blur", "focusout", "scroll", "click"] {
+			let mut event = input("");
+			event.event.name = name.into();
+			client.plugin_ui_input(1, event);
+			assert!(!budget.is_closed());
+			let frame = requests.next(&weak).await.unwrap();
+			let Request::PluginUiInput { sequence, .. } = Request::decode(frame).unwrap() else {
+				panic!("expected plugin input");
+			};
+			requests.ack(sequence, false, &state);
+			assert_eq!(client.updates().contains(&Update::InputLost), name == "click", "{name}");
+		}
+	}
+
+	#[tokio::test(flavor = "current_thread")]
+	async fn plugin_input_legacy_loss_requires_a_write_still_in_flight() {
+		let budget = Arc::new(BoundedQueue::new(SEND_BUDGET));
+		let (state, client, mut requests) = input_link(&budget);
+		let weak = Arc::downgrade(&state);
+		state.welcomed(2, wire::PLUGIN_UI_ACK_LEVEL - 1, None);
+		let rtt = Duration::from_millis(200);
+		for (received, elapsed, lost) in [(10, 3600, true), (11, 0, true), (11, 3600, false)] {
+			requests.connected(&state);
+			client.plugin_ui_input(1, input("legacy"));
+			requests.next(&weak).await.unwrap();
+			let at = Instant::now();
+			requests.written(|| (10, at));
+			requests.heard(received, at + Duration::from_secs(elapsed), Some(rtt));
+			requests.disconnected(&state);
+			assert_eq!(client.updates().contains(&Update::InputLost), lost);
+		}
+	}
+
+	#[tokio::test(flavor = "current_thread")]
+	async fn plugin_input_reconnect_bounds_unconfirmed_bytes_and_reports_overflow() {
+		let budget = Arc::new(BoundedQueue::new(1024));
+		let (state, client, mut requests) = input_link(&budget);
+		let weak = Arc::downgrade(&state);
+		client.plugin_ui_input(1, input(&"a".repeat(600)));
+		requests.next(&weak).await.unwrap();
+		client.plugin_ui_input(1, input(&"b".repeat(600)));
+		assert!(requests.drain_overflow(&weak));
+		assert!(client.updates().contains(&Update::InputLost));
+		requests.connected(&state);
+		client.plugin_ui_input(1, input("new"));
+		let frame = requests.next(&weak).await.unwrap();
+		assert!(
+			matches!(Request::decode(frame), Ok(Request::PluginUiInput { input: event, .. }) if event == input("new"))
+		);
 	}
 
 	/// Git requests still queued on the link when it drops never reach the
 	/// next connection: the mutation reported failed does not run there,
 	/// and the reopen's open comes before any job of its engine.
-	#[test]
-	fn git_requests_queued_before_a_drop_never_reach_the_next_connection() {
-		let (tx, mut rx) = mpsc::unbounded_channel();
-		let rtt = Arc::new(AtomicU64::new(0));
-		let (retry, _) = mpsc::unbounded_channel();
-		let shared = Arc::new(Shared::new(Remote {
-			input: tx.clone(),
-			tx,
-			queued: Arc::new(BoundedQueue::new(SEND_BUDGET)),
-			rtt,
-			retry,
-			tunnels: Arc::default(),
-		}));
+	#[tokio::test(flavor = "current_thread")]
+	async fn git_requests_queued_before_a_drop_never_reach_the_next_connection() {
+		let budget = Arc::new(BoundedQueue::new(SEND_BUDGET));
+		let (shared, client, mut requests) = input_link(&budget);
 		shared.welcomed(0, wire::GIT_LEVEL, None);
-		let client = Client::from_shared(Arc::clone(&shared));
 		let engine = client
 			.git_link("box")
 			.open(Path::new("/srv/x"), GitConfig::default());
@@ -3240,7 +3862,14 @@ mod tests {
 			"{drained:?}"
 		);
 		shared.reconnected();
-		let sent = written(&mut rx, &shared);
+		let weak = Arc::downgrade(&shared);
+		let mut sent = Vec::new();
+		requests.rx.close();
+		while let Some(frame) = requests.next(&weak).await {
+			if let Ok(Request::Git { json, .. }) = Request::decode(frame) {
+				sent.push(serde_json::from_str::<GitRequest>(&json).expect("git request JSON"));
+			}
+		}
 		assert_eq!(sent.len(), 2, "{sent:?}");
 		assert!(matches!(sent[0], GitRequest::Open { ticket, .. } if ticket == open), "{sent:?}");
 		assert!(
@@ -3577,9 +4206,10 @@ mod tests {
 		let relayed = Way::Relay { id: String::from("ab12"), relay: None };
 		let silent = |way: &Way| {
 			ConnectError::Unreachable(Unreachable {
-				ways:    vec![way.clone()],
-				timeout: Some(Duration::from_secs(4)),
-				why:     String::from("timed out"),
+				ways:      vec![way.clone()],
+				timeout:   Some(Duration::from_secs(4)),
+				why:       String::from("timed out"),
+				relay_off: false,
 			})
 		};
 		let none = ConnectError::NoCredentials(String::from("no keys"));
@@ -3631,6 +4261,8 @@ mod tests {
 	#[test]
 	fn refresh_remembered_follows_disk_and_keeps_unchanged_lanes() {
 		let dir = tempfile::tempdir().expect("tmp");
+		// Not the developer's relay setting.
+		crate::daemon::remote::use_settings(dir.path());
 		let known_hosts = dir.path().join("known_hosts");
 		let id = NodeId::from_seed(&[7; 32]);
 		let spec: HostSpec = format!("alice@{id}").parse().expect("spec");

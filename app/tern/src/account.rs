@@ -73,7 +73,7 @@ use sha2::{Digest, Sha256};
 use stencil_encoding::base64::{Engine as _, URL_SAFE_NO_PAD};
 use stencil_secrets::Secrets;
 
-mod tcp;
+use crate::service::build_http_agent;
 
 /// Environment variable naming another issuer origin (a local auth server
 /// in development: `TERN_AUTH_URL=http://127.0.0.1:8080 just tern`).
@@ -364,42 +364,6 @@ pub fn claims(id_token: &str) -> Result<Account, String> {
 	})
 }
 
-/// The HTTP agent for Stencil: rustls with the platform's trust store,
-/// connecting within 10 s, non-2xx statuses as responses, redirects not
-/// followed, over TCP connections that read an answer the server reset
-/// after rather than fail ([`tcp`]). `total` bounds each request, headers
-/// and body (`None`: only the body, within an hour: a download).
-pub(crate) fn http_agent(total: Option<Duration>) -> ureq::Agent {
-	http_agent_with(total, None)
-}
-
-/// The build service's agent for `url`, falling back to macOS proxy settings
-/// only when the process has no proxy environment overrides.
-pub(crate) fn build_http_agent(url: &str, total: Option<Duration>) -> ureq::Agent {
-	let proxy = stencil_net::infra::system_proxy_for(url)
-		.and_then(|proxy| ureq::Proxy::new(proxy.as_str()).ok());
-	http_agent_with(total, proxy)
-}
-
-/// Shares the Stencil transport, keeping ureq's environment proxy unless
-/// a system proxy has been selected for this request.
-fn http_agent_with(total: Option<Duration>, system_proxy: Option<ureq::Proxy>) -> ureq::Agent {
-	let config = stencil_thread::ureq::config()
-		.timeout_global(total)
-		.timeout_connect(Some(Duration::from_secs(10)))
-		.timeout_recv_response(Some(HTTP_TIMEOUT))
-		.timeout_recv_body(total.is_none().then_some(Duration::from_hours(1)))
-		.http_status_as_error(false)
-		.max_redirects(0)
-		.user_agent(format!("Tern/{}", crate::VERSION));
-	let config = if let Some(proxy) = system_proxy {
-		config.proxy(Some(proxy))
-	} else {
-		config
-	};
-	ureq::Agent::with_parts(config.build(), tcp::connector(), stencil_thread::ureq::Resolver)
-}
-
 /// Posts `form` to `{origin}{path}`: the status and body.
 fn post(origin: &str, path: &str, form: &[(&str, &str)]) -> Result<(u16, Vec<u8>), String> {
 	let _span = tracing::debug_span!("account_http").entered();
@@ -408,8 +372,9 @@ fn post(origin: &str, path: &str, form: &[(&str, &str)]) -> Result<(u16, Vec<u8>
 		.map(|(k, v)| format!("{}={}", encode(k), encode(v)))
 		.collect::<Vec<_>>()
 		.join("&");
-	let mut response = http_agent(Some(HTTP_TIMEOUT))
-		.post(format!("{origin}{path}"))
+	let url = format!("{origin}{path}");
+	let mut response = build_http_agent(&url, Some(HTTP_TIMEOUT))
+		.post(url)
 		.header("Content-Type", stencil_filetype::mime::APPLICATION_X_WWW_FORM_URLENCODED)
 		.header("Accept", stencil_filetype::mime::APPLICATION_JSON)
 		.send(body)

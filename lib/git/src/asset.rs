@@ -14,7 +14,7 @@
 //! model's sibling files at its revision.
 
 #[cfg(native)]
-use std::borrow::Cow;
+use std::{borrow::Cow, io};
 use std::{
 	fs,
 	path::{Path, PathBuf},
@@ -288,13 +288,24 @@ impl Known {
 			None => return Content::Missing,
 			Some(size) if size > MAX_FILE_BYTES => return Content::Large(size),
 			Some(_) => match &self.source {
-				Source::Worktree(path) => repo.abs(path).and_then(fs::read).ok().map(Cow::Owned),
+				Source::Worktree(path) => worktree_file(repo, path).ok().map(Cow::Owned),
 				Source::Blob(_) => self.bytes.as_deref().map(Cow::Borrowed),
 				Source::None => None,
 			},
 		};
 		bytes.map_or(Content::Missing, Content::Bytes)
 	}
+}
+
+#[cfg(native)]
+/// The content of worktree file `path` as git compares it: a symlink's target
+/// path, never the file it leads to, which may be outside the worktree.
+fn worktree_file(repo: &Repo, path: &str) -> io::Result<Vec<u8>> {
+	let abs = repo.abs(path)?;
+	if fs::symlink_metadata(&abs)?.is_symlink() {
+		return Ok(fs::read_link(abs)?.into_os_string().into_encoded_bytes());
+	}
+	fs::read(abs)
 }
 
 #[cfg(native)]
@@ -416,9 +427,13 @@ impl Sides {
 			if known.size == Size::Unknown {
 				known.size = match &known.source {
 					Source::None => Size::Missing,
-					Source::Worktree(path) => {
-						Size::of(repo.abs(path).and_then(fs::metadata).ok().map(|m| m.len()))
-					},
+					Source::Worktree(path) => Size::of(
+						repo
+							.abs(path)
+							.and_then(fs::symlink_metadata)
+							.ok()
+							.map(|m| m.len()),
+					),
 					Source::Blob(_) => Size::Unknown,
 				};
 			}
@@ -490,10 +505,17 @@ impl Sides {
 		Ok((!assets.is_text()).then_some(assets))
 	}
 
-	/// Both sides classified: placeholders over [`MAX_FILE_BYTES`], the
-	/// rest read (blobs not yet read in one `git cat-file --batch`), the
-	/// LFS object store looked up only for a pointer to resolve.
-	fn assets(&mut self, repo: &Repo) -> Result<Assets, GitError> {
+	/// Whether the change has an old and a new side (sizes probed).
+	pub const fn both(&self) -> bool {
+		self.old.size.bytes().is_some() && self.new.size.bytes().is_some()
+	}
+
+	/// Reads the blobs up to [`MAX_FILE_BYTES`] not read yet (sizes probed),
+	/// in one `git cat-file --batch`.
+	///
+	/// # Errors
+	/// A failed `git cat-file`.
+	pub fn read_blobs(&mut self, repo: &Repo) -> Result<(), GitError> {
 		let pending = [&self.old, &self.new].map(|known| {
 			known.spec().is_some()
 				&& known.bytes.is_none()
@@ -515,6 +537,14 @@ impl Sides {
 				}
 			}
 		}
+		Ok(())
+	}
+
+	/// Both sides classified: placeholders over [`MAX_FILE_BYTES`], the
+	/// rest read ([`Self::read_blobs`]), the LFS object store looked up only
+	/// for a pointer to resolve.
+	fn assets(&mut self, repo: &Repo) -> Result<Assets, GitError> {
+		self.read_blobs(repo)?;
 		let (old, new) = (self.old.content(repo), self.new.content(repo));
 		let pointer = |content: &Content<'_>| matches!(content, Content::Bytes(bytes) if parse_lfs_pointer(bytes).is_some());
 		let store = if pointer(&old) || pointer(&new) {
@@ -873,6 +903,45 @@ mod tests {
 		assert_eq!(side_rev(&Scope::Staged, true).as_deref(), Some(":0"));
 		assert_eq!(side_rev(&Scope::Unstaged, false).as_deref(), Some(":0"));
 		assert_eq!(side_rev(&Scope::Unstaged, true), None);
+	}
+
+	/// A linked image shows what git compares, the link's target path, and one
+	/// behind a linked folder is gone: neither is read from outside.
+	#[cfg(unix)]
+	#[test]
+	fn an_image_outside_is_not_read_through_a_link() {
+		use std::os::unix::fs::symlink;
+
+		use crate::{diff::tests::TempRepo, model::Whitespace};
+
+		let temp = TempRepo::new();
+		let target = TempRepo::new();
+		temp.write("a.png", "one");
+		temp.write("dir/b.png", "one");
+		temp.commit("base");
+		target.write("b.png", "outside");
+		fs::remove_file(temp.dir.join("a.png")).unwrap();
+		fs::remove_dir_all(temp.dir.join("dir")).unwrap();
+		symlink(target.dir.join("b.png"), temp.dir.join("a.png")).unwrap();
+		symlink(&target.dir, temp.dir.join("dir")).unwrap();
+
+		let repo = temp.repo();
+		let new = |path: &str| {
+			let req = DiffRequest {
+				path:       path.to_owned(),
+				old_path:   None,
+				scope:      Scope::Unstaged,
+				whitespace: Whitespace::Exact,
+			};
+			let mut sides = Sides::of(&repo, &req).unwrap();
+			sides.probe(&repo, &req).unwrap();
+			match sides.new.content(&repo) {
+				Content::Bytes(bytes) => Some(String::from_utf8(bytes.into_owned()).unwrap()),
+				_ => None,
+			}
+		};
+		assert_eq!(new("a.png").as_deref(), target.dir.join("b.png").to_str());
+		assert_eq!(new("dir/b.png"), None);
 	}
 
 	#[test]

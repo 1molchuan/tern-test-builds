@@ -13,10 +13,6 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
-### Breaking Changes
-
-- `tern.fs.write` and `tern.fs.remove` return an awaitable so a slow disk no longer freezes the window; handle errors and dependent work in `:next`
-
 ### Added
 
 - **Agents sidebar**: chats from every connected machine by repository, with subtasks, approvals and results. A stronger highlight marks the current chat. A server icon marks folders with remote chats. Hover over a folder for its machines and chat counts, or a chat for its machine, model and usage. Usage shows tokens and costs overall and by repository above each provider's limits. The sidebar slides in and out like Files. Drag its edge to resize it.
@@ -39,36 +35,40 @@ versions (`src/changelog.rs`).
 - **Your own distribution**: a Tern built with your own source and signing key updates from there and installs itself on remote hosts, asking before it replaces another Tern.
 - Window plugins can launch an agent on a connected host and link it to a parent task with `cx.agents:start`.
 - Agents' status lights have a color per state, which you can change in Settings › Agents › Status lights
-- **Archive viewer**: use the arrow keys to browse entries and Return to open a file; closing its tab returns you to the archive
-- **Find and Replace**: click the chevron in a file or note’s Find box to replace text; on Mac, ⌥⌘F opens Replace instead of a Files block while editing
-- **Post-quantum encryption**: once both devices are updated, recorded remote sessions stay unreadable to future quantum computers; `tern remote doctor` shows if a host has it
-- **Remote dev servers in your browser**: right-click a remote pane's `localhost` link and choose Forward port and open in default browser, or have every click do it in Settings › Hosts › Port forwarding, which lists the forwarded ports (macOS, Windows and Linux)
-- **Quieter Git changes**: Settings › Files & Editor › Git changes marks an open file's changes in the gutter only, or hides them; **Toggle Git changes in the editor** switches back to full
-- **Wrapping indent** in Settings › Files & Editor lets you align soft-wrapped rows to the left edge or match the line’s indent without changing the file
-- **Bold words in canvas text**: select words while editing a text box or label and choose Bold to make just those bold (Clean and Mono looks)
-- With Background profiling on, Settings › Advanced › Digest endpoint sends a summary of where Tern spends its time to a URL of yours every 12 hours
-- Plugins can set `min_tern_version` in `plugin.toml` so Tern tells you which release you need before installing or loading them
-- Keep commands out of Agents with `agent = false` in window plugins or `--no-agent` on `tern new tab` and `tern split`
-
-#### Tabs
-
-- **Group side tabs** by session, git remote, directory or status, from the button at the filter's end or Settings › Appearance › Group side tabs
-- **Sort side tabs** in each group by status or name (Settings › Appearance › Sort side tabs)
-
-#### Plugins
-
-- In git diffs, plugins can color notes and file badges and quote a line so the note follows it or shows Outdated if it disappears
-- Window plugins can hear when a preference changes with `tern.on("settings_changed", …)`
-- Window plugins can hear when a pane's program exits with `tern.on("pane_exited", …)`, even if the pane stays open
-- Window plugins can hear when a pane gains or loses its unread alert with `tern.on("pane_alert_changed", …)`
-- Plugins can ship widget styles that follow the widget's renderer, so different versions on attached hosts don't mix those styles
-- `cx.agents:list()` and `tern agents --json` give the session of every agent's chat (`acp_session`), also while its block sleeps
-- A `picker` can have switches beside its `level` slider (`toggles`), and a `prefs` page a line under a section's title (`hint`), code names (`mono`) and labels in the case you write (`labels`)
+- **Session colors**: pick a color for any session from its menu, the Rename session popover or mobile session actions; the active session's color tints the top bar, column head or dock capsule
+- **Comments on documents**: comment on text in rendered Markdown and PDFs, or on a box drawn on a PDF page, then send them all to an agent at once
+- **Terminal Glimpse**: open a shell over the current tab from the palette or a shortcut, and hide it without stopping it
+- **Password notices**: a command waiting for a password in a pane you are not looking at shows with your other waiting items, with a sound and notification (on by default, Settings › Agents › Notifications)
+- **Resizable Summon**: drag the quick terminal's edges to set its size, or down to a line to grow with output (macOS, Windows, some Wayland desktops); Distance from the top lowers its Drop card
+- **HTML pages**: clicking an HTML file in Files shows its page; Source (⌘E, Ctrl+E) switches to its text and back, and Use selection for find stays in the context menu
+- **Images in notes**: paste a screenshot into a note on any host; on this computer, drop image files on a note or pick them with `/` › Image, in Markdown files too
+- **Pane and tab IDs**: paste one into ⌘K, ⌘-click one in terminal output, or open a `tern://pane/ID` or `tern://tab/ID` link to go there; Copy tab ID is in a tab's menu and the palette
+- **Session start folder**: give a session its own folder instead of the computer's Start folder, which is now called Global start folder
+- **Files on the right**: keep the Files pane at the window's right edge, opposite side tabs (Settings › Files & Editor › Files pane › Side of the window)
+- **Exclude files**: hide files and folders by name or glob in the Files pane, even while hidden files show (Settings › Files & Editor)
+- **Default Files block view**: start new Files blocks in Grid, List, Columns or Gallery (Settings › Files & Editor)
+- **Show all unchanged lines**: a Git diff header button (⇧Z) opens or folds the whole file around the changes; the scrollbar then marks changes to click, and hunk headers step back
+- **Review a branch from a shell**: `tern review --base BRANCH` opens the checkout's branch review against that base in its own tab, with `--name` and `--focus`
+- **Elixir and C# language servers**: with elixir-ls or csharp-ls 0.30.0 or newer installed, these files get completion, go to definition, hover and diagnostics, including Dialyzer's for Elixir
+- **Use .vimrc**: opt into custom Vim shortcuts and system clipboard sharing on desktop in Settings › Files & Editor
+- **Copy command and output** in a shell's right-click menu and the command palette, with Command blocks on (Settings › Terminal)
+- **Videos and downloads in the web client**: it plays the videos your browser supports, with sound, and Download in the Files pane saves files to your computer
+- **Function folders in the disassembler**: folders made in IDA show in the Functions list, right-click to create, rename, delete or move; you can also hide functions without a name of their own
+- With Command blocks on, the toolbar that stays at the top of a long output names its command; click it to go back to the command
+- Open a context menu with the mouse, drag to an item and release to choose it without a second click
+- Choose Don't ask again when quitting or closing a window leaves programs running, or turn off Settings › Sessions › Confirm before quitting
+- Turn off Settings › Files & Editor › Edit rendered Markdown to read without making changes, open links with one click, and edit in Source
+- Send to Agent… in the Files pane accepts folders, and several files or folders together
+- Pinch to zoom into slides and drag to pan; switching slides fits the new one to the view
+- Settings › Appearance › Background shows thumbnails beside filenames and a larger preview before you apply an image
+- Connect a language server for any file extension and choose where its workspace starts in `settings.json`; its command can start with `~/` for a server in your home folder on the file's host
+- Close a GitHub block with the × at the right end of its toolbar
+- `tern new tab SESSION --create` makes the session when it is missing, with the new tab as its first
+- **Your own STUN servers**: Settings › Hosts › Direct connections replaces the built-in ones with yours, or asks none
 
 #### omp & agent chats
 
 - **Feedback from a chat**: ask Claude Code or Codex to write up a bug or a feature idea, then edit the draft and save it with Tern's reports (off by default, Settings › Agents › MCP servers)
-- omp's question over the composer collapses to one line, so you can read the reply it is about, and opens again with your answers kept; on a phone, drag it down
 - **Guided goals in agent chats**: `/guided-goal` has Claude Code, Codex, OpenCode or Antigravity ask you what the goal is and how to check it, then work on it in its own goal mode.
 - **Precise mode in agent chats**: `/precise` has a small model check each reply for work left undone and the agent finish it, up to three times; `/precise model` picks the model.
 - Use `/restart` to restart the agent in the same chat and `/git` to open or reuse a Git block for its checkout, including on remote hosts.
@@ -87,7 +87,7 @@ versions (`src/changelog.rs`).
 - Tern tells agents how to format Markdown, LaTeX formulas and SVG figures for chat (Settings › Agents › ACP chats › Ask agents for Markdown and LaTeX)
 - **Chat names**: an agent chat that has no name gets one from its agent, and a new one once the conversation has moved on; `/rename` names it yourself (Settings › Agents › ACP chats › Name chats automatically)
 - **Pasted secrets**: a key or token pasted into any agent's chat is asked about first; the model gets a name such as `$GITHUB_TOKEN`, its commands the value, and `/secrets` lists those you keep
-- **Side questions**: `/btw` asks an agent something without adding it to the conversation
+- **Side questions**: `/btw` asks an agent something without adding it to the conversation, with most agents even while a turn runs
 - **Panels**: `/usage`, `/context`, `/session` and `/jobs` show an agent chat's limits, what fills its context, its cost and what still runs
 - **Dictation and spelling**: hold Space in an agent chat's message box to dictate; misspelled words are marked, with corrections on right-click
 - **Vim mode** for agent chats, and the facts their status bar shows and in which order (Settings › Agents)
@@ -108,16 +108,90 @@ versions (`src/changelog.rs`).
 - Prompt history shows when and where each prompt was sent, and finds prompts by both
 - Reopened agent sessions show when each turn ran and what it used
 - Copy link to chat works for every agent's chat; opening the link resumes it in its folder once its block is closed
+- **Pi**: type `pi` in a Tern shell or pick it in the palette to chat with it in Tern; before updating, rename a custom agent with the id `pi` in Settings › Agents › Custom agents
+- **Wake on focus**: optionally wake a hibernated pane once you've stayed on it for a second (Settings › Agents › Wake on focus)
+- **Numbered lists continue themselves**: ⇧↩ (Shift+Enter) after `1.` in the composer starts `2.`, and on an empty item ends the list
+- **Reply with Selection** can be run from the command palette and bound to a key in Settings › Keyboard
+- Copy an image in an omp chat from the viewer's toolbar or with Copy Image in its context menu, even when the work is folded
+- Click a chat's chip in omp's composer to open that chat, as in a sent message (desktop only; needs an omp version that links its chips)
+- Click the Spotlight total beside "Worked for" to choose among all the results it saved tokens on and open their comparisons (needs an omp version that supports it)
+
+#### Tabs
+
+- **Alerts** in a tab's menu, or in ⋯ on a phone, mutes the tab or lets its notifications through again, and a crossed bell marks a muted tab
+- **Parked panes per tab**: Settings › Appearance › Show parked panes can keep each parked pane's card in the tab it was parked from instead of every tab
+- Swipe left with two fingers to hide side tabs or right to show them (Settings › Terminal › Scrolling turns this off); swipes and ⌘B also work with Rail's own tab column
+- Hold or right-click **+** to open omp in a new tab, or drag its icon onto a pane to split it
+- Right-click a session heading, a tab or empty space in the sidebar to start a new session
+- Drag a parked pane, or a block by its grip, onto empty space in the tab bar, or in side tabs grouped by session, to give it a new tab in that session
+
+#### Browser blocks
+
+- **Tern for localhost**: Settings › General › Links › Open web links in can open `localhost` links in Tern and every other site in your default browser
+- **Browser proxy**: Settings › General › Browser › Proxy loads web pages through an HTTP or SOCKS5 proxy, keeping each profile's cookies (macOS without ABKit, and Linux)
+- Drag a link from another app onto a browser block to open it in the current tab
+- `tern browser` scripts can target a specific connected window, even with a local one open: list them with `{"op":"clients"}`, then wrap the request in `{"op":"on_client","epoch":"…","conn":3,"request":{"op":"blocks"}}`
+
+#### Plugins
+
+- `cx.agents:list()`, `tern agents --json` and `tern inspect --json` give the session of every agent's chat (`acp_session`), also while its block sleeps, so a plugin or script can reopen the conversation
+- A `picker` can have switches beside its `level` slider (`toggles`), and a `prefs` page a line under a section's title (`hint`), code names (`mono`) and labels in the case you write (`labels`)
+- Plugins can add actions to the right-click menu of a tab, or of several selected tabs, with `tern.chrome.tab_item`
+- Window plugins can read what each pane's program reports with `cx.session:panes()`, follow it with `status_changed`, and see the program in front with `foreground_program` (macOS and Linux hosts)
+- Plugins can open a tab in a named session, created when missing, with the `session` option of `cx.layout:new_tab` and `cx.layout:tab`; `focus = true` on a pane in a `cx.layout:tab` spec focuses it
+- Plugin panes can update visible rows while you scroll instead of waiting for you to stop
+- `cx:pick` and `cx:prompt` can open like the command palette (`placement = "window"`)
+- Programs can draw an icon over the first character of an editor decoration or Markdown mark (`leadingIcon`), and plugins can draw a crossed bell with the `bell-off` icon
+
+#### Remote
+
+- **Use Stencil's relay**: turn it off in Settings › Hosts to connect only over your own network or VPN, never through the relay or outside servers
+- Screen blocks control a host running Hyprland, not just show it, when a whole monitor is shared; hosts whose portal only shares the screen ask for approval once more
+- Opt in to keep remote hosts awake during active use with `remote_sleep` in the host's `settings.json`
+- `tern park` and `tern unpark` work on a remote host with no Tern window of its own, even while nobody is connected to it
+- `tern remote pair --addr IP:PORT` puts up to four direct addresses in the pairing link and QR code
+
+#### Carly
+
+- Settings › Carly › Voice can hide the voice transcript card without hiding the orb or changing the conversation in the Carly block
+
+#### macOS
+
+- Use the right Option key as Control with Settings › Keyboard › Modifiers › Right Option as Control (off by default; web pages keep normal Option)
+- Settings › General › Browser › Pass trackpad pinch to web pages lets canvas apps and maps zoom themselves (WPE WebKit pages only, off by default)
+
+#### Windows
+
+- **tmux on Windows**: native Windows builds of tmux work in a pane as on macOS and Linux, with Tern's own status line, natively drawn programs such as omp, and new panes in the right directory
+- **Autoscroll**: click the mouse wheel in a chat, scrollback, file or diff and move the mouse to scroll, or hold it while moving
+- **Copy or paste** for right-click: copies and clears a selection, else pastes; programs that use the mouse get the click (Settings › General › Selection)
+- Processes shows an app's own icon when Tern has none for it
+
+#### iOS & Android
+
+- **Select text in chats**: hold a word in a message on a phone to select it, with Copy, Select Paragraph and Select Message; ⋯ opens the message menu, now with Quote, Ask Aside, Find and more
+- **Share links and text to Tern**: send a web page or selected text from another app to an agent chat, or pick New chat to start an agent with it waiting in the prompt
+- **Report from the phone**: search for Report performance issue to record a slowdown for 20 seconds, or Report issue or feature request… to write feedback with a screenshot; both are saved with Tern's reports
+- Browser blocks and web pages in agent replies open inside Tern on Android
+- On Android, your keyboard can correct, suggest and swipe words in agent prompts in terminals, such as Claude Code's (Settings › Keyboard › Your keyboard's autocorrect in agent prompts)
+- The key row can stay out of chats, where **+** then has New line and Escape, or hide everywhere (Settings › Keyboard › Key row › Show key row)
+- New (+) lists the blocks your computer's plugins offer, under Plugins
+- Swipe sideways on an omp question to go to the next or previous one; a swipe never answers or submits
+- In an empty omp composer, Space on the on-screen keyboard accepts the suggested next message
 
 ### Changed
 
-- The API key of a self-hosted cloud needs entering once more in Settings › Hosts: Tern now keeps it for that server alone, so a plugin or an edited settings file cannot send it elsewhere
-- Each tab remembers its own Files pane width
-- Relayout on close also evens out the blocks left behind when one is parked or moved to another tab, session or window
-- Pairing a phone no longer lets it log in over SSH too; for phones you paired before, `tern remote doctor --host` says what to do
-- The tab bar's Find button opens the focused block's own find, such as the editor's, and pressing it again closes it
-- Find in the editor, notebooks and diffs shares the scrollback bar’s capsule shape, with centered controls
 - **Choose… in Settings**: pick the terminal background, start folder, omp folder and Git keys in the system's file dialog instead of typing a path
+- **App icon**: Tern has a new default icon, Stencil Minimal (black with cyan wings and a pink bar), plus 10 alternates such as Obsidian, Paper and Aurora Indigo in Settings › Appearance › App icon
+- Command palette search lists exact names first, then names with a word that starts with your text, and finds panes by their tab's name and folder too
+- Open scrollback in editor opens a Tern editor block by default on desktop, with an External editor choice in Settings › Terminal › Scrolling
+- Links to a range of lines (`src/app.rs:10-20`, `src/app.rs#L10-L20`) open the file with those lines selected, and link previews mark them all
+- In dark themes, picture-in-picture and other floating blocks stand out with a lighter edge, as do windows with Tern's own title bar on Linux
+- ⌘-click (Ctrl-click on Windows and Linux) on a canvas object, even inside a group, adds it to or removes it from the selection instead of replacing the selection
+- On macOS, Windows and Linux, connecting to a host by its endpoint id asks your router (UPnP, NAT-PMP or PCP) for a temporary port, so more connections are direct
+- Tern uses less CPU and GPU while its window is in the background: working tabs and chats hold their animations still
+- Newly opened windows use less video memory at many sizes until enlarged, and idle windows on macOS use less memory, most noticeably after scrolling or animations
+- Terminal notifications sent in many pieces use less memory, especially when they include a large icon
 
 #### omp & agent chats
 
@@ -127,65 +201,125 @@ versions (`src/changelog.rs`).
 - Needs-you cards, notifications and the Lock Screen offer Allow only when they show the whole request; open a longer one on its card to read it first.
 - Notifications and the Notification Center say what an agent is doing and how it finished, and count a sign-in as a sign-in, not a question
 - Ctrl+T shows or hides thinking in agent chats, as in omp; the to-do list moved to Alt+Shift+T
+- New ACP chats start on the model and thinking level you last picked with that agent in Tern, before the default in the agent's own settings
+- Console chats no longer show triple-backtick fences around commands, code and diagrams, and follow Chat width (Settings › Appearance › Programs)
+- A hibernated chat shows in full color as soon as it's back, without finishing the wake animation first
+- Commands in an agent chat's `/` list have their own icons
+- The Agents tray shows the finished count in a narrow bar to the right of its other cards, leaving more room for running and failed agents
 
-#### Carly
+#### Tabs
 
-- Her voice follows your preferences in `USER.md`, talks about one task at a time, and passes on your yes or no instead of answering for you
+- Your account picture now sits at the far right of the tab bar, after Inbox
+- Inactive colored tabs show a tint instead of a dot on desktop; selected tabs in Rail and the vertical list keep their dot, as does the phone drawer
 
-### Fixed
+#### Browser blocks
 
-- Moving blocks with attached decorations during a view update could freeze the window
-- Background settings were mistranslated in Simplified Chinese (后台 instead of 背景)
-- Activating a Python virtual environment in fish or PowerShell made the prompt repeat without end and left the block unusable
-- The terminal Copy shortcut now copies text selected inside full-screen Claude Code and Codex
-- Find opened an empty Find in scrollback over blocks without scrollback, such as files and canvases
-- Typing in a find box moved its buttons as the clear button appeared
-- Find in selection keeps the text it searches highlighted, and opening Replace no longer narrows it to the current match
-- Find in scrollback showed match case, whole word, regular expression and in-selection buttons that did nothing
-- On macOS, process lists showed the ovnfs that Tern installs as a bare version number; it goes by its name after its next update and `ovnfs restart`
-- Showing something for the first time since launch, such as the first code block of a chat, could stall the window when a lot was open
-- Reconnecting or waking panes whose programs bring many stylesheets could freeze the window when a lot was open
-- A plugin stylesheet with a `:has()` rule that looks past several siblings (`:has(~ .a ~ .b)`) could freeze the window when a long list was open
-- Refreshing tab icons could freeze the window while a remote pane was processing output
-- Moving the pointer over a terminal could freeze the window while it loaded a cached image
-- A window could freeze for seconds when very many animated labels or indicators showed in one place
-- Plugin or program stylesheets with hundreds of `:has()` rules could freeze the window when a long list changed at once
-- Chats and surfaces that give an element `display: contents` or `inline` could freeze the window or miss updates inside it
-- Showing a tab, pane or menu got slower with every animated label or indicator hidden elsewhere, and could freeze the window
-- With MSAA on in Settings › Advanced › Rendering, windows could freeze for several seconds as they opened, above all after an update
-- Turning on MSAA or changing its level in Settings › Advanced › Rendering could freeze Tern for several seconds when it draws with OpenGL
-- On Linux and Windows, Tern could freeze when its window changed size while a slow graphics driver was still showing a frame
-- On Linux and Android, showing a character few of your fonts have could freeze the window while Tern read every installed font
-- On Linux and Android, Tern could freeze while the graphics card was stuck or far behind on earlier frames
-- On Linux and Windows, a screenshot taken with `tern ctl shot` could freeze the window for seconds with a slow graphics driver or none
-- Opening the first browser block could freeze Tern on Linux for several seconds on a busy machine or a slow disk
-- On Linux, moving the pointer over something new could freeze the window while a slow disk loaded the cursor theme
-- A window could freeze for seconds while the graphics driver was slow to free memory it no longer needed
-- Closing or switching away from a video or audio file could freeze the window
-- A plugin reading its saved values while the disk was slow to answer could freeze the window
-- A plugin that loads its modules inside a handler could freeze the window while the disk was slow to answer
-- Opening a file could freeze the window while the disk was slow to answer
-- The window could freeze while reconnecting to a remote host with Git author pictures waiting to display
-- Plugins reloading, after an edit, an install or `tern plugin reload`, could freeze the window while the disk was slow to answer
-- Reveal in Finder and Reveal in File Explorer could freeze the window while the file manager was slow to answer
-- Settings › Agents could freeze the window while a settings save was in progress
-- Previewing or opening a code file could freeze the window on Linux while the system started a syntax parser
-- Opening or restarting a pane without a session daemon could freeze the window while plugins started
-- Opening a link to a file on a disk or network share that was slow to answer could freeze the window
-- `tern remote setup` and `tern remote doctor --host` now use the running Linux user service’s key file, and login refusals point to the right logs
-- Space now opens and closes Quick Look for the selected file in a Files block
-- In Vim Insert mode, Ctrl+C now copies selected text like the editor’s Copy menu item; with no selection it still exits Insert mode
-- `tern shot` and `tern plugin test` no longer warn about malformed open requests when a connection closes without sending one
-- File blocks' Back and Forward buttons show their shortcuts, and going back with the keys no longer leaves Forward grayed out
-- Forward in Files blocks and the disassembler's menu is a chevron like Back, not a curved arrow
-- The language menu of a Markdown code block lists languages from your own and plugins' syntaxes, keeps its highlighted row readable, no longer runs past the bottom of the window, and no longer closes as it opens
-- DevTools panel tabs have one underline and Sources file tabs have none; Elements menu shortcuts align on the right, with a symbol for Backspace
-- File block menu items no longer flash back into view after you choose an action
-- Undoing edits back to the saved text no longer leaves the unsaved dot or asks you to save when closing the file
+- With one browser page focused, ⌘T on Mac opens a browser tab instead of a Tern tab; Ctrl+T opens a browser tab on Windows and Linux
+
+#### Plugins
+
+- TypeScript SDK apps can update long views faster by reusing unchanged nodes between renders
+
+#### macOS
+
+- Large windows use less GPU time for small updates far apart, such as a blinking cursor or animated progress indicators
+- Windows open with their content already drawn, instead of showing up empty first
+- Tern draws its first text sooner after launch, and opens with less CPU and memory from the second launch of a version on
 
 #### Windows
 
-- Setting up a Windows host over SSH never finished once it had started Tern's service there
+- GitHub blocks and pull request badges fall back to `gh` in WSL when `gh` is not installed on Windows
+- Title-bar buttons grow when you fold a 2-in-1 into tablet posture and return to their usual size in laptop posture
+
+#### Linux
+
+- Tern opens a little sooner on NVIDIA graphics cards
+
+#### iOS & Android
+
+- On Android, the first start after an update is faster
+- Picking a font in Settings lists every family you have instead of the first 40, and says you can type a name to filter
+
+### Fixed
+
+- Background settings were mistranslated in Simplified Chinese (后台 instead of 背景)
+- Activating a Python virtual environment in fish or PowerShell made the prompt repeat without end and left the block unusable
+- Connections to remote hosts stayed on the relay when one side used IPv6 or sat behind a strict router, or the computer had just woken or changed networks
+- Blank screenshot tiles in agent chats when a picture's middle is empty, and dark transparent pictures vanishing on dark themes
+- The window could freeze shortly after launch or while Carly saved task history on a slow disk, or when a window plugin listed panes as a remote pane processed output
+- Windows could stutter as a pane went to sleep, closed or failed to start, or as an image arrived in a chat
+- A file reopened while still opening, or opened just as another window closed it, could stay empty, stop updating or no longer save what you typed
+- Zooming or changing a setting could undo unrelated changes made in `settings.json` or from the tray, and another window could undo resizing the Files pane
+- Full-screen windows on macOS and Windows came back from an update or restart out of full screen, sometimes on another display and too large to move; windows also no longer jump from the default position when their saved one is ready at launch
+- Edit predictions could linger after Select All, a caret jump or typing over them on a phone, letting Tab insert text at the old spot, and could appear in unfocused editors or after being turned off in Settings
+- Edit predictions could take over Tab in a snippet or fail to appear after an IME or the Command Palette; they and inline AI could trigger from rendered Markdown's hidden source or include snippets from closed files
+- The cursor takes the color a program or shell sets for it, and keeps it when a window reattaches
+- Bold and light text in Chinese, Japanese, Korean and other scripts your font lacks no longer draws at regular weight
+- Terminal programs that listen for keys being let go, such as games, never heard it, nor repeats, bare Shift, Ctrl and Alt, or the keypad's own keys
+- Clicks and drags landed left of the pointer in terminal programs that read the mouse in pixels, and letting go of one of two held buttons could leave the other down
+- Terminal programs could skip text when changing its formatting across lines or change text outside the scrolling area
+- Keys typed just after a terminal paste could reach the shell before the pasted text, and pasting and running several commands at once in fish could print an error
+- Tab completion could insert stray text on the command line in Git Bash or when a phone and computer shared a terminal
+- Native command output could disappear when a shell plugin such as Oh My Zsh’s `timer` printed the elapsed time above the prompt
+- Commands whose lens is off in Settings › Lenses, such as `git diff`, open your pager again, and links and file paths in a lens's Raw view can be opened
+- curl output picked the wrong view or stayed plain with some options (`curl -XPOST`, `curl -so -`, `curl -d -h`), and `opencode --help` ran its subcommands together
+- A file path clicked in a terminal could still open after you chose a menu item, dropped something, swiped with three fingers or clicked a notification
+- A login shell that printed a lot could delay startup or leave programs without the expected `PATH`, and one still starting could leave the first project without its language server
+- New tabs from a folder you may not enter, such as `/root`, start at home instead of failing, and an agent chat asked to move to one stays where it is and says so
+- Sleeping programs that resume through a wrapper such as `/usr/bin/env` no longer fail to wake with "The program did not resume"
+- A pane kept open with `tern keep-open` closed after its next exit once you restarted it with Enter
+- Changed words in git and pull request diffs showed as a row of small blocks, one per token, instead of one highlight
+- **Recorded changes** ignored Settings › Appearance › Edits and always opened unified; with Split it now opens side by side where that fits
+- Staging or unstaging part of a file could clear Git's record of unresolved conflicts in other files
+- Git diffs of an image replaced by a symlink, and AI staging of untracked symlinks, no longer read the file the link leads to, which could be outside the repository
+- An ovnfs checkout's review opened from Files › Changes no longer closes when you click or scroll in that pane; a file clicked there shows in it
+- Files › Changes and the Git graph could miss uncommitted work when a repository had more than 16 ovnfs checkouts open
+- In Files, right-clicking below the tree now creates and pastes at the root, and dragging a parent folder in a compact row moves that folder, not the one inside it
+- Project search could show duplicate result lines for end-of-line regex matches or falsely match inside non-ASCII words when matching whole words
+- Copy could include unselected text when a page reordered or removed selected paragraphs, and Copy as Markdown left out text before the first titled tab, column or card
+- Rendered Markdown could shake and refuse to scroll after opening at a change or jumping to a line; lists, and the + and drag grip at other text sizes, now line up
+- The Find box closes when you switch from a floating Markdown editor to another file in the Files sidebar
+- Notebooks whose first save failed or was cancelled could never finish saving to the same place, and choosing Reload when the file had changed on disk emptied them
+- PowerPoint slides show their layout or master background, tables have rows of the right height with their text, and charts saved with a fallback picture show it
+- AV1 videos in MP4 files could stop instead of looping or replaying; on Android, some H.264 videos did too, didn't play, or showed corrupted frames after seeking
+- In Settings, the sidebar highlight no longer blanks or jumps as the selection slides, and the title, search and version line stay put while the pages scroll
+- Searching settings for a shortcut preset such as `kitty` or `tmux` did not find Shortcuts, and the Markdown view switch shortcut was mislabeled Use Selection for Find
+- Repeated options in pickers could overlap other rows, including `off` and `low` in omp's `/effort` menu
+- Misaligned Split and other button rows in menus with a checkable item, uneven Branch and Directory widget cards, and a cut-off highlight around your account picture
+- Vietnamese now covers the guided tour and demo, media and PDF players, Inline AI, blame, lens badges and surface counts, Android's Allow session button follows the chosen language, and Processes headers no longer collide in languages with longer labels
+- Tern could wrongly report a failure during an update: of the session daemon on macOS, or of a remote host that two open windows both tried to update
+- Tern's background process kept waking up many times a second while a slow disk held up saving your session
+- Tern could open repeatedly when a `tern:` link went unhandled or a plugin redirected it back to Tern
+- A program's settings pane could show a crash page when a number's minimum was above its maximum, or when searching labels with characters such as İ, which could also miss highlights
+- SQLite plots with a logarithmic axis no longer freeze or crash Tern when zoomed far out or given extreme values, and show values below 0.001
+- Interrupting an animated terminal image frame upload with a new image upload no longer freezes the pane in an animation loop
+- Accepting a deeply nested snippet or cycling through its repeated choices could crash the editor, and replaying a Vim macro that called other macros could freeze it
+- A malformed format request from another program could stop files from opening and saving until Tern's daemon restarted, and read-only connections could run formatters
+- A PDF with very large alphabetic page numbers could use up memory when opened, and Go to Page ignored numeric page labels above the page count
+- Some damaged, malicious or complex PDFs could crash or freeze Tern, use gigabytes of memory, or leave a page blank when opened or searched
+- PDF pages with a reversed Lab color range and some JPEG previews stayed blank or showed misplaced colors, and some PIZ-compressed OpenEXR images never opened or could crash Tern
+- Some glTF, FBX, COLLADA and USD models could crash the preview, and a VRML model with a shape too large to draw never finished loading; the rest of it now shows
+- Opening some malformed or repetitive 3D models, SVGs, XAR archives, Debian packages, EPUBs, `.xls` files and JSON or JSONL tables could use excessive memory
+- Some CBOR and MessagePack files, package manifests and lockfiles, `.gitattributes` files, and JSON, YAML or TOML files with a self-referring schema could hang Tern
+- Deep nesting in GitHub Actions workflows, archives, Rust files' symbol outlines, and MP4 or QuickTime audio metadata could crash Tern
+- Some diagrams with a very large grid, TikZ drawings and SVGs could crash or hang Tern or use up memory; a single TikZ arc now accepts up to ten turns
+- A Chrome trace with many events ending at the same time, or empty or non-English headings in `dig` or `helm status` output, could crash Tern
+- Unsaved changes Tern had kept could be lost when you previewed, hovered or closed their file, or opened it as a notebook, board or SQL file; closing one as it opened could also bring back discarded ones
+- Persian, Arabic and Hebrew no longer show their letters in reverse order in terminals; Settings › Terminal › Right-to-left text also covers full-screen programs or turns it off
+- Tern and omp updates could wait up to half an hour for a smaller patch; they now download the whole build after about 3 minutes at most
+- Files opened at a line could show it cut off or off screen, and links to a line of an SVG, diagram, Org, reStructuredText or AsciiDoc file showed it drawn without going to the line
+- Markdown links to a heading that starts with a number (`guide.md#3-setup`) went to that line instead, and links to dropped files broke when their name held `#`, `?` or `%`
+- Uncommitted changes to files under 256 KB offered no unchanged lines to expand in the Git diff
+- Pressing Enter in the find bar or another text field restarted the focused pane's exited shell
+- In a shell that had exited, the command palette's Copy command and Copy output did nothing, and a right-click opened no menu
+- Select All in a terminal left out a finished command block that was its first or last output
+- In Vim mode, `"+p` and `"*p` paste text copied in other apps
+- A note whose Save As failed showed the new file anyway, and its latest text could stay unsaved
+- On see-through windows, tab, session and title text stays readable at lower opacity
+- Sliders in menus and plugin cards slid sideways as their value changed
+- In Files, breadcrumbs and path completion, symbols on named folders such as apps and images overlapped the folder outline
+- Disassembler lists stopped after a few thousand rows, kept an old filter's results after it was cleared in another list, or left the graph or pseudocode on the previous function after a jump
+- Disassembler blocks have a close button when pane headers are hidden, and a rename or other edit the database refuses now says why
 
 #### omp & agent chats
 
@@ -200,7 +334,7 @@ versions (`src/changelog.rs`).
 - "Press Esc again" and "Copied" stayed in the conversation of agent chats
 - An agent chat whose session no longer exists showed an error instead of opening a new one
 - Restarting or updating Tern's background service counted idle agent chats as programs that would stop
-- A message sent after an agent had exited, or refused for a missing sign-in, could be lost or leave the chat stuck
+- A message sent after an agent had exited, or refused for a missing sign-in, could be lost or leave the chat stuck; it now waits and goes out once the agent is back
 - Picking another session while one was still opening could show a blank chat or jump back
 - Restarting an agent that failed to start lost the session it was opening
 - Reopened agent chats showed as working until their first turn, and lost their session's title
@@ -219,34 +353,228 @@ versions (`src/changelog.rs`).
 - In the Console chat style, the ❯ of a menu's highlighted row sat above its text
 - Codex, Claude Code and Antigravity chats showed inaccurate logos
 - Pasting a screenshot into an agent chat no longer froze the chat until the image finished uploading; the chip shows at once and its thumbnail follows
-- omp's questions rise out of the composer like approvals and secret prompts, instead of a tinted card at the end of the chat (needs the latest omp)
-- Opening, expanding, scrolling and moving the pointer over a long Bash command, such as an inline script, no longer stutters
-- Switching to or away from Tern's window, or starting a performance report, stuttered with a long chat open
-- Very long chats with thousands of thoughts no longer stutter with every new message
-- Long chats whose replies name many files that are not there could freeze the window
-- Reconnecting or waking a long chat stalled the window for longer the more of its folded work had been scrolled past
-- Chats whose subagents made thousands of tool calls no longer stutter with every update
-- Long chats could stutter when a large checklist in them updated
-- A message with thousands of links, code spans or bold words in one paragraph could freeze the window
-- Window plugins listing agents could stall Tern when a chat had a long rewound reply
-- With omp's Tool Activity on Concise, calls made together with a file read split Fold work's run and stayed outside it
-
-#### Carly
-
-- The window could freeze while Carly waited for her heartbeat checklist to load
+- `/clear` did not start a new chat with custom agents
+- An omp chat keeps your place in the conversation when it sleeps or wakes, and text typed while it wakes no longer disappears briefly
+- A hibernated chat could be gone, leaving a bare shell prompt, or fail its first wake with "Retained shell is no longer at its prompt" and start in a new shell
+- **Hibernate idle panes** could stop an omp helper or background job that was still working after the chat's last turn failed
+- Typing in an omp chat did nothing after a click on an empty part of the window left no control with the keyboard
+- Opening Settings › Agents or searching settings could freeze the window while the system looked up microphones and speakers
+- Changing Mode or another setting in a chat's Settings menu updates the menu right away, and turning off Settings › Agents › Chat › Context line hides it in omp's composer
+- Codex's questions no longer appear twice, and a long question from an omp extension scrolls so its Yes and No stay in view
+- Web addresses in chats and Markdown no longer take in full-width punctuation and text after them, and paths with escaped spaces (`My\ Docs/notes.txt`) open from agent chats
+- Copilot and Antigravity chats lost startup flags such as `--sandbox` when reopened, and reopening, forking or rewinding an Antigravity chat could reset its model and thinking level
+- `/model Gemini Neon (High)` did nothing in an Antigravity chat that had switched to another model or thinking level
+- A chat resumed after the session daemon restarted, or when its pane woke, could show its resume command as its title
+- Restoring many panes after a daemon restart could leave early omp chats falling back to plain terminal output
+- omp's `/git` view had no room for the changed files in narrow panes; on phones and tablets they sat behind the commit box, unscrollable, and toolbar buttons overlapped
+- Text committed by an input method was added to a chat draft instead of replacing the selected text
+- Typing right after answering a question could crash an ACP chat when a shorter question was waiting behind it
+- The Copied hint after clicking inline code appeared at the edge of the paragraph, often cut off, instead of above the code
+- Zooming a **Recorded changes** review or updating message action buttons could stack duplicate icons
+- Closing a chat while its agent's adapter was installing could leave that agent failing with "Cannot find module" in every later chat; Restart now reinstalls a missing adapter
+- After an update, agent chats could reopen in the previous version of Tern, or not at all, when each version installs to its own folder (such as with Nix)
+- With `TERN_CONFIG_DIR` set, installed agent adapters and chat prompt history now live in that folder too
+- Antigravity subagent cards no longer stall on a very long log line
+- Very long Work Tape timelines could crowd the ruler or freeze Tern, and very deeply nested tool calls could crash an ACP chat; calls past 16 levels now list side by side
+- Going back to an earlier prompt could make the agent forget earlier tool results and attachments
+- An OpenCode chat opened outside its session's folder failed; it now follows the session there, or starts a new one and says where the old one is
+- omp in a tmux pane sometimes started in plain text instead of drawing natively
+- A thinking level given with `--model` is now matched against the new model's levels
+- On the main session, the Agents tray highlighted the first subagent's card instead of its Main tab
+- Spotlight totals beside "Worked for" and on a step's line no longer count tokens that held-out results only would have saved
 
 #### Tabs
 
-- Holding a modifier to show tab numbers no longer shifts the tabs or their titles
+- In a crowded tab bar, selecting a tab at the edge made every tab jump sideways, and scrolling back right after opening a tab left the bar empty for a moment
+- Side tabs showed stray dots beside a long computer name
+- Muting a tab from a notification banner, a card that needs you or the Notification Center had no Undo
+- With side tabs in the Float layout, Restart to update and Send to cloud progress ran over the terminal
+- Color, vCPU and RAM were out of line with the other rows of a tab's menu
 
-#### iOS & Android
+#### Browser blocks
 
-- Find in rendered Markdown scrolls each match into view above the find bar instead of leaving it hidden behind it
+- Clicking into a web page while editing its address sends typing to the page instead of the address bar
+- HTML files and links on a remote host opened the source instead of the page (Android and the web client still show the source)
+- A browser in picture in picture could ignore drags on its resize edges
+- Reset Font Size (⌘0 on macOS, Ctrl+Shift+Backspace on Windows and Linux) left a pinched browser page zoomed
+
+#### Plugins
+
+- Avatar and attachment pictures stayed missing in windows opened after they were sent, and avatars went back to initials when anything else about them changed, such as status
+- Text typed in a remote plugin block as the connection dropped could disappear after reconnecting (update the host too)
+- A web page in a plugin's block could load again and lose its work when a phone or remote window caught up with its host
+- Disabling or reloading a plugin with stylesheets could leave scrolling and toggling slow until Tern restarted
+- On long lists, plugin styles could stay out of date after a class or attribute changed, and many rows changing at once could freeze the window when stylesheets had many rules for what is inside a row
+- SDK programs on Windows no longer crash reading non-ASCII input into small buffers, and Tern and Rust SDK apps no longer stall sending large messages with very long unbroken words
+- Stylesheets with heavily nested or repeated selectors, nested `light-dark()` colors or self-resizing `@container` rules, and content beside a floating element, could freeze or crash Tern
 
 #### Remote
 
 - Images in remote chats and notebooks could stay as placeholders until another file loaded
 - Pasting an image or uploading a file to a remote host no longer held up other actions until the transfer finished
+- Disconnecting from a host also forgot it; it now stays saved until you forget it, and reconnects at launch while Reconnect to remote hosts is on
+- A pane on a remote host could stay frozen while typing in it still worked; it now reconnects and catches up
+- Add remote host could forget a saved host when canceled, take a reconnecting host and its tabs out of the window, or connect to the wrong machine when an earlier address answered late
+- Esc on the host key question after an SSH setup closed Add remote host and kept the host; it now refuses the key, as Cancel does
+- The native prompt stayed invisible after an SSH connection dropped while a full-screen program ran on the host
+- The open host switcher now follows hosts that join or leave the window while it is open
+- `tern remote install` wrote a broken service file when a proxy variable or the state folder's path had a line break; on Linux, `--user` now replaces a service pointing to a moved Tern
+- A faulty or malicious host, or a crafted saved session, could make Tern use up memory while restoring a terminal or sharing a screen
+- Losing a remote host for good took away its terminals' text, and lost programs could look alive or seem unable to start; panes now keep their text and say what was lost
+- A prompt sent to a sleeping chat as its remote host was lost went out on its own after a reconnect; it now stays as an unsent draft
+
+#### macOS
+
+- Holding a letter key in a terminal repeats it instead of opening the accent menu (vim's `j`/`k`)
+- Replacing an emoji or an accented letter in a text field or editor could delete text before it
+- In browser blocks, a page kept sliding after you put your fingers back on the trackpad to catch it, and jumped ahead when you lifted them
+- Option+Arrow, word deletion and double-click in text fields, notes, chats and the editor go word by word in Chinese, Japanese and Thai text instead of taking the whole run
+- Updating works when Tern was started from the `tern` command in a shell
+- WebM and other ffmpeg-decoded videos could fail to open when Tern was launched from the Dock or Finder, even with ffmpeg installed
+- Opening Tern from the Dock or Finder could fail with error -600 after a screen block had shown this Mac's screen
+- Sign-in and account refresh now use the system web proxy, avoiding a delay when checking for updates on networks that block direct connections
+- Remote service logs no longer grow without limit in a second file (for an older service, run `tern remote install --user`, or `sudo tern remote install` for the system one, then the restart command it prints)
+- On a Mac whose graphics driver can't run Tern, it stayed in the Dock with no window instead of saying why in a dialog
+- The menu bar icon no longer shows a tooltip, which could get stuck on top of other apps on macOS 27; its menu still starts with what is running
+- Control-clicking an image in an omp chat also opened the viewer over the context menu
+
+#### Windows
+
+- Setting up a Windows host over SSH never finished once it had started Tern's service there
+- Signing in to a site through a popup, such as Sign in with Google, did not finish in browser blocks
+- Pinching on a touchpad didn't change the text size (fixed for Windows 11 24H2 and later)
+- Tern could freeze when you closed a folder or read-only database another program was writing to, or when the graphics driver reset while a new window was opening
+- Running an external formatter could briefly open a console window
+- The task manager could show 0% GPU for every process after more programs started using the GPU
+- Open in terminal during SSH setup could fail to start in PowerShell
+- Programs could miss environment variables whose names started with a non-ASCII character
+- Receiving a file dated before 1970 through a terminal file transfer could crash
+- With a finger, tapping a terminal or chat message box didn't open the on-screen keyboard, dragging the title bar (also with a pen) didn't move the window, and bottom corners were hard to resize
+
+#### Linux
+
+- Turning the mouse wheel over a browser block scrolls smoothly instead of jumping
+- The code editor could crash while composing text with an input method on Wayland
+- Tern now starts with CPU rendering when no graphics adapter can run the renderer
+- Inside WSL, panes lost the Windows folders on `PATH` and WSL's own variables, so `explorer.exe`, `clip.exe` and other Windows programs were not found
+
+#### iOS & Android
+
+- Scrolling an agent chat, or dragging a plugin's page on a phone while typing in it, put the keyboard away; in plugin pages, a tap off the field still does
+- On iPhone and iPad, tapping a text field could show no keyboard in a browser block, and the first tap in a field didn't move the cursor to where you tapped
+- Sessions in the phone drawer keep their order when you open a tab, and reopening Tern returns to the session you left even after the computer's Tern restarted or ran `tern focus`
+- On iPhone and iPad, Photo Library, Take Photo and Choose Files in a chat's + menu did nothing once the message field had grown under them
+- Rename on a host, tab or session raises the keyboard right away and keeps its field in view, as does the draft comment box on narrow screens when the keyboard opens
+- With the keyboard open, an extension's prompt in omp could hide its title, its field, the reason your input was refused and Submit
+- On iPhone and iPad, pages in browser blocks fill the block at every text size, instead of ending short of its right edge or running past it
+- Icons, borders and scrolled Settings text could disappear or glitch on Qualcomm Adreno GPUs, most visibly with anti-aliasing off
+- The context share and window hung off the bottom of an omp chat's message box, and holding Pull in a git block opened its menu partly off the screen
+- Notebooks opened over another block had no Back button, and going back from Hosts on Android left an accent-colored line down the drawer's edge
+- On phones, the question before deleting, discarding, quitting or forgetting something could cut a long name; it now wraps, and scrolls when taller than the screen
+- Plugin blocks ignored a hardware keyboard after you tapped them
+- Open logs and app state left your session for the connect a computer page; it is now Share logs…, which shares Tern's log without the addresses of links
+- On phones, expanding unchanged lines in a chat diff could show the wrong lines or crash after a hunk that only deletes lines
+- Server-rendered React pages in a browser block reported a hydration mismatch, such as Next.js's "1 Issue" badge
+- On Android 13 and later, the screen jumped when the keyboard opened or closed instead of moving with it
+- The button for returning to the latest message on a phone was missing when you scrolled back less than a screen; it is now a small round arrow, without the turn number
+- On Android, a key tapped on the key row while the keyboard was composing a word was lost
+- In Needs you, notifications no longer cover the Ask Carly bar or open when you tap it, and Carly's answer no longer covers Back, Chat and Done when the sheet is half open
+- Programs' messages and finished commands in the phone's Needs You list, and Carly's Run in button, could hide or reorder characters; these now show as markers such as `<U+200B>`
+- With Command blocks on, a tap in a terminal on a tablet could press a copy or fold button that wasn't showing
+
+## 1.0.8
+
+### Breaking Changes
+
+- Plugins: `tern.fs.write` and `tern.fs.remove` now return an awaitable; handle errors and follow-up work in `:next`
+
+### Added
+
+- **Find and Replace** in files and notes: click the chevron in the Find box, or press ⌥⌘F while editing on Mac
+- **Remote dev servers in your browser**: right-click a remote pane's `localhost` link, or have every click do it in Settings › Hosts › Port forwarding (macOS, Windows and Linux)
+- **Post-quantum encryption**: once both devices are updated, recorded remote sessions stay unreadable to future quantum computers
+- **Quieter Git changes**: show them only in the gutter, or hide them, in Settings › Files & Editor › Git changes
+- **Archives by keyboard**: browse with the arrow keys and open a file with Return; closing it takes you back to the archive
+- **Bold words in canvas text**: select words in a text box or label and choose Bold (Clean and Mono looks)
+- **Wrapping indent**: align wrapped lines to the left edge or to the line's own indent (Settings › Files & Editor)
+- Send a summary of where Tern spends its time to your own URL every 12 hours (Settings › Advanced › Digest endpoint, with Background profiling on)
+- Keep a command out of Agents with `--no-agent` on `tern new tab` and `tern split`, or `agent = false` in window plugins
+
+#### Tabs
+
+- **Group side tabs** by session, git remote, directory or status, and sort each group by status or name (Settings › Appearance)
+
+#### Plugins
+
+- Window plugins can react when a setting changes, a pane's program exits or its unread alert changes: `tern.on` with `settings_changed`, `pane_exited` or `pane_alert_changed`
+- In git diffs, plugins can color notes and file badges, and quote a line so its note follows it or shows Outdated
+- Set `min_tern_version` in `plugin.toml` to tell people which Tern release your plugin needs
+- Widgets can bring their own styles, which don't mix when attached hosts run different versions of a plugin
+
+#### omp & agent chats
+
+- **Feedback from a chat**: ask Claude Code or Codex to draft a bug report or suggestion for you to edit and send (off by default, Settings › Agents › MCP servers)
+- Collapse a question over the composer to one line to read the reply behind it; your answers are kept
+- Programs can keep their pane from hibernating until their next scheduled task, and still show as **done**
+
+### Changed
+
+- Self-hosted cloud: enter your API key once more in Settings › Hosts; Tern now keeps it for that server alone
+- Pairing a phone no longer also lets it log in over SSH; for phones you already paired, run `tern remote doctor --host`
+- The tab bar's Find button opens the focused block's own find, and closes it when pressed again
+- Each tab remembers its own Files pane width
+- **Relayout on close** also evens out the remaining blocks when you park or move one
+
+#### Carly
+
+- Her voice follows your preferences in `USER.md`, sticks to one task at a time, and passes on your yes or no instead of answering for you
+
+#### omp & agent chats
+
+- omp's questions rise out of the composer, like approvals, instead of sitting at the end of the chat (needs the latest omp)
+- Claude Code's context meter fills toward the point where Claude auto-compacts, once its ACP adapter reports it
+
+### Fixed
+
+- Tern could freeze while a disk, network share or file manager was slow to answer
+- Windows could freeze or stutter with a lot open, especially long lists, many animated labels or plugin styles
+- Terminals could freeze after a long redraw, or as the pointer moved over an image
+- Reconnecting to a remote host or waking its panes could freeze the window
+- Closing or switching away from a video or audio file could freeze the window
+- With MSAA on, windows could freeze for several seconds as they opened or when you changed its level
+- On Linux, Windows and Android, a slow or busy graphics driver could freeze Tern
+- On Linux and Android, showing a rare character could freeze the window while Tern searched your fonts
+- The Copy shortcut ignored text selected inside full-screen Claude Code and Codex
+- Undoing back to the saved text still marked the file unsaved and asked to save it on close
+- Find opened an empty scrollback search over files and canvases, and showed buttons that did nothing in scrollback
+- Find in selection now keeps the text it searches highlighted
+- Space opens and closes Quick Look for the selected file in a Files block
+- Going back in a Files block with the keyboard left Forward grayed out
+- Ctrl+C in Vim Insert mode copies selected text instead of leaving Insert mode
+- A Markdown code block's language menu could run off the window or close as it opened, and left out languages you or your plugins added
+- On Linux hosts, `tern remote setup` and `tern remote doctor --host` could use the wrong key file
+- Small visual glitches in find boxes, Files block menus and DevTools
+
+#### omp & agent chats
+
+- Long chats could freeze or stutter as you opened, scrolled or switched to them, and with every new message
+- With omp's Tool Activity on Concise, calls made together with a file read stayed outside Fold work
+
+#### Tabs
+
+- Holding a modifier to show tab numbers shifted the tabs and their titles
+
+#### Plugins
+
+- `tern plugin test` printed false warnings about malformed open requests
+
+#### macOS
+
+- Process lists showed Tern's ovnfs as a bare version number; run `ovnfs restart` after its next update to see its name
+
+#### iOS & Android
+
+- Find in rendered Markdown could leave the match hidden behind the find bar
 
 ## 1.0.7
 

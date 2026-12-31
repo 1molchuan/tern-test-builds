@@ -321,6 +321,30 @@ fn a_prompt_waiting_for_input_shows_once_the_tick_allows() {
 }
 
 #[test]
+fn a_prompt_in_a_block_is_the_one_the_program_rests_at() {
+	let (mut s, _) = lensed(20, 6, 100);
+	s.set_surface_clock(1000);
+	s.feed(run("ls").as_bytes());
+	assert!(block(&s).is_some());
+	s.feed(b"==> Installing\r\n");
+	assert!(!s.after_prompt());
+	s.set_surface_clock(1300);
+	s.feed(b"[sudo] password for me: ");
+	assert!(s.after_prompt());
+	// The next one reads the same.
+	let printed = s.printed();
+	s.feed(b"\r\n[sudo] password for me: ");
+	assert!(s.after_prompt());
+	assert_ne!(s.printed(), printed);
+	// Going back to the grid, it is still that prompt.
+	let printed = s.printed();
+	s.feed(b"\x1b[6n");
+	assert!(block(&s).is_none());
+	assert!(s.after_prompt());
+	assert_eq!(s.printed(), printed);
+}
+
+#[test]
 fn interactive_output_aborts_and_replays_into_an_identical_grid() {
 	let triggers: [&[u8]; 6] = [
 		b"\x1b[?1049hfull\x1b[?1049l",
@@ -549,6 +573,63 @@ fn a_program_surface_opening_aborts_the_capture() {
 		s.capture(CaptureFormat::Text, crate::Capture::default())
 			.starts_with("half\n")
 	);
+}
+
+#[test]
+fn a_shell_timer_writing_back_above_the_prompt_keeps_the_block() {
+	for (rows, hooks) in [(3, 0), (8, 0), (8, 1), (3, 2)] {
+		let (mut s, _) = lensed(20, rows, 100);
+		s.feed(b"\x1b]133;A\x07$ ls\r\n");
+		s.feed(run("ls").as_bytes());
+		s.feed(b"a.txt\r\nb.txt\r\n\x1b]133;D;0\x07");
+		// Earlier hooks can write and clear the row below the block.
+		for _ in 0..hooks {
+			s.feed(b"X\r\x1b[K");
+		}
+		// Oh My Zsh's timer runs after the command end, before PS1.
+		s.feed(b"\x1b[A\x1b[14C");
+		s.feed(b" /0.0s\r\n\x1b]133;A\x07$ ");
+		assert_eq!(native(&s), ["a.txt", "b.txt"]);
+		assert_eq!(block(&s).and_then(Surface::block_raw), Some("a.txt\r\nb.txt\r\n"));
+		assert_eq!(s.scrollback_text(), "$ ls\na.txt\nb.txt\n               /0.0s\n$\n");
+	}
+}
+
+#[test]
+fn restoring_the_cursor_reclaims_the_saved_output_row() {
+	for (save, restore) in [("\x1b7", "\x1b8"), ("\x1b[s", "\x1b[u"), ("\x1b[?1048h", "\x1b[?1048l")]
+	{
+		let (mut s, _) = lensed(20, 6, 100);
+		s.feed(b"$ ls\r\n");
+		s.feed(save.as_bytes());
+		s.feed(run("ls").as_bytes());
+		s.feed(b"a.txt\r\n\x1b]133;D;0\x07");
+		assert_eq!(native(&s), ["a.txt"]);
+		s.feed(restore.as_bytes());
+		s.feed(b"replacement");
+		assert!(block(&s).is_none());
+		assert_eq!(s.scrollback_text(), "$ ls\nreplacement\n");
+	}
+}
+
+#[test]
+fn a_write_back_does_not_overwrite_text_below_the_block() {
+	let (mut s, _) = lensed(20, 6, 100);
+	s.feed(run("ls").as_bytes());
+	s.feed(b"a.txt\r\n\x1b]133;D;0\x07kept\r\x1b[Anew");
+	assert_eq!(s.scrollback_text(), "new\nkept\n");
+}
+
+#[test]
+fn a_cursor_move_alone_does_not_add_a_row_after_a_lens() {
+	let (mut s, _) = lensed(20, 6, 100);
+	s.feed(run("ls").as_bytes());
+	s.feed(b"a\r\n\x1b]133;D;0\x07\x1b[A\r\n\x1b]133;A\x07$ ");
+	assert_eq!(s.scrollback_text(), "a\n$\n");
+	// Once the prompt starts, a relative redraw can reclaim the row too.
+	s.feed(b"\x1b[A\rnew");
+	assert!(block(&s).is_none());
+	assert_eq!(s.scrollback_text(), "new\n$\n");
 }
 
 #[test]
@@ -994,4 +1075,35 @@ $a = [char]7
 	assert_eq!(prop(s, "state"), "done");
 	assert!(b.covered_rows() >= 3, "expected covered_rows >= 3, got {}", b.covered_rows());
 	assert_eq!(native(s), ["alpha", "beta", "gamma"]);
+}
+
+/// A lost command's block shows what it had printed, an unfinished line too,
+/// and stops running.
+#[test]
+fn a_lost_commands_block_keeps_its_output() {
+	let (mut s, _) = lensed(20, 6, 100);
+	s.feed(run("ls").as_bytes());
+	s.feed(b"a.txt\r\nhalf");
+	s.program_lost();
+	assert!(s.shell.lens.is_none());
+	assert_eq!(native(&s), ["a.txt", "half"]);
+	assert_eq!((prop(&s, "state"), prop(&s, "exit")), (json!("done"), Value::Null));
+}
+
+/// Without a view a lost command's output replays into the grid: a
+/// synchronized update it left open must not hold there, hiding that output.
+#[test]
+fn a_lost_commands_replayed_update_ends() {
+	let (mut s, _) = lensed(20, 3, 100);
+	s.feed(run("cat log").as_bytes());
+	s.feed(b"start\r\n\x1b[?2026hprogress 40%");
+	assert!(!s.synchronized(), "the block holds the update, not the screen");
+	s.program_lost();
+	assert!(block(&s).is_none());
+	assert!(!s.synchronized());
+	let shown = [0, 1].map(|row| {
+		let runs = s.shown().runs(row).into_iter();
+		runs.map(|run| run.text).collect::<String>()
+	});
+	assert_eq!(shown.each_ref().map(|text| text.trim_end()), ["start", "progress 40%"]);
 }

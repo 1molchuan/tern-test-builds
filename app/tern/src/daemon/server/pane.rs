@@ -53,6 +53,10 @@ pub(super) struct Pane {
 	/// When the pane last accepted user, script, or plugin input (separate from
 	/// [`Self::wrote_at`] so script idle waits are unaffected).
 	pub(super) last_input_at: Instant,
+	/// Connection that last typed, for shell completion and live audio.
+	pub(super) typist:        Option<u64>,
+	/// The widget waiting for a viewer to finish a Tab completion.
+	pub(super) completion:    Option<completion::Pending>,
 	/// The window key whose windows show it.
 	pub(super) window:        String,
 	/// Chat session handle tracked from OSC 1337 user variables across OSC 133
@@ -93,6 +97,13 @@ pub(super) struct Pane {
 	/// Whether its windows were last told its program waits for a password
 	/// ([`Reply::PasswordInput`]); `None` until they were told at all.
 	pub(super) password:      Option<bool>,
+	/// The program in front of its terminal, as its windows were last told
+	/// ([`Reply::Foreground`]).
+	pub(super) front:         Option<String>,
+	/// It wrote since [`Self::front`] was read: another program may have
+	/// come in front ([`Daemon::check_fronts`]).
+	#[cfg_attr(not(unix), expect(dead_code, reason = "only unix looks between sweeps"))]
+	pub(super) front_due:     bool,
 	/// The tmux pane it mirrors ([`watch`]): no user's pane, so no
 	/// structure, state file, plugin or event names it, and only windows
 	/// at [`wire::TMUX_LEVEL`] get it.
@@ -213,6 +224,15 @@ impl Pane {
 		self.open && self.exited.is_none() && self.term.password_input()
 	}
 
+	/// Whether the processes in front of its terminal are looked at: a user's
+	/// pane running a program on this machine.
+	pub(super) const fn reads_front(&self) -> bool {
+		(process::FOLLOWS || cfg!(windows))
+			&& self.plugin.is_none()
+			&& self.shadow.is_none()
+			&& self.exited.is_none()
+	}
+
 	/// Whether it follows where its program works ([`Pane::moved_to`]): it
 	/// runs a command (`-c`: an agent), which still runs, and no shell
 	/// reported a directory (OSC 7), which would say better.
@@ -297,8 +317,8 @@ impl Pane {
 			quiet_ms: u64::try_from(self.wrote_at.elapsed().as_millis()).unwrap_or(u64::MAX),
 			working: screen
 				.status()
-				.current()
-				.is_some_and(|record| record.state.under_way()),
+				.iter()
+				.any(|record| record.state.under_way()),
 			hibernated,
 			can_sleep,
 			keep_awake: self.keep_awake,

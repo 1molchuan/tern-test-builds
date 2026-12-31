@@ -197,7 +197,7 @@ fn set_effort(chat: &mut Chat) {
 	let effort = acp::SessionConfigId::new("effort");
 	chat
 		.app
-		.set_config(effort, acp::SessionConfigOptionValue::value_id("high"));
+		.set_config(effort, acp::SessionConfigOptionValue::value_id("high"), By::User);
 	let set = |p: &Pending| matches!(p, Pending::SetConfig { .. });
 	chat.reply(set, Ok(json!({"configOptions": []})));
 }

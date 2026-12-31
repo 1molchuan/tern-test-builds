@@ -38,7 +38,7 @@ as `nil`; the next handler runs.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `path` | `string` | Absolute path; canonical (symlinks and `..` resolved) when the file exists. |
-| `line` | `number?` | 1-based line to reveal. |
+| `line` | `number?` | 1-based line to reveal: a range's first. |
 | `col` | `number?` | 1-based column on it. |
 | `host` | `string` | Name of the host the file lives on. |
 | `how` | `string` | Where it would open (below). |
@@ -97,6 +97,11 @@ menu items, `tern db`, and every `cx:open` a plugin handler makes.
 - opens a host half asks for with its effect `cx:open(target)`;
 - URLs the system hands Tern (a link of a scheme registered to Tern);
 - the `url` of a `tern.route.open` decision.
+
+If the system hands Tern a link and neither Tern nor a plugin handles it,
+Tern won't send a `tern:` URL back to the system. It shows “Tern can't open
+this link” instead. This also applies when a plugin redirects to a `tern:`
+URL. Links clicked inside Tern can still open the registered app.
 
 ## Decisions
 

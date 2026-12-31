@@ -8,30 +8,34 @@ use super::*;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Space {
 	/// Stable id.
-	pub id:                u64,
+	pub id:                  u64,
 	/// What the user calls it ("drifting cedar").
-	pub name:              String,
+	pub name:                String,
+	/// The color the user labeled it with (tints the top bar while shown).
+	pub color:               Option<TabColor>,
 	/// The tab created with this session, while the two go by one name: this
 	/// session's, whatever the tab has stored.
-	pub(crate) shared_tab: Option<u64>,
+	pub(crate) shared_tab:   Option<u64>,
 	/// Its own random key (128 bits, hex), made when it is created and kept
 	/// in the published structure: what names its browser blocks' website
 	/// data store ([`webdata`]), so the store outlives restarts and renames
 	/// and no later session shares it.
-	pub key:               String,
+	pub key:                 String,
+	/// The raw Start folder override; `None` inherits its host's setting.
+	pub(crate) start_folder: Option<String>,
 	/// Locked by the user against closing (`view::guard`).
-	pub locked:            bool,
+	pub locked:              bool,
 	/// Tabs and blocks protected when locked. Later additions are temporary
 	/// until the next lock; IDs share the host's allocator.
-	pub(crate) protected:  Vec<u64>,
+	pub(crate) protected:    Vec<u64>,
 	/// Folded in the vertical tab list: its group shows only its head.
-	pub folded:            bool,
+	pub folded:              bool,
 	/// The session's note (`note:<id>`, [`Session::session_note`]): the
 	/// structure names it, so it outlives every block showing it.
-	pub note:              Option<String>,
+	pub note:                Option<String>,
 	/// Its parked panes (the deck): out of every tab, their programs still
 	/// running ([`park`]).
-	pub park:              Park,
+	pub park:                Park,
 }
 
 /// Renames a session independently, keeping the title on its linked tab.
@@ -74,35 +78,38 @@ pub fn rename_shared_tab(
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tab {
 	/// Stable id.
-	pub id:                  u64,
+	pub id: u64,
 	/// The [`Space`] it belongs to.
-	pub space:               u64,
+	pub space: u64,
 	/// The name the user gave it.
-	pub name:                Option<String>,
+	pub name: Option<String>,
 	/// The color the user labeled it with (the tab menu's swatches).
-	pub color:               Option<TabColor>,
+	pub color: Option<TabColor>,
 	/// The resource ceilings its panes start under (the tab menu's
 	/// sliders): each runs in the tab's sandbox ([`crate::limits`]).
-	pub limits:              Limits,
+	pub limits: Limits,
 	/// The split tree.
-	pub root:                Node,
+	pub root: Node,
 	/// The focused pane.
-	pub focus:               u64,
+	pub focus: u64,
 	/// The focused pane (or a focused `PiP`'s owner) fills the tab.
-	pub zoomed:              bool,
+	pub zoomed: bool,
 	/// Blocks floating over the tree, each bound to a leaf
 	/// ([`crate::layout::Pip`], `session::pip`).
-	pub pips:                Vec<crate::layout::Pip>,
+	pub pips: Vec<crate::layout::Pip>,
 	/// The blocks lying on its Workplane's plane, each with what hangs off
 	/// it ([`crate::layout::Sheet`], `session::workplane`); empty unless
 	/// the tab's one leaf is a Workplane.
-	pub sheets:              Vec<crate::layout::Sheet>,
+	pub sheets: Vec<crate::layout::Sheet>,
 	/// The block shown over the whole tab for a look, in no split
 	/// (`session::glimpse`).
-	pub glimpse:             Option<Glimpse>,
+	pub glimpse: Option<Glimpse>,
+	/// The tab's interactive Glimpse shell, including while it is hidden.
+	pub(crate) terminal_glimpse: Option<u64>,
 	/// The user opened it, a child chat's own tab ([`Session::child_tab`]):
 	/// the strip keeps it until they close it.
-	pub kept:                bool,
+	pub kept: bool,
+
 	/// The Files pane width chosen for this tab, otherwise the window's default.
 	pub files_width:         Option<u16>,
 	/// Pane that opened this tab, to focus when this tab closes while active.
@@ -125,6 +132,7 @@ impl Tab {
 			pips: Vec::new(),
 			sheets: Vec::new(),
 			glimpse: None,
+			terminal_glimpse: None,
 			kept: false,
 			files_width: None,
 			return_focus: None,
@@ -209,7 +217,8 @@ impl TabColor {
 
 impl Session {
 	/// A standalone child chat lives under its parent in Agents. Keep the
-	/// tab accessible if its parent goes away or it gains other blocks.
+	/// tab accessible if its parent goes away or it gains other blocks: its
+	/// terminal Glimpse is none, which hides with the tab and goes on there.
 	fn child_tab(&self, tab: &Tab) -> bool {
 		if self.solo || self.settings.tabs == TabOrientation::Vertical {
 			return false;
@@ -217,7 +226,10 @@ impl Session {
 		let Node::Leaf(id) = tab.root else {
 			return false;
 		};
-		if !tab.pips.is_empty() || !tab.sheets.is_empty() || tab.glimpse.is_some() {
+		let glimpsed = tab
+			.glimpse
+			.is_some_and(|g| tab.terminal_glimpse != Some(g.pane));
+		if !tab.pips.is_empty() || !tab.sheets.is_empty() || glimpsed {
 			return false;
 		}
 		let Some(child) = self.pane(id) else {
@@ -257,8 +269,9 @@ impl Session {
 	}
 
 	/// Closes tab `id` of a child chat: it leaves the strip, and the chat goes
-	/// on under its parent in Agents, which shows in its place. False for any
-	/// other tab, whose chats end with it.
+	/// on under its parent in Agents, which shows in its place; so does the
+	/// shell glimpsed over it, hidden. False for any other tab, whose chats end
+	/// with it.
 	pub(crate) fn put_away(&mut self, id: u64) -> bool {
 		let Some(at) = self
 			.tab_index(id)
@@ -268,7 +281,7 @@ impl Session {
 		};
 		if self.nav.active == at {
 			let parent = self
-				.pane(self.tabs[at].focus)
+				.pane(self.tabs[at].focused_leaf())
 				.and_then(|child| self.launched_by(child))
 				.and_then(|parent| self.tab_of(parent.id));
 			let Some(next) = parent.or_else(|| self.tab_neighbor(at)) else {
@@ -276,6 +289,7 @@ impl Session {
 			};
 			self.activate(next);
 		}
+		self.dismiss_glimpse(at);
 		self.tabs[at].kept = false;
 		self.touch();
 		true

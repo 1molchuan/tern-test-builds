@@ -64,8 +64,14 @@ fn welcome_suggestions(cx: &Cx<'_>, layer: NodeId) -> Option<u8> {
 		.filter(|&n| n < limit)
 }
 
-/// Redraws the nodes whose focus changed (editors show their caret).
+/// Redraws the nodes whose focus changed (editors show their caret). What the
+/// focus takes is read each time: its containers' props may change alone.
 pub(super) fn refocus(cx: &mut Cx<'_>) -> bool {
+	let doc = cx.doc();
+	cx.st.editing.markdown_prompt = doc
+		.focus()
+		.and_then(|id| doc.get(id))
+		.is_some_and(|node| kinds::editor::takes_markdown_prompt(doc, node));
 	let focus = cx.doc().focus().map(str::to_owned);
 	if focus == cx.st.editing.focus {
 		return false;

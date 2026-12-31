@@ -15,14 +15,12 @@
 		/* Grabbing the edge mid-slide ends its translation immediately. */
 		transition: none;
 	}
+	/* Its side is the bar's buttons' (--tb-btn, layouts.css). */
 	#tabbar #tn-agents-toggle {
 		display: flex;
 		flex-direction: row;
 		align-items: center;
 		justify-content: center;
-		flex: none;
-		width: 28px;
-		height: 28px;
 		.ap-label {
 			display: none;
 		}
@@ -39,11 +37,18 @@
 	}
 	@media (max-width: 799px) {
 		html.tabs-h:is(.lay-tiles, .lay-studio, .lay-rail) #tabbar #tn-agents-toggle {
-			width: 28px;
+			width: var(--tb-btn);
 			padding: 0;
 			.ap-label {
 				display: none;
 			}
+		}
+	}
+	/* At the size a finger takes (html.win-tablet), the narrowest bar has
+	   none to spare beside its tab. */
+	@media (max-width: 440px) {
+		html.win-tablet.tabs-h:is(.lay-tiles, .lay-studio, .lay-float) #tabbar #tn-agents-toggle {
+			display: none;
 		}
 	}
 	html.tn-phone #tn-ph-agents {
@@ -767,10 +772,14 @@
 		corner-shape: round;
 		flex: none;
 		opacity: 0.65;
-		/* It breathes while the agent works. */
+		/* It breathes while the agent works, and rests while the window is
+		   inactive, as the tabs' do (deck.css). */
 		&.working {
 			background: var(--ag-working);
 			animation: apWorking 1.6s ease-in-out infinite alternate;
+			html.inactive & {
+				animation: none;
+			}
 		}
 		&.warn {
 			background: var(--ag-waiting);

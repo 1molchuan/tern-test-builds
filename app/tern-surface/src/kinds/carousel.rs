@@ -126,6 +126,8 @@ struct Carousel {
 	local:  Option<usize>,
 	/// The slide shown.
 	shown:  usize,
+	/// Only follow a swipe that this stage claimed on Began.
+	held:   bool,
 	/// The strip's mounted thumbnail keys ([`media::thumb`]).
 	thumbs: Vec<String>,
 	/// Props epoch last drawn.
@@ -428,10 +430,11 @@ const fn target(to: To, at: usize, n: usize, looped: bool) -> Option<usize> {
 
 /// Moves carousel `id` as the user asked: at once, remembered until the
 /// program changes `index`, and `change` for the program. Nothing on an
-/// inert surface, past an end without `loop`, or to the slide shown.
-fn go(st: &mut State, ui: &mut Document, id: &str, to: To) {
+/// inert surface, past an end without `loop`, or to the slide shown. Whether
+/// it moved.
+fn go(st: &mut State, ui: &mut Document, id: &str, to: To) -> bool {
 	if !st.host.listens {
-		return;
+		return false;
 	}
 	let Some(c) = st
 		.nodes
@@ -439,16 +442,17 @@ fn go(st: &mut State, ui: &mut Document, id: &str, to: To) {
 		.and_then(|m| m.state.as_mut())
 		.and_then(|s| s.downcast_mut::<Carousel>())
 	else {
-		return;
+		return false;
 	};
 	let Some(next) = target(to, c.shown, c.slides.len(), c.looped).filter(|&n| n != c.shown) else {
-		return;
+		return false;
 	};
 	c.local = Some(next);
 	c.shown = next;
 	draw(ui, c);
 	st.event(json!({ "ev": "change", "id": id, "value": next }));
 	st.dirty = true;
+	true
 }
 
 /// How far a swipe's full progress pulls the track, in slides.
@@ -457,18 +461,33 @@ const PULL: f32 = 0.4;
 /// A trackpad swipe over the stage: a horizontal one that can move is
 /// claimed when offered, the track follows the fingers while it goes, and
 /// it moves a slide when the fingers lift (a discrete swipe arrives as a
-/// lone `Ended`) or springs back when canceled.
+/// lone `Ended`, claimed when it moves one) or springs back when canceled.
 fn swipe(st: &mut State, ui: &mut Document, id: &str, ev: &mut Event) {
 	let (to, sign) = match ev.swipe {
 		Some(SwipeDirection::Left) => (To::Next, 1.0),
 		Some(SwipeDirection::Right) => (To::Prev, -1.0),
 		_ => return,
 	};
-	let Some(c) = st.nodes.get(id).and_then(|m| m.get::<Carousel>()) else {
+	let Some(c) = st
+		.nodes
+		.get_mut(id)
+		.and_then(|m| m.state.as_mut())
+		.and_then(|s| s.downcast_mut::<Carousel>())
+	else {
 		return;
 	};
 	let (view, track) = (c.view, c.track);
-	let movable = target(to, c.shown, c.slides.len(), c.looped).is_some();
+	// A parent can claim a swipe we declined. Its later phases still
+	// bubble through the stage. Only a discrete finger swipe skips Began.
+	if ev.phase == ScrollPhase::Began || ev.discrete_swipe {
+		c.held = st.host.listens && target(to, c.shown, c.slides.len(), c.looped).is_some();
+	}
+	if !c.held {
+		return;
+	}
+	if matches!(ev.phase, ScrollPhase::Ended | ScrollPhase::Canceled) {
+		c.held = false;
+	}
 	let follow = |ui: &mut Document, pull: Option<f32>| {
 		if let (Some(view), Some(track)) = (view, track) {
 			match pull {
@@ -484,11 +503,9 @@ fn swipe(st: &mut State, ui: &mut Document, id: &str, ev: &mut Event) {
 	};
 	match ev.phase {
 		ScrollPhase::Began => {
-			if st.host.listens && movable {
-				ev.prevent();
-				ev.stop();
-				follow(ui, Some(0.0));
-			}
+			ev.prevent();
+			ev.stop();
+			follow(ui, Some(0.0));
 		},
 		ScrollPhase::Changed => {
 			ev.stop();
@@ -497,7 +514,9 @@ fn swipe(st: &mut State, ui: &mut Document, id: &str, ev: &mut Event) {
 		ScrollPhase::Ended => {
 			ev.stop();
 			follow(ui, None);
-			go(st, ui, id, to);
+			if go(st, ui, id, to) {
+				ev.prevent();
+			}
 		},
 		ScrollPhase::Canceled => {
 			ev.stop();
@@ -525,7 +544,7 @@ fn draw(ui: &mut Document, c: &Carousel) {
 		let on = i == at;
 		ui.toggle_class(s.el, "on", on);
 		ui.toggle_class(s.el, "peek", i == at + 1 || (end && i + 1 == at));
-		ui.set_attr(s.el, "aria-label", format!("{} of {n}", i + 1));
+		ui.set_attr(s.el, "aria-label", tr!("carousel.position", number = i + 1, total = n));
 		ui.set_attr(s.el, "aria-hidden", if on { "false" } else { "true" });
 		for part in [s.dot, s.tile] {
 			ui.toggle_class(part, "on", on);

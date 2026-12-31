@@ -811,7 +811,7 @@ pub fn option_list(
 				item = item.icon(icon);
 			}
 			if c.recommended {
-				item = item.value(ui::span("Recommended").style("accent"));
+				item = item.value(ui::span(stencil_i18n::tr!("overlay.recommended")).style("accent"));
 			}
 			item
 		}))

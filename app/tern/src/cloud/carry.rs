@@ -563,6 +563,7 @@ pub(super) mod lab {
 					plugin: None,
 					limits: None,
 					reopens: None,
+					folder_of: None,
 				});
 			}
 			let rests = |info: &crate::daemon::wire::PaneInfo| {
