@@ -163,6 +163,10 @@ pub(crate) struct Task {
 	pub queued:     usize,
 	/// Whether its parent is woken when the turn ends.
 	pub watched:    bool,
+	/// How many commands its agent left running in the background as the turn
+	/// ended, if any.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub background: Option<u32>,
 	/// Whether the parent's daemon keeps it ([`Node::persists`]).
 	pub persists:   bool,
 	/// What its chat was started with.
@@ -343,7 +347,8 @@ pub(crate) struct Reading {
 	/// Why the agent did not start ([`Reason::NotStarted`]) or went away, as
 	/// its chat or program said.
 	pub error:     Option<String>,
-	/// What the task's reason means for its parent, where that needs saying.
+	/// What the task's reason means for its parent, and what its agent left
+	/// running, where that needs saying.
 	pub note:      Option<String>,
 }
 
@@ -790,6 +795,7 @@ fn record(
 		created_ms: session.tasks_unix_ms(),
 		updated_ms: 0,
 		ended_ms: None,
+		left: None,
 	}
 }
 
@@ -1049,10 +1055,11 @@ fn reading(session: &Session, host: HostId, task: &Record) -> Reading {
 	}
 }
 
-/// What `reason` means for the parent of `task`.
+/// What `reason` means for the parent of `task`, and what its agent left
+/// running, as the news of it says.
 fn note(task: &Record, reason: Option<Reason>) -> Option<String> {
 	let users = |what: &str| format!("{what} {}", tr!("stage.tasks.no_rerun"));
-	match reason {
+	let ended = match reason {
 		Some(Reason::NotStarted) => Some(tr!("stage.tasks.reason_not_started").into_owned()),
 		Some(Reason::NotAllowed) => Some(tr!("stage.tasks.reason_not_allowed").into_owned()),
 		Some(Reason::Interrupted) => Some(tr!("stage.tasks.reason_interrupted").into_owned()),
@@ -1062,6 +1069,11 @@ fn note(task: &Record, reason: Option<Reason>) -> Option<String> {
 		},
 		_ if task.taken => Some(tr!("stage.tasks.note_taken").into_owned()),
 		_ => None,
+	};
+	let left = tasks::left_running(task, task.due().or(task.told));
+	match (ended, left) {
+		(Some(ended), Some(left)) => Some(format!("{ended} {left}")),
+		(ended, left) => ended.or(left),
 	}
 }
 

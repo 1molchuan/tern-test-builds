@@ -570,7 +570,11 @@ agents hosts`).
   What it had queued behind a turn you stopped, or that failed, waits until it
   writes again or you go on there.
 - A Claude Code or OpenCode task isn't over while subagents of its own still
-  work in the background.
+  work in the background. Commands it left running there, such as a build or a
+  development server, don't keep a task open: the agent that started it is told
+  how many still run. When Claude Code or OpenCode goes on by itself once such
+  a command is done, the task runs again and the agent that started it hears how
+  that ends, unless you wrote in the chat in between.
 - The agent that started a task is woken for its permission requests and
   questions and answers them: it can refuse with a reason, allow once or, as
   you can, allow for longer. You can still answer first, in the sidebar or the

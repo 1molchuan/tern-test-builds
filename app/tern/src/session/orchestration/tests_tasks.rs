@@ -476,24 +476,204 @@ fn a_cancelled_task_stays_so_until_its_chat_goes_on() {
 	assert!(r.s.pane(pane).is_some(), "and theirs to close");
 }
 
+/// What the parent of a task is told of `count` commands its agent left
+/// running; `again`: and that it is woken once that agent went on.
+fn left(count: u32, again: bool) -> String {
+	if again {
+		stencil_i18n::tr!("stage.tasks.left_goes_on", count = count)
+	} else {
+		stencil_i18n::tr!("stage.tasks.left_running", count = count)
+	}
+}
+
+/// A Claude Code or Codex task that said "it builds" and rests, with `cards`
+/// on its chat's tray.
+fn builds(r: &mut Rig, agent: &str, cards: &[(&str, &str, &str)]) -> (Task, u64) {
+	let offered = r#"{"available_agents":[["codex","Codex"],["claude","Claude"]]}"#;
+	r.s.hear_host_prefs(r.devbox, offered, String::new());
+	let (task, pane, _) = r.running_on(agent, "build it in the background");
+	tray(&mut r.s, pane, cards);
+	r.finish(pane, &format!("first-{}", task.id), "it builds");
+	assert_eq!(r.at(&task).state, State::Done, "no command holds it open");
+	(task, pane)
+}
+
+const BUILD: (&str, &str, &str) = ("job", "build", "running");
+
 #[test]
 fn an_agent_that_goes_on_by_itself_has_its_task_go_on() {
+	// Its command still runs as its turn ends, or there is none on the tray.
+	for runs in [true, false] {
+		let mut r = rig();
+		let (task, pane) = builds(&mut r, "claude", if runs { &[BUILD] } else { &[] });
+		let sent = texts(&r.log);
+		assert_eq!(sent.len(), 1);
+		assert_eq!(sent[0].contains(&left(1, true)), runs, "{sent:?}");
+		let read = api::read(&r.s, &task.id).unwrap();
+		assert_eq!(
+			(read.task.background, read.note),
+			if runs {
+				(Some(1), Some(left(1, true)))
+			} else {
+				(None, None)
+			}
+		);
+		assert_eq!(note(&r.s, &task).contains(" background=1"), runs);
+		r.parent_rests();
+		// It is done, and its agent takes that up unasked.
+		tick(&mut r.s, 60_000);
+		tray(&mut r.s, pane, &[]);
+		status(&mut r.s, pane, "working");
+		r.s.poll();
+		assert_eq!(r.at(&task).state, State::Done, "that may be a moment's");
+		tick(&mut r.s, 2_000);
+		let at = r.at(&task);
+		assert_eq!((at.state, at.watched, at.background), (State::Running, runs, None));
+		r.finish(pane, "second", "it is built");
+		let read = api::read(&r.s, &task.id).unwrap();
+		assert_eq!((read.task.state, read.last.as_deref()), (State::Done, Some("it is built")));
+		assert_eq!(read.note, None, "nobody took it over");
+		let sent = texts(&r.log);
+		assert_eq!(sent.len(), usize::from(runs), "{sent:?}");
+		assert!(
+			sent
+				.iter()
+				.all(|told| told.contains(&task.id) && !told.contains(&left(1, true)))
+		);
+		r.parent_rests();
+		tick(&mut r.s, 60_000);
+		assert!(texts(&r.log).is_empty(), "once for each end");
+	}
+}
+
+#[test]
+fn what_an_agent_says_of_its_command_in_no_time_is_heard_too() {
+	// The window sees it at work for a moment, or only that it was.
+	for seen in [true, false] {
+		let mut r = rig();
+		let (task, pane) = builds(&mut r, "claude", &[BUILD]);
+		assert_eq!(texts(&r.log).len(), 1);
+		r.parent_rests();
+		tick(&mut r.s, 60_000);
+		tray(&mut r.s, pane, &[]);
+		status(&mut r.s, pane, "working");
+		if seen {
+			r.s.poll();
+			tick(&mut r.s, 500);
+		}
+		r.finish(pane, "second", "it is built");
+		let at = r.at(&task);
+		assert_eq!((at.state, at.turn), (State::Done, 2));
+		assert_eq!(texts(&r.log).len(), 1, "{seen}");
+	}
+}
+
+#[test]
+fn an_agent_that_goes_on_by_itself_and_asks_at_once_wakes_its_parent() {
 	let mut r = rig();
-	let (task, pane, _) = r.running("build it in the background");
-	r.finish(pane, "first", "it builds");
-	assert_eq!(texts(&r.log).len(), 1);
+	let (task, pane) = builds(&mut r, "claude", &[BUILD]);
+	texts(&r.log);
 	r.parent_rests();
-	// Its command is done, and it takes that up unasked.
-	tick(&mut r.s, 60_000);
+	tray(&mut r.s, pane, &[]);
 	status(&mut r.s, pane, "working");
 	r.s.poll();
-	assert_eq!(r.at(&task).state, State::Done, "that may be a moment's");
+	permission(&mut r.s, pane, "perm", &SHEET);
+	// Nothing more comes of its chat until someone answers.
+	assert!(r.s.waiting_for_reply_frame());
 	tick(&mut r.s, 2_000);
+	assert_eq!(r.at(&task).state, State::AwaitingApproval);
+	let sent = texts(&r.log);
+	assert!(sent[0].contains(stencil_i18n::tr!("stage.tasks.wake_approval").as_ref()), "{sent:?}");
+}
+
+#[test]
+fn a_command_that_never_ends_leaves_its_task_done() {
+	// Codex takes up what comes of one only with its next prompt.
+	for (agent, again) in [("claude", true), ("codex", false)] {
+		let mut r = rig();
+		let server = ("job", "server", "running");
+		let (task, _) = builds(&mut r, agent, &[server, ("job", "lint", "failed")]);
+		let sent = texts(&r.log);
+		assert_eq!(sent.len(), 1);
+		assert!(sent[0].contains(&left(1, again)), "{sent:?}");
+		r.parent_rests();
+		for _ in 0..3 {
+			tick(&mut r.s, 60 * 60_000);
+		}
+		let at = r.at(&task);
+		assert_eq!((at.state, at.turn, at.background), (State::Done, 1, Some(1)));
+		assert!(texts(&r.log).is_empty());
+	}
+}
+
+#[test]
+fn a_user_who_writes_before_a_command_ends_has_the_chat_to_themself() {
+	let mut r = rig();
+	let (task, pane) = builds(&mut r, "claude", &[BUILD]);
+	texts(&r.log);
+	r.parent_rests();
+	goes_on(&mut r.s, pane, "mine", "how long will it take?");
 	assert_eq!(r.at(&task).state, State::Running);
-	r.finish(pane, "second", "it is built");
+	r.finish(pane, "answer", "a minute");
+	// What the parent reads promises nothing any more.
+	let taken = stencil_i18n::tr!("stage.tasks.note_taken");
 	let read = api::read(&r.s, &task.id).unwrap();
-	assert_eq!((read.task.state, read.last.as_deref()), (State::Done, Some("it is built")));
-	assert_eq!(read.note, None, "nobody took it over");
+	assert_eq!(read.note, Some(format!("{taken} {}", left(1, false))));
+	tray(&mut r.s, pane, &[]);
+	status(&mut r.s, pane, "working");
+	r.s.poll();
+	tick(&mut r.s, 2_000);
+	assert_eq!(r.at(&task).state, State::Running, "it stands as its chat does");
+	r.finish(pane, "second", "it is built");
+	assert_eq!(r.at(&task).state, State::Done);
+	assert!(texts(&r.log).is_empty());
+}
+
+#[test]
+fn what_others_have_an_agent_leave_running_is_not_its_parents() {
+	// The command its task left is, whoever wrote in between.
+	for own in [true, false] {
+		let mut r = rig();
+		let (task, pane) = builds(&mut r, "claude", if own { &[BUILD] } else { &[] });
+		texts(&r.log);
+		r.parent_rests();
+		r.s.new_tab();
+		let other = r.s.focus_id().unwrap();
+		let heard = add_chat(&mut r.s, other, true);
+		let stranger = api::chat_ref(&mut r.s, other).unwrap();
+		let queue = Delivery::Queue;
+		api::send(&mut r.s, by(&stranger), &task.id, "test it".into(), queue, true, None).unwrap();
+		goes_on(&mut r.s, pane, "asked", "test it");
+		assert_eq!(r.at(&task).background, None, "it is at work");
+		tray(&mut r.s, pane, &[BUILD]);
+		r.finish(pane, "answer", "the tests run");
+		// That is a chat it did not open, and follows no further.
+		assert!(texts(&heard)[0].contains(&left(1, false)));
+		assert_eq!(r.at(&task).background, own.then_some(1));
+		tray(&mut r.s, pane, &[]);
+		status(&mut r.s, pane, "working");
+		r.s.poll();
+		tick(&mut r.s, 2_000);
+		assert_eq!(r.at(&task).state, State::Running);
+		r.finish(pane, "second", "all pass");
+		assert_eq!(texts(&r.log).len(), usize::from(own));
+		assert!(texts(&heard).is_empty());
+	}
+}
+
+#[test]
+fn a_parent_that_watches_no_more_hears_nothing_of_what_its_agent_left_running() {
+	let mut r = rig();
+	let (task, pane) = builds(&mut r, "claude", &[BUILD]);
+	texts(&r.log);
+	r.parent_rests();
+	let me = r.agent();
+	api::watch(&mut r.s, by(&me), &task.id, false, None).unwrap();
+	assert_eq!(api::read(&r.s, &task.id).unwrap().note, Some(left(1, false)));
+	tray(&mut r.s, pane, &[]);
+	r.finish(pane, "second", "it is built");
+	let at = r.at(&task);
+	assert_eq!((at.state, at.turn), (State::Done, 2));
 	assert!(texts(&r.log).is_empty());
 }
 
@@ -533,13 +713,24 @@ fn a_parent_hears_again_once_the_agents_of_its_agent_are_done() {
 	}
 }
 
+/// Has the tray of `pane`'s chat show `cards`: subagents of its agent's own
+/// (`agent`) and commands it runs in the background (`job`), by name, each
+/// with how it stands.
+fn tray(s: &mut Session, pane: u64, cards: &[(&str, &str, &str)]) {
+	let cards: Vec<_> = cards
+		.iter()
+		.map(|(item, name, status)| {
+			json!({"id": format!("card-{name}"), "k": "col", "p": {"role": "omp.tray.card",
+				"item": item, "ref": name, "status": status}})
+		})
+		.collect();
+	let tray = json!({"id": "own-tray", "k": "col", "p": {"role": "omp.tray"}, "c": cards});
+	frame(s, pane, json!([["del", "own-tray"], ["add", "own-tray", "dock", null, tray]]));
+}
+
 /// Has the tray of `pane`'s chat show a subagent of its agent's own.
 fn subagent(s: &mut Session, pane: u64, name: &str, status: &str) {
-	let id = format!("card-{name}");
-	let tray = json!({"id": "own-tray", "k": "col", "p": {"role": "omp.tray"}, "c": [
-		{"id": id, "k": "col", "p": {"role": "omp.tray.card", "item": "agent",
-			"ref": name, "status": status}}]});
-	frame(s, pane, json!([["del", "own-tray"], ["add", "own-tray", "dock", null, tray]]));
+	tray(s, pane, &[("agent", name, status)]);
 }
 
 #[test]
@@ -2230,6 +2421,59 @@ fn a_daemon_keeps_that_a_task_went_on_and_an_older_one_is_not_asked() {
 	assert_eq!((kept.state, kept.turn), (State::Done, 2));
 }
 
+#[test]
+fn a_window_opened_later_tells_how_an_agent_went_on_by_itself() {
+	// It did while no window was open, or still does.
+	for over in [true, false] {
+		let dir = tempfile::tempdir().expect("tmp");
+		let socket = serve(dir.path());
+		let mut s = window(&socket, dir.path());
+		let (main, worker) = two_chats(&mut s);
+		let log = add_chat(&mut s, main, true);
+		listed(&mut s);
+		let (a, b) = (key(&mut s, main), key(&mut s, worker));
+		let opened = json!({
+			"id": "opened", "chat": b, "parent": a, "node": "", "cwd": "/", "agent": "claude",
+			"title": "build it", "depth": 1, "launch": true, "state": "running", "turn": 1,
+			"delivered": true, "mark": super::tasks::mark_of(s.pane(worker).unwrap()),
+			"watched": true, "created_ms": 0, "updated_ms": 0
+		});
+		let opened = Box::new(serde_json::from_value(opened).unwrap());
+		s.change_task(LOCAL, Op::Add { task: opened }).unwrap();
+		let at = |s: &Session| api::read(s, "opened").unwrap().task;
+		let ends = |s: &mut Session, turn: u32| {
+			until(s, "the turn ends", |s| (at(s).state, at(s).turn) == (State::Done, turn));
+			tick(s, GATHER_MS);
+			until(s, "the parent is told", |s| !at(s).watched);
+		};
+		prompt(&mut s, worker, "p-new", "build it");
+		tray(&mut s, worker, &[BUILD]);
+		reply(&mut s, worker, "r-new", "it builds");
+		status(&mut s, worker, "done");
+		ends(&mut s, 1);
+		assert_eq!(texts(&log).len(), 1);
+		s.leave_daemon();
+		drop(s);
+
+		let (mut s, main, worker) = reopened(&socket, dir.path(), &a, &b);
+		let log = add_chat(&mut s, main, true);
+		add_chat(&mut s, worker, true);
+		prompt(&mut s, worker, "p-new", "build it");
+		reply(&mut s, worker, "r-new", "it builds");
+		if !over {
+			status(&mut s, worker, "working");
+			s.poll();
+			tick(&mut s, 2_000);
+			until(&mut s, "it goes on", |s| at(s).state == State::Running);
+		}
+		reply(&mut s, worker, "r-more", "it is built");
+		status(&mut s, worker, "done");
+		ends(&mut s, 2);
+		idle(&mut s);
+		assert_eq!(texts(&log).len(), 1, "{over}");
+	}
+}
+
 /// Runs a task to its end in a window that dies having written a wake down,
 /// then opens another; `arrived`: the wake reached the parent before that.
 /// How many wakes the second window sends.
@@ -2582,6 +2826,7 @@ fn a_daemon_that_keeps_no_errors_still_has_a_reason_it_knows() {
 		reason: Some(Reason::LaunchTimeout),
 		error,
 		by_user: false,
+		left: None,
 	};
 	// Old and new spell the step alike but for a field the old one skips.
 	let mut sent = json!(op(Some(NO_NPM.into())));
@@ -2697,6 +2942,7 @@ fn a_daemon_that_does_not_tell_who_stopped_a_turn_still_reads_the_step() {
 		reason: Some(Reason::Interrupted),
 		error: None,
 		by_user,
+		left: None,
 	};
 	let (mut users, other) = (json!(step(true)), json!(step(false)));
 	assert_eq!(users["reason"], "interrupted");
@@ -2704,6 +2950,48 @@ fn a_daemon_that_does_not_tell_who_stopped_a_turn_still_reads_the_step() {
 	assert_eq!(users.as_object_mut().unwrap().remove("by_user"), Some(json!(true)));
 	assert_eq!(users, other);
 	assert_eq!(serde_json::from_value::<Op>(other).unwrap(), step(false));
+}
+
+#[test]
+fn a_daemon_that_drops_what_was_left_running_has_the_parent_told_once() {
+	let mut r = rig();
+	r.s.hear_host_prefs(r.devbox, r#"{"available_agents":[["claude","Claude"]]}"#, String::new());
+	let (task, pane, _) = r.running_on("claude", "build it in the background");
+	let step = |left| Op::Step {
+		task: task.id.clone(),
+		turn: 1,
+		to: State::Done,
+		reason: None,
+		error: None,
+		by_user: false,
+		left,
+	};
+	// Old and new spell the step alike but for a field the old one skips.
+	let mut sent = json!(step(Some(ledger::Left { jobs: 1, reply: Some("first".into()) })));
+	assert_eq!(sent["left"], json!({"jobs": 1, "reply": "first"}));
+	sent.as_object_mut().unwrap().remove("left");
+	assert_eq!(sent, json!(step(None)));
+	let dropped: Op = serde_json::from_value(sent).unwrap();
+	// Its record tells of no command then, and the window goes by that.
+	tray(&mut r.s, pane, &[BUILD]);
+	reply(&mut r.s, pane, "first", "it builds");
+	r.s.change_task(hosts::LOCAL, dropped).unwrap();
+	status(&mut r.s, pane, "done");
+	gather(&mut r.s);
+	let sent = texts(&r.log);
+	assert_eq!(sent.len(), 1);
+	assert!(!sent[0].contains(&left(1, true)) && !sent[0].contains(&left(1, false)), "{sent:?}");
+	assert_eq!(api::read(&r.s, &task.id).unwrap().note, None);
+	r.parent_rests();
+	tick(&mut r.s, 60_000);
+	tray(&mut r.s, pane, &[]);
+	status(&mut r.s, pane, "working");
+	r.s.poll();
+	tick(&mut r.s, 2_000);
+	assert_eq!(r.at(&task).state, State::Running);
+	r.finish(pane, "second", "it is built");
+	assert_eq!(r.at(&task).state, State::Done);
+	assert!(texts(&r.log).is_empty());
 }
 
 /// What `tern acp` tells of its session as it opens one.

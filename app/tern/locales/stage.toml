@@ -58509,6 +58509,16 @@ en = "{count} prompts still wait: they go out with your next message, `agents ca
 zh-Hans = "还有 {count} 条提示在等待：你下次发消息时会先发出它们，用 `agents cancel` 可以丢弃"
 zh-Hant = "還有 {count} 則提示在等待：你下次傳送訊息時會先送出它們，用 `agents cancel` 可以捨棄"
 
+[stage.tasks.left_running]
+en = "{count, plural, one {{count} command was} other {{count} commands were}} still running in the background as this turn ended."
+zh-Hans = "这一轮结束时，后台还有 {count, plural, other {{count}}} 条命令在运行。"
+zh-Hant = "這一輪結束時，背景還有 {count, plural, other {{count}}} 個指令在執行。"
+
+[stage.tasks.left_goes_on]
+en = "{count, plural, one {{count} command was still running in the background as this turn ended. Once it is done the agent goes on by itself, and you are woken again.} other {{count} commands were still running in the background as this turn ended. As they finish the agent goes on by itself, and you are woken again.}}"
+zh-Hans = "这一轮结束时，后台还有 {count, plural, other {{count}}} 条命令在运行。命令结束后，该智能体会自行继续，届时会再通知你。"
+zh-Hant = "這一輪結束時，背景還有 {count, plural, other {{count}}} 個指令在執行。指令結束後，該智慧代理會自行繼續，屆時會再通知你。"
+
 [stage.tasks.note_taken]
 en = "The user went on in its chat, and the reply is to what they wrote last. `--turns 10` shows the ones before."
 zh-Hans = "用户在它的聊天里继续了对话，这里的回复针对用户最后的消息。用 `--turns 10` 查看之前的内容。"

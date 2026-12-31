@@ -311,7 +311,11 @@ pub const FOLLOW_LEVEL: u32 = 4;
 /// and carries a note for its parent ([`SETUP_LEVEL`]). Older ledgers would
 /// drop both, so nothing is asked of them that needs either. A task whose chat
 /// goes on after its turn goes on with it ([`FOLLOW_LEVEL`]).
-pub const ORCHESTRATION: u32 = 4;
+/// 5: a task keeps what its agent left running as its turn ended
+/// (`ledger::Record::left`), and its parent hears how the agent goes on by
+/// itself with that. Older ledgers drop it, and windows go by what the ledger
+/// keeps: there the parent is told once, and nothing of the commands.
+pub const ORCHESTRATION: u32 = 5;
 
 /// The first level whose windows say that their user viewed them
 /// ([`Request::Viewed`]) and whose daemons tell who does

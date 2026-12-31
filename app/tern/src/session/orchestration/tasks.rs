@@ -29,7 +29,9 @@ use web_time::Instant;
 use super::{
 	Thread,
 	api::{ChatRef, Reason, State},
-	ledger::{self, Ask, LEASE, Ledger, Mark, Notice, Op, Record, Refused, Told, Wake, WakeItem},
+	ledger::{
+		self, Ask, LEASE, Ledger, Left, Mark, Notice, Op, Record, Refused, Told, Wake, WakeItem,
+	},
 };
 #[cfg(native)]
 use crate::view::services::Capability;
@@ -275,8 +277,8 @@ struct After {
 	/// The chat, by its terminal and surface: one opened again reads its
 	/// transcript anew, and shows prompts that joined a turn as turns.
 	chat:  Option<(u64, SurfaceId)>,
-	/// The prompts of its turns, as of a frame.
-	shows: Option<(u64, Vec<String>)>,
+	/// What it shows.
+	shows: Option<Shows>,
 	/// Those it showed as it rested, or since: another one starts a turn that
 	/// came after.
 	seen:  Vec<String>,
@@ -291,6 +293,17 @@ struct After {
 	work:  Option<u64>,
 	/// The chat went on: what the ledger is to be told.
 	next:  Option<Op>,
+}
+
+/// What the chat of an ended task shows as of a frame.
+struct Shows {
+	/// The frame.
+	seq:     u64,
+	/// The prompts of its turns.
+	prompts: Vec<String>,
+	/// Its agent said more than it had as the turn ended, though nobody wrote
+	/// ([`Left::reply`]).
+	more:    bool,
 }
 
 /// The last turn of a chat, newer than its task's.
@@ -310,7 +323,9 @@ enum Author {
 	User,
 	/// Another chat's agent, which asked for something of its own.
 	Agent,
-	/// Itself: agents it started reported back, or work it left running.
+	/// Agents it started, which reported back.
+	News,
+	/// Itself, though nobody wrote: work it left running came to something.
 	Itself,
 }
 
@@ -438,6 +453,19 @@ fn prompts_of(turns: &[Turn]) -> Vec<String> {
 		.collect()
 }
 
+/// Whether the agent said more after its reply `last`, with no prompt that
+/// asked for it.
+fn said_more(turns: &[Turn], last: &str) -> bool {
+	let is_last = |turn: &Turn| matches!(turn, Turn::Reply { id, .. } if id == last);
+	let after = turns.iter().rposition(is_last).map(|at| &turns[at + 1..]);
+	after.is_some_and(|after| {
+		last_prompt(after).is_none()
+			&& after
+				.iter()
+				.any(|turn| matches!(turn, Turn::Reply { text, .. } if !text.trim().is_empty()))
+	})
+}
+
 /// The last turn of `turns`; `None` when nobody asked anything.
 fn newest(turns: &[Turn]) -> Option<Newest> {
 	let text = last_prompt(turns)?;
@@ -530,10 +558,35 @@ pub(super) fn awaits_user(pane: &Pane) -> bool {
 /// Whether the agent of `task`, at rest in `chat`, waits for subagents of its
 /// own: it goes on by itself with what they report, so its turn is not over.
 fn awaits_subagents(task: &Record, chat: &stencil_term::surface::Surface) -> bool {
-	// Others take up what one did only with their next prompt.
 	task.launch
-		&& matches!(task.agent.as_str(), "claude" | "opencode")
+		&& tern_mentions::goes_on_by_itself(&task.agent)
 		&& crate::agent_snapshot::tray_at_work(chat.doc()).is_some_and(|(_, names)| !names.is_empty())
+}
+
+/// Whether the parent of `task`, told `told` of its last turn, is to hear how
+/// the agent goes on by itself: it got no result then, or the chat is not its
+/// user's by now.
+const fn hears_more(task: &Record, told: Option<Notice>) -> bool {
+	match told {
+		Some(Notice::Failed | Notice::Interrupted) => true,
+		Some(Notice::Completed) => !task.taken,
+		_ => false,
+	}
+}
+
+/// What the parent of `task`, told `told` of its turn, is to know of the
+/// commands its agent left running as that ended: how many, and whether it
+/// hears of the task again once the agent took up what came of them
+/// ([`Session::hears_again`]).
+pub(super) fn left_running(task: &Record, told: Option<Notice>) -> Option<String> {
+	let count = task.left_running()?;
+	let again =
+		task.launch && tern_mentions::goes_on_by_itself(&task.agent) && hears_more(task, told);
+	Some(if again {
+		tr!("stage.tasks.left_goes_on", count = count)
+	} else {
+		tr!("stage.tasks.left_running", count = count)
+	})
 }
 
 /// Whether what `pane`'s agent asks is part of `task`: its prompt is in the
@@ -1136,11 +1189,14 @@ impl Session {
 	/// Whether tasks go on that the window has to look after though nothing
 	/// reaches it: timers and its claim run.
 	pub(super) fn tasks_active(&self) -> bool {
-		self
-			.tasks
-			.books
-			.keys()
-			.any(|&host| !self.active_parents(host).is_empty())
+		// A task goes on once its chat has worked unasked for a moment.
+		let after = &self.tasks.after;
+		after.values().any(|after| after.work.is_some())
+			|| self
+				.tasks
+				.books
+				.keys()
+				.any(|&host| !self.active_parents(host).is_empty())
 	}
 
 	/// Moves each of `parent`'s tasks one step on, then wakes it when there
@@ -1239,26 +1295,37 @@ impl Session {
 		if after
 			.shows
 			.as_ref()
-			.is_none_or(|(seq, _)| *seq != chat.seq())
+			.is_none_or(|shows| shows.seq != chat.seq())
 		{
 			let turns = agents::own_transcript(pane)?;
-			after.shows = Some((chat.seq(), prompts_of(&turns)));
+			let last = task.left.as_ref().and_then(|left| left.reply.as_deref());
+			after.shows = Some(Shows {
+				seq:     chat.seq(),
+				prompts: prompts_of(&turns),
+				more:    last.is_some_and(|last| said_more(&turns, last)),
+			});
 		}
-		let shows = after.shows.as_ref().map_or(&[][..], |(_, shows)| shows);
+		let shows = after.shows.as_ref().map_or(&[][..], |shows| &shows.prompts);
 		let working = pane.working();
 		if !after.known {
 			if working {
 				// Still the turn's end, or the window opened as the chat went on.
 				let turns = agents::own_transcript(pane)?;
-				let went = task.delivered && turn_view(&turns, task.mark.as_ref()?).over;
-				return went.then(|| self.follow(task, newest(&turns)?)).flatten();
+				if task.delivered && turn_view(&turns, task.mark.as_ref()?).over {
+					return self.follow(task, newest(&turns)?);
+				}
+			} else {
+				// It may be reading its transcript still.
+				if after.since.is_none() || after.seen.last() != shows.last() {
+					(after.seen, after.turns, after.since) = (shows.to_vec(), shows.len(), Some(now));
+				}
+				after.known = now.saturating_sub(after.since?) >= SETTLE_MS;
 			}
-			// It may be reading its transcript still.
-			if after.since.is_none() || after.seen.last() != shows.last() {
-				(after.seen, after.turns, after.since) = (shows.to_vec(), shows.len(), Some(now));
-			}
-			after.known = now.saturating_sub(after.since?) >= SETTLE_MS;
-			return None;
+			// Its agent may do so by itself, as whoever saw the turn end noted.
+			return task
+				.left
+				.as_ref()
+				.and_then(|_| self.went_on_unasked(task, pane, after));
 		}
 		let turns = std::mem::replace(&mut after.turns, shows.len());
 		if let Some(last) = shows.last()
@@ -1270,26 +1337,35 @@ impl Session {
 				after.seen.extend_from_slice(shows);
 				return None;
 			}
-			after.turns = turns;
+			(after.turns, after.work) = (turns, None);
 			let newest = newest(&agents::own_transcript(pane)?)?;
 			// One nobody has taken up yet may still end nowhere. It may have gone
 			// in where the task's own did, which its user wrote anew.
 			return (working || newest.answered).then(|| self.went_on(task, newest));
 		}
-		// It works though nobody wrote: once it does for a moment, as one just
-		// stopped may take its time.
-		if pane.state() != Some(Status::Working) {
-			after.work = None;
-			return None;
-		}
-		let since = *after.work.get_or_insert(now);
-		let mark = task.mark.clone()?;
-		(now.saturating_sub(since) >= REST_MS).then(|| Op::Follow {
+		self.went_on_unasked(task, pane, after)
+	}
+
+	/// Has `task`, which ended, go on with what its agent does in `pane` though
+	/// nobody wrote: once it works for a moment, as one just stopped may take
+	/// its time. One that left commands running may be done sooner, with a word
+	/// on what came of them, or ask for something at once.
+	fn went_on_unasked(&self, task: &Record, pane: &Pane, after: &mut After) -> Option<Op> {
+		let now = self.tasks_ms();
+		let asks = task.left.is_some() && after.work.is_some() && pane.working();
+		let works = asks || pane.state() == Some(Status::Working);
+		after.work = works.then(|| after.work.unwrap_or(now));
+		let worked = after
+			.work
+			.is_some_and(|since| now.saturating_sub(since) >= REST_MS);
+		let more = after.shows.as_ref().is_some_and(|shows| shows.more);
+		let mark = task.mark.clone().filter(|_| worked || more)?;
+		Some(Op::Follow {
 			task: task.id.clone(),
 			turn: task.turn,
 			mark,
 			user: false,
-			watch: false,
+			watch: self.hears_again(task, Author::Itself),
 		})
 	}
 
@@ -1317,7 +1393,7 @@ impl Session {
 		let went_in =
 			|mark: &Mark| (mark.prompts, &mark.prompt) == (newest.mark.prompts, &newest.mark.prompt);
 		if newest.wake {
-			Author::Itself
+			Author::News
 		} else if self.task_records().any(|(_, t)| {
 			t.chat == task.chat && t.id != task.id && t.mark.as_ref().is_some_and(went_in)
 		}) {
@@ -1330,18 +1406,19 @@ impl Session {
 	/// Whether the parent of `task` hears how the newer turn of its chat ends,
 	/// though it was told how the one before did: it got no result then, and
 	/// the user went on; or that turn waited for agents of its own, and the
-	/// last of them just reported. What others want of the chat, and what its
-	/// user talks about in there besides, is not for the parent.
+	/// last of them just reported; or it left commands running, which came to
+	/// something. What others want of the chat, and what its user talks about in
+	/// there besides, is not for the parent.
 	fn hears_again(&self, task: &Record, author: Author) -> bool {
-		let failed = matches!(task.told, Some(Notice::Failed | Notice::Interrupted));
-		let done = task.told == Some(Notice::Completed) && !task.taken;
 		// Their news may be on its way to it still.
 		let waits = |t: &Record| t.watched && (!t.state.ended() || t.due().is_some());
 		match author {
-			Author::User => failed,
+			Author::User => matches!(task.told, Some(Notice::Failed | Notice::Interrupted)),
 			Author::Agent => false,
-			Author::Itself => {
-				(failed || done)
+			// It was told all there was.
+			Author::Itself if task.left.is_none() => false,
+			Author::News | Author::Itself => {
+				hears_more(task, task.told)
 					&& !self
 						.task_records()
 						.any(|(_, t)| t.parent == task.chat && waits(t))
@@ -1384,7 +1461,7 @@ impl Session {
 	fn act(&mut self, host: HostId, task: &Record, run: &mut Run, act: Act) -> bool {
 		let pane = self.task_pane(host, task).map(|p| p.id);
 		let (id, turn) = (task.id.clone(), task.turn);
-		let op = match act {
+		let mut op = match act {
 			Act::Nothing => return false,
 			Act::Note(op) => op,
 			Act::Follow(op) => {
@@ -1421,7 +1498,7 @@ impl Session {
 				} else {
 					reason
 				};
-				Op::Step { task: id, turn, to, reason, error: None, by_user }
+				Op::Step { task: id, turn, to, reason, error: None, by_user, left: None }
 			},
 			// The same.
 			Act::Unstarted(error) => Op::Step {
@@ -1431,6 +1508,7 @@ impl Session {
 				reason: Some(Reason::LaunchTimeout),
 				error: Some(error),
 				by_user: false,
+				left: None,
 			},
 			Act::Crashed(error) => Op::Step {
 				task: id,
@@ -1439,6 +1517,7 @@ impl Session {
 				reason: Some(Reason::AgentError),
 				error: Some(error),
 				by_user: false,
+				left: None,
 			},
 			Act::Launch(at) => {
 				self.launch_task(host, at, task);
@@ -1449,6 +1528,7 @@ impl Session {
 					reason: None,
 					error: None,
 					by_user: false,
+					left: None,
 				}
 			},
 			Act::Stop => {
@@ -1465,6 +1545,11 @@ impl Session {
 				return false;
 			},
 		};
+		if let Op::Step { to, left, .. } = &mut op
+			&& to.ended()
+		{
+			*left = self.left_by(host, task);
+		}
 		match self.change_task(host, op) {
 			Ok(()) => {
 				self.saw_end(host, task, run);
@@ -1475,6 +1560,20 @@ impl Session {
 				false
 			},
 		}
+	}
+
+	/// What the agent of `task`, whose turn just ended, leaves at work in its
+	/// chat: nothing outlives its program.
+	fn left_by(&self, host: HostId, task: &Record) -> Option<Left> {
+		let pane = self
+			.task_pane(host, task)
+			.filter(|pane| !agents::exited(pane))?;
+		let chat = pane.term.as_ref()?.screen().surfaces().live()?;
+		let jobs = crate::agent_snapshot::chat_job_count(chat.doc());
+		(jobs > 0).then(|| Left {
+			jobs:  u32::try_from(jobs).unwrap_or(u32::MAX),
+			reply: agents::own_transcript(pane).and_then(|turns| mark_at(&turns).reply),
+		})
 	}
 
 	/// Keeps what the chat of `task` said if its turn just ended there, and
@@ -1556,7 +1655,8 @@ impl Session {
 		let step = |to: State| {
 			if task.state.leads_to(to) {
 				let (task, turn) = (task.id.clone(), task.turn);
-				Act::Note(Op::Step { task, turn, to, reason: None, error: None, by_user: false })
+				let (reason, error, left) = (None, None, None);
+				Act::Note(Op::Step { task, turn, to, reason, error, by_user: false, left })
 			} else {
 				Act::Nothing
 			}
@@ -2075,9 +2175,9 @@ impl Session {
 	#[expect(clippy::unused_self, reason = "the native one's signature")]
 	pub(crate) const fn look_again_in(&self, _: std::time::Duration) {}
 
-	/// What `wake` says: what each task came to and where to read it, never
-	/// what it replied; of one that waits, also what for and the answers it
-	/// takes.
+	/// What `wake` says: what each task came to, the commands its agent left
+	/// running and where to read it, never what it replied; of one that waits,
+	/// also what for and the answers it takes.
 	fn wake_text(&self, host: HostId, wake: &Wake) -> String {
 		let mut text = tr!("stage.tasks.wake", id = Arg::display(&wake.id));
 		let ledger = self.tasks.books.get(&host).map(|b| &b.ledger);
@@ -2110,6 +2210,9 @@ impl Session {
 			let waiting = task.map_or(0, |task| if task.state.ended() { task.queued() } else { 0 });
 			if waiting > 0 {
 				let _ = write!(text, " ({})", tr!("stage.tasks.wake_waiting", count = waiting));
+			}
+			if let Some(left) = task.and_then(|task| left_running(task, Some(item.notice))) {
+				let _ = write!(text, "\n  {left}");
 			}
 			#[cfg(native)]
 			if item.notice == Notice::Approval
@@ -2221,6 +2324,7 @@ impl Session {
 			turn: record.turn,
 			queued: record.queued(),
 			watched: record.watched,
+			background: record.left_running(),
 			persists: self
 				.tasks
 				.books

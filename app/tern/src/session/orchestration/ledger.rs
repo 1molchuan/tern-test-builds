@@ -155,6 +155,18 @@ pub(crate) struct Mark {
 	pub reply:   Option<String>,
 }
 
+/// What an agent left at work in its chat as its turn ended: once that is
+/// done, it may go on by itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Left {
+	/// How many commands ran on in the background.
+	pub jobs:  u32,
+	/// The node of its last reply then. What it says after that, though nobody
+	/// wrote, is of a turn it went on with.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub reply: Option<String>,
+}
+
 /// What a parent is woken for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -260,6 +272,10 @@ pub(crate) struct Record {
 	/// When its turn ended.
 	#[serde(default)]
 	pub ended_ms:   Option<u64>,
+	/// What its agent left at work then, or as the last turn its parent is
+	/// told of ended.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub left:       Option<Left>,
 }
 
 impl Record {
@@ -303,6 +319,13 @@ impl Record {
 			.filter(|&notice| self.watched && self.told != Some(notice))
 	}
 
+	/// How many commands its agent left running in the background as its turn
+	/// ended, if any.
+	pub(crate) fn left_running(&self) -> Option<u32> {
+		let left = self.left.as_ref().filter(|_| self.state.ended());
+		left.map(|left| left.jobs)
+	}
+
 	/// Prompts waiting behind the current one.
 	pub(crate) fn queued(&self) -> usize {
 		self
@@ -320,16 +343,18 @@ impl Record {
 			self.prompts.clear();
 		}
 		let taken = self.taken || user;
-		// What it was woken for last, while it is told nothing more.
+		// What it was woken for last, and what ran on then, while it is told
+		// nothing more.
 		let told = self
 			.told
 			.filter(|told| !matches!(told, Notice::Approval | Notice::Stalled));
+		let left = self.left.take();
 		self.renew();
 		(self.state, self.delivered) = (State::Running, true);
 		(self.mark, self.taken) = (Some(mark), taken);
 		self.watched |= watch;
 		if !self.watched {
-			self.told = told;
+			(self.told, self.left) = (told, left);
 		}
 	}
 
@@ -349,6 +374,7 @@ impl Record {
 		self.stalled = false;
 		self.told = None;
 		self.ended_ms = None;
+		self.left = None;
 	}
 }
 
@@ -458,6 +484,9 @@ pub(crate) enum Op {
 		/// [`Record::by_user`].
 		#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 		by_user: bool,
+		/// [`Record::left`].
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		left:    Option<Left>,
 	},
 	/// The chat Tern opened for the task went on after its turn: its user
 	/// wrote, or the agent woke by itself. How the chat stands is how the task
@@ -704,6 +733,9 @@ impl Ledger {
 				if on && !at.watched {
 					// Asked again: what it stands at now is news.
 					at.told = None;
+				} else if !on && at.told != Some(Notice::Approval) {
+					// Nor does its parent hear how the chat goes on after its turn.
+					at.told = None;
 				}
 				at.watched = on;
 				changed.push(task);
@@ -722,6 +754,7 @@ impl Ledger {
 				}
 				at.state = State::Cancelled;
 				at.by_user = !known;
+				at.left = None;
 				at.prompts.clear();
 				at.watched &= !known;
 				at.updated_ms = now;
@@ -758,7 +791,7 @@ impl Ledger {
 				at.updated_ms = now;
 				changed.push(task);
 			},
-			Op::Step { task, turn, to, reason, error, by_user } => {
+			Op::Step { task, turn, to, reason, error, by_user, left } => {
 				let at = self.turn(&task, turn)?;
 				if !at.state.leads_to(to) || (to == State::Failed) != reason.is_some() {
 					return Err(Refused::Illegal);
@@ -778,6 +811,10 @@ impl Ledger {
 				}
 				if to.ended() {
 					at.ended_ms = Some(now);
+					// What a turn others asked for left running is none of its
+					// parent's, unless something of its own ran on before.
+					let others = !at.watched && at.told.is_some();
+					at.left = left.filter(|_| !others || at.left.is_some());
 					let lost = matches!(
 						reason,
 						Some(
@@ -1022,6 +1059,7 @@ mod tests {
 			created_ms: 0,
 			updated_ms: 0,
 			ended_ms:   None,
+			left:       None,
 		}
 	}
 
@@ -1031,7 +1069,8 @@ mod tests {
 
 	fn step(ledger: &mut Ledger, turn: u32, to: State) -> Result<Change, Refused> {
 		let reason = (to == State::Failed).then_some(Reason::AgentError);
-		ledger.apply(Op::Step { task: "a".into(), turn, to, reason, error: None, by_user: false }, 2)
+		let (task, error, left) = ("a".into(), None, None);
+		ledger.apply(Op::Step { task, turn, to, reason, error, by_user: false, left }, 2)
 	}
 
 	fn running(ledger: &mut Ledger) {
@@ -1193,6 +1232,43 @@ mod tests {
 		ledger.tasks[0].launch = false;
 		step(&mut ledger, 1, State::Done).unwrap();
 		assert_eq!(ledger.apply(follow(1, true, false), 3), Err(Refused::Illegal));
+	}
+
+	#[test]
+	fn a_task_tells_what_its_last_turn_left_running_until_it_goes_on() {
+		let mut ledger = Ledger::default();
+		running(&mut ledger);
+		let left = Some(Left { jobs: 2, reply: Some("r1".into()) });
+		let (task, reason, error) = (String::from("a"), None, None);
+		let done = Op::Step { task, turn: 1, to: State::Done, reason, error, by_user: false, left };
+		ledger.apply(done, 2).unwrap();
+		assert_eq!(ledger.task("a").unwrap().left_running(), Some(2));
+		// Another agent asks something of its chat, and it is cancelled then.
+		ledger.tasks[0].watched = false;
+		ledger.tasks[0].told = Some(Notice::Completed);
+		let (task, mark) = (String::from("a"), Mark::default());
+		let follow = Op::Follow { task, turn: 1, mark, user: false, watch: false };
+		ledger.apply(follow, 3).unwrap();
+		assert_eq!(ledger.task("a").unwrap().left_running(), None, "it is at work");
+		ledger
+			.apply(Op::Cancel { task: "a".into(), known: false }, 4)
+			.unwrap();
+		assert_eq!(ledger.task("a").unwrap().left_running(), None);
+	}
+
+	#[test]
+	fn a_parent_that_stops_watching_a_task_hears_of_no_later_turn_either() {
+		let watch = |on| Op::Watch { task: "a".into(), on, note: None };
+		let mut ledger = Ledger::default();
+		running(&mut ledger);
+		step(&mut ledger, 1, State::AwaitingApproval).unwrap();
+		ledger.tasks[0].told = Some(Notice::Approval);
+		ledger.apply(watch(false), 3).unwrap();
+		assert!(ledger.task("a").unwrap().asked_parent(), "it was asked all the same");
+		step(&mut ledger, 1, State::Done).unwrap();
+		ledger.tasks[0].told = Some(Notice::Completed);
+		ledger.apply(watch(false), 4).unwrap();
+		assert_eq!(ledger.task("a").unwrap().told, None);
 	}
 
 	#[test]
