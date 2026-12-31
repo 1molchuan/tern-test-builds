@@ -11,9 +11,7 @@
 //! tab or iOS window runs no git itself: its repositories run on their
 //! hosts' daemons (`super::hosts`'s `link_git`).
 
-#[cfg(native)]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use stencil_git::{
@@ -196,6 +194,11 @@ pub struct GitBlock {
 }
 
 impl GitBlock {
+	/// Whether this block shows the full Git view for this checkout.
+	pub(crate) fn shows(&self, root: &Path) -> bool {
+		!self.review && self.root == root
+	}
+
 	/// The repository's name: its root directory's.
 	pub fn name(&self) -> &str {
 		self
@@ -207,6 +210,11 @@ impl GitBlock {
 }
 
 impl Pane {
+	/// A new Git block showing the graph of the checkout at `root`.
+	pub(crate) fn git_checkout(id: u64, root: PathBuf) -> Self {
+		Self::git_block(id, GitBlock { root, back: Vec::new(), review: false, source: None })
+	}
+
 	/// A git block on `block`'s repository, in its root.
 	pub(super) fn git_block(id: u64, block: GitBlock) -> Self {
 		let cwd = block.root.clone();
@@ -290,8 +298,7 @@ impl super::Session {
 		let focus = self.focus_id();
 		let id = self.id_on(root.host);
 		tracing::debug!(id, host = root.host, path = %root.root.display(), "git block opened");
-		let block = GitBlock { root: root.root, back: Vec::new(), review: false, source: None };
-		self.push_pane(Pane::git_block(id, block));
+		self.push_pane(Pane::git_checkout(id, root.root));
 		self.put(focus, id, how);
 		id
 	}
@@ -402,7 +409,7 @@ impl super::Session {
 					&& self
 						.pane(id)
 						.and_then(Pane::git)
-						.is_some_and(|g| g.root == root.root && !g.review)
+						.is_some_and(|g| g.shows(&root.root))
 			})
 			.collect();
 		ids.sort_by_key(|&id| id != tab.focus);

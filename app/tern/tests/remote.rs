@@ -1529,12 +1529,8 @@ fn a_files_pane_open_before_a_host_attaches_lists_its_folder_once_the_shell_ther
 	assert!(view::files::shows(&app), "the pane shows");
 }
 
-#[test]
-fn a_git_block_opened_in_a_remote_window_reads_the_hosts_repository_through_its_daemon() {
-	let (_tmp, dir) = scratch();
-	let me = key(&dir.join("id_me"));
-	authorize(&dir, &[&me]);
-	let (server, home) = serve_home(&dir);
+/// A checkout with one commit on the served machine.
+fn git_repository(home: &Path) -> PathBuf {
 	let repo = home.join("repo");
 	std::fs::create_dir_all(&repo).expect("mkdir");
 	for args in [&["init", "-q"][..], &[
@@ -1555,6 +1551,61 @@ fn a_git_block_opened_in_a_remote_window_reads_the_hosts_repository_through_its_
 			.expect("git runs");
 		assert!(status.success(), "git {args:?}");
 	}
+	repo
+}
+
+#[test]
+fn a_remote_chats_git_command_opens_beside_it_then_refocuses_the_same_block() {
+	use tern::daemon::script::Script;
+
+	let (scratch, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let (server, home) = serve_home(&dir);
+	let repo = git_repository(&home);
+	let subdir = repo.join("source files");
+	std::fs::create_dir(&subdir).expect("subdirectory");
+
+	let mut app = window(&dir);
+	let host = attach(&mut app, &dir, &server);
+	let pane = app.session.focus_id().expect("the host's pane");
+	let near = Some(hosts::native(pane));
+	// Only a remote window is attached. Two commands see the same initial
+	// layout, so the second has to recheck for a block after a stale edit.
+	let mut first = Script::connect_in(&scratch.socket, "").expect("first command");
+	let mut second = Script::connect_in(&scratch.socket, "").expect("second command");
+	let id = first
+		.open_git(&subdir, near)
+		.expect("open from a subdirectory");
+	let block = view_until(&mut app, "the focused Git block with the host's history", |app| {
+		let block = app.session.focus_id()?;
+		(view::git::repo(app, block)?.snap.commits.len() == 1).then_some(block)
+	});
+	assert_eq!((host_of(block), hosts::native(block)), (host, id));
+	assert_eq!(view::git::root(&app, block).unwrap().root, repo);
+	assert_eq!(app.session.tab().unwrap().visible(), [pane, block]);
+
+	app.session.focus(pane);
+	app.render();
+	assert_eq!(
+		second
+			.open_git(&repo, near)
+			.expect("open the checkout again"),
+		id
+	);
+	view_until(&mut app, "the original Git block regains focus", |app| {
+		(app.session.focus_id() == Some(block)).then_some(())
+	});
+	assert_eq!(app.session.tab().unwrap().visible(), [pane, block]);
+}
+
+#[test]
+fn a_git_block_opened_in_a_remote_window_reads_the_hosts_repository_through_its_daemon() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let (server, home) = serve_home(&dir);
+	let repo = git_repository(&home);
 
 	let mut app = window(&dir);
 	let host = attach(&mut app, &dir, &server);

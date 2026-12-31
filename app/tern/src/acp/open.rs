@@ -3,7 +3,7 @@
 //! program says it works. And what a chat has the window showing it open:
 //! its Git view and the agent's configuration files.
 
-use std::{fmt, path::Path, time::Duration};
+use std::path::Path;
 
 use tern_acpchat::OpenSession;
 
@@ -75,35 +75,16 @@ pub(super) fn sessions() -> Option<Vec<OpenSession>> {
 	Some(chats)
 }
 
-/// An argument of a control line, quoted when it needs to be.
-struct Word<'a>(&'a str);
-
-impl fmt::Display for Word<'_> {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		stencil_window::grammar::word(f, self.0)
-	}
-}
-
-/// How long the window may take to open its Git view: it answers once the
-/// repository is read.
-const GIT_OPENS: Duration = Duration::from_secs(20);
-
-/// Has the window showing this pane open its Git view on the repository
-/// holding `dir` (`git open`, as `tern ctl` in the pane would); the error is
-/// what to tell the user. Blocks for the window's answer.
+/// Opens the checkout in the chat's session. A remote window follows
+/// session edits too, while only local windows take control lines.
 pub(super) fn git(dir: &Path) -> Result<(), String> {
 	let _span = tracing::debug_span!("acp_open_git").entered();
-	let no_window = || stencil_i18n::tr!("cli.acp_open.no_window").into_owned();
 	let socket = std::env::var_os(PANE_SOCKET_ENV)
 		.filter(|socket| !socket.is_empty())
-		.ok_or_else(no_window)?;
-	let dir = dir.to_str().ok_or_else(no_window)?;
-	let script = Script::connect_in(Path::new(&socket), &script::window())
-		.map_err(|error| error.to_string())?;
-	let reply = script
-		.control(&format!("git open {}", Word(dir)), GIT_OPENS)
-		.map_err(|error| error.to_string())?;
-	script::answered(&reply)
+		.ok_or_else(|| stencil_i18n::tr!("cli.acp_open.no_window").into_owned())?;
+	let socket = Path::new(&socket);
+	Script::connect_here_in(socket)
+		.and_then(|mut script| script.open_git(dir, script::pane_here(socket)))
 		.map(drop)
 		.map_err(|error| error.to_string())
 }
