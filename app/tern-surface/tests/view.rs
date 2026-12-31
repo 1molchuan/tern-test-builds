@@ -4730,6 +4730,75 @@ fn folded_work_blocks_mount_as_stubs_or_not_at_all_and_do_not_delay_the_bottom_a
 	);
 }
 
+/// A background subagent's card is open while it works and folds itself once
+/// it is done, by when its step has long folded to its line: the block isn't
+/// drawn again until that line opens it.
+#[test]
+fn a_step_whose_call_folded_itself_out_of_sight_opens_with_its_body() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane.app.ui.set_reduced_motion(true);
+	let mut call = ran("t", "Look around", "running");
+	call["p"]["collapsible"] = json!(true);
+	call["p"]["collapsed"] = json!(false);
+	call["p"]["preview"] = json!("none");
+	pane.main(&[json!({"id": "q", "k": "md", "p": {"text": "Go"}}), call]);
+	pane.pass(500.0);
+	let shows = |pane: &Pane| {
+		pane
+			.el("t.output")
+			.is_some_and(|el| pane.app.ui.node(el).layout().has_box)
+	};
+	assert!(shows(&pane), "open while it works");
+	pane.frame(json!([["set", "t", {"status": "done"}], ["add", "a", "main", null, answer("a")]]));
+	pane.sync();
+	pane.pass(500.0);
+	assert!(!shows(&pane), "folded to its line");
+	pane.frame(json!([["set", "t", {"collapsed": true}]]));
+	pane.sync();
+
+	pane.click(work_line(&pane, "Look around"));
+	pane.sync();
+	pane.pass(500.0);
+	assert!(shows(&pane), "the line opens it");
+}
+
+/// The same card opened from its line while it still works: folding itself
+/// once done must not empty the step the user holds open.
+#[test]
+fn a_step_held_open_keeps_its_body_when_its_call_folds_itself() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane.app.ui.set_reduced_motion(true);
+	let mut call = ran("t", "Look around", "done");
+	call["p"]["collapsible"] = json!(true);
+	call["p"]["collapsed"] = json!(false);
+	call["p"]["preview"] = json!("none");
+	pane.main(&[json!({"id": "q", "k": "md", "p": {"text": "Go"}}), call, answer("a")]);
+	pane.pass(500.0);
+	let shows = |pane: &Pane| {
+		pane
+			.el("t.output")
+			.is_some_and(|el| pane.app.ui.node(el).layout().has_box)
+	};
+	let click = |pane: &mut Pane| {
+		pane.click(work_line(pane, "Look around"));
+		pane.sync();
+		pane.pass(500.0);
+	};
+	click(&mut pane);
+	assert!(shows(&pane), "the line opens it");
+	pane.frame(json!([["set", "t", {"collapsed": true}]]));
+	pane.sync();
+	pane.pass(500.0);
+	assert!(shows(&pane), "still open");
+
+	click(&mut pane);
+	assert!(!shows(&pane), "the line folds it back");
+	click(&mut pane);
+	assert!(shows(&pane), "and opens it again");
+}
+
 /// A run holding far more steps under its "+N" than the engine mounts live
 /// rows: the steps it holds take no room and are no items of their own, so
 /// the window reaches the blocks after the run on the same screen.

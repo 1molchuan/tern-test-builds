@@ -52,7 +52,7 @@ use tern_icons::Icon;
 
 use crate::{
 	clock::{Format, Timer},
-	icons, irc,
+	fold, icons, irc,
 	kinds::{chips, layout},
 	props::Props,
 	text::{self, Span},
@@ -484,7 +484,15 @@ fn props(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 	if prop != s.prop {
 		s.prop = prop;
 		if !first {
-			cx.st.local.collapsed.remove(&s.key);
+			// A call that folds itself once it is done leaves the step the user
+			// holds open as it is: only the step's line folds it back.
+			let bare = matches!(p.get("preview"), None | Some(Value::String(_)))
+				&& p.str("preview") != Some("children");
+			if prop == Some(true) && bare && fold::held_open(cx.st, node.id()) {
+				cx.st.local.collapsed.insert(s.key.clone(), false);
+			} else {
+				cx.st.local.collapsed.remove(&s.key);
+			}
 		}
 	}
 	// An IRC send folds to its head line, never to a clamped preview.

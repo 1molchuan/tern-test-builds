@@ -216,6 +216,12 @@ impl Blocks {
 		self.regroup |= changed && !self.decorated.contains(&**id);
 	}
 
+	/// Whether the work fold hides `main`'s block `id`: it isn't drawn again
+	/// until it shows ([`mount_block`]).
+	pub(crate) fn is_folded(&self, id: &str) -> bool {
+		self.folded.contains(id)
+	}
+
 	/// Records whether the work fold seats decorations before `main`'s
 	/// block `id` (a run's head, pictures and held steps, a step's line;
 	/// closing ones too): a folded block with them starts a unit, one

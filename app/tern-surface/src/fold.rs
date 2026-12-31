@@ -2376,12 +2376,13 @@ fn toggle(ui: &mut UiDocument, st: &mut State, key: &str, step: &str) {
 	let ids = found.ids.clone();
 	head.opened.insert(step.to_owned());
 	head.moving = true;
-	// A stub hydrates, and a block joining the unit before it mounts, only
-	// once the step's blocks unfold in the next sync.
-	let unmounted = ids
-		.iter()
-		.any(|id| st.nodes.get(id).is_none_or(|m| m.folded_stub));
-	if unmounted {
+	// A stub hydrates, a block joining the unit before it mounts, and one
+	// that changed while folded draws what it is now, only once the step's
+	// blocks unfold in the next sync.
+	let undrawn = ids.iter().any(|id| {
+		st.transcript.blocks.is_folded(id) || st.nodes.get(id).is_none_or(|m| m.folded_stub)
+	});
+	if undrawn {
 		head.pending.insert(step.to_owned());
 	} else {
 		let opened = open_step(ui, st, &ids);
@@ -2398,8 +2399,23 @@ fn toggle(ui: &mut UiDocument, st: &mut State, key: &str, step: &str) {
 	st.folded_at(ui, st.regions[0], true);
 }
 
-/// Opens disclosures of steps whose blocks were stubs or not mounted when
-/// clicked, now that `mount_main` has mounted them.
+/// Whether the user holds the step of `main`'s block `id` open: its line
+/// stands for the block's own head, and alone folds it back.
+pub fn held_open(st: &State, id: &str) -> bool {
+	let transcript = &st.transcript;
+	transcript
+		.fold_index
+		.by_block
+		.get(id)
+		.and_then(|key| transcript.folds.get(&**key))
+		.is_some_and(|head| {
+			let mut steps = head.steps.iter();
+			steps.any(|step| head.opened.contains(&step.ids[0]) && step.ids.iter().any(|b| b == id))
+		})
+}
+
+/// Opens disclosures of steps whose blocks were folded or not mounted when
+/// clicked, now that `mount_main` has drawn them.
 fn open_pending(ui: &mut UiDocument, st: &mut State, key: &str) {
 	let Some(pending) = st
 		.transcript

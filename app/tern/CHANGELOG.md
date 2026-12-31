@@ -120,6 +120,7 @@ versions (`src/changelog.rs`).
 
 - An omp chat reopened after a compaction had lost most of what came before it; scroll up to read all of it
 - An answered question's tab showed its name twice
+- A subagent's row in the conversation opened empty, or emptied itself, once the subagent had finished
 - Retrying or editing a message in an agent chat lost its images and files
 - Pictures in a chat didn't open after their file changed, and stayed blank after the connection to their host dropped
 - An agent chat stopped updating after a sign-in that runs in the terminal
