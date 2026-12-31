@@ -40,6 +40,7 @@ mod sync;
 mod url;
 
 use std::{
+	cell::RefCell,
 	collections::VecDeque,
 	num::NonZeroU64,
 	path::PathBuf,
@@ -550,6 +551,8 @@ struct ScrollState {
 	marker:              Option<Marker>,
 	/// Monotonic counter bumped whenever `marker` changes.
 	marker_version:      u64,
+	/// What `marker` marks in the line drawn last.
+	marked:              RefCell<marks::Marked>,
 	/// Some line (grid, stash or scrollback) may hold an OSC 66 block. Set
 	/// by the text sizing protocol and by restoring a snapshot whose writer
 	/// had it set (or predates saving it), the only ways blocks arrive, and
@@ -866,6 +869,7 @@ impl Screen {
 				last_visited_prompt: None,
 				marker:              None,
 				marker_version:      0,
+				marked:              RefCell::default(),
 				blocks:              false,
 			},
 			vt: VtState {
@@ -1354,7 +1358,7 @@ impl Screen {
 			Self::line_runs(
 				line,
 				self.selection.range(),
-				self.scroll.marker.as_ref(),
+				Shown::live(self).marks(row).as_deref(),
 				self.abs_of_range(row),
 			)
 		})
@@ -1429,10 +1433,14 @@ impl Screen {
 		let bar_key = bar.map(|b| (std::sync::Arc::as_ptr(&b.bar).addr(), b.state as u8, b.status()));
 		let ahead_key = has_ahead.then_some(self.version);
 		let marker_key = has_marker.then_some(self.scroll.marker_version);
+		// The rows a wrap joins this one to can change its marks, not its stamp.
+		let joined = has_marker && (line.wrapped || self.wrapped_at_range(row - 1));
+		let marks_key = joined.then(|| stencil_hash::hash(Shown::live(self).marks(row).as_deref()));
 		stencil_hash::hash((
 			line.stamp(),
 			sel_span,
 			marker_key,
+			marks_key,
 			ahead_key,
 			bar_key,
 			bar.is_some().then_some(self.cols),
@@ -1485,20 +1493,17 @@ impl Screen {
 		(&cells[..end], selected)
 	}
 
-	/// The runs of `line`, absolute line `abs`, with `selection` and virtual
-	/// `marker` highlighted ([`Screen::runs`]).
+	/// The runs of `line`, absolute line `abs`, with `selection` and the
+	/// virtual `marks` of its cells ([`Shown::marks`]) highlighted
+	/// ([`Screen::runs`]).
 	fn line_runs(
 		line: &Line,
 		selection: Option<Selection>,
-		marker: Option<&Marker>,
+		marks: Option<&[u8]>,
 		abs: u64,
 	) -> Vec<Run> {
 		let (cells, selected) = Self::run_cells(line, selection, abs);
-		let mut virtual_marks = Vec::new();
-		if let Some(marker) = marker {
-			let mut scratch = marks::LineScratch::default();
-			marks::mark_columns_into(line, marker, &mut virtual_marks, &mut scratch);
-		}
+		let marks = marks.unwrap_or_default();
 		let mut runs: Vec<Run> = Vec::new();
 		// The packed pen of the last run, compared instead of its `Pen`.
 		let mut style = Style::DEFAULT;
@@ -1512,11 +1517,7 @@ impl Screen {
 				continue;
 			}
 			let selected = selected(col);
-			let mark = virtual_marks
-				.get(col)
-				.copied()
-				.unwrap_or(0)
-				.max(cell.mark());
+			let mark = marks.get(col).copied().unwrap_or(0).max(cell.mark());
 			// A spacer goes with the wide character before it.
 			let cell_wide = cell.width() != Width::Narrow;
 			match runs.last_mut() {

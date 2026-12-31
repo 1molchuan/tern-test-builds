@@ -1273,7 +1273,7 @@ struct Drawn {
 	blinking: bool,
 	/// Elements painting the same cells ([`Grid::mirror`]).
 	mirrors:  Vec<NodeId>,
-	/// The emphasized search hit: (range row, column, columns).
+	/// The emphasized search hit ([`Grid::set_hit`]).
 	hit:      Option<(i64, u16, u16)>,
 	/// The hit `.tv-hitpulse` last popped in for.
 	pulsed:   Option<(i64, u16, u16)>,

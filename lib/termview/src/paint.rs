@@ -114,8 +114,9 @@ pub struct Frame {
 	cascade:           u64,
 	/// Buffers a paint fills, kept so steady paints allocate nothing.
 	scratch:           Scratch,
-	/// The emphasized search hit on screen: (row, column, columns).
-	pub hit:           Option<(u16, u16, u16)>,
+	/// The emphasized search hit on screen: (row, column, columns), one per
+	/// row it runs over.
+	pub hit:           Vec<(u16, u16, u16)>,
 	/// The host's link underlines on screen: (row, column, columns), one
 	/// per row a link covers ([`crate::Grid::set_links`]).
 	pub links:         Vec<(u16, u16, u16)>,
@@ -1055,17 +1056,21 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 	} = frame;
 	let origin = Vec2::new(ox, oy);
 	draw_pictures(cx, pictures, Layer::UnderCells, origin);
-	// The current match's stretches on the row it is on.
-	let hit = hit.map(|(r, col, cols)| {
-		let row = usize::from(r);
-		let spans = rows
-			.get(row)
-			.map_or_else(|| vec![(col, cols)], |row| row.spans(col, cols));
-		(row, spans)
-	});
-	let hits = |r: usize| match &hit {
-		Some((row, spans)) if *row == r => spans.as_slice(),
-		_ => &[],
+	// The current match's stretches on each row it is on.
+	let hit: Vec<(usize, Vec<(u16, u16)>)> = hit
+		.iter()
+		.map(|&(r, col, cols)| {
+			let row = usize::from(r);
+			let spans = rows
+				.get(row)
+				.map_or_else(|| vec![(col, cols)], |row| row.spans(col, cols));
+			(row, spans)
+		})
+		.collect();
+	let hits = |r: usize| {
+		hit.iter()
+			.find(|(row, _)| *row == r)
+			.map_or(&[][..], |(_, spans)| spans.as_slice())
 	};
 	let grid_bg = inks.tone(crate::look::Tone::Bg).to_rgba8().rgb();
 	let window_h = cx.doc.viewport.h.max(1.0);

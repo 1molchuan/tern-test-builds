@@ -243,6 +243,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Find (⌘F, Ctrl+Shift+F) in a terminal missed matches that wrapped onto the next row, most often in narrow panes
 - Open file… (⌘P, Ctrl+F12) and the phone's file search kept listing deleted files and missed new ones; they now scan the folder each time they open
 - The Files filter now finds files created while you are filtering and drops deleted ones, without retyping or moving your selection
 - A background picture repeated in every pane of a split tab; the panes now show the parts of one picture

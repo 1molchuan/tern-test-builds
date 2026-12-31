@@ -731,8 +731,8 @@ impl Grid {
 		self.sync_edge(ui);
 		self.sync_bar(ui, term.screen(), docked);
 		let rows = i64::from(term.screen().rows());
-		let shown = self.drawn.hit.and_then(|(r, c, cols)| {
-			let slot = carried
+		let slot = |r: i64| {
+			carried
 				.iter()
 				.find_map(|&(range, slot)| (range == r).then_some(slot))
 				.or_else(|| {
@@ -745,16 +745,26 @@ impl Grid {
 					} else {
 						self.slot_of(r)
 					}
-				})?;
-			Some((slot, c, cols))
+				})
+		};
+		let shown: Vec<(u16, u16, u16)> = self.drawn.hit.map_or_default(|hit| {
+			let rows = term.screen().shown().hit_rows(hit);
+			rows
+				.filter_map(|(r, c, cols)| Some((slot(r)?, c, cols)))
+				.collect()
 		});
+		let first = shown.first().copied();
 		let rehit = ui
 			.painted_mut::<Cells>(self.drawn.rows_el)
-			.is_some_and(|mut cells| std::mem::replace(&mut cells.frame.hit, shown) != shown);
+			.is_some_and(|mut cells| {
+				let changed = cells.frame.hit != shown;
+				cells.frame.hit = shown;
+				changed
+			});
 		if rehit {
 			self.repaint(ui);
 		}
-		self.sync_pulse(ui, shown, rehit, m);
+		self.sync_pulse(ui, first, rehit, m);
 		if self.fingers.inline.is_some() {
 			inline::sync(self, ui, term.screen(), m);
 		}
@@ -778,15 +788,17 @@ impl Grid {
 
 	/// Emphasizes the search hit at (range row, column, columns) — the
 	/// find's current match, in [`stencil_term::Screen::marker_hits`]'s
-	/// terms — or none; it follows the view as it scrolls.
+	/// terms, on every row it runs over — or none; it follows the view as it
+	/// scrolls.
 	pub fn set_hit(&mut self, ui: &mut Document, term: &mut Terminal, hit: Option<(i64, u16, u16)>) {
 		self.drawn.hit = hit;
 		self.draw(ui, term);
 	}
 
-	/// Keeps `.tv-hitpulse` over the find's current match (visible `hit`):
-	/// a new match pops in (`.on`, restarted by alternating `.a`/`.b`, as the
-	/// copy feedback does), a scrolled one only follows.
+	/// Keeps `.tv-hitpulse` over the find's current match (`hit`, on the first
+	/// visible row it takes): a new match pops in (`.on`, restarted by
+	/// alternating `.a`/`.b`, as the copy feedback does), a scrolled one only
+	/// follows.
 	fn sync_pulse(
 		&mut self,
 		ui: &mut Document,
@@ -882,32 +894,40 @@ impl Grid {
 		}
 	}
 
-	/// The viewport rectangle of the emphasized search hit while it is on
-	/// screen.
+	/// The viewport rectangle around the emphasized search hit while it is on
+	/// screen: all the rows it runs over.
 	pub fn hit_rect(&self, ui: &Document) -> Option<gfx::Rect> {
-		let cells = ui.painted::<Cells>(self.drawn.rows_el)?;
-		let (slot, col, cols) = cells.frame.hit?;
-		// The find bar must clear the full plate, including any visible
-		// part of a block whose origin has already scrolled off the top.
-		let rows = cells
-			.frame
-			.rows
-			.get(usize::from(slot))?
-			.logical_runs()?
-			.iter()
-			.filter(|run| run.col < col + cols && col < run.col + run.cols)
-			.filter_map(|run| run.multicell.map(|b| b.cells_high()))
-			.max()
-			.unwrap_or(1);
 		let m = self.sizing.metrics?;
-		let (col, cols) = self.shown_cols(ui, slot, col, cols);
-		let rect = stencil_ui::PxRect::new(gfx::Rect::new(
-			f32::from(col) * m.w,
-			self.slot_top(ui, slot),
-			f32::from(cols) * m.w,
-			f32::from(rows) * m.h,
-		));
-		Some(ui.map_box_rect(self.drawn.rows_el, rect).raw())
+		let cells = ui.painted::<Cells>(self.drawn.rows_el)?;
+		let plate = |&(slot, col, cols): &(u16, u16, u16)| {
+			// The find bar must clear the full plate, including any visible
+			// part of a block whose origin has already scrolled off the top.
+			let rows = cells
+				.frame
+				.rows
+				.get(usize::from(slot))?
+				.logical_runs()?
+				.iter()
+				.filter(|run| run.col < col + cols && col < run.col + run.cols)
+				.filter_map(|run| run.multicell.map(|b| b.cells_high()))
+				.max()
+				.unwrap_or(1);
+			let (col, cols) = self.shown_cols(ui, slot, col, cols);
+			Some(gfx::Rect::new(
+				f32::from(col) * m.w,
+				self.slot_top(ui, slot),
+				f32::from(cols) * m.w,
+				f32::from(rows) * m.h,
+			))
+		};
+		let rect = cells
+			.frame
+			.hit
+			.iter()
+			.filter_map(plate)
+			.reduce(|a, b| a.union(&b))?;
+		let rect = ui.map_box_rect(self.drawn.rows_el, stencil_ui::PxRect::new(rect));
+		Some(rect.raw())
 	}
 
 	/// The last layout's viewport rectangle of `cols` cells from visible

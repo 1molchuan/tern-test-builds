@@ -2399,7 +2399,7 @@ fn conpty_multi_row_block_spans_scrollback_and_keeps_tail_visible() {
 			let cells = ui
 				.painted::<Cells>(grid.drawn.rows_el)
 				.expect("painted cells");
-			assert_eq!(cells.frame.hit, Some((slot, 2, 8)));
+			assert_eq!(cells.frame.hit, [(slot, 2, 8)]);
 			drop(cells);
 
 			let rect = grid.hit_rect(ui).expect("hit_rect present");
@@ -2698,7 +2698,7 @@ fn osc66_scaled_text_draws_into_lower_row_and_survives_top_scroll() {
 			"{label}: origin slot was cleared"
 		);
 		assert!(
-			cells.frame.hit.is_some_and(|(slot, ..)| slot >= 3),
+			matches!(cells.frame.hit[..], [(slot, ..)] if slot >= 3),
 			"{label}: hit maps to carried row"
 		);
 		drop(cells);
@@ -2902,6 +2902,38 @@ fn the_current_match_darkens_a_word_on_its_plate_only() {
 		}
 		strip.find(0..0);
 	}
+}
+
+/// A match the terminal wrapped shows as the current one on both rows, as far
+/// as their text goes, and the find bar is told where all of it is.
+#[test]
+fn the_current_match_shows_on_every_row_it_wraps_over() {
+	let Some(mut strip) = Strip::new(2.0) else {
+		return;
+	};
+	// The wide character does not fit in the last column, which stays blank.
+	strip.feed("\x1bc\x1b[?25lconnection:被拒绝");
+	let screen = strip.term.screen_mut();
+	screen.set_marker(stencil_term::Marker::text("tion:被拒", 1).ok());
+	let hits = screen.marker_hits();
+	assert_eq!(hits, [(0, 6, 10)]);
+	let marked = [strip.row_shapes(0.0, 0..0), strip.shapes(0..0)];
+	strip
+		.grid
+		.set_hit(&mut strip.doc, &mut strip.term, Some(hits[0]));
+	{
+		let cells = strip
+			.doc
+			.painted::<Cells>(strip.grid.drawn.rows_el)
+			.expect("cells");
+		assert_eq!(cells.frame.hit, [(0, 6, 5), (1, 0, 4)]);
+	}
+	let current = [strip.row_shapes(0.0, 0..0), strip.shapes(0..0)];
+	assert!(differ(&marked[0], &current[0]) && differ(&marked[1], &current[1]));
+	let rect = strip.grid.hit_rect(&strip.doc).expect("a match on screen");
+	let (first, both) = (strip.grid.cell_rect(&strip.doc, 0, 0, 11), 2.0 * Strip::CELL.h);
+	let first = first.expect("a measured cell");
+	assert_eq!((rect.x, rect.y, rect.w, rect.h), (first.x, first.y, first.w, both));
 }
 
 /// Command blocks: a line above every prompt after the first, and a toolbar

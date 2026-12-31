@@ -689,9 +689,9 @@ impl Screen {
 		true
 	}
 
-	/// Jumps the viewport to the nearest marked line `backwards`, `group` 0
-	/// accepting any group. Only the main screen has a scrollback to jump
-	/// through.
+	/// Jumps the viewport to the nearest row `backwards` that a match starts
+	/// on, `group` 0 accepting any group. Only the main screen has a scrollback
+	/// to jump through.
 	pub fn scroll_to_mark(&mut self, group: u8, backwards: bool) -> bool {
 		if self.alt_screen() || !self.has_marker() {
 			return false;
@@ -699,36 +699,20 @@ impl Screen {
 		if self.scroll.deferred_history.is_some() {
 			self.settle_reflow();
 		}
-		let Some(marker) = self.scroll.marker.clone() else {
+		// Rows count downwards into the scrollback (`-1` is the newest history
+		// line).
+		let top = -(self.scroll.offset as i64);
+		let marked = |&row: &i64| self.mark_starts(row, group);
+		let row = if backwards {
+			(-(self.history_len() as i64)..top).rev().find(marked)
+		} else {
+			(top + 1..=0).find(marked)
+		};
+		let Some(row) = row else {
 			return false;
 		};
-		let mut scratch = super::marks::LineScratch::default();
-		if backwards {
-			// Rows count downwards into the scrollback (`-1` is the newest
-			// history line), so the nearest mark above the viewport comes
-			// first: iterate from the row above it to the oldest one kept.
-			let top = -(self.scroll.offset as i64);
-			for row in (-(self.history_len() as i64)..top).rev() {
-				if self
-					.line_at_range(row)
-					.is_some_and(|line| marker.matches_group_with(line, group, &mut scratch))
-				{
-					self.set_offset((-row) as usize);
-					return true;
-				}
-			}
-		} else {
-			for offset in (0..self.scroll.offset).rev() {
-				if self
-					.line_at_range(-(offset as i64))
-					.is_some_and(|line| marker.matches_group_with(line, group, &mut scratch))
-				{
-					self.set_offset(offset);
-					return true;
-				}
-			}
-		}
-		false
+		self.set_offset(row.unsigned_abs() as usize);
+		true
 	}
 
 	/// The range rows holding the command output nearest `init_y` (a range

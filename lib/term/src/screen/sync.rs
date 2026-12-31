@@ -205,6 +205,47 @@ pub struct Shown<'a> {
 	frozen: Option<&'a Frozen>,
 }
 
+impl<'a> Shown<'a> {
+	/// The live screen, whether or not a held update shows in its place.
+	pub(super) const fn live(screen: &'a Screen) -> Self {
+		Self { screen, frozen: None }
+	}
+
+	/// The screen it is of.
+	pub(super) const fn screen(self) -> &'a Screen {
+		self.screen
+	}
+
+	/// The marker it is drawn with.
+	pub(super) const fn marker(self) -> Option<&'a Marker> {
+		match self.frozen {
+			Some(frozen) => frozen.marker.as_ref(),
+			None => self.screen.scroll.marker.as_ref(),
+		}
+	}
+
+	/// Whether it is of the alternate screen.
+	pub(super) const fn alt_screen(self) -> bool {
+		match self.frozen {
+			Some(frozen) => frozen.frame.alt_screen,
+			None => self.screen.alt_screen(),
+		}
+	}
+
+	/// The line range row `row` of what shows reads, that of the scrollback
+	/// above it included.
+	pub(super) fn line_at_range(self, row: i64) -> Option<&'a Line> {
+		if row < 0 && self.alt_screen() {
+			return None;
+		}
+		match (self.frozen, usize::try_from(row)) {
+			(Some(frozen), Ok(row)) => frozen.frame.lines.get(row),
+			(Some(_), Err(_)) => self.screen.line_at_abs(self.abs_row_at_range(row)),
+			(None, _) => self.screen.line_at_range(row),
+		}
+	}
+}
+
 impl Shown<'_> {
 	/// [`Screen::version`] of what shows: equal values read equal runs.
 	#[must_use]
@@ -291,7 +332,7 @@ impl Shown<'_> {
 				Screen::line_runs(
 					line,
 					frozen.selection,
-					frozen.marker.as_ref(),
+					self.marks(i64::from(row)).as_deref(),
 					frozen.first + u64::from(row),
 				)
 			})
@@ -355,7 +396,7 @@ impl Shown<'_> {
 				Screen::line_runs(
 					line,
 					frozen.selection,
-					frozen.marker.as_ref(),
+					self.marks(row).as_deref(),
 					frozen.first.wrapping_add_signed(row),
 				)
 			})

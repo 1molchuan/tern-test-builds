@@ -479,11 +479,10 @@ impl Screen {
 		self.activate(i).is_some()
 	}
 
-	/// Unfolds every folded command output holding a line `marker` finds,
-	/// so a search of the scrollback marks and reaches what folds hide: as
-	/// a click on each fold's marker, which also folds it back. Nothing on
-	/// the alternate screen or while images are placed. True when one
-	/// opened.
+	/// Unfolds every folded command output `marker` finds text in, so a
+	/// search of the scrollback marks and reaches what folds hide: as a click
+	/// on each fold's marker, which also folds it back. Nothing on the
+	/// alternate screen or while images are placed. True when one opened.
 	pub fn unfold_matches(&mut self, marker: &SearchMarker) -> bool {
 		if self.alt_screen() || self.gfx.main.has_any_images() {
 			return false;
@@ -491,10 +490,15 @@ impl Screen {
 		let mut opened = false;
 		// Newest first: unfolding puts the markers a fold held after it.
 		for i in (0..self.shell.elided.markers.len()).rev() {
-			let Kind::Fold { store, open: false, .. } = &self.shell.elided.markers[i].kind else {
+			let fold = &self.shell.elided.markers[i];
+			let Kind::Fold { store, open: false, .. } = &fold.kind else {
 				continue;
 			};
-			if store.lines().any(|line| marker.finds(&line)) {
+			// The lines go back after the fold's marker.
+			let after = (fold.abs + 1)
+				.wrapping_sub(self.scroll.pushed)
+				.cast_signed();
+			if self.finds_before(after, store.lines(), marker) {
 				self.unfold(i);
 				opened = true;
 			}
@@ -1467,6 +1471,32 @@ mod tests {
 		assert!(!s.unfold_matches(&marker));
 		s.set_marker(Some(marker));
 		assert!(!s.marker_hits().is_empty());
+	}
+
+	#[test]
+	fn a_search_unfolds_a_fold_for_text_a_wrap_broke() {
+		let find = |s: &mut Screen, text: &str| {
+			let marker = SearchMarker::text(text, 1).expect("marker");
+			let opened = s.unfold_matches(&marker);
+			s.set_marker(Some(marker));
+			(opened, s.marker_hits().len())
+		};
+		// Every line but the last takes two rows, "it" ending the first. The fold
+		// holds lines 5 to 94 and the first row of line 95.
+		for (text, opens) in [
+			("item-004", false),
+			("item-005", true),
+			("item-050", true),
+			("item-095", true),
+			("em-095", false),
+			("item-096", false),
+		] {
+			let mut s = screen(20_000);
+			let lines = (0..100).map(|n| format!("{:38}item-{n:03}", ""));
+			run(&mut s, "list", lines.chain([String::from("end")]));
+			assert!(s.shell.elided.markers.iter().any(is_fold));
+			assert_eq!(find(&mut s, text), (opens, 1), "{text}");
+		}
 	}
 
 	#[test]
