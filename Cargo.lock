@@ -10031,6 +10031,7 @@ dependencies = [
  "stencil-diff",
  "stencil-encoding",
  "stencil-filetype",
+ "stencil-git",
  "stencil-hash",
  "stencil-i18n",
  "stencil-image",

@@ -49,7 +49,7 @@ impl App {
 			.turn
 			.as_ref()
 			.is_some_and(|turn| turn.woken.is_some());
-		(counts || woken || follows()).then_some(TICK)
+		(counts || woken || self.screen.git.is_some() || follows()).then_some(TICK)
 	}
 
 	/// A second passed ([`App::tick`]).
@@ -59,6 +59,7 @@ impl App {
 		}
 		self.jobs.at = Some(Instant::now());
 		self.screen.dirty |= self.transcript.retrying().is_some();
+		self.tick_git();
 		self.watch_processes();
 		let mut seen = std::mem::take(&mut self.jobs.seen);
 		let mut fresh = Vec::new();

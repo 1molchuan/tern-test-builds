@@ -40,6 +40,7 @@ use crate::{
 
 mod carry;
 mod diagnostics;
+mod git;
 mod modes;
 mod news;
 mod notes;
@@ -1362,6 +1363,7 @@ impl Chat {
 			path: std::ffi::OsString::new(),
 			fork: None,
 			open_sessions: None,
+			git: stencil_git::GitConfig::default(),
 			open_git: None,
 			open_file: None,
 			tern_version: "1.0.0".to_owned(),

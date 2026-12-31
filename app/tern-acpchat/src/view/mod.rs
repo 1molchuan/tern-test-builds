@@ -23,6 +23,7 @@
 //!   then OSC 52) and Edit, and card buttons.
 
 pub mod dock;
+pub mod git;
 mod news;
 mod note;
 pub mod rewind;

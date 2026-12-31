@@ -336,27 +336,3 @@ fn the_model_picked_is_asked_under_whatever_id_the_session_asked_in_lists_it() {
 	let set = sent.iter().find(|m| is_set(m)).expect("the model is set");
 	assert_eq!(set["params"]["value"], "big-mini", "not the cheapest, `tiny-nano`");
 }
-
-#[test]
-fn git_opens_terns_view_on_a_folder_of_a_repository_and_nothing_elsewhere() {
-	let mut chat = Chat::with(json!({"protocolVersion": 1}));
-	let (asked, opened) = flume::unbounded();
-	chat.app.launch.open_git = Some(std::sync::Arc::new(move |dir: &Path| {
-		asked.send(dir.to_owned()).expect("the test listens");
-		Ok(())
-	}));
-	// The chat's folder is in no repository: nothing is asked of the window.
-	run(&mut chat, "/git");
-	run(&mut chat, "/git no-such-folder");
-	// A folder of a repository, named from the chat's own.
-	let repo = chat.app.launch.cwd.join("repo");
-	std::fs::create_dir_all(repo.join(".git")).expect("a repository");
-	std::fs::create_dir_all(repo.join("src/deep")).expect("a folder in it");
-	run(&mut chat, "/git repo/src/deep");
-	let dir = opened
-		.recv_timeout(Duration::from_secs(30))
-		.expect("the view is asked for");
-	assert!(dir.ends_with("repo/src/deep"), "{}", dir.display());
-	assert!(opened.try_recv().is_err(), "asked once, for that folder alone");
-	assert!(chat.app.prompts.turn.is_none(), "none of it went to the agent");
-}

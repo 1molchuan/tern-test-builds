@@ -20435,9 +20435,9 @@ zh-Hans = "检查回复是否留下没做完的事，并让智能体接着做完
 zh-Hant = "檢查回覆是否留下沒做完的事，並讓智慧代理接著做完"
 
 [commands.git]
-en = "Open the Git view"
-zh-Hans = "打开 Git 界面"
-zh-Hant = "開啟 Git 介面"
+en = "Read, stage and commit the changes in this folder's repository"
+zh-Hans = "查看、暂存并提交当前仓库的更改"
+zh-Hant = "檢視、暫存並提交目前儲存庫的變更"
 
 [commands.settings]
 en = "Change the agent's settings or update it"
@@ -20533,11 +20533,6 @@ zh-Hant = "精確模式沒能檢查這次回覆：{error}"
 en = "{agent} is still being set up"
 zh-Hans = "{agent} 还在安装"
 zh-Hant = "{agent} 還在安裝"
-
-[app_commands.git_needs_a_tern_pane]
-en = "The Git view needs a Tern pane"
-zh-Hans = "Git 界面只能在 Tern 的面板里打开"
-zh-Hant = "Git 介面只能在 Tern 的面板裡開啟"
 
 [app_commands.no_git_view]
 en = "Couldn't open the Git view: {error}"

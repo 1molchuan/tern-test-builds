@@ -1110,6 +1110,7 @@ diff with no changes shows "No changes".
 | `mode` | `"unified"` \| `"split"` \| `"auto"` | `"auto"` | `unified`: one column, numbered once per line (a removed line by its old number, the rest by their new one). `split`: old \| new side by side, the missing side of an unpaired line left blank. Absent, `auto` or any other value: the user's setting |
 | `stream` | bool | `false` | The diff is still arriving: under the Edits setting it stays unified until `stream` goes off, then takes side by side if it fits, so a long line arriving late never flips it. Like `md`'s `stream` |
 | `wrap` | bool | `true` | `true`: a long line wraps inside its row (or its half) under its text. `false`: every row stays one line tall and the lines scroll sideways together (a sideways wheel or Shift+wheel over the diff): one offset moves the text of every row, both halves of a split included, while the numbers and markers stay. The scroll stops at the widest line's end |
+| `jump` | `{change, n}` | none | Scrolls change number `change` (a run of removed and added lines, 0-based, in document order) to the top of whatever scrolls the diff, a few lines above it staying in view. `n` counts requests: each new `n` scrolls again |
 | `actions.line` | string | none | Makes the lines clickable: a click on one sends this act with the line (see Events). `act=value` sends `value` apart, as any action |
 
 **The Edits setting.** For any `mode` but `unified` and `split`, Tern's "Edits" setting decides: Inline (the

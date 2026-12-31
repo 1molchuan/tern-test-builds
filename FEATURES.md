@@ -251,6 +251,7 @@ Guide: [`docs/src/guide/git.md`](docs/src/guide/git.md). Code: [`lib/git`](lib/g
 - An undo journal makes repository changes undoable with ⌘Z.
 - **Review changes** walks the working tree, the branch since it left the default branch, its pull request (with `gh`) or any commit. Line comments follow their lines as the file changes and survive restarts; Ask agent and Send comments to agent hand them to the repository's agent.
 - **AI help** through omp: Explain with AI on a commit, commit messages from staged changes, and Stage with AI… for a described subset.
+- `/git` in an agent chat shows the repository's changes over the chat, as omp's does: a file's diff (whole file, split, inline or hunk by hunk) beside the changed files, with staging and a commit form ([`app/tern-acpchat/src/app/git.rs`](app/tern-acpchat/src/app/git.rs), [`view/git.rs`](app/tern-acpchat/src/view/git.rs)).
 - Image diffs have a before/after slider; diffs expand context 20 lines at a time.
 - Markdown diffs can be read rendered: one document with removed words, lines and blocks struck through beside the added ones, or both versions side by side ([`app/tern/src/view/git/diff/rendered`](app/tern/src/view/git/diff/rendered/mod.rs)).
 

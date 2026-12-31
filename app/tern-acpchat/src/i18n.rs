@@ -1,7 +1,7 @@
 stencil_i18n::catalog! {
 	domain: "stencil-acpchat",
 	files: [
-		"locales/messages.toml", "locales/settings-claude.toml", "locales/settings-codex.toml",
+		"locales/messages.toml", "locales/git.toml", "locales/settings-claude.toml", "locales/settings-codex.toml",
 		"locales/settings-copilot.toml", "locales/settings-agy.toml", "locales/settings-opencode.toml",
 		"locales/settings-vibe.toml", "locales/commands-claude.toml", "locales/commands-codex.toml",
 		"locales/commands-copilot.toml", "locales/commands-agy.toml",

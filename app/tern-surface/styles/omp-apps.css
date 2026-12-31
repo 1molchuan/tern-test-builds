@@ -113,6 +113,10 @@
 			color 0s,
 			transform 0.3s var(--out);
 	}
+	/* a second press does it */
+	.sf-row[data-role='omp.app.qbtn'][data-tone='error'] {
+		color: var(--tc);
+	}
 	:is(.sf-row, .sf-button)[data-role='omp.app.qbtn']:active {
 		transform: scale(0.97);
 		transition: transform 0.1s var(--out);
@@ -237,6 +241,56 @@
 		border-radius: 10px;
 		box-shadow: inset 0 0 0 1px var(--l1);
 	}
+	/* hunk by hunk (agent chats): one well, a hairline between hunks, each head its range and buttons */
+	[data-role='omp.app.git.hunks'] {
+		flex: 1 1 0;
+		min-height: 0;
+		overflow-y: auto;
+		border-radius: 10px;
+		box-shadow: inset 0 0 0 1px var(--l1);
+		scrollbar-width: thin;
+		scrollbar-color: var(--l3) transparent;
+	}
+	[data-role^='omp.app.git.hunk']:is([data-role$='.hunk'], [data-role$='.on']) {
+		flex: none;
+	}
+	[data-role^='omp.app.git.hunk'] + [data-role^='omp.app.git.hunk'] {
+		box-shadow: inset 0 1px 0 var(--l1);
+	}
+	.sf-row[data-role='omp.app.git.hunk-head'] {
+		min-height: 32px;
+		gap: 12px;
+		padding: 0 8px 0 12px;
+		font-size: 12px;
+	}
+	.sf-diff[data-role='omp.app.git.hunk-diff'] {
+		border-radius: 0;
+		box-shadow: none;
+	}
+	[data-role='omp.app.git.hunk.on'] > .sf-row[data-role='omp.app.git.hunk-head'] {
+		background: var(--row-cur);
+	}
+	[data-role='omp.app.git.hunks-more'] {
+		flex: none;
+		padding: 10px 12px;
+		font-size: 12px;
+	}
+	/* a file that is no text: both sides beside each other */
+	.sf-row[data-role='omp.app.git.compare'] {
+		flex: 1 1 0;
+		min-height: 0;
+		gap: 12px;
+	}
+	[data-role='omp.app.git.media-side'] {
+		flex: 1 1 0;
+		min-width: 0;
+		min-height: 0;
+		font-size: 13px;
+	}
+	[data-role='omp.app.git.media'] {
+		flex: 1 1 0;
+		min-height: 0;
+	}
 	[data-role='omp.app.git.state'],
 	[data-role='omp.app.git.empty'] {
 		flex: 1 1 0;
@@ -260,6 +314,10 @@
 		max-height: 48%;
 		padding: 12px 6px 6px;
 		box-shadow: inset 0 1px 0 var(--l2);
+	}
+	/* the sheet is as tall as its content here, so the files bring their height and give it up first */
+	.sf-col[data-role='omp.app.git-narrow'] [data-role='omp.app.git.changes'] {
+		flex: 0 1 auto;
 	}
 	.sf-col[data-role='omp.app.git-narrow'] > [data-role='omp.app.git.main'] {
 		padding: 4px 6px 10px;

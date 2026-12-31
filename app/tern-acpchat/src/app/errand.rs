@@ -9,7 +9,8 @@
 //!
 //! One question of each [`What`] is out at a time. Its answer, or why there
 //! is none, goes to whoever asked: the session's name ([`super::titles`]),
-//! precise mode's look at a reply ([`super::precise`]).
+//! precise mode's look at a reply ([`super::precise`]), the Git page's commit
+//! message ([`super::git`]).
 
 use std::collections::VecDeque;
 
@@ -54,6 +55,8 @@ pub(super) enum What {
 	Title,
 	/// Whether the turn that just ended left work undone.
 	Precise,
+	/// The message for the changes staged on the Git page.
+	Commit,
 }
 
 /// A question to put.
@@ -432,6 +435,7 @@ impl App {
 		match what {
 			What::Title => self.title_answered(&errand.answer),
 			What::Precise => self.precise_judged(ui, &errand.answer),
+			What::Commit => self.message_written(&errand.answer),
 		}
 	}
 
@@ -448,6 +452,7 @@ impl App {
 		match what {
 			What::Title => self.title_failed(why),
 			What::Precise => self.precise_unjudged(why),
+			What::Commit => self.message_failed(why),
 		}
 	}
 
@@ -489,6 +494,10 @@ impl App {
 	/// The agent exited: the questions went with it, and nobody waits for
 	/// their answers.
 	pub(super) fn errands_gone(&mut self) {
+		if self.errands.out(What::Commit) {
+			let why = stencil_i18n::tr!("git.no_agent", agent = self.name());
+			self.message_failed(&why);
+		}
 		self.errands.out.clear();
 		self.titles_gone();
 		self.precise_gone();
@@ -497,7 +506,7 @@ impl App {
 	/// Leaving: the sessions still asked in are deleted with the agent's last
 	/// requests.
 	pub(super) fn delete_errand_sessions(&mut self) {
-		for what in [What::Title, What::Precise] {
+		for what in [What::Title, What::Precise, What::Commit] {
 			self.errand_drop(what);
 		}
 		self.titles_gone();

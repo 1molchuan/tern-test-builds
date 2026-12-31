@@ -18,7 +18,10 @@
 //! fills; `false` keeps every row one line tall and the lines scroll
 //! sideways together (sideways wheel or Shift+wheel, [`pan`]): one offset
 //! (`--sf-dx` on the block) shifts the text of every row and both halves
-//! while the numbers and markers stay.
+//! while the numbers and markers stay. `jump` (`{change, n}`): scrolls
+//! change number `change` (a run of removed and added lines, 0-based) to the
+//! top of the diff's scroller, [`JUMP_CONTEXT`] rows above it in view, once
+//! per new `n`.
 //!
 //! [`Env::split_diffs`]: crate::Env::split_diffs
 //!
@@ -90,6 +93,9 @@ const KEY_CHANGE: u64 = 1 << 59;
 /// The right padding (CSS px) of a line's text box (`.sf-dt`), kept past
 /// the widest line's end when the lines scroll sideways.
 const PAN_PAD: f32 = 12.0;
+
+/// Rows kept in view above the change a `jump` goes to.
+const JUMP_CONTEXT: usize = 3;
 
 /// What a diff line does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -545,6 +551,10 @@ struct DiffState {
 	rows:     Vec<(Line, NodeId)>,
 	/// The node's `actions.line`; `None`: lines are not clickable.
 	line_act: Option<String>,
+	/// The last `jump`'s `n`.
+	jump:     Option<f64>,
+	/// The change it goes to, until the rows are laid out.
+	jump_due: Option<usize>,
 }
 
 /// What a row's height estimate reads ([`DiffState::estimate`]), in
@@ -1256,6 +1266,13 @@ fn sync(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 		.and_then(|a| a.str("line"))
 		.map(str::to_owned);
 	ui.toggle_class(root, "sf-line-act", s.line_act.is_some());
+	if let Some(jump) = p.obj("jump")
+		&& let Some(n) = jump.num("n")
+		&& s.jump != Some(n)
+	{
+		s.jump = Some(n);
+		s.jump_due = jump.count("change");
+	}
 	let dom = *s.dom.get_or_insert_with(|| build(ui, root));
 	cx.st.track_items(dom.body);
 	let (text, hunks) = (p.str("text"), p.get("hunks").filter(|h| h.is_array()));
@@ -1722,6 +1739,22 @@ pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 			.is_some_and(|layout| layout.trim() == "split")
 	});
 	fit_rows(cx, s, dom, split);
+	if let Some(change) = s.jump_due.take()
+		&& let Some(at) = change_row(s.lines(), change)
+	{
+		let top = at.saturating_sub(JUMP_CONTEXT);
+		cx.ui
+			.reveal_item(dom.body, top, stencil_ui::ScrollBlock::Start);
+	}
+}
+
+/// The first row of change number `change` (0-based) in `lines`: a run of
+/// removed and added lines.
+fn change_row(lines: &[Line], change: usize) -> Option<usize> {
+	let changed = |line: &Line| matches!(line, Line::One(..) | Line::Pair(true, ..));
+	(0..lines.len())
+		.filter(|&at| changed(&lines[at]) && (at == 0 || !changed(&lines[at - 1])))
+		.nth(change)
 }
 
 fn fit_rows(cx: &mut Cx<'_>, s: &mut DiffState, dom: Dom, split: bool) {

@@ -67,6 +67,7 @@ mod diagnostics;
 mod editor;
 mod errand;
 mod events;
+mod git;
 mod goals;
 mod guard;
 mod input;
@@ -218,6 +219,7 @@ fn chat(launch: Launch) -> Exit {
 		app.drain_diagnostics();
 		app.poll(&mut ui);
 		app.poll_shell();
+		app.poll_git();
 		app.take_prefs();
 		if let Some(method) = app.sign_in.login.take() {
 			let Some(next) = app.sign_in_here(ui, method) else {
@@ -238,6 +240,7 @@ fn chat(launch: Launch) -> Exit {
 		}
 		if app.screen.dirty {
 			app.render(&mut ui);
+			app.draw_git(&mut ui);
 		}
 	}
 }
@@ -635,6 +638,8 @@ struct Screen {
 	child:     Option<(String, Main)>,
 	/// The rewind page, while it is open.
 	walk:      Option<rewind::Walk>,
+	/// The Git page, while it is open.
+	git:       Option<Box<git::GitPage>>,
 	/// What the user does with the subagents.
 	subagents: subagents::Subagents,
 	/// The welcome logo's bytes and blob id.
@@ -805,6 +810,7 @@ impl App {
 				main: Main::new(),
 				child: None,
 				walk: None,
+				git: None,
 				subagents: subagents::Subagents::default(),
 				logo,
 				hidden: store::read(&launch.state_dir.join(view::HIDDEN)),

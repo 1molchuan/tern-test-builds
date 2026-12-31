@@ -312,7 +312,7 @@ impl App {
 			"btw" => self.ask_aside(arg),
 			"guided-goal" => self.guided_goal(ui, arg),
 			"precise" => self.precise_command(ui, arg),
-			"git" => self.open_git(arg),
+			"git" => self.open_git(ui, arg),
 			"restart" => self.restart_command(),
 			"rename" => self.rename_command(arg),
 			"context" => self.open_context(),
@@ -456,7 +456,6 @@ impl App {
 		)
 		.is_some();
 		let goals = self.has_goals();
-		let git = self.launch.open_git.is_some();
 		let files = settings::configures(&self.launch);
 		let switches = self.switch_commands();
 		let switches = switches.into_iter().map(|(name, detail, _)| (name, detail));
@@ -478,7 +477,6 @@ impl App {
 				"btw" => side,
 				"effort" => effort,
 				"guided-goal" => goals,
-				"git" => git,
 				"dirs" => dirs,
 				"secrets" => self.secrets.guards(),
 				"add-dir" | "remove-dir" => dirs && !self.agent_has(name),
@@ -856,7 +854,7 @@ impl App {
 	}
 
 	/// `command` needs a folder and `arg` is none.
-	fn no_folder(&mut self, command: &str, arg: &str) {
+	pub(super) fn no_folder(&mut self, command: &str, arg: &str) {
 		let text = if arg.is_empty() {
 			stencil_i18n::tr!("app_commands.needs_a_folder", command = command)
 		} else {
@@ -946,30 +944,6 @@ impl App {
 		} else {
 			self.restart();
 		}
-	}
-
-	/// `/git [FOLDER]`: Tern's Git view on the repository holding `folder`,
-	/// the chat's own without one. A folder in no repository opens nothing:
-	/// the view would only say so.
-	fn open_git(&mut self, folder: &str) {
-		let Some(open) = self.launch.open_git.clone() else {
-			self.hint(stencil_i18n::tr!("app_commands.git_needs_a_tern_pane"));
-			return;
-		};
-		let dir = if folder.is_empty() {
-			self.launch.cwd.clone()
-		} else {
-			match self.folder(folder) {
-				Some(dir) => dir,
-				None => return self.no_folder("/git", folder),
-			}
-		};
-		if !dir.ancestors().any(|dir| dir.join(".git").exists()) {
-			let path = dir.display().to_string();
-			self.hint(stencil_i18n::tr!("app_commands.no_repository", path = path));
-			return;
-		}
-		self.open_path(open, dir, "app_commands.no_git_view");
 	}
 
 	/// The settings page uses the same choices as the composer's menus,
