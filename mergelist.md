@@ -69,6 +69,28 @@
 
 待处理（不影响功能）：Pi 还没有 `/settings` 专页、`/help` 参考和模型价格；新增文案有 600 多条只有中英文，要跑 `just translate`。
 
+当天接着修的 bug，都已在这个分支上。除了“委派报完成”，出错的代码也在上游，上游还没修，以后合并这些文件时留意：
+
+| 修了什么 | 主要文件 |
+| --- | --- |
+| 审批、提问和计划一弹出就收按键，正在打字时的回车会批准没看过的命令。现在弹出 0.4 秒内不收答案，输入框里有草稿时按键仍归输入框 | `tern-acpchat` 的 `overlay.rs`、`app/input.rs`，`tern` 的 `attention.rs`、`view/surface.rs` |
+| 委派的 agent 还有后台命令在跑就报完成。现在说明还剩几个命令，做完再通知一次；我们自己的协议级别升到 5 | `session/orchestration/{tasks,ledger}.rs`、`agent_snapshot.rs` |
+| 后台子智能体没做完，聊天就报“已完成”，做完又报一次。`Pane::in_turn` 只看聊天自己是否在一轮中，`Pane::working` 还算上它留下的子智能体，投递消息和判断任务用前者 | `tern-acpchat` 的 `app/{wake,prompts,subagents}.rs`，`session/pane.rs` |
+| `claude "…"`、`codex exec` 这类带任务的命令在后台服务重启后自己再跑一遍 | `daemon/state.rs`、`session/closed.rs` |
+| 在 fish 和 PowerShell 里激活 Python 虚拟环境后，提示符无限重复 | `lib/term/shell/{fish,powershell}` |
+| 网址和文件路径把后面的中文标点和文字也算进去。Markdown 的标点表挪到 `lib/i18n/src/punct.rs`，终端也用它 | `lib/term` 的 `screen/url.rs`，`lib/termview` 的 `pathlink.rs`，`view/termlinks.rs` |
+| ⌘F 搜不到被折行切开的词 | `lib/term/src/screen/marks.rs`、`lib/termview/src/draw.rs` |
+| ⌘P 和 Files 过滤的文件列表不更新 | `view/palette.rs`、`lib/files/src/{index,worker}.rs` |
+
+验证：
+
+- Mac 全工作区 clippy，Windows、Linux、网页版和播放器编译检查（C 代码用替代编译器跳过），格式、lint、文档测试通过。
+- 18806 个测试，5 个失败，都不是合并带来的：3 个中继测试要求系统是英文，在没改过的上游也失败；`phone_renames…` 是已知的本机环境失败；`agents_wait_reads…` 是 0.25 秒的计时测试。
+- 上游的 1155 个场景用上游、合并前的 `main` 和合并后的程序各渲染一遍（浅色、深色共 5223 张）。4505 张和上游相同，或者差异和 `main` 一样；其余 718 张按位置归类，每类看了代表，都是标签条多了 Agents 入口、上游的新菜单项和截图时机，没有发现合并弄坏的界面。
+- 用假的 Claude 适配器在无界面模式里走过审批、提问、旁问、`/git` 和后台子智能体，上面修的每个 bug 都在真实程序里重放过。
+- 用合并前的 `main` 起后台服务，把程序换成合并后的再执行 `tern restart`：运行中的程序不中断；整个停掉再启动，聊天会自己恢复。
+- 没有用真实的 agent、远程主机、手机、Windows 或 Linux 试过。
+
 ### 2026-12-31 10:00 合并上游到 `83605ea61`（160 个提交）
 
 都是 1.0.7 之后的提交，上游没有发新版本。25 个冲突文件，另有 4 处不报冲突但会出问题。随下一个版本发布。
