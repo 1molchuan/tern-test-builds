@@ -56,6 +56,7 @@ use tern_acpchat::{
 };
 
 use self::args::Invocation;
+pub(crate) use self::typed::opens_idle;
 use crate::{
 	daemon::{
 		identity::{PANE_ENV, PANE_SOCKET_ENV},

@@ -120,6 +120,13 @@ fn answer(opens_chats: bool, feedback: bool) -> Settings {
 	settings
 }
 
+/// Whether agent CLI `cli` typed with `args` does nothing until its user
+/// types: they open a chat, new or kept, without a first prompt. Not what
+/// only the CLI itself does ([`grammar`]), which may be work.
+pub fn opens_idle(cli: &str, args: &[String]) -> bool {
+	grammar::chat(cli, args).is_some_and(|chat| chat.prompt.is_none())
+}
+
 /// Whether the terminal can't carry TSP, by the environment `var` reads:
 /// `TERN_TSP=0`, or inside tmux, screen or zellij.
 pub(super) fn no_tsp(var: impl Fn(&str) -> Option<OsString>) -> bool {

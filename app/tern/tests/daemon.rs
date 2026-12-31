@@ -1048,6 +1048,102 @@ fn a_restored_shell_runs_again_the_agent_cli_it_was_running_but_not_a_build() {
 	let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// What a [`fake_shell`] plays as though `line` were typed at its prompt and
+/// ran there: only its marks, no program.
+fn runs(line: &str) -> String {
+	let url = line.replace(' ', "%20").replace('"', "%22");
+	format!(r"printf '%s\r\n\033]133;C;cmdline_url=%s\007' '{line}' '{url}'; ")
+}
+
+#[test]
+fn a_restored_shell_repeats_no_agents_task_and_starts_no_agent_that_failed() {
+	let mut d = daemon_with("tasks", &[("SHELL", "/bin/sh")]);
+	let dir = std::env::temp_dir().join(format!("tern-tasks-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&dir);
+	// Each shell's command line, how it ended (its exit status) and whether a
+	// restore runs it again. 143 is SIGTERM (128 + 15, -15 in Nushell), as a Mac
+	// shutting down sends it before it stops the daemon.
+	let lines = [
+		("chat", "claude --dangerously-skip-permissions", None, true),
+		("chat-stopped", "claude", Some(143), true),
+		("chat-stopped-nu", "claude", Some(-15), true),
+		("chat-failed", "claude", Some(1), false),
+		("task", r#"codex exec "migrate the database""#, None, false),
+		("task-stopped", r#"codex exec "migrate the database""#, Some(143), false),
+		("task-failed", r#"codex exec "migrate the database""#, Some(1), false),
+		("editor-failed", "vim notes.md", Some(1), true),
+	];
+	let (client, welcome) = connect(&d.socket);
+	let panes: Vec<_> = (welcome.ids + 1..)
+		.zip(lines)
+		.map(|(id, (name, line, status, _))| {
+			let end = status.map_or_default(|s| format!(r"printf '\033]133;D;{s}\007'; prompt; "));
+			let shell = fake_shell(&dir.join(name), &format!("{}{end}echo ready-{name}", runs(line)));
+			let program = shell.to_str().expect("UTF-8");
+			let term = client.spawn(pane(id, program, &["-l"]), Config::default());
+			capture_until(&client, id, name, |t| t.contains(&format!("ready-{name}")));
+			(id, term)
+		})
+		.collect();
+	let leaves: Vec<_> = panes
+		.iter()
+		.map(|(id, _)| format!(r#"{{"id":{id}}}"#))
+		.collect();
+	client.publish(format!(r#"{{"panes":[{}]}}"#, leaves.join(",")));
+	let state = d.state();
+	eventually("the state file", || state.exists().then_some(()));
+	d.crash_and_restart();
+
+	let (client, _) = connect(&d.socket);
+	for (&(id, _), (name, line, _, again)) in panes.iter().zip(lines) {
+		if again {
+			let typed = eventually("the command typed into the shell it ran in", || {
+				std::fs::read_to_string(dir.join(name).join("typed")).ok()
+			});
+			assert_eq!(typed.trim_end(), line, "{name}");
+		} else {
+			capture_until(&client, id, "the restored prompt", |t| t.contains("restored"));
+		}
+	}
+	thread::sleep(Duration::from_millis(300));
+	for (name, _, _, again) in lines {
+		assert_eq!(dir.join(name).join("typed").exists(), again, "{name}");
+	}
+	let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_reopened_tabs_shell_repeats_no_agents_task() {
+	let d = daemon_with("reopened", &[("SHELL", "/bin/sh")]);
+	let dir = std::env::temp_dir().join(format!("tern-reopened-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&dir);
+	let (client, welcome) = connect(&d.socket);
+	let mut ids = welcome.ids + 1..;
+	for (name, line, again) in [
+		("chat", "claude --dangerously-skip-permissions", true),
+		("task", r#"codex exec "migrate the database""#, false),
+	] {
+		let shell = fake_shell(&dir.join(name), &format!("{}echo ready-{name}", runs(line)));
+		let shell = shell.to_str().expect("UTF-8");
+		let (closed, reopened) = (ids.next().expect("an id"), ids.next().expect("an id"));
+		let _closed = client.spawn(pane(closed, shell, &["-l"]), Config::default());
+		capture_until(&client, closed, name, |t| t.contains(&format!("ready-{name}")));
+		client.kill(closed);
+		let spawn = Spawn { reopens: Some(closed), ..pane(reopened, shell, &["-l"]) };
+		let _reopened = client.spawn(spawn, Config::default());
+		capture_until(&client, reopened, "the reopened prompt", |t| t.contains("restored"));
+		let typed = dir.join(name).join("typed");
+		if again {
+			let typed = eventually("the command typed again", || std::fs::read_to_string(&typed).ok());
+			assert_eq!(typed.trim_end(), line);
+		} else {
+			thread::sleep(Duration::from_millis(300));
+			assert!(!typed.exists(), "typed again: {:?}", std::fs::read_to_string(&typed));
+		}
+	}
+	let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Which omp a [`fake_omp`] stands in for.
 #[derive(Clone, Copy)]
 enum OmpBuild {

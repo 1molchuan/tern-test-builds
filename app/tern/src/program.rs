@@ -313,7 +313,7 @@ impl Program {
 	}
 
 	/// Whether this catalog entry names an agent executable.
-	const fn is_agent_cli(self) -> bool {
+	pub(crate) const fn is_agent_cli(self) -> bool {
 		matches!(
 			self,
 			Self::Claude

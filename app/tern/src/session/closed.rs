@@ -8,6 +8,8 @@
 //! on its file, …); a shell or agent block's daemon brings back what it ran
 //! as a restart would (the omp or `tern acp` chat resumed, an editor run
 //! again: `Spawn::reopens`), else starts its program afresh in its folder.
+//! An agent block whose command gave the agent a task is a shell from then on
+//! ([`crate::daemon::repeats_task`]).
 //! A tab whose session closed comes back in the current session when that
 //! is on the same host.
 
@@ -172,6 +174,17 @@ impl Session {
 			ids.insert(saved.id, id);
 			let mut pane = saved.pane(host, id);
 			if pane.body.is_program() {
+				// Its agent would do its task again: a shell comes back instead.
+				#[cfg(desktop)]
+				if pane
+					.agent
+					.command
+					.as_deref()
+					.is_some_and(crate::daemon::repeats_task)
+				{
+					pane.agent.command = None;
+					pane.agent.no_agent = false;
+				}
 				// Its daemon, which kept what the closed block ran, starts it so.
 				pane.reopens = (hosts::host_of(saved.id) == host).then(|| hosts::native(saved.id));
 				programs.push(id);
@@ -292,6 +305,29 @@ mod tests {
 		assert_eq!(shape(&s, closed_at), was);
 		assert_eq!(s.closed_tabs().count(), 0);
 		assert!(!s.reopen_closed_tab(None), "nothing left to reopen");
+	}
+
+	/// An agent's command that gave it a task would do that again: its block
+	/// is a shell once its tab reopens. Any other runs its own command.
+	#[cfg(desktop)]
+	#[test]
+	fn a_reopened_agent_block_does_not_do_its_task_again() {
+		let mut s = session();
+		for (command, again) in [
+			("codex exec 'migrate the database'", false),
+			("claude \"fix it\"", false),
+			("claude -p hi | tee log", false),
+			("claude --dangerously-skip-permissions", true),
+			("tern acp claude", true),
+			("omp 'fix it'", true),
+			("make -j8", true),
+		] {
+			s.open_tab_running(s.space, PathBuf::from("/usr"), Some(command.to_owned()));
+			s.close_tab(s.nav.active);
+			assert!(s.reopen_closed_tab(None));
+			let block = s.focused().expect("the block");
+			assert_eq!(block.agent.command.as_deref(), again.then_some(command), "{command}");
+		}
 	}
 
 	#[test]

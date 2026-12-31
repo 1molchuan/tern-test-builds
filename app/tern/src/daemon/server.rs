@@ -5189,7 +5189,9 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed, bool, b
 				asked = true;
 				if let Some((line, began)) = pane.running.take() {
 					let took_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
-					pane.cut_off = (!quit).then(|| (line.clone(), handle));
+					// An agent that failed is done, but for a chat it reported.
+					let done = quit || (handle.is_none() && state::agent_failed(&line, exit_status));
+					pane.cut_off = (!done).then(|| (line.clone(), handle));
 					hooks.push(Hook::Finished { line, status: exit_status, took_ms });
 				}
 				// Check whether any OSC 7577 owner exited with this command

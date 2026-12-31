@@ -266,6 +266,14 @@ window, pick it under **Reopen Window** in the menu bar or tray menu, or run
 alone opens every such window). Its tabs and programs come back as they
 were; a key the daemon keeps nothing for gets the list of keys it has.
 
+After a crash or a reboot, and when you reopen a closed tab, Tern starts
+again the programs that only wait for you: editors, monitors, pagers and
+agents, whose chats go on where Tern knows their session. Builds, servers and
+scripts are not run again. Nor is an agent command that gives the agent
+something to do, or might: one with a prompt, a subcommand, a print mode or an
+option Tern doesn't know (`claude "fix it"`, `codex exec …`,
+`opencode run …`), or one that failed. You get the shell's prompt instead.
+
 To reach these sessions from another computer or a phone, see [Remote Hosts
 and Phones](remote.md). To script them from a shell, the `tern` command has
 `ls`, `new`, `split`, `run`, `send` and more; `tern COMMAND --help` prints how to use each.

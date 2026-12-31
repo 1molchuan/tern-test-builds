@@ -829,6 +829,8 @@ pub(crate) use server::carly_for_tests;
 pub use server::serve;
 #[cfg(desktop)]
 pub use state::omp_note;
+#[cfg(desktop)]
+pub(crate) use state::repeats_task;
 #[cfg(native)]
 pub(crate) use state::write as write_private;
 #[cfg(native)]

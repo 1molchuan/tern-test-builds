@@ -84,8 +84,9 @@ pub(super) struct Pane {
 	pub(super) running:       Option<(String, Instant)>,
 	/// The shell command that ended without its user quitting it
 	/// ([`state::quit`]: a shutdown's SIGTERM, a crash), with the chat it
-	/// reported; `None` once another starts. Saves keep both as though it
-	/// still ran, so a restore brings it back.
+	/// reported; `None` once another starts, and for an agent CLI's that
+	/// failed without one ([`state::agent_failed`]). Saves keep both as though
+	/// it still ran, so a restore brings it back.
 	pub(super) cut_off:       Option<(String, Option<Handle>)>,
 	/// Where its program works, as the system last said
 	/// ([`Daemon::follow_dir`]; `None` until read): a pane running a

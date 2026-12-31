@@ -56,8 +56,10 @@
 //! `claude`, `nvim notes.md`). A command its user did not quit counts as still
 //! running ([`quit`]): a host shutting down stops every program, often before
 //! the daemon, whose last save then finds the shell back at its prompt, and a
-//! crash may end one at any time. The daemon's own saves replace the file from
-//! then on.
+//! crash may end one at any time. An agent CLI given a task (`claude "fix it"`,
+//! `codex exec …`), which would do it again, or one that failed
+//! ([`agent_failed`]) leaves its shell at the prompt. The daemon's own saves
+//! replace the file from then on.
 //!
 //! The same relaunch starts the pane a chat forks into, with `--fork` in
 //! place of `--resume` ([`Reopen`]).
@@ -82,20 +84,23 @@ use bytes::Bytes;
 use flume::{Receiver, Sender};
 use stencil_hash::{HashMap, HashSet};
 use stencil_os::{path::enterable_dir, user::Env};
-use stencil_term::{Config, Prompt, Screen, SurfaceEnv, Theme};
+use stencil_term::{Config, Invocation, Prompt, Screen, SurfaceEnv, Theme};
+use tern_lens::command::Command;
 
 use self::file::Log;
 use super::{
 	identity::Actor,
 	wire::{PaneState, ResumeRecord, Showing, State},
 };
+#[cfg(desktop)]
+use crate::acp::opens_idle;
 pub use crate::session::shell_events::parse_omp_session as session_file;
 #[cfg(doc)]
 use crate::session::shell_events::{ACP_SESSION_VAR, OMP_SESSION_VAR, command_was_quit as quit};
 pub(super) use crate::session::shell_events::{
 	SessionHandle as Handle, parse_acp_session as acp_session,
 };
-use crate::{pathlink::wsl_at, profile::command_args};
+use crate::{pathlink::wsl_at, profile::command_args, program::Program};
 /// Grace window after an OSC 7577 owning process exits during which its record
 /// still counts as running if the terminal shuts down (protocol guidance:
 /// 1–2s).
@@ -1234,16 +1239,19 @@ pub(super) fn typed_rerun(args: &[String], command: Option<&str>) -> Option<Stri
 /// Whether shell command line `line` runs again safely in a restored pane:
 /// one simple command (no list, pipe, redirection, substitution, variable
 /// or control character, which could do more than start it) whose program
-/// is interactive and does nothing until asked: an agent CLI, a terminal
-/// editor, a monitor, a pager, lazygit. Builds, servers and scripts are
-/// not: running them again unasked could repeat what they did.
+/// is interactive and does nothing until asked: an agent CLI given no task
+/// ([`idles`]), a terminal editor, a monitor, a pager, lazygit. Builds,
+/// servers and scripts are not: running them again unasked could repeat
+/// what they did.
 pub(super) fn restartable(line: &str) -> bool {
-	use crate::program::Program;
 	if line.trim().is_empty()
 		|| line.chars().any(|c| {
 			c.is_control() || matches!(c, ';' | '&' | '|' | '<' | '>' | '`' | '$' | '(' | ')')
 		}) {
 		return false;
+	}
+	if let Some(cli) = agent(line) {
+		return idles(cli, line);
 	}
 	let Some(name) = tern_lens::command::program_name(line) else {
 		return false;
@@ -1251,14 +1259,7 @@ pub(super) fn restartable(line: &str) -> bool {
 	let name = name.to_lowercase();
 	let name = crate::program::strip_exe(&name);
 	match Program::named(name) {
-		Program::Claude
-		| Program::Codex
-		| Program::Omp
-		| Program::Hermes
-		| Program::Gemini
-		| Program::CursorAgent
-		| Program::Opencode
-		| Program::Agent
+		Program::Omp
 		| Program::Vim
 		| Program::Helix
 		| Program::Btop
@@ -1267,23 +1268,95 @@ pub(super) fn restartable(line: &str) -> bool {
 		| Program::Monitor
 		| Program::Lazygit
 		| Program::Pager => true,
-		// Not with a first prompt, which would be sent again.
-		Program::Copilot | Program::Antigravity => {
-			!tern_lens::command::words(line).iter().skip(1).any(|word| {
-				matches!(
-					word.split('=').next(),
-					Some(
-						"-i" | "--i" | "--interactive" | "-prompt-interactive" | "--prompt-interactive"
-					)
-				)
-			})
-		},
 		// Not the GUI editors' launchers, which open windows of their own.
 		Program::Editor => !matches!(name, "zed" | "code" | "cursor" | "subl" | "windsurf"),
 		// Not emacsclient, which may open a frame of the server's.
 		Program::Emacs => name == "emacs",
 		_ => false,
 	}
+}
+
+/// The agent CLI command line `line` runs; not omp, which goes on with its
+/// session without the task it was given ([`task`]).
+fn agent(line: &str) -> Option<Program> {
+	let name = tern_lens::command::program_name(line)?.to_lowercase();
+	let program = Program::named(&name);
+	(program.is_agent_cli() && program != Program::Omp).then_some(program)
+}
+
+/// Whether `line`, a command of agent CLI `cli`, does nothing until its user
+/// types: it opens a chat without a first prompt, and is no subcommand,
+/// print or exec mode. What Tern can't tell counts as a task, which would be
+/// done again.
+fn idles(cli: Program, line: &str) -> bool {
+	let Some(command) = Command::parse(&Invocation { line, typed: line, cwd: None }) else {
+		return false;
+	};
+	// Where shells differ (a `\` before a blank or a quote, braces, comments)
+	// or a pattern becomes file names, a prompt may pass for a flag's value.
+	let escapes = line
+		.split('\\')
+		.skip(1)
+		.any(|rest| rest.starts_with([' ', '\'', '"']));
+	if escapes || line.contains('{') || line.contains(" #") || !command.globs.is_empty() {
+		return false;
+	}
+	let args = command.args.as_slice();
+	match cli {
+		Program::Claude => opens_idle("claude", args),
+		Program::Codex => opens_idle("codex", args),
+		Program::Copilot => opens_idle("copilot", args),
+		Program::Antigravity => opens_idle("agy", args),
+		Program::Opencode => opens_idle("opencode", args),
+		_ => only_idle_flags(args),
+	}
+}
+
+/// Whether `args` of an agent CLI that Tern has no parser for are only flags
+/// that start no work in any of them. Any other word may be a prompt or a
+/// subcommand, any other flag may print, take a prompt or do a job of its own
+/// (`aider --commit`).
+fn only_idle_flags(args: &[String]) -> bool {
+	let mut args = args.iter().map(String::as_str);
+	while let Some(arg) = args.next() {
+		let (name, value) = arg
+			.split_once('=')
+			.map_or((arg, None), |(name, value)| (name, Some(value)));
+		let idle = match name {
+			"--model" | "--approval-mode" => value
+				.or_else(|| args.next())
+				.is_some_and(|value| !value.starts_with('-')),
+			"--continue" | "-c" | "--resume" | "-r" | "--yolo" | "-y" | "--force" | "--sandbox"
+			| "--debug" => true,
+			_ => false,
+		};
+		if !idle {
+			return false;
+		}
+	}
+	true
+}
+
+/// Whether an agent block's `command` is an agent CLI's that is not
+/// [`restartable`]: run once more, it would have the agent do its task again.
+#[cfg(desktop)]
+pub fn repeats_task(command: &str) -> bool {
+	agent(command).is_some() && !restartable(command)
+}
+
+/// Whether `line`, a shell command its user did not quit, which ended with
+/// exit status `status`, is an agent CLI's that failed: a restore leaves it
+/// down, unlike another program ([`quit`]). Not one a host shutting down
+/// ended (SIGHUP or SIGTERM: 128 + its number, in Nushell and xonsh minus
+/// it), which ran until then.
+pub(super) fn agent_failed(line: &str, status: i32) -> bool {
+	!matches!(status, 129 | 143 | -1 | -15) && agent(line).is_some()
+}
+
+/// No agent runs on a phone.
+#[cfg(not(desktop))]
+const fn opens_idle(_cli: &str, _args: &[String]) -> bool {
+	false
 }
 
 /// Where the daemon on `socket` keeps its state: `daemon.state` in the
@@ -2912,6 +2985,19 @@ mod tests {
 			"emacs.exe",
 			"nvim.exe",
 			"copilot --sandbox",
+			"claude -c --model opus",
+			"claude --resume 'auth refactor'",
+			"env FOO=1 claude --append-system-prompt \"Be terse.\"",
+			r"C:\Tools\claude.exe --add-dir ..\lib",
+			"codex resume",
+			"codex --yolo",
+			"agy -c",
+			"opencode .",
+			"gemini --yolo --model pro",
+			"cursor-agent --resume",
+			"aider --model=sonnet",
+			// omp's first prompt has a rule of its own ([`task`]).
+			"omp 'fix it'",
 		] {
 			assert!(restartable(line) || line.starts_with("tern acp"), "{line:?}");
 			// An agent pane whose chat reported no session runs it again.
@@ -2943,6 +3029,45 @@ mod tests {
 			"ssh host",
 			"copilot --sandbox -i hello",
 			"agy --prompt-interactive=hello",
+			"agy -i=hello",
+			// An agent told what to do would do it again.
+			"claude \"fix it\"",
+			"claude -p hi",
+			"claude --print hi",
+			"claude --dangerously-skip-permissions 'fix it'",
+			"claude -c 'go on'",
+			"env FOO=1 claude -p hi",
+			"FOO=1 /opt/homebrew/bin/claude -p hi",
+			"npx codex exec \"x\"",
+			"codex \"x\"",
+			"codex exec \"x\"",
+			"codex resume --last \"go on\"",
+			"opencode run \"x\"",
+			"opencode --prompt x",
+			"copilot -p x",
+			"gemini -p x",
+			"gemini \"x\"",
+			"gemini -px",
+			"gemini --prompt=x",
+			"gemini --yolo x",
+			"gemini -m pro x",
+			"cursor-agent -p",
+			"aider -m x",
+			"aider --message=x",
+			"aider --commit",
+			"goose run -t x",
+			// A subcommand, or what Tern can't read, may do as much.
+			"claude mcp list",
+			"claude --some-later-flag",
+			"codex login",
+			"goose session",
+			"gemini --some-later-flag",
+			// Read in another way, a flag's value and a comment are prompts.
+			"claude --model \"\" \"fix it\"",
+			"claude --resume *",
+			"claude --model {opus,sonnet}",
+			"claude # fix it",
+			"codex -C .\\app\\ \"x\"",
 		] {
 			assert!(!restartable(line), "{line:?}");
 			assert_eq!(rerun("/bin/zsh", &own(&["-l", "-c", line])), None, "{line:?}");

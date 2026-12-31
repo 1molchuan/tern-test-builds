@@ -149,7 +149,10 @@ stopped (quit, crashed, or the machine restarted), it loads plugins first
 and then restores the saved panes. Shells come back as login shells; one
 that was running an agent CLI (`claude`, `codex`, `omp`, …), a terminal
 editor, a monitor or a pager runs that command line again at its first
-prompt, and agent sessions that reported their id resume. Anything else
+prompt, and agent sessions that reported their id resume. An agent CLI's
+command runs again only when all it does is open a chat: one with a prompt, a
+subcommand or a print mode (`claude "fix it"`, `codex exec …`) would do its
+task twice, and one that failed stays down. Anything else
 (builds, servers, scripts) is not run again. A plugin block comes back as
 the same block type, started from the state its
 `save` returned last, at its last size, on a blank screen. Nothing outside
