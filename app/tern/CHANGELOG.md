@@ -325,6 +325,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- An agent's approval, question or plan could be answered by a key or click meant for something else, such as your message's Enter or a second press on the request before it
 - An omp chat reopened after a compaction had lost most of what came before it; scroll up to read all of it
 - An answered question's tab showed its name twice
 - A subagent's row in the conversation opened empty, or emptied itself, once the subagent had finished

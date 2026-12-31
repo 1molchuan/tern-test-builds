@@ -9,7 +9,9 @@ const OTHER: &str = "sk-ant-api03-Zy9Zy9Zy9Zy9Zy9Zy9Zy9Zy9Zy9Zy9";
 /// A random token of no service: its name is the chat's own.
 const LONE: &str = "Xk7pQ2mZ9vL4tR8wN3bH6yJ1";
 
+/// Presses `key`, after a look at what is asked.
 fn key(chat: &mut Chat, key: tern_sdk::Key) {
+	chat.read();
 	chat.app.input(&mut chat.ui, tern_sdk::Input::Key(key));
 }
 
@@ -187,4 +189,18 @@ fn a_kept_secret_named_in_another_chats_prompt_is_given_to_its_agent_then() {
 	press(&mut other, &["enter"]);
 	assert!(other.app.secrets.kept_names().is_empty());
 	assert_eq!(shells(&other), "");
+}
+
+#[test]
+fn a_prompt_is_not_sent_without_the_key_pasted_into_it() {
+	let mut chat = Chat::with(json!({"protocolVersion": 1}));
+	chat.types("use ");
+	paste(&mut chat, LONE);
+	// The Enter of who typed on without looking.
+	chat.hit("enter");
+	assert!(asking(&chat).is_some());
+	assert_eq!(draft(&chat), "use ");
+	press(&mut chat, &["enter", "enter"]);
+	let (texts, _) = prompt(&chat, 1);
+	assert_eq!(texts.last().map(String::as_str), Some("use $TERN_SECRET_1"));
 }

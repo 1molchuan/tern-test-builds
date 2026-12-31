@@ -215,6 +215,12 @@ A failed turn offers **Retry**, **Copy error** and **Change model**.
 
 ### Plans, questions and permissions
 
+What an agent asks can come up while you are doing something else. In its
+first 0.4 seconds it takes no key or click but one that turns it down. If the
+message box holds something you have not sent, it keeps the keys: go on
+writing and send it, and the question stays open. Press Esc or click in the
+question to answer it.
+
 **Permissions.** The request shows the whole command, every other input and
 all file changes. Enter allows it once, Esc rejects it and 1–9 pick a button.
 Press R to reject it and say why, or E to change the command: that rejects
@@ -224,15 +230,16 @@ it runs.
 **Questions.** Several questions come under a tab each, with a **Review** tab
 at the end. Space or a number picks an answer, N adds a note where the agent
 takes one, Tab moves on and Ctrl+D declines. Alt+H hides the questions until
-you are ready. Sending a message instead skips them, and Esc cancels them.
+you are ready. Sending a message instead skips them, unless they came up while
+you were writing. Esc cancels them.
 
 **Plans.** A plan opens as a document with its contents beside it. Edit it in
 place or select text to comment. **Approve and execute** runs it on the model
 you pick; the arrow beside it has the agent's other ways to approve and, for
 agents with a `/compact` command, **Compact, then execute**. With comments,
 Enter sends them back instead (**Refine**). **Keep planning** turns the plan
-down, and Esc puts it aside to decide later. `/plan-review` opens the last
-plan again.
+down, and Esc puts it aside to decide later; one that comes up while you are
+writing waits there too. `/plan-review` opens the last plan again.
 
 ### Subagents and background commands
 

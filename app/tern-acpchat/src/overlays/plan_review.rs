@@ -618,23 +618,31 @@ impl PlanReview {
 		doc.into()
 	}
 
+	/// The button of the decision Enter takes.
+	fn decision(&self) -> ui::Button<Msg> {
+		// What lasts longer than this plan says so in the agent's own words.
+		let (name, label) = match self.lasting() {
+			_ if !self.comments.is_empty() => {
+				("refine", tr!("overlays_plan_review.refine").into_owned())
+			},
+			Some(option) => ("approve", option.name.clone()),
+			None => ("approve", tr!("overlays_plan_review.approve_and_execute").into_owned()),
+		};
+		ui::button(label)
+			.key(name)
+			.on_click(msg(&self.key, Action::Act(name.to_owned())))
+	}
+
 	/// The decision Enter takes and, behind its chevron, the others.
 	fn decisions(&self) -> Node<Msg> {
 		let act = |name: &str| msg(&self.key, Action::Act(name.to_owned()));
 		let changed =
 			(!self.untouched()).then(|| tr!("overlays_plan_review.sent_as_a_message").into_owned());
 		let refines = !self.comments.is_empty();
-		// What lasts longer than this plan says so in the agent's own words.
-		let (name, label) = match self.lasting() {
-			_ if refines => ("refine", tr!("overlays_plan_review.refine").into_owned()),
-			Some(option) => ("approve", option.name.clone()),
-			None => ("approve", tr!("overlays_plan_review.approve_and_execute").into_owned()),
-		};
-		let main = ui::button(label)
-			.key(name)
+		let main = self
+			.decision()
 			.variant(ui::ButtonVariant::Primary)
-			.keys(["enter"])
-			.on_click(act(name));
+			.keys(["enter"]);
 		let mut items: Vec<ui::MenuItem> = Vec::new();
 		// One way to approve needs no list of them, unless Enter refines.
 		if refines || self.approvals().count() > 1 {
@@ -726,14 +734,22 @@ impl Overlay for PlanReview {
 		if self.aside {
 			let leave =
 				Button { act: "deny", label: &leave, keys: &[], hint: "", primary: false };
-			return parked_node(
+			let parked = parked_node(
 				&self.key,
 				"omp.overlay.planReview.parked",
 				&tr!("overlays_plan_review.plan"),
 				&self.title,
 				&leave,
-			)
-			.into();
+			);
+			// It is decided from outside the chat as the whole sheet is: there
+			// its request is told, and a press on this button approves it.
+			return match &self.told {
+				Some(told) => parked
+					.prop("request", told)
+					.child(self.decision().hidden(true))
+					.into(),
+				None => parked.into(),
+			};
 		}
 		let act = |name: &str| msg(&self.key, Action::Act(name.to_owned()));
 		let body = ui::col()
@@ -860,6 +876,10 @@ impl Overlay for PlanReview {
 
 	fn parked(&self) -> bool {
 		self.aside
+	}
+
+	fn park(&mut self) {
+		self.aside = true;
 	}
 
 	fn resume(&mut self) {

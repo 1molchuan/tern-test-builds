@@ -135,6 +135,11 @@ impl<M> Node<M> {
 		&self.inner().children
 	}
 
+	/// The children, for changing.
+	pub fn child_nodes_mut(&mut self) -> &mut Vec<Self> {
+		&mut self.inner_mut().children
+	}
+
 	/// A prop as text: a string, or spans joined.
 	pub(crate) fn text_prop(&self, key: &str) -> Option<String> {
 		match self.inner().props.get(key)? {

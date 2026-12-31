@@ -132,7 +132,7 @@ impl App {
 					value,
 				});
 				self.held.push_front(held);
-				self.overlays.open(sheet);
+				self.overlays.raise(sheet);
 				return;
 			}
 			self.land(&held);

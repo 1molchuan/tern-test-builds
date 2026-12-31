@@ -22,7 +22,8 @@ chat app's message field pages its history: `main` scrolls with the pane, so
 they never reach you there. A field with `typeahead` holds typing back until
 you can read it ([Typeahead](#typeahead)). A key a field lists in `hold`
 comes held as `hold` events instead of its auto-repeat
-([Holding a key](#holding-a-key)).
+([Holding a key](#holding-a-key)), and a key held down doesn't answer what
+you ask ([Asking over a composer](#asking-over-a-composer)).
 
 ## Native editing
 
@@ -225,6 +226,30 @@ Tern leaves the feature out while a Tern too old to report holds shows the
 pane, and tells you when it comes back (`features`); meanwhile, and in any
 other terminal, tell a hold from the repeats yourself.
 
+## Asking over a composer
+
+A question comes up while the user is busy with something else, and what they
+press for that must not answer it:
+
+- A key held down goes on repeating, which looks like presses to you. While a
+  question is docked over your composer (in an `omp.dock.dialog`), Tern drops
+  the auto-repeats of Enter and Esc, and of `1` to `9` unless a field has the
+  focus; while a modal `overlay` is open and no field has the focus, those of
+  Enter and Esc. In a prompt composer that keeps the focus they repeat as ever.
+- What an input method composes is Tern's until it is committed: your field
+  is still empty, and the composition goes along when you move the focus. A
+  field with `compose: true` hears of it:
+  `{"ev":"compose","sf":"s:1","id":"composer","on":true}` as a composition
+  begins there, and `on:false` once it ended, after the text it typed. An
+  older Tern sends neither.
+- An `action` or `select` with `elsewhere: true` stands for a press on your
+  sheet that nobody made in the pane: the request was read and answered on a
+  "needs you" card, a notification or a phone's Lock Screen, or by another
+  agent. Take it even while you take no press of the user's yet.
+
+Tern's own agent chats leave the focus in a composer that holds a draft or a
+composition, and take no answer in the first 400 ms a question is on screen.
+
 ## Pointer actions
 
 The common `actions` prop says what a pointer does on a node. It is an
@@ -289,7 +314,8 @@ every key optional:
   `mods` lists the modifiers held, in the order `shift`, `ctrl`, `alt`,
   `meta` (⌘ is `meta`), and is absent when none is.
 - `values` is there when the node sits in an `el` `form`
-  ([Form values](#form-values)).
+  ([Form values](#form-values)), and `elsewhere` when the press was made
+  outside the pane ([Asking over a composer](#asking-over-a-composer)).
 - `run`, on a Spotlight note (role `omp.tool.spotlight`), is what a click,
   Enter or Space on the Spotlight total of the note's whole work run sends
   ([`tool`](../elements/work.md#tool)). The event comes from the run's first
@@ -452,6 +478,7 @@ the rejected message named a surface.
 | `undo` | `id` | Undo the last change to field `id` through your own history; nothing when there is none. Written in order with the keys around it. Only with the `undo` feature. |
 | `send` | `id`, `text` | Submit `text` through composer `id`'s normal submission path, keeping multi-line text, commands and attachments. Only to a live, editable field reporting `sendable:true` of a program with the `send` feature; anything else is dropped. |
 | `hold` | `id`, `key`, `on` | Key `key`, which field `id` lists in `hold`, is held (`on:true`), or that hold ended (`on:false`) ([Holding a key](#holding-a-key)). Only with the `hold` terminal feature. |
+| `compose` | `id`, `on` | An input method composes text in field `id`, which sets `compose` (`on:true`), or that ended (`on:false`) ([Asking over a composer](#asking-over-a-composer)). |
 | `error` | `s`, `op`, `msg`; or `msg` (with `s` when known); or `sheet`, `msg`; or `id`, `msg` | A rejected op in frame `s` (`op` its index); a rejected message or a dropped chunk; from the view, a stylesheet's parse errors (`sheet`, the messages joined with `; `) or an `el` with an unknown tag (`id`). `msg` is English whatever language Tern shows: a frame or stylesheet for a surface Tern doesn't know reads `unknown surface <sf>`. |
 | `gone` | `ids` | Tern dropped these nodes under its retention budget; dropped a surface whose anchor line left (scrolled out of the scrollback, the scrollback cleared, the alternate screen left), `ids` its own id; or an `adopt` found nothing. Stop referencing them. |
 

@@ -314,6 +314,10 @@ impl App {
 			tracing::warn!(%err, "rendering the chat failed");
 			return;
 		}
+		// Under a page over the chat, nobody sees what the agent raised.
+		if self.screen.git.is_none() && self.screen.walk.is_none() {
+			self.overlays.drawn();
+		}
 		let focus = self
 			.overlays
 			.focus(INPUT_ID, DIALOG_ID)

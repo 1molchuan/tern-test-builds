@@ -5,6 +5,12 @@
 //! dock (`omp.dock.dialog`), which stays and folds under them while they
 //! hold the keys, and lends it the keys back on a click on its folded row.
 //!
+//! What the user opens ([`Stack::open`]) has the keys at once. What the agent
+//! raises ([`Stack::raise`]) comes up under hands busy with something else, so
+//! nothing meant for that answers it: it takes no answer for its first [`ARM`]
+//! on screen, it stays under what the user has open, and the composer keeps
+//! the keys while something is being written there ([`Stack::settle`]).
+//!
 //! An overlay never touches the app: keys and node events return a
 //! [`Step`], and the [`Effect`] a step carries is what the app does (answer
 //! the agent, switch a setting, open a session, open another overlay).
@@ -12,6 +18,7 @@
 use std::{
 	path::PathBuf,
 	sync::atomic::{AtomicU64, Ordering},
+	time::{Duration, Instant},
 };
 
 use serde_json::Value;
@@ -372,10 +379,20 @@ pub trait Overlay {
 		false
 	}
 
+	/// Puts it aside, where it would cover the composer the user is writing in.
+	fn park(&mut self) {}
+
 	/// Brings it back after it was put aside.
 	fn resume(&mut self) {}
 
-	/// Whether the composer holds the keys under it.
+	/// Whether it asks about what is being written itself, which must not be
+	/// sent before it is answered: it takes the keys all the same.
+	fn holds_draft(&self) -> bool {
+		false
+	}
+
+	/// Whether the user went back to the composer under it, to write a message
+	/// in place of an answer.
 	fn lent(&mut self, _lent: bool) {}
 
 	/// Answers it unanswered, as the user writes a message instead; `None`
@@ -404,166 +421,358 @@ pub enum Outcome {
 	Taken(Option<Effect>),
 }
 
+/// How long what the agent raised takes no answer once it is on screen, as a
+/// "needs you" card does (`ARM_MS` in `tern::view::needs`).
+pub const ARM: Duration = Duration::from_millis(400);
+
+/// Whose the keys are while an overlay is on top.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Keys {
+	/// Its own, unless the composer is being written in as it comes up
+	/// ([`Stack::settle`]).
+	Fresh,
+	/// Its own: the user opened it or turned to it.
+	Own,
+	/// The composer's, which the user went back to (a click on its folded
+	/// row), to write a message in place of an answer.
+	Lent,
+	/// The composer's, which the user was writing in as the question came up.
+	/// They may not have seen that: a message leaves it open.
+	Kept,
+}
+
+/// An open overlay.
+struct Open {
+	/// The overlay.
+	overlay: Box<dyn Overlay>,
+	/// The agent raised it; what the user opened never waits.
+	raised:  bool,
+	/// Since when it waits [`ARM`]: when it was first drawn after it came up,
+	/// or dropped a key since. `None` until it is drawn.
+	since:   Option<Instant>,
+	/// Whose the keys are.
+	keys:    Keys,
+}
+
+impl Open {
+	/// Whether it takes no answer yet at `now`.
+	fn waits(&self, now: Instant) -> bool {
+		let shown = |since| now.saturating_duration_since(since);
+		self.raised && self.since.is_none_or(|since| shown(since) < ARM)
+	}
+
+	/// Whether the composer holds the keys under it, or beside it once it was
+	/// put aside.
+	fn lent(&self) -> bool {
+		let held = matches!(self.keys, Keys::Lent | Keys::Kept);
+		self.overlay.parked() || (held && self.overlay.docked())
+	}
+
+	/// Gives a docked question the keys, as the user turned to it; whether the
+	/// composer held them. One that made way for the draft comes up for the
+	/// first time.
+	fn hand_over(&mut self) -> bool {
+		let was = std::mem::replace(&mut self.keys, Keys::Own);
+		self.overlay.lent(false);
+		if was == Keys::Kept && self.overlay.parked() {
+			self.overlay.resume();
+			self.since = None;
+		}
+		matches!(was, Keys::Lent | Keys::Kept)
+	}
+}
+
 /// The open overlays, bottom to top.
 #[derive(Default)]
 pub struct Stack {
 	/// Bottom to top.
-	list:     Vec<Box<dyn Overlay>>,
-	/// The composer holds the keys under the docked question on top (a
-	/// click on its folded row lent them).
-	composer: bool,
+	list:  Vec<Open>,
+	/// The time a test says it is ([`Self::pass`]).
+	clock: Option<Instant>,
 }
 
 impl Stack {
-	/// Pushes `overlay` on top, replacing an open one with the same key; it
-	/// takes the keys.
+	/// The time now.
+	fn now(&self) -> Instant {
+		self.clock.unwrap_or_else(Instant::now)
+	}
+
+	/// Moves the time on by `time`; from then on it stands still.
+	#[cfg(test)]
+	pub fn pass(&mut self, time: Duration) {
+		self.clock = Some(self.now() + time);
+	}
+
+	/// Pushes `overlay`, which the user opened, on top, replacing an open one
+	/// with the same key; it takes the keys at once.
 	pub fn open(&mut self, overlay: impl Into<Box<dyn Overlay>>) {
-		let overlay = overlay.into();
-		self.list.retain(|o| o.key() != overlay.key());
-		self.list.push(overlay);
-		self.composer = false;
+		self.push(overlay.into(), false);
+	}
+
+	/// Pushes `overlay`, which the agent raised, replacing an open one with the
+	/// same key: on top, but under what the user has open, which keeps the
+	/// keys. It takes no answer yet ([`ARM`]), and [`Self::settle`] says whose
+	/// the keys are.
+	pub fn raise(&mut self, overlay: impl Into<Box<dyn Overlay>>) {
+		self.push(overlay.into(), true);
+	}
+
+	/// Puts `overlay` over the others, but for what the user has open when the
+	/// agent `raised` it.
+	fn push(&mut self, overlay: Box<dyn Overlay>, raised: bool) {
+		self.close(overlay.key());
+		let below = |open: &Open| !raised || open.raised || open.overlay.parked();
+		let at = self.list.iter().rposition(below).map_or(0, |at| at + 1);
+		// The question it covers has the keys again once it closes.
+		if at == self.list.len()
+			&& let Some(top) = self.list.last_mut()
+			&& top.keys == Keys::Lent
+		{
+			top.overlay.lent(false);
+			top.keys = Keys::Fresh;
+		}
+		let keys = if raised { Keys::Fresh } else { Keys::Own };
+		self
+			.list
+			.insert(at, Open { overlay, raised, since: None, keys });
+	}
+
+	/// Settles whose the keys are as something the agent raised comes to the
+	/// top: the composer keeps them while the user is `writing` in it, and a
+	/// message they send leaves the question open. They hand them over as after
+	/// [`Self::lend`]: by a click in the question, or Esc ([`Self::reclaim`]).
+	pub fn settle(&mut self, writing: bool) {
+		let now = self.now();
+		if writing
+			&& let Some(top) = self.list.last_mut()
+			&& top.keys == Keys::Fresh
+			&& top.waits(now)
+			&& !top.overlay.parked()
+			&& !top.overlay.holds_draft()
+		{
+			top.overlay.park();
+			top.keys = Keys::Kept;
+		}
+	}
+
+	/// The view was drawn, with no page over it: what the agent raised that
+	/// shows for the first time since it came up waits from now on. A key
+	/// pressed while a long transcript was drawing is read only after that.
+	pub fn drawn(&mut self) {
+		let now = self.now();
+		let docked = self.list.iter().rposition(|open| open.overlay.docked());
+		for (at, open) in self.list.iter_mut().enumerate() {
+			if docked == Some(at) || !open.overlay.docked() {
+				open.since.get_or_insert(now);
+			}
+		}
 	}
 
 	/// Closes the overlay `key`; whether one was open.
 	pub fn close(&mut self, key: &str) -> bool {
-		let before = self.list.len();
-		self.list.retain(|o| o.key() != key);
-		self.list.len() != before
+		let at = self.at(key);
+		at.map(|at| self.remove(at)).is_some()
+	}
+
+	/// Takes the overlay at `at` out. What it uncovers comes up anew: a key
+	/// meant for the one that closed must not answer it.
+	fn remove(&mut self, at: usize) -> Open {
+		let gone = self.list.remove(at);
+		if at == self.list.len()
+			&& let Some(top) = self.list.last_mut()
+		{
+			top.since = None;
+		}
+		gone
+	}
+
+	/// Where the overlay `key` is.
+	fn at(&self, key: &str) -> Option<usize> {
+		self.list.iter().position(|open| open.overlay.key() == key)
 	}
 
 	/// Whether overlay `key` is open.
 	pub fn contains(&self, key: &str) -> bool {
-		self.list.iter().any(|o| o.key() == key)
+		self.at(key).is_some()
 	}
 
-	/// Whether the top overlay takes every key: a modal one, unless it is
-	/// the docked question that lent the composer the keys.
+	/// Whether the top overlay takes every key: a modal one, unless the
+	/// composer holds the keys under it.
 	pub fn modal(&self) -> bool {
-		self.list.last().is_some_and(|o| o.modal()) && !self.lent()
+		let top = self.list.last();
+		top.is_some_and(|top| top.overlay.modal() && !top.lent())
 	}
 
 	/// Whether the composer holds the keys: under the docked question on top,
 	/// or beside one put aside.
 	fn lent(&self) -> bool {
-		self
-			.list
-			.last()
-			.is_some_and(|o| o.parked() || (self.composer && o.docked()))
+		self.list.last().is_some_and(Open::lent)
+	}
+
+	/// Whether the question on top came up while the user was writing, and the
+	/// composer kept the keys.
+	fn kept(&self) -> bool {
+		let top = self.list.last();
+		top.is_some_and(|top| top.keys == Keys::Kept)
 	}
 
 	/// Gives the composer the keys under the docked question on top (a click
 	/// on its folded row); whether it took them.
 	pub fn lend(&mut self) -> bool {
-		if self.lent() {
-			return false;
-		}
-		let Some(top) = self.list.last_mut().filter(|o| o.docked()) else {
+		let top = self.list.last_mut();
+		let Some(top) = top.filter(|top| top.overlay.docked() && !top.lent()) else {
 			return false;
 		};
-		top.lent(true);
-		self.composer = true;
+		top.overlay.lent(true);
+		top.keys = Keys::Lent;
 		true
 	}
 
 	/// Gives the keys back to the docked question the composer held them
 	/// under; whether it had them.
 	pub fn reclaim(&mut self) -> bool {
-		let held = std::mem::take(&mut self.composer);
-		let Some(top) = self.list.last_mut().filter(|o| held && o.docked()) else {
-			return false;
-		};
-		top.lent(false);
-		true
+		let top = self.list.last_mut().filter(|top| top.overlay.docked());
+		top.is_some_and(Open::hand_over)
 	}
 
 	/// Whether the composer folds under a docked question that holds the
 	/// keys.
 	pub fn folded(&self) -> bool {
-		self.list.iter().any(|o| o.docked() && !o.parked()) && !self.lent()
+		let shows = |open: &Open| open.overlay.docked() && !open.overlay.parked();
+		self.list.iter().any(shows) && !self.lent()
 	}
 
 	/// Whether a message written under the question on top skips it.
 	pub fn skips(&self) -> bool {
-		let top = self.list.last().filter(|o| o.docked());
-		top.is_some_and(|o| o.skip().is_some())
+		let top = self.list.last().filter(|top| top.overlay.docked());
+		!self.kept() && top.is_some_and(|top| top.overlay.skip().is_some())
 	}
 
 	/// Closes the question the user wrote a message in place of answering; what
-	/// answers it. `None` when the question holds the keys: the message came
-	/// from elsewhere.
+	/// answers it. `None` when the question holds the keys, as the message came
+	/// from elsewhere, and when it came up over what was being written, which is
+	/// no answer to it.
 	pub fn skip(&mut self) -> Option<Effect> {
-		if !self.lent() {
+		if !self.lent() || self.kept() {
 			return None;
 		}
-		let effect = self.list.last()?.skip()?;
-		self.list.pop();
-		self.composer = false;
+		let effect = self.list.last()?.overlay.skip()?;
+		self.remove(self.list.len() - 1);
 		Some(effect)
 	}
 
-	/// Whether a question the agent waits on is docked over the composer.
+	/// Whether what is written in the composer is about a question the agent
+	/// waits on, docked over it: not what was being written as that came up.
 	pub fn asks(&self) -> bool {
-		self.list.iter().any(|o| o.docked())
+		!self.kept() && self.list.iter().any(|open| open.overlay.docked())
 	}
 
 	/// Hands `feed` to overlay `key`, when open.
 	pub fn feed(&mut self, key: &str, feed: Feed) {
-		if let Some(o) = self.list.iter_mut().find(|o| o.key() == key) {
-			o.feed(feed);
+		if let Some(at) = self.at(key) {
+			self.list[at].overlay.feed(feed);
 		}
 	}
 
-	/// A key for the top overlay, unless it lent the composer the keys. ⌥H
-	/// brings back a question put aside.
+	/// A key for the top overlay, unless the composer holds the keys. ⌥H
+	/// brings back a question put aside. What the agent raised drops all but
+	/// Esc while it waits.
 	pub fn key_press(&mut self, key: &Key) -> Outcome {
-		if let Some(top) = self.list.last_mut()
-			&& top.parked()
-			&& key.is("alt+h")
-		{
-			top.resume();
-			return Outcome::Taken(None);
-		}
-		if self.lent() {
-			return Outcome::Pass;
-		}
+		let now = self.now();
 		let Some(top) = self.list.last_mut() else {
 			return Outcome::Pass;
 		};
-		let step = top.key_press(key);
+		if top.overlay.parked() && key.is("alt+h") {
+			top.hand_over();
+			top.overlay.resume();
+			return Outcome::Taken(None);
+		}
+		if top.lent() {
+			return Outcome::Pass;
+		}
+		if top.waits(now) && !key.is("escape") {
+			// A paste answers nothing: it goes to the composer.
+			if key.name == "paste" {
+				return Outcome::Pass;
+			}
+			// Pressed again and again, or held down where Tern still repeats it,
+			// it goes on waiting, as an open "needs you" card does.
+			top.since = top.since.map(|_| now);
+			return Outcome::Taken(None);
+		}
+		let step = top.overlay.key_press(key);
 		Outcome::Taken(self.apply(self.list.len() - 1, step))
 	}
 
-	/// Pasted text for the top overlay's field, unless it lent the composer
-	/// the keys; whether it took it.
+	/// Pasted text for the top overlay's field, unless the composer holds the
+	/// keys or the overlay takes none yet; whether it took it.
 	pub fn paste(&mut self, text: &str) -> bool {
-		!self.lent() && self.list.last_mut().is_some_and(|top| top.paste(text))
+		let now = self.now();
+		let top = self.list.last_mut();
+		let top = top.filter(|top| !top.lent() && !top.waits(now));
+		top.is_some_and(|top| top.overlay.paste(text))
 	}
 
-	/// An event from overlay `key`'s nodes; a docked question used takes the
-	/// keys back from the composer.
+	/// An event the user caused on overlay `key`'s nodes in this chat; a docked
+	/// question used takes the keys back from the composer. What the agent
+	/// raised drops a press that would answer it while it waits: it may be the
+	/// second one on what was there before.
 	pub fn action(&mut self, key: &str, action: Action) -> Option<Effect> {
-		let at = self.list.iter().position(|o| o.key() == key)?;
-		if self.list[at].docked() {
-			self.composer = false;
-			self.list[at].lent(false);
+		// Nothing in the chat sends these.
+		if matches!(action, Action::Answer(_) | Action::Refuse(_)) {
+			return self.answer(key, action);
 		}
-		let step = self.list[at].action(action);
+		let (at, now) = (self.at(key)?, self.now());
+		let open = &mut self.list[at];
+		if open.waits(now) && answers(&action) {
+			return None;
+		}
+		if open.overlay.docked() {
+			open.hand_over();
+		}
+		let step = open.overlay.action(action);
+		self.apply(at, step)
+	}
+
+	/// An answer to overlay `key` from outside this chat: a "needs you" card, a
+	/// notification, the agent that delegated the task. Whoever gave it read
+	/// the request there, so it counts at once, and the composer keeps the keys
+	/// it holds.
+	pub fn answer(&mut self, key: &str, action: Action) -> Option<Effect> {
+		let at = self.at(key)?;
+		let step = self.list[at].overlay.action(action);
 		self.apply(at, step)
 	}
 
 	/// Applies `step` of the overlay at `at`.
 	fn apply(&mut self, at: usize, step: Step) -> Option<Effect> {
-		match step {
-			Step::Stay => None,
-			Step::Close => {
-				self.list.remove(at);
-				None
-			},
-			Step::Run(effect) => Some(effect),
-			Step::Finish(effect) => {
-				self.list.remove(at);
-				Some(effect)
-			},
+		let (closes, effect) = match step {
+			Step::Stay => (false, None),
+			Step::Run(effect) => (false, Some(effect)),
+			Step::Close => (true, None),
+			Step::Finish(effect) => (true, Some(effect)),
+		};
+		// What the user opened and put aside covers nothing the agent asks.
+		let aside = !self.list[at].raised && self.list[at].overlay.parked();
+		if closes || aside {
+			let open = self.remove(at);
+			if !closes {
+				self.list.insert(0, open);
+			}
+		}
+		effect
+	}
+
+	/// The node of the overlay at `at`, under `dialog` (the dock's dialog id)
+	/// when docked. A question without the keys tells none.
+	fn node(&self, at: usize, dialog: &str) -> Node<Msg> {
+		let open = &self.list[at];
+		let node = open.overlay.node(&Self::id(open.overlay.as_ref(), dialog));
+		let asks = open.raised || open.overlay.docked();
+		if asks && (at + 1 < self.list.len() || open.lent()) {
+			without_keys(node)
+		} else {
+			node
 		}
 	}
 
@@ -576,31 +785,29 @@ impl Stack {
 
 	/// The floating overlays' nodes, bottom to top, for `layer`.
 	pub fn nodes(&self) -> Vec<Node<Msg>> {
-		self
-			.list
-			.iter()
-			.filter(|o| !o.docked())
-			.map(|o| o.node(&format!("layer.{}", o.key())))
+		(0..self.list.len())
+			.filter(|&at| !self.list[at].overlay.docked())
+			.map(|at| self.node(at, "layer"))
 			.collect()
 	}
 
 	/// The topmost docked question's node, for the dock's dialog `dialog`
 	/// (its id); one shows at a time.
 	pub fn dialog(&self, dialog: &str) -> Option<Node<Msg>> {
-		let o = self.list.iter().rev().find(|o| o.docked())?;
-		Some(o.node(&Self::id(o.as_ref(), dialog)))
+		let at = self.list.iter().rposition(|open| open.overlay.docked())?;
+		Some(self.node(at, dialog))
 	}
 
 	/// Focus follows the top overlay, falling back to the composer outside a
-	/// modal and while a docked question lent it the keys; `dialog` is the
-	/// dock's dialog id.
+	/// modal and while it holds the keys under a docked question; `dialog` is
+	/// the dock's dialog id.
 	pub fn focus(&self, input: &str, dialog: &str) -> Option<String> {
 		match self.list.last() {
 			None => Some(input.to_owned()),
-			Some(_) if self.lent() => Some(input.to_owned()),
-			Some(top) => {
-				let field = top.focus(&Self::id(top.as_ref(), dialog));
-				if field.is_some() || top.modal() {
+			Some(top) if top.lent() => Some(input.to_owned()),
+			Some(Open { overlay, .. }) => {
+				let field = overlay.focus(&Self::id(overlay.as_ref(), dialog));
+				if field.is_some() || overlay.modal() {
 					field
 				} else {
 					Some(input.to_owned())
@@ -608,6 +815,40 @@ impl Stack {
 			},
 		}
 	}
+}
+
+/// Whether `action` would answer what the agent asks: a press on a row or a
+/// button, but for the buttons that turn it down, and for what a menu tells of
+/// itself: the view has opened it already.
+fn answers(action: &Action) -> bool {
+	const NOT: [&str; 6] = ["deny", "decline", "skip", "cancel", "menu-open", "menu-closed"];
+	match action {
+		Action::Select(_) | Action::Activate(_) => true,
+		Action::Act(act) => !NOT.contains(&act.as_str()),
+		_ => false,
+	}
+}
+
+/// `node` without the keys its buttons tell: no keycaps, and none in their
+/// tooltips (`Allow  enter`).
+fn without_keys(mut node: Node<Msg>) -> Node<Msg> {
+	let (caps, children): (Vec<_>, Vec<_>) = std::mem::take(node.child_nodes_mut())
+		.into_iter()
+		.partition(|child| child.kind() == "kbd");
+	let title = node.props().get("title").and_then(Value::as_str);
+	if !caps.is_empty()
+		&& let Some((says, _)) = title.and_then(|title| title.split_once("  "))
+	{
+		// One that says no more than the label says nothing.
+		let label = |child: &Node<Msg>| child.props().get("text").is_some_and(|text| text == says);
+		let more = (!children.iter().any(label)).then(|| says.to_owned());
+		node = node.prop("title", more);
+	}
+	if node.kind() == "button" {
+		node = node.prop("keys", Value::Null);
+	}
+	*node.child_nodes_mut() = children.into_iter().map(without_keys).collect();
+	node
 }
 
 /// A key for the sheet of one request, never given again: what is clicked on
@@ -849,12 +1090,30 @@ pub fn digit(key: &Key, count: usize) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+	use std::{cell::RefCell, rc::Rc};
+
 	use super::*;
 
-	/// An overlay with one field, docked or floating.
+	/// What the [`Sheet`]s of a stack were asked, in order.
+	type Heard = Rc<RefCell<Vec<String>>>;
+
+	/// An overlay with one field and one button, docked or floating. It closes
+	/// on Enter and is put aside by H.
 	struct Sheet {
 		key:    &'static str,
 		docked: bool,
+		aside:  bool,
+		heard:  Heard,
+	}
+
+	impl Sheet {
+		fn new(key: &'static str, docked: bool) -> Self {
+			Self { key, docked, aside: false, heard: Rc::default() }
+		}
+
+		fn hear(&self, what: &str) {
+			self.heard.borrow_mut().push(format!("{} {what}", self.key));
+		}
 	}
 
 	impl Overlay for Sheet {
@@ -863,7 +1122,7 @@ mod tests {
 		}
 
 		fn docked(&self) -> bool {
-			self.docked
+			self.docked || self.aside
 		}
 
 		fn focus(&self, id: &str) -> Option<String> {
@@ -871,15 +1130,54 @@ mod tests {
 		}
 
 		fn node(&self, _id: &str) -> Node<Msg> {
-			ui::col().key(self.key).into()
+			let button = Button {
+				act:     "allow",
+				label:   "Allow",
+				keys:    &["enter"],
+				hint:    "enter",
+				primary: true,
+			};
+			let sheet = ui::col().key(self.key);
+			sheet.child(actions_row(self.key, &[button])).into()
 		}
 
-		fn key_press(&mut self, _key: &Key) -> Step {
+		fn key_press(&mut self, key: &Key) -> Step {
+			self.hear(&key.name);
+			match key.name.as_str() {
+				"enter" => Step::Close,
+				"h" => {
+					self.aside = true;
+					Step::Stay
+				},
+				_ => Step::Stay,
+			}
+		}
+
+		fn action(&mut self, action: Action) -> Step {
+			if let Action::Act(act) = &action {
+				self.hear(act);
+			}
 			Step::Stay
 		}
 
-		fn action(&mut self, _action: Action) -> Step {
-			Step::Stay
+		fn paste(&mut self, _text: &str) -> bool {
+			true
+		}
+
+		fn parked(&self) -> bool {
+			self.aside
+		}
+
+		fn park(&mut self) {
+			self.aside = !self.docked;
+		}
+
+		fn resume(&mut self) {
+			self.aside = false;
+		}
+
+		fn skip(&self) -> Option<Effect> {
+			Some(Effect::NewSession)
 		}
 	}
 
@@ -887,10 +1185,30 @@ mod tests {
 		matches!(outcome, Outcome::Taken(_))
 	}
 
+	/// A stack whose time stands still, and what its [`Sheet`]s hear.
+	fn stack() -> (Stack, impl Fn(&'static str, bool) -> Sheet, Heard) {
+		let mut stack = Stack::default();
+		stack.pass(Duration::ZERO);
+		let heard = Heard::default();
+		let log = Rc::clone(&heard);
+		let sheet = move |key, docked| Sheet { heard: Rc::clone(&log), ..Sheet::new(key, docked) };
+		(stack, sheet, heard)
+	}
+
+	fn press(stack: &mut Stack, keys: &[&str]) {
+		for key in keys {
+			stack.key_press(&Key::named(*key));
+		}
+	}
+
+	fn act(name: &str) -> Action {
+		Action::Act(name.to_owned())
+	}
+
 	#[test]
 	fn a_docked_question_holds_the_keys_until_it_lends_them_to_the_composer() {
 		let mut stack = Stack::default();
-		stack.open(Sheet { key: "ask", docked: true });
+		stack.open(Sheet::new("ask", true));
 		assert!(stack.nodes().is_empty(), "nothing floats in the layer");
 		assert!(stack.dialog("dialog").is_some());
 		assert!(stack.folded());
@@ -912,7 +1230,7 @@ mod tests {
 		assert!(stack.folded(), "a click in the question takes the keys back");
 
 		stack.lend();
-		stack.open(Sheet { key: "picker", docked: false });
+		stack.open(Sheet::new("picker", false));
 		assert_eq!(stack.nodes().len(), 1);
 		assert_eq!(stack.focus("input", "dialog").as_deref(), Some("layer.picker.field"));
 		stack.close("picker");
@@ -921,5 +1239,155 @@ mod tests {
 			Some("dialog.ask.field"),
 			"the question has the keys again once the picker over it closes"
 		);
+	}
+
+	#[test]
+	fn what_the_agent_raised_drops_what_would_answer_it_for_a_moment() {
+		let (mut stack, sheet, heard) = stack();
+		stack.raise(sheet("ask", true));
+		// Nobody has seen it before it is drawn, however long that takes.
+		stack.pass(ARM);
+		press(&mut stack, &["x"]);
+		stack.action("ask", act("allow"));
+		stack.drawn();
+		press(&mut stack, &["x"]);
+		stack.action("ask", act("allow"));
+		assert!(!stack.paste("text"), "the composer's");
+		assert!(heard.borrow().is_empty());
+		// Turning it down needs no reading.
+		stack.action("ask", act("deny"));
+		press(&mut stack, &["escape"]);
+		assert_eq!(heard.take(), ["ask deny", "ask escape"]);
+		// A click counts from when it was drawn, a key from the last one too.
+		stack.pass(ARM / 2);
+		press(&mut stack, &["x"]);
+		stack.pass(ARM / 2);
+		press(&mut stack, &["x"]);
+		assert!(heard.borrow().is_empty(), "still the same burst of keys");
+		stack.pass(ARM);
+		press(&mut stack, &["x"]);
+		stack.action("ask", act("allow"));
+		assert!(stack.paste("text"));
+		assert_eq!(heard.take(), ["ask x", "ask allow"]);
+	}
+
+	#[test]
+	fn what_the_user_opened_takes_keys_and_clicks_at_once() {
+		let (mut stack, sheet, heard) = stack();
+		for docked in [false, true] {
+			stack.open(sheet("mine", docked));
+			press(&mut stack, &["x"]);
+			stack.action("mine", act("allow"));
+			assert!(stack.paste("text"));
+			assert_eq!(heard.take(), ["mine x", "mine allow"]);
+		}
+	}
+
+	#[test]
+	fn what_the_agent_raises_goes_under_what_the_user_has_open_and_waits_there() {
+		let (mut stack, sheet, heard) = stack();
+		stack.open(sheet("mine", false));
+		stack.raise(sheet("ask", true));
+		stack.settle(true);
+		press(&mut stack, &["x"]);
+		assert_eq!(stack.focus("input", "dialog").as_deref(), Some("layer.mine.field"));
+		stack.drawn();
+		stack.pass(ARM);
+		// Enter closes it; the second one is for nobody.
+		press(&mut stack, &["enter", "enter"]);
+		assert_eq!(heard.take(), ["mine x", "mine enter"]);
+		stack.drawn();
+		stack.pass(ARM);
+		press(&mut stack, &["enter"]);
+		assert_eq!(heard.take(), ["ask enter"]);
+
+		// Put aside, what the user opened is no longer in the way.
+		stack.open(sheet("mine", false));
+		stack.raise(sheet("ask", true));
+		press(&mut stack, &["h"]);
+		assert_eq!(stack.focus("input", "dialog").as_deref(), Some("dialog.ask.field"));
+		let shown = stack.dialog("dialog").expect("a sheet");
+		assert_eq!(shown.props()["key"], "ask");
+	}
+
+	#[test]
+	fn the_composer_keeps_the_keys_while_something_is_written_there() {
+		for docked in [true, false] {
+			let (mut stack, sheet, heard) = stack();
+			stack.raise(sheet("ask", docked));
+			stack.settle(true);
+			stack.drawn();
+			stack.pass(ARM);
+			assert!(!taken(stack.key_press(&Key::named("enter"))));
+			assert!(!stack.folded() && !stack.asks() && !stack.skips());
+			assert!(stack.skip().is_none(), "a message leaves it open");
+			assert!(stack.nodes().is_empty(), "it covers nothing");
+			// Whatever the user opens over it and closes changes nothing.
+			stack.open(sheet("mine", false));
+			press(&mut stack, &["enter"]);
+			stack.settle(false);
+			assert_eq!(stack.focus("input", "dialog").as_deref(), Some("input"));
+			assert!(stack.skip().is_none());
+			assert_eq!(heard.take(), ["mine enter"]);
+			// An answer from outside does not take them either.
+			stack.answer("ask", act("copy"));
+			assert_eq!(stack.focus("input", "dialog").as_deref(), Some("input"));
+
+			assert!(stack.reclaim(), "Esc in the composer");
+			stack.settle(true);
+			assert_ne!(stack.focus("input", "dialog").as_deref(), Some("input"));
+			assert_eq!(heard.take(), ["ask copy"]);
+		}
+	}
+
+	#[test]
+	fn a_sheet_without_the_keys_tells_none() {
+		fn told(node: &Node<Msg>) -> bool {
+			let title = node.props().get("title").and_then(Value::as_str);
+			node.kind() == "kbd"
+				|| title.is_some_and(|title| title.contains("enter"))
+				|| node.child_nodes().iter().any(told)
+		}
+		let (mut stack, sheet, _) = stack();
+		let tells = |stack: &Stack| told(&stack.dialog("dialog").expect("a sheet"));
+		stack.raise(sheet("ask", true));
+		stack.settle(true);
+		assert!(!tells(&stack), "the composer kept them");
+		stack.reclaim();
+		assert!(tells(&stack));
+		stack.lend();
+		assert!(!tells(&stack), "the composer was given them");
+		stack.reclaim();
+		stack.open(sheet("mine", false));
+		assert!(!tells(&stack), "the picker over it has them");
+		stack.close("mine");
+		assert!(tells(&stack));
+	}
+
+	#[test]
+	fn the_buttons_of_a_sheet_without_the_keys_still_answer() {
+		let button = Button {
+			act:     "allow",
+			label:   "Allow",
+			keys:    &["enter"],
+			hint:    "enter",
+			primary: true,
+		};
+		let sheet: Node<Msg> = ui::col()
+			.child(hide_button("ask"))
+			.child(actions_row("ask", &[button]))
+			.child(ui::button("Copy").key("copy").keys(["c"]))
+			.into();
+		let bare = without_keys(sheet);
+		let [hide, actions, copy] = bare.child_nodes() else {
+			panic!("{bare:?}");
+		};
+		let title = stencil_i18n::tr!("overlay.hide_until_ready");
+		let (says, _) = title.split_once("  ").expect("its keys");
+		assert_eq!(hide.props()["title"], says, "what it is for is still told");
+		let allow = &actions.child_nodes()[1];
+		assert_eq!(allow.props().get("title"), None, "its label alone is no tooltip");
+		assert!(format!("{allow:?}").contains("handlers: [Click]"), "{allow:?}");
+		assert_eq!(copy.props().get("keys"), None);
 	}
 }

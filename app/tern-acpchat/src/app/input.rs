@@ -195,7 +195,11 @@ impl App {
 	/// One input from Tern.
 	pub(super) fn input(&mut self, ui: &mut Ui, input: Input<Msg>) {
 		match input {
-			Input::Key(key) => self.key(ui, &key),
+			Input::Key(key) => {
+				// What was composed comes as keys, once it is committed.
+				self.draft.composing = false;
+				self.key(ui, &key);
+			},
 			// The window annotates a draft containing mentions or a handoff
 			// before submitting it. Keep the delivery chosen at the keyboard.
 			Input::Msg(Msg::Dock(dock::Action::Send(text)), wire::Event::Send(event))
@@ -203,6 +207,15 @@ impl App {
 					&& event.raw.get("queue") == Some(&Value::Bool(true)) =>
 			{
 				self.send_text(ui, text, Delivery::FollowUp);
+			},
+			// A press that stands for an answer given outside the chat: on a
+			// "needs you" card or a notification, or by another agent.
+			Input::Msg(Msg::Overlay(key, action), event)
+				if event.raw().get("elsewhere") == Some(&Value::Bool(true)) =>
+			{
+				if let Some(effect) = self.overlays.answer(&key, action) {
+					self.effect(ui, effect);
+				}
 			},
 			Input::Msg(msg, _) => self.msg(ui, msg),
 			Input::Event(event) => self.tern_event(ui, &event),
@@ -308,16 +321,16 @@ impl App {
 		{
 			return;
 		}
-		// Esc in the composer under a docked question gives the question the
-		// keys back (its own Esc then answers it).
-		if key.is("escape") && self.overlays.reclaim() {
-			return;
-		}
 		// Vim's modes come before the chat's own keys.
 		if let Some(copied) = self.draft.composer.vim_key(key) {
 			if let Some(text) = copied {
 				ui.raw(&osc::copy(&text));
 			}
+			return;
+		}
+		// Esc in the composer under a docked question gives the question the
+		// keys back (its own Esc then answers it).
+		if key.is("escape") && self.overlays.reclaim() {
 			return;
 		}
 		// Only an Esc right after an Esc clears the draft.
@@ -749,6 +762,12 @@ impl App {
 
 	/// A Tern event no handler took.
 	fn tern_event(&mut self, ui: &mut Ui, event: &wire::Event) {
+		if let wire::Event::Unknown(event) = event
+			&& event.get("ev").and_then(Value::as_str) == Some("compose")
+		{
+			self.draft.composing = event.get("on") == Some(&Value::Bool(true));
+			return;
+		}
 		// Its size and what Tern can show may have changed.
 		if let Some(page) = &mut self.screen.git {
 			return page.stale();
@@ -940,13 +959,32 @@ impl App {
 		}
 	}
 
-	/// Opens the next agent request's sheet when none shows.
-	pub(super) fn show_waiting(&mut self) {
-		let Some(next) = self.requests.next_waiting(&self.overlays) else {
-			return;
+	/// Whether the user is writing in the composer on screen: it holds what is
+	/// still to be sent, or will once that is composed.
+	fn writing(&self) -> bool {
+		let composer = match &self.screen.child {
+			None => Some(&self.draft.composer),
+			Some((call, _)) => {
+				let aside = self.screen.subagents.aside.as_ref();
+				aside.filter(|(of, _)| of == call).map(|(_, draft)| draft)
+			},
 		};
+		self.draft.composing
+			|| composer.is_some_and(|c| !c.text.trim().is_empty() || !c.attachments().is_empty())
+	}
+
+	/// Opens the next agent request's sheet when none shows, and settles
+	/// whether what the agent raised or the composer has the keys.
+	pub(super) fn show_waiting(&mut self) {
+		if let Some(next) = self.requests.next_waiting(&self.overlays) {
+			self.show(next);
+		}
+		self.overlays.settle(self.writing());
+	}
+
+	/// Opens the sheet of agent request `next`.
+	fn show(&mut self, next: Waiting) {
 		self.screen.dirty = true;
-		self.draft.completion.dismiss();
 		let (sheet, scope) = (next.sheet(), next.scope());
 		let question = |msg: String| (osc::Kind::Question, msg);
 		let (id, key, blocker) = match next {
@@ -968,7 +1006,7 @@ impl App {
 						self.asker(&request.session_id.0, Some(&call.tool_call_id.0), call.meta.as_ref());
 					let sheet = Permission::new(id.clone(), *request, known).asked_by(asker);
 					let key = sheet.key().to_owned();
-					self.overlays.open(sheet);
+					self.overlays.raise(sheet);
 					(id, key, (osc::Kind::Permission, title))
 				}
 			},
@@ -994,14 +1032,14 @@ impl App {
 				}
 				let blocker = question(sheet.title().to_owned());
 				let key = sheet.key().to_owned();
-				self.overlays.open(sheet);
+				self.overlays.raise(sheet);
 				(id, key, blocker)
 			},
 			Waiting::Link(id, message, url) => {
 				let key = Link::key_for(&url.elicitation_id.0);
 				let blocker = (osc::Kind::Auth, message.clone());
 				let sheet = Link::new(self.name(), id.clone(), message, *url);
-				self.overlays.open(sheet);
+				self.overlays.raise(sheet);
 				(id, key, blocker)
 			},
 			Waiting::CursorAsk(id, asked) => {
@@ -1012,7 +1050,7 @@ impl App {
 					.unwrap_or_else(|| stencil_i18n::tr!("app_input.question").into_owned());
 				let sheet = Ask::cursor(id.clone(), *asked);
 				let key = sheet.key().to_owned();
-				self.overlays.open(sheet);
+				self.overlays.raise(sheet);
 				(id, key, question(msg))
 			},
 			Waiting::CursorPlan(id, plan) => {
@@ -1021,7 +1059,7 @@ impl App {
 					.clone()
 					.unwrap_or_else(|| stencil_i18n::tr!("app_input.plan").into_owned());
 				let sheet = PlanSheet::new(self.name(), id.clone(), *plan);
-				self.overlays.open(sheet);
+				self.overlays.raise(sheet);
 				(id, PlanSheet::KEY.to_owned(), question(msg))
 			},
 		};

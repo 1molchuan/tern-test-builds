@@ -74,6 +74,25 @@ fn press(chat: &mut Chat, key: &str) {
 	chat.app.key(&mut chat.ui, &chord(key));
 }
 
+#[test]
+fn a_request_that_came_up_under_the_page_takes_no_key_as_the_page_goes() {
+	let (mut chat, _repo) = repository(&[("a.txt", "one\n")]);
+	open(&mut chat);
+	chat.asks(90, "t1", "make");
+	chat.app.show_waiting();
+	chat.app.render(&mut chat.ui);
+	chat.app.overlays.pass(overlay::ARM);
+	chat.app.close_git(&mut chat.ui);
+	press(&mut chat, "enter");
+	assert!(chat.app.requests.blocker().is_some(), "nobody has seen it yet");
+	chat.app.render(&mut chat.ui);
+	press(&mut chat, "enter");
+	assert!(chat.app.requests.blocker().is_some(), "it only just shows");
+	chat.app.overlays.pass(overlay::ARM);
+	press(&mut chat, "enter");
+	assert!(chat.app.requests.blocker().is_none());
+}
+
 fn typed(chat: &mut Chat, text: &str) {
 	for c in text.chars() {
 		let key = Key { text: Some(c.to_string()), ..Key::named(c.to_string()) };

@@ -580,9 +580,7 @@ impl Prompt {
 					Answer::Once | Answer::Session => allow_btn_id.as_ref(),
 					Answer::Deny => deny_btn_id.as_ref(),
 				};
-				button
-					.map(|btn| vec![json!({ "ev": "action", "sf": surface, "id": btn, "act": "click" })])
-					.unwrap_or_default()
+				button.map_or_default(|btn| vec![pressed(surface, btn)])
 			},
 			PromptAction::AskOverlay {
 				surface,
@@ -591,19 +589,15 @@ impl Prompt {
 				submit_btn_id,
 				cancel_btn_id,
 			} => match answer {
-				Answer::Option(i) => option_ids
-					.get(usize::from(i))
-					.map(|item| {
-						vec![
-							json!({ "ev": "select", "sf": surface, "id": list_id, "item": item }),
-							json!({ "ev": "action", "sf": surface, "id": submit_btn_id, "act": "click" }),
-						]
-					})
-					.unwrap_or_default(),
+				Answer::Option(i) => option_ids.get(usize::from(i)).map_or_default(|item| {
+					let select = json!({
+						"ev": "select", "sf": surface, "id": list_id, "item": item, "elsewhere": true,
+					});
+					vec![select, pressed(surface, submit_btn_id)]
+				}),
 				Answer::Deny => cancel_btn_id
 					.as_ref()
-					.map(|btn| vec![json!({ "ev": "action", "sf": surface, "id": btn, "act": "click" })])
-					.unwrap_or_default(),
+					.map_or_default(|btn| vec![pressed(surface, btn)]),
 				Answer::Once | Answer::Session => Vec::new(),
 			},
 			PromptAction::Questions { surface, node_id, item_id, choice_values, answers, is_last } => {
@@ -644,16 +638,21 @@ impl Prompt {
 			PromptAction::PlanReview { surface, approve_btn_id, deny_btn_id } => match answer {
 				Answer::Once | Answer::Session => approve_btn_id
 					.as_ref()
-					.map(|btn| vec![json!({ "ev": "action", "sf": surface, "id": btn, "act": "click" })])
-					.unwrap_or_default(),
+					.map_or_default(|btn| vec![pressed(surface, btn)]),
 				Answer::Deny => deny_btn_id
 					.as_ref()
-					.map(|btn| vec![json!({ "ev": "action", "sf": surface, "id": btn, "act": "click" })])
-					.unwrap_or_default(),
+					.map_or_default(|btn| vec![pressed(surface, btn)]),
 				Answer::Option(_) => Vec::new(),
 			},
 		}
 	}
+}
+
+/// The click on button `id` of surface `sf` that an [`Answer`] stands for. It
+/// says it was given `elsewhere`: a chat drops a click of its own on a sheet
+/// that has only just come up, and whoever answers from here read the request.
+fn pressed(sf: &str, id: &str) -> Value {
+	json!({ "ev": "action", "sf": sf, "id": id, "act": "click", "elsewhere": true })
 }
 
 /// The structured prompt the program of `screen` waits on, if any: a tool
@@ -1861,8 +1860,10 @@ mod tests {
 		assert_eq!(p.options, ["SQLite", "Postgres"]);
 		assert!(p.answerable());
 		assert_eq!(p.events(Answer::Option(1)), vec![
-			json!({"ev": "select", "sf": "s1", "id": "ask.opts", "item": "ask.opts.1"}),
-			json!({"ev": "action", "sf": "s1", "id": "ask.actions.submit", "act": "click"}),
+			json!({"ev": "select", "sf": "s1", "id": "ask.opts", "item": "ask.opts.1",
+				"elsewhere": true}),
+			json!({"ev": "action", "sf": "s1", "id": "ask.actions.submit", "act": "click",
+				"elsewhere": true}),
 		]);
 	}
 
@@ -1916,7 +1917,9 @@ mod tests {
 			["Allow", "Always allow", "Deny"],
 			"trailing first, Never past the cap"
 		);
-		let click = |id: &str| vec![json!({"ev": "action", "sf": "s1", "id": id, "act": "click"})];
+		let click = |id: &str| {
+			vec![json!({"ev": "action", "sf": "s1", "id": id, "act": "click", "elsewhere": true})]
+		};
 		assert_eq!(p.events(Answer::Option(0)), click("perm.actions.0"));
 		assert_eq!(p.events(Answer::Option(2)), click("perm.actions.deny"));
 		assert!(p.events(Answer::Option(3)).is_empty());
@@ -1998,6 +2001,22 @@ mod tests {
 		// With comments on it Enter refines: nothing approves it from outside.
 		let p = prompt(&sheet("p.dock.decide.refine"), "Allow?").expect("a prompt");
 		assert!(p.events(Answer::Once).is_empty());
+	}
+
+	#[test]
+	fn a_plan_put_aside_is_decided_from_outside_as_the_whole_sheet_is() {
+		let told = json!({"id": "1", "title": "Ship it", "text": "Build.", "complete": true});
+		let button = |id: &str| json!({"id": id, "k": "row", "p": {"role": "omp.btn"}});
+		let screen = asking(json!({"id": "p", "k": "col",
+			"p": {"role": "omp.overlay.planReview.parked", "request": told}, "c": [
+			{"id": "p.actions", "k": "row", "p": {"role": "omp.actions"},
+				"c": [button("p.actions.deny"), button("p.actions.show")]},
+			{"id": "p.approve", "k": "button", "p": {"text": "Approve", "hidden": true}}
+		]}));
+		let (p, request) = request(&screen).expect("a request");
+		assert_eq!((request.detail.as_deref(), request.complete), (Some("Build."), true));
+		assert_eq!(p.events(Answer::Once)[0]["id"], "p.approve");
+		assert_eq!(p.events(Answer::Deny)[0]["id"], "p.actions.deny");
 	}
 
 	#[test]

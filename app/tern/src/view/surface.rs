@@ -204,6 +204,9 @@ pub struct Views {
 	/// The revision of the pane's notes ([`crate::session::PaneNotes`]) the
 	/// views draw; `None` once a view mounts without them.
 	notes_rev:     Option<u64>,
+	/// The field, by its surface, the program last heard text is composed in
+	/// ([`composing`]).
+	composing:     Option<(SurfaceId, String)>,
 	/// Whether the pane has the keys ([`Views::follow_keys`]).
 	keys:          Rc<Cell<Keys>>,
 	/// What the window dictates into the edited view's focused editor
@@ -1893,6 +1896,19 @@ impl Views {
 				&& let Some(sf) = sf
 			{
 				events.push(json!({"ev": "checkout", "sf": sf, "shown": checkout}));
+			}
+		}
+		// After what the composition typed, which was written as it ended.
+		let surfaces = term.screen().surfaces();
+		let composing = composing(ui, grid, surfaces);
+		if self.composing != composing {
+			let was = std::mem::replace(&mut self.composing, composing.clone());
+			for (field, on) in [(was, false), (composing, true)] {
+				if let Some((key, id)) = field
+					&& let Some(surface) = surfaces.get(key)
+				{
+					events.push(json!({"ev": "compose", "sf": surface.id(), "id": id, "on": on}));
+				}
 			}
 		}
 		if sleeping {
@@ -4146,6 +4162,21 @@ fn editing_id(surfaces: &stencil_term::Surfaces) -> Option<SurfaceId> {
 	} else {
 		surfaces.live_id()
 	}
+}
+
+/// The focused field of the live surface of `surfaces`, by that surface, while
+/// the user composes text there with an input method: one that asks to hear of
+/// it (`compose`), as its program has none of the text before it is committed.
+fn composing(
+	ui: &Document,
+	grid: &Grid,
+	surfaces: &stencil_term::Surfaces,
+) -> Option<(SurfaceId, String)> {
+	grid.composition(ui)?;
+	let surface = surfaces.live()?;
+	let field = surface.doc().get(surface.doc().focus()?)?;
+	let asks = field.prop("compose").and_then(Value::as_bool) == Some(true);
+	asks.then(|| (surface.key(), field.id().to_owned()))
 }
 
 /// Every occurrence of `query` in the nodes of `term`'s inline surfaces

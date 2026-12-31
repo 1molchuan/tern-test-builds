@@ -59,6 +59,8 @@ pub struct Secret {
 	refused: bool,
 	/// A secret was pasted where the name goes, and kept out of it.
 	pasted:  bool,
+	/// The composer has the keys under it.
+	lent:    bool,
 }
 
 /// What stands for the secret's middle: of no secret's own characters.
@@ -72,6 +74,7 @@ impl Secret {
 			plain: false,
 			refused: false,
 			pasted: false,
+			lent: false,
 		}
 	}
 
@@ -163,6 +166,15 @@ impl Overlay for Secret {
 
 	fn docked(&self) -> bool {
 		true
+	}
+
+	/// The draft misses the paste until it is answered.
+	fn holds_draft(&self) -> bool {
+		true
+	}
+
+	fn lent(&mut self, lent: bool) {
+		self.lent = lent;
 	}
 
 	fn focus(&self, id: &str) -> Option<String> {
@@ -261,6 +273,7 @@ impl Overlay for Secret {
 					ui::span(tr!("overlays_secret.esc_pastes_it_as_text").into_owned()).style("muted"),
 				)
 				.key("help")
+				.hidden(self.lent)
 				.truncate("end")
 				.lines(1_u32),
 			)
