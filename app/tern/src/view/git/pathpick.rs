@@ -1,5 +1,5 @@
-//! The path picker: the git forms' and Git preferences' replacement for
-//! native file dialogs.
+//! The path picker: the git forms' replacement for native file dialogs, and
+//! the path fields of Settings, which offer the system's dialog beside it.
 //!
 //! A text field with live completion: as the user types, the directory the
 //! path points into is listed below the field, filtered by the typed name
@@ -652,11 +652,14 @@ fn apply(app: &mut Tern, input: NodeId, i: usize) {
 		return;
 	};
 	let text = complete(app.ui.input_value(input), entry);
-	let on_change = Rc::clone(&picker.on_change);
-	app.ui.set_input_value(input, &text);
 	app.ui.focus(input);
-	refresh(app, input);
-	on_change(app, &text);
+	set(app, input, &text);
+}
+
+/// Puts `text` in the field, re-lists and tells the host, as typing it does.
+pub fn set(app: &mut Tern, node: NodeId, text: &str) {
+	app.ui.set_input_value(node, text);
+	input(app, node);
 }
 
 /// ↑/↓ highlight; Tab completes a partial name or moved highlight (otherwise

@@ -4992,7 +4992,7 @@ tr = "Arka plan"
 uk = "Тло"
 ur = "پس منظر"
 vi = "Nền"
-zh-Hans = "后台"
+zh-Hans = "背景"
 zh-Hant = "背景"
 
 [sqlite.browse_condformats.cancel]

@@ -38,6 +38,8 @@ use std::{borrow::Cow, collections::BTreeMap};
 
 use serde_json::{Value, json};
 use stencil_color::Rgba;
+#[cfg(desktop)]
+use stencil_filetype::{Class, FileType};
 use stencil_i18n::tr;
 use stencil_kit::{
 	FontKind, FontPicker, Menu, MenuItem,
@@ -56,6 +58,8 @@ use stencil_ui::{
 	css::{Length, Property as P},
 	ui,
 };
+#[cfg(desktop)]
+use stencil_window::system::{FileFilter, OpenDialog, Pick};
 use tern_icons::Icon;
 use tern_surface::{ChatWidth, view::TAB_WIDTH};
 
@@ -528,7 +532,27 @@ fn background_picker(app: &mut Tern, prefs: kit::Prefs, ctl: NodeId, path: Strin
 			app.ui.set_attr(clear, "hidden", changed || empty);
 		}),
 	};
-	let input = super::mount_path(app, ctl, &opts);
+	let dialog = OpenDialog {
+		title: Some(tr!("prefs.background.title").into_owned()),
+		pick: Pick::Both,
+		filters: vec![FileFilter {
+			name:       tr!("prefs.background.media").into_owned(),
+			extensions: stencil_image::Format::all_extensions()
+				.chain(
+					FileType::ALL
+						.iter()
+						.filter(|kind| kind.class() == Class::Video)
+						.flat_map(|kind| kind.extensions().iter().copied()),
+				)
+				.map(String::from)
+				.collect(),
+		}],
+		..OpenDialog::default()
+	};
+	let input = super::mount_path(app, ctl, &opts, dialog, |app, input| {
+		let prefs = app.prefs.kit;
+		apply_background(&mut app.ui, prefs, input);
+	});
 	let doc = &mut app.ui;
 	doc.set_attr(input, "aria-label", tr!("prefs.background.source"));
 	doc.append(ctl, apply);
@@ -2627,6 +2651,50 @@ mod tests {
 			Some(BackgroundSource::Folder(link.to_str().unwrap().to_owned()))
 		);
 		assert_eq!(app.session.settings.background.opacity, 65);
+	}
+
+	#[cfg(desktop)]
+	#[test]
+	fn a_background_chosen_in_the_system_dialog_applies_and_a_cancel_keeps_it() {
+		use stencil_window::system::{DialogResult, answer_dialog};
+
+		let dir = tempfile::tempdir().unwrap();
+		let photo = dir.path().join("photo.png");
+		std::fs::write(&photo, b"").unwrap();
+		let mut app = Tern::new(Session::new(Settings::default(), dir.path().to_owned(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let (tx, rx) = flume::bounded(1);
+		app.ui.set_work_wake(stencil_thread::Wake::Channel(tx));
+		prefs::open(&mut app, Some(prefs::Page::Appearance));
+		app.render();
+		app.drain_deferred();
+		for (chosen, kept) in [(Some(&photo), &photo), (None, &photo)] {
+			let input = app
+				.prefs
+				.git
+				.pickers
+				.last()
+				.expect("background picker")
+				.input;
+			let dialog = OpenDialog { pick: Pick::Files, ..OpenDialog::default() };
+			super::super::choose_path(&mut app, input, input, dialog, |app, input| {
+				let prefs = app.prefs.kit;
+				apply_background(&mut app.ui, prefs, input);
+			});
+			let id = app.system.dialogs().next().expect("an open dialog");
+			let files = chosen.into_iter().cloned().collect();
+			answer_dialog(&mut app, id, DialogResult::Open { files, blobs: Vec::new() });
+			let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+			while app.session.settings.background.source.is_none() {
+				rx.recv_deadline(deadline).expect("background resolved");
+				app.poll();
+			}
+			app.drain_deferred();
+			assert_eq!(
+				app.session.settings.background.source,
+				Some(BackgroundSource::File(kept.to_str().unwrap().to_owned()))
+			);
+		}
 	}
 
 	/// Catalog-like `(id, dark)` looks: theme `d` has a dark and a light one.

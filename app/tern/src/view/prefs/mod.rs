@@ -100,6 +100,8 @@ use stencil_ui::{
 	Sheet, Tag, sheet, ui,
 };
 use stencil_window::grammar::Grammar;
+#[cfg(native)]
+use stencil_window::system::{DialogResult, OpenDialog, Pick};
 use tern_carly::schedule::TaskId;
 use tern_icons::Icon;
 
@@ -1773,11 +1775,95 @@ fn path_row(doc: &mut Document, prefs: kit::Prefs, sec: NodeId, label: &str, hin
 	ctl
 }
 
+/// Mounts a path row's field. On a computer a path of this machine also gets
+/// a Choose… button that opens the system's `dialog`; `picked` runs once the
+/// field holds the chosen path.
 #[cfg(native)]
-fn mount_path(app: &mut Tern, ctl: NodeId, opts: &super::git::pathpick::Opts<'_>) -> NodeId {
+fn mount_path(
+	app: &mut Tern,
+	ctl: NodeId,
+	opts: &super::git::pathpick::Opts<'_>,
+	dialog: OpenDialog,
+	picked: fn(&mut Tern, NodeId),
+) -> NodeId {
 	let picker = super::git::pathpick::mount(app, ctl, opts);
 	app.prefs.git.pickers.push(picker);
-	picker.input
+	let input = picker.input;
+	if cfg!(desktop) && matches!(opts.source, crate::browse::Source::Local) {
+		let doc = &mut app.ui;
+		let choose = doc.create(Tag::Button);
+		doc.append(ctl, choose);
+		ui!(patch doc, choose =>
+			<button class="btn sm" on:click={move |doc: &mut Document, _| {
+				let dialog = dialog.clone();
+				defer(doc, move |app| choose_path(app, choose, input, dialog, picked));
+			}}>{tr!("prefs.databases.choose_2")}</button>
+		);
+	}
+	input
+}
+
+/// Opens `dialog` for path field `input`. Only macOS's takes a file or a
+/// folder alike: elsewhere a menu under `anchor` asks which one first.
+#[cfg(native)]
+fn choose_path(
+	app: &mut Tern,
+	anchor: NodeId,
+	input: NodeId,
+	dialog: OpenDialog,
+	picked: fn(&mut Tern, NodeId),
+) {
+	if dialog.pick != Pick::Both || cfg!(target_os = "macos") {
+		open_path_dialog(app, input, dialog, picked);
+		return;
+	}
+	let items =
+		[(tr!("prefs.path.file"), Pick::Files), (tr!("prefs.path.folder"), Pick::Directories)]
+			.into_iter()
+			.map(|(label, pick)| {
+				let dialog = OpenDialog { pick, ..dialog.clone() };
+				stencil_kit::MenuItem::new(label).on_click(move |doc: &mut Document| {
+					let dialog = dialog.clone();
+					defer(doc, move |app| open_path_dialog(app, input, dialog, picked));
+				})
+			})
+			.collect();
+	menus::toggle_below(app, anchor, items);
+}
+
+/// Opens `dialog` where the field's path is and puts the chosen one in it.
+#[cfg(native)]
+fn open_path_dialog(
+	app: &mut Tern,
+	input: NodeId,
+	mut dialog: OpenDialog,
+	picked: fn(&mut Tern, NodeId),
+) {
+	use super::git::pathpick;
+
+	if !app.ui.contains(input) {
+		return;
+	}
+	let home = crate::session::home_dir();
+	let text = app.ui.input_value(input).trim();
+	if !text.is_empty() {
+		let path = pathpick::expand(text, Some(&home));
+		dialog.directory = if dialog.pick == Pick::Directories || text.ends_with('/') {
+			Some(path)
+		} else {
+			path.parent().map(PathBuf::from)
+		};
+	}
+	app.system
+		.open_dialog_then(dialog, move |app: &mut Tern, result| {
+			if let DialogResult::Open { files, .. } = result
+				&& let Some(path) = files.first()
+				&& app.ui.contains(input)
+			{
+				pathpick::set(app, input, &pathpick::tilde(path, Some(&home)));
+				picked(app, input);
+			}
+		});
 }
 
 /// Rebuilds the mounted settings with the latest translations.

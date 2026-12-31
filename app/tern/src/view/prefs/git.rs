@@ -30,6 +30,8 @@ use stencil_kit::{
 	prefs::{self as kit, Steps, actions, save_with, section, segmented, stepper, switch, text},
 };
 use stencil_ui::{Document, Event, EventKind, Key as KeyName, NodeId, Tag, css::Property as P, ui};
+#[cfg(desktop)]
+use stencil_window::system::OpenDialog;
 use tern_icons::Icon;
 
 use super::{At, Tern, TernPrefsModel};
@@ -601,6 +603,9 @@ fn path(
 	let v = get(&model.settings);
 	let ctl = super::path_row(doc, prefs, sec, label, hint);
 	let placeholder = placeholder.to_owned();
+	// Keys live in hidden folders (`~/.ssh`).
+	let dialog =
+		OpenDialog { title: Some(label.to_owned()), show_hidden: true, ..OpenDialog::default() };
 	defer(doc, move |app| {
 		if !app.ui.contains(ctl) {
 			return;
@@ -620,7 +625,7 @@ fn path(
 				save_soon::<TernPrefsModel>(&mut app.ui, prefs, At::Client);
 			}),
 		};
-		super::mount_path(app, ctl, &opts);
+		super::mount_path(app, ctl, &opts, dialog, |_, _| {});
 	});
 }
 

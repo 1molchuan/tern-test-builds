@@ -10,6 +10,8 @@ use stencil_kit::{Switch, SwitchAction};
 #[cfg(desktop)]
 use stencil_ui::Event;
 use stencil_ui::{Document, Modifiers, NodeId, Tag, ui};
+#[cfg(native)]
+use stencil_window::system::{OpenDialog, Pick};
 use tern_icons::Icon;
 
 #[cfg(native)]
@@ -465,7 +467,12 @@ fn start_folder(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 				stencil_kit::prefs::save_soon::<TernPrefsModel>(&mut app.ui, app.prefs.kit, at);
 			}),
 		};
-		super::mount_path(app, ctl, &opts);
+		let dialog = OpenDialog {
+			title: Some(tr!("prefs.pages.start_folder").into_owned()),
+			pick: Pick::Directories,
+			..OpenDialog::default()
+		};
+		super::mount_path(app, ctl, &opts, dialog, |_, _| {});
 	});
 }
 
@@ -1364,7 +1371,14 @@ fn omp_folder(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel, sec
 				stencil_kit::prefs::save_soon::<TernPrefsModel>(&mut app.ui, app.prefs.kit, At::Client);
 			}),
 		};
-		super::mount_path(app, ctl, &opts);
+		let dialog = OpenDialog {
+			title: Some(tr!("prefs.pages.omp_folder").into_owned()),
+			pick: Pick::Directories,
+			// omp's own is under `~/.omp`.
+			show_hidden: true,
+			..OpenDialog::default()
+		};
+		super::mount_path(app, ctl, &opts, dialog, |_, _| {});
 	});
 
 	#[cfg(target_os = "android")]

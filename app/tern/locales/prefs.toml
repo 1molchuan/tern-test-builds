@@ -19935,6 +19935,21 @@ vi = "Mức độ Clear làm mờ màn hình nền phía sau cửa sổ."
 zh-Hans = "设置透明材质对窗口后方桌面的模糊程度。"
 zh-Hant = "設定透明材質對視窗後方桌面的模糊程度。"
 
+[prefs.background.media]
+en = "Images and videos"
+zh-Hans = "图片和视频"
+zh-Hant = "圖片和影片"
+
+[prefs.path.file]
+en = "File…"
+zh-Hans = "文件…"
+zh-Hant = "檔案…"
+
+[prefs.path.folder]
+en = "Folder…"
+zh-Hans = "文件夹…"
+zh-Hant = "資料夾…"
+
 [prefs.background.title]
 en = "Background"
 ar = "الخلفية"
@@ -19977,7 +19992,7 @@ tr = "Arka plan"
 uk = "Тло"
 ur = "پس منظر"
 vi = "Nền"
-zh-Hans = "后台"
+zh-Hans = "背景"
 zh-Hant = "背景"
 
 [prefs.background.source]
@@ -32192,7 +32207,7 @@ tr = "Arka plan"
 uk = "Тло"
 ur = "پس منظر"
 vi = "Nền"
-zh-Hans = "后台"
+zh-Hans = "背景"
 zh-Hant = "背景"
 
 [prefs.databases.cell_color_label]

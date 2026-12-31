@@ -61,9 +61,10 @@ In `settings.json` these are `font_style_bold`, `font_style_italic`,
 
 ## Terminal backgrounds
 
-On desktop, open **Settings › Appearance › Background**. In **Source**,
-type or browse to a local image, animated GIF, video or folder, then press
-Enter or click **Apply**. Paths can start with `~/` for your home folder.
+On desktop, open **Settings › Appearance › Background**. Beside **Source**,
+click **Choose…** and pick a local image, animated GIF, video or folder. You
+can also type its path, which can start with `~/` for your home folder, then
+press Enter or click **Apply**.
 The background appears in every shell and agent chat. **Opacity** starts
 at 20% and affects only the background. **Clear** removes it.
 

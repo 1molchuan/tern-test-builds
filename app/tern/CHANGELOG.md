@@ -117,6 +117,7 @@ versions (`src/changelog.rs`).
 - Pairing a phone no longer lets it log in over SSH too; for phones you paired before, `tern remote doctor --host` says what to do
 - The tab bar's Find button opens the focused block's own find, such as the editor's, and pressing it again closes it
 - Find in the editor, notebooks and diffs shares the scrollback bar’s capsule shape, with centered controls
+- **Choose… in Settings**: pick the terminal background, start folder, omp folder and Git keys in the system's file dialog instead of typing a path
 
 #### omp & agent chats
 
@@ -134,6 +135,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Moving blocks with attached decorations during a view update could freeze the window
+- Background settings were mistranslated in Simplified Chinese (后台 instead of 背景)
 - The terminal Copy shortcut now copies text selected inside full-screen Claude Code and Codex
 - Find opened an empty Find in scrollback over blocks without scrollback, such as files and canvases
 - Typing in a find box moved its buttons as the clear button appeared
