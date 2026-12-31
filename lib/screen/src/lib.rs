@@ -90,7 +90,7 @@ mod mac;
 mod win;
 
 #[cfg(target_os = "linux")]
-pub use linux::hold_restores;
+pub use linux::{hold_restores, leave_virtual_desktop, resume_virtual_desktop};
 pub use mirror::{Layer, Mirror, Region};
 #[cfg(target_os = "macos")]
 pub use video::VideoSurface;
@@ -174,9 +174,11 @@ pub struct Display {
 impl Display {
 	/// The display chosen at the host's Wayland sharing dialog.
 	pub const PORTAL_ID: &'static str = "portal";
-	/// A temporary display the host's desktop makes for the session and
-	/// removes when it ends, for hosts with no monitor on. Listed only where
-	/// the host can make one, and never its main display.
+	/// A display the host makes when asked for it, for hosts with no monitor
+	/// on: a temporary one its desktop adds for the session and removes when
+	/// it ends, or, where nobody is signed in to a desktop, that of a desktop
+	/// the host starts. Listed only where the host can make one, and never
+	/// its main display.
 	pub const VIRTUAL_ID: &'static str = "virtual";
 }
 

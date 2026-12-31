@@ -104,6 +104,18 @@ The screen block's toolbar:
   goes away then, and when the block closes or is hidden. The desktop asks
   for approval the first time, so pick it once while someone can answer at
   the machine; the desktop may remember the answer.
+
+  On a Linux server where nobody is signed in to a desktop, **Virtual
+  display** starts one there, on a screen that exists only in memory
+  (1920 × 1080). It needs Xvfb and a desktop such as Xfce; the block shows the
+  command that installs them when they are missing. No one has to approve it,
+  and other users of the machine can't reach it. The desktop and its programs
+  keep running while the block is hidden or closed, or the connection drops,
+  and every screen block of that machine shows the same one. It ends when you
+  log out of it, when Tern's service on that machine stops, or after 10
+  minutes with no block showing it and no window open in it.
+  Chinese, Japanese and Korean text needs a font there, such as Debian's
+  `fonts-noto-cjk`.
 - **Zoom**: − and + step the zoom; the zoom's menu picks **Fit to block**,
   **Actual size (100%)** or a zoom. A pinch zooms at the pointer. A zoomed
   screen pans with a drag or the scroll wheel while view only, and with the
