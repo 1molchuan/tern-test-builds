@@ -206,6 +206,8 @@ versions (`src/changelog.rs`).
 - Reopened agent chats showed as working until their first turn, and lost their session's title
 - Idle chats went to sleep while a background command or subagent still ran, which stopped it
 - Agent chats that woke from sleep or were opened again went back to the agent's default model and thinking level
+- Agent chats with an unsent draft could fail to wake from sleep with "The program did not resume", every time if the draft held a secret
+- Agent chats woken or restarted in a hidden tab could stop updating until you showed them
 - Stopping an agent with `tern agents` could start leaving its chat instead of ending its turn
 - The shortcuts sheet left out what some shortcuts do
 - Answering a second question in the same turn could freeze the chat with the question still open

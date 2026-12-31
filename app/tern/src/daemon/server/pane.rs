@@ -385,6 +385,8 @@ impl Daemon {
 		}
 		self.windows.checkouts.remove(&pane);
 		self.windows.terminals.remove(&pane);
+		// A program started in its place is told anew ([`Self::tell_sight`]).
+		self.windows.unseen.remove(&pane);
 		self.prompts.close(pane);
 		dropped
 	}

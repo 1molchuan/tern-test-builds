@@ -61,6 +61,12 @@ const SHELL_CHANGED: &str = "its shell became another program";
 const KEPT_SHELL_BUSY: &str = "its kept shell runs another job";
 /// How long the resumed program gets to identify itself and draw.
 const WAKE_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a resumed program that drew gets to be ready for its draft. One
+/// that isn't by then (signed out, say) is pasted it all the same.
+pub(super) const DRAFT_GRACE: Duration = Duration::from_secs(10);
+/// How long its composer gets to show the pasted draft. It may never hold the
+/// same text: a chat asks about a secret in it first.
+pub(super) const ECHO_GRACE: Duration = Duration::from_secs(2);
 /// Maximum memory per pane for input held through a stop or resume.
 pub(super) const HELD_LIMIT: usize = 8 << 20;
 /// The most CPU an idle pane's processes use between scans: one part in
@@ -565,8 +571,10 @@ pub(super) struct WakingPane {
 	pub(super) staging:     Terminal,
 	/// When it started.
 	pub(super) started:     Instant,
-	/// The original draft was sent and awaits a composer update.
-	redrafting:             bool,
+	/// Since when the program, up again, owes its composer the draft.
+	pub(super) drafting:    Option<Instant>,
+	/// When the original draft was pasted; it awaits a composer update.
+	pub(super) redrafted:   Option<Instant>,
 	/// A login shell must have handed the terminal to a new foreground job.
 	interactive:            bool,
 	/// The line its fresh shell is typed at its first prompt.
@@ -1849,6 +1857,9 @@ impl Daemon {
 		self.saves.resume_dirty = true;
 		// Theme changes passed it by while it was not awake.
 		self.refresh_terminal_themes();
+		if was_asleep {
+			self.carry_sight(pane);
+		}
 		self.answered(pane);
 		self.publish_live(pane);
 		self.update_sleep_state(pane);
@@ -2331,6 +2342,9 @@ impl Daemon {
 				}
 			};
 		resize_term(&mut staging, cols, rows, pixels.0, pixels.1);
+		// No window draws it yet, so it acknowledges the program's frames
+		// itself: a program out of frame credit would never show its draft.
+		staging.set_visible(false);
 		if let Some(seed) = seed {
 			let screen = staging.screen_mut();
 			screen.seed_surfaces(seed.surfaces.0, &seed.surfaces.1);
@@ -2386,7 +2400,8 @@ impl Daemon {
 			hibernated,
 			staging,
 			started: Instant::now(),
-			redrafting: false,
+			drafting: None,
+			redrafted: None,
 			interactive,
 			typed,
 			resume_file,
@@ -2412,7 +2427,12 @@ impl Daemon {
 			self.fail_wake(pane, format!("Resume exited with status {status}"));
 			return;
 		}
-		if w.staging.output_closed() || w.started.elapsed() >= WAKE_TIMEOUT {
+		let timeout = if w.drafting.is_some() {
+			WAKE_TIMEOUT + DRAFT_GRACE + ECHO_GRACE
+		} else {
+			WAKE_TIMEOUT
+		};
+		if w.staging.output_closed() || w.started.elapsed() >= timeout {
 			self.fail_wake(pane, "The program did not resume".into());
 			return;
 		}
@@ -2453,24 +2473,24 @@ impl Daemon {
 			};
 			// Restore an unsaved draft only when a writable prompt composer is
 			// focused and empty — never paste into unfocused fields or open
-			// login/ask dialogs.
+			// login/ask dialogs. The program is back whatever becomes of its
+			// draft, so the wait for that ends in a wake, not a failure.
 			if let Some(text) = &meta.draft
 				&& let Some(draft) = surface.composer_draft()
 			{
-				if draft.focused && draft.text.is_empty() && !w.redrafting {
-					// A starting agent can prepend its own saved draft to early
-					// input. Give it frame credit while no window draws staging.
-					if surfaces.composer_unready() {
-						let (key, seq) = (surface.key(), surface.seq());
-						w.staging
-							.respond(|screen| screen.surface_rendered(key, seq));
+				if let Some(pasted) = w.redrafted {
+					if draft.text != *text && pasted.elapsed() < ECHO_GRACE {
 						return;
 					}
-					w.redrafting = true;
+				} else if draft.focused && draft.text.is_empty() {
+					// A starting agent can prepend its own saved draft to early
+					// input.
+					let since = *w.drafting.get_or_insert_with(Instant::now);
+					if surfaces.composer_unready() && since.elapsed() < DRAFT_GRACE {
+						return;
+					}
+					w.redrafted = Some(Instant::now());
 					w.staging.paste(text, Vec::new());
-					return;
-				}
-				if w.redrafting && draft.text != *text {
 					return;
 				}
 			}
@@ -2538,6 +2558,7 @@ impl Daemon {
 		self.saves.dirty = true;
 		self.saves.resume_dirty = true;
 		tracing::info!(pane, "pane awake");
+		self.carry_sight(pane);
 		self.prompt_open(pane);
 		self.answered(pane);
 		self.publish_live(pane);

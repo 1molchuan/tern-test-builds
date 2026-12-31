@@ -605,35 +605,52 @@ impl Daemon {
 			.collect();
 		drop(windows);
 		for (pane, seen) in changed {
-			let Some(p) = self.panes.get_mut(&pane) else {
-				self.windows.unseen.remove(&pane);
-				continue;
-			};
-			// While no window shows the pane, the daemon's own screen
-			// acknowledges TSP frames as they apply (and reports ?2033
-			// visibility), so programs never stall on credits when mirrors
-			// are paused, unsynced, occluded or detached.
-			p.term.set_visible(seen);
-			let live = p
-				.term
-				.screen()
-				.surfaces()
-				.live()
-				.map(|s| (s.key(), s.id().to_owned()));
-			if seen {
-				self.windows.unseen.remove(&pane);
-			} else {
-				self
-					.windows
-					.unseen
-					.insert(pane, live.as_ref().map(|(key, _)| *key));
-			}
-			let Some((_, sf)) = live else {
-				continue;
-			};
-			let event = serde_json::json!({"ev": "visible", "sf": sf, "visible": seen});
-			p.term.respond(|s| s.surface_event(&event));
+			self.tell_pane_sight(pane, seen);
 		}
+	}
+
+	/// Pane `pane` has another terminal than the one last told whether a
+	/// window shows the pane: its program woke, or its kept shell took the
+	/// pane back. Its surface counts as seen until told otherwise.
+	pub(super) fn carry_sight(&mut self, pane: u64) {
+		if self.windows.unseen.contains_key(&pane) {
+			self.tell_pane_sight(pane, false);
+		} else if let Some(p) = self.panes.get_mut(&pane) {
+			p.term.set_visible(true);
+		}
+	}
+
+	/// Tells pane `pane`'s terminal and live surface whether a window shows
+	/// the pane (`seen`).
+	fn tell_pane_sight(&mut self, pane: u64, seen: bool) {
+		let Some(p) = self.panes.get_mut(&pane) else {
+			self.windows.unseen.remove(&pane);
+			return;
+		};
+		// While no window shows the pane, the daemon's own screen
+		// acknowledges TSP frames as they apply (and reports ?2033
+		// visibility), so programs never stall on credits when mirrors
+		// are paused, unsynced, occluded or detached.
+		p.term.set_visible(seen);
+		let live = p
+			.term
+			.screen()
+			.surfaces()
+			.live()
+			.map(|s| (s.key(), s.id().to_owned()));
+		if seen {
+			self.windows.unseen.remove(&pane);
+		} else {
+			self
+				.windows
+				.unseen
+				.insert(pane, live.as_ref().map(|(key, _)| *key));
+		}
+		let Some((_, sf)) = live else {
+			return;
+		};
+		let event = serde_json::json!({"ev": "visible", "sf": sf, "visible": seen});
+		p.term.respond(|s| s.surface_event(&event));
 	}
 
 	/// Whether a window of the daemon's own user ([`ClientKind::Window`]:

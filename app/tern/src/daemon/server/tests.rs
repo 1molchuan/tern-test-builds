@@ -7333,6 +7333,17 @@ fn chat_program() {
 	}
 	let mut line = String::new();
 	while std::io::stdin().read_line(&mut line).unwrap() > 0 {
+		// Its surface listens: Tern's events are no text of the user's.
+		while let Some(at) = line.find("\x1b_tsp;") {
+			let end = at + line[at..].find("\x1b\\").unwrap() + 2;
+			let event: String = line.drain(at..end).collect();
+			let mut events = std::fs::File::options()
+				.create(true)
+				.append(true)
+				.open("events")
+				.unwrap();
+			writeln!(events, "{event}").unwrap();
+		}
 		std::fs::write("received", &line).unwrap();
 		if resumed {
 			std::fs::write("delivered", &line).unwrap();
@@ -8975,6 +8986,139 @@ mod hibernation {
 			let input = std::fs::read_to_string(&delivered).unwrap();
 			std::fs::remove_file(&delivered).unwrap();
 			assert_eq!(input.matches("draft").count(), usize::from(restored.is_empty()), "{input:?}");
+		}
+	}
+
+	/// Frame `seq` of a chat whose focused composer holds `text`.
+	fn composer_frame(seq: u64, text: &str, sendable: bool) -> String {
+		let frame = serde_json::json!({"sf": "s1", "s": seq, "ops": [
+			["set", "ed", {"text": text, "sendable": sendable}], ["focus", "ed"]
+		]});
+		format!("\x1b_tsp;f;{frame}\x1b\\")
+	}
+
+	/// A daemon whose sleeping pane 7 holds an unsent draft: the chat that
+	/// resumes it shows an empty composer, `ready` to send or not.
+	fn asleep_with_a_draft(dir: &Path, ready: bool) -> (Wakeup, Daemon, Frames) {
+		let command = format!("stty raw -echo; exec {CHAT_PROGRAM}");
+		let (wakeup, mut daemon, window, _) = sleepy_daemon(dir, &command);
+		let startup = String::from_utf8(chat_surface(1)).unwrap();
+		let hello = "\x1b_tsp;q;{\"q\":\"hello\",\"v\":[1],\"features\":[\"send\"]}\x1b\\";
+		std::fs::write(
+			dir.join("chat.tsp"),
+			format!("{startup}{hello}{}", composer_frame(2, "", ready)),
+		)
+		.unwrap();
+		daemon.begin_hibernate(7).unwrap();
+		settle_sleep(&mut daemon, &wakeup);
+		(wakeup, daemon, window)
+	}
+
+	/// The waking pane 7.
+	fn waking(daemon: &mut Daemon) -> &mut WakingPane {
+		match &mut daemon.panes.get_mut(&7).unwrap().sleep {
+			Sleep::Waking(w) => w,
+			_ => panic!("the pane is not waking"),
+		}
+	}
+
+	/// The text the resumed chat read, once a line ended it.
+	fn read_by_the_chat(daemon: &mut Daemon, wakeup: &Wakeup, dir: &Path) -> String {
+		let delivered = dir.join("delivered");
+		daemon.request(1, Request::Input { pane: 7, bytes: Bytes::from_static(b"!\n") });
+		run_until(daemon, wakeup, &[], |_, _| {
+			std::fs::read(&delivered).is_ok_and(|bytes| bytes.ends_with(b"!\n"))
+		});
+		std::fs::read_to_string(&delivered).unwrap()
+	}
+
+	/// A chat sends only so many frames unacknowledged. One that updated
+	/// itself between taking the draft and showing it had none left, and its
+	/// wake failed.
+	#[test]
+	fn a_waking_chat_never_runs_out_of_frame_credit() {
+		let dir = tempfile::tempdir().unwrap();
+		let (wakeup, mut daemon, _window) = asleep_with_a_draft(dir.path(), true);
+		daemon.wake(7).unwrap();
+		run_until(
+			&mut daemon,
+			&wakeup,
+			&[],
+			|daemon, _| matches!(&daemon.panes[&7].sleep, Sleep::Waking(w) if w.redrafted.is_some()),
+		);
+		let staging = &mut waking(&mut daemon).staging;
+		staging.respond(|s| s.feed(composer_frame(3, "", true).as_bytes()));
+		staging.respond(|s| s.feed(composer_frame(4, "draft", true).as_bytes()));
+		daemon.poll_sleepers();
+		assert!(daemon.panes[&7].sleep.is_awake(), "its composer shows the draft");
+		assert!(daemon.panes[&7].term.screen().visibility(), "windows draw and acknowledge it now");
+		read_by_the_chat(&mut daemon, &wakeup, dir.path());
+		let events = std::fs::read_to_string(dir.path().join("events")).unwrap();
+		let acked = |seq: u64| {
+			events
+				.lines()
+				.filter_map(|line| line.strip_prefix("\x1b_tsp;e;")?.strip_suffix("\x1b\\"))
+				.filter_map(|json| serde_json::from_str::<serde_json::Value>(json).ok())
+				.any(|event| event["ev"] == "ack" && event["s"] == seq)
+		};
+		assert!(acked(3) && acked(4), "{events:?}");
+	}
+
+	#[test]
+	fn a_pane_woken_or_restarted_out_of_sight_still_acknowledges_its_frames() {
+		let dir = tempfile::tempdir().unwrap();
+		let (wakeup, mut daemon, _window) = asleep_with_a_draft(dir.path(), true);
+		daemon.request(1, Request::Shown { panes: Vec::new() });
+		daemon.wake(7).unwrap();
+		run_until(
+			&mut daemon,
+			&wakeup,
+			&[],
+			|daemon, _| matches!(&daemon.panes[&7].sleep, Sleep::Waking(w) if w.redrafted.is_some()),
+		);
+		waking(&mut daemon)
+			.staging
+			.respond(|s| s.feed(composer_frame(3, "draft", true).as_bytes()));
+		daemon.poll_sleepers();
+		assert!(daemon.panes[&7].sleep.is_awake());
+		assert!(!daemon.panes[&7].term.screen().visibility(), "woken where no window shows it");
+		let spawn = shell(dir.path(), &["-c", "exec /bin/cat"]);
+		daemon.request(1, Request::RestartPane { id: 10, spawn });
+		assert!(!daemon.panes[&7].term.screen().visibility(), "restarted where no window shows it");
+		daemon.request(1, Request::Shown { panes: vec![7] });
+		assert!(daemon.panes[&7].term.screen().visibility(), "in sight again");
+	}
+
+	/// A signed-out chat never gets ready, and one asking about a secret in
+	/// the draft never shows it: both are up, and a wake that failed for the
+	/// draft would leave the pane asleep for good.
+	#[test]
+	fn a_draft_its_chat_does_not_take_back_never_fails_the_wake() {
+		for ready in [true, false] {
+			let dir = tempfile::tempdir().unwrap();
+			let (wakeup, mut daemon, _window) = asleep_with_a_draft(dir.path(), ready);
+			daemon.wake(7).unwrap();
+			run_until(
+				&mut daemon,
+				&wakeup,
+				&[],
+				|daemon, _| matches!(&daemon.panes[&7].sleep, Sleep::Waking(w) if w.drafting.is_some()),
+			);
+			let ago = |wait: Duration| Some(Instant::now().checked_sub(wait).unwrap());
+			if !ready {
+				daemon.poll_sleepers();
+				let w = waking(&mut daemon);
+				assert!(w.redrafted.is_none(), "it may still load a draft of its own");
+				w.drafting = ago(DRAFT_GRACE);
+				daemon.poll_sleepers();
+			}
+			let w = waking(&mut daemon);
+			assert!(w.redrafted.is_some());
+			w.redrafted = ago(ECHO_GRACE);
+			daemon.poll_sleepers();
+			assert!(daemon.panes[&7].sleep.is_awake(), "ready: {ready}");
+			let read = read_by_the_chat(&mut daemon, &wakeup, dir.path());
+			assert_eq!(read.matches("draft").count(), 1, "{read:?}");
 		}
 	}
 
