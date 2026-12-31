@@ -4544,17 +4544,14 @@ impl Connection {
             // vulnerable to an attacker faking a migration at the right time and then we'd
             // be unable to send the CONNECTION_CLOSE to the real remote.
             //
-            // stencil patch: a server does the 2nd, as `path_congestion_check` holds its
-            // closes to the anti-amplification limit too. A ClientHello with a post-quantum
-            // key share takes two datagrams, so a handshake it fails (no common ALPN) closes
-            // here, before the address is validated, and not in `Endpoint::accept`: the
-            // client was told nothing and dialed until its idle timeout.
-            let bounded = self.side.is_server();
+            // stencil patch (upstream #943): while the Initial keys exist no migration is
+            // possible, so an unvalidated path is the original one and the anti-amplification
+            // limit bounds the close.
             if self
                 .paths
                 .get(&path_id)
                 .map(|p| {
-                    (p.data.validated || bounded)
+                    (p.data.validated || self.crypto_state.has_keys(EncryptionLevel::Initial))
                         && p.data.network_path.is_probably_same_path(&network_path)
                 })
                 .unwrap_or(false)

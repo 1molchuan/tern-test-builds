@@ -1,21 +1,26 @@
 //! The language chip in a mounted editor: the menu opens on the chip,
 //! inside the pane, and choosing rewrites only the fence's info.
 
-use stencil_ui::Key;
+use stencil_ui::{Key, gfx::Rect};
 
 use super::{LANGS, choose};
 use crate::markdown::tests::{App, app, frame};
 
 const DOC: &str = "Code:\n\n```rust title=\"a.rs\"\nfn main() {}\n```\n\nAfter.\n";
 
-/// Clicks the chip of the code block at `pos`.
-fn click_chip(app: &mut App, pos: usize) {
-	let r = app.with(|md, ui, _| {
+/// Where the chip of the code block at `pos` is drawn.
+fn chip_rect(app: &mut App, pos: usize) -> Rect {
+	app.with(|md, ui, _| {
 		let dom = md.editor.view().node_dom(pos).expect("drawn");
 		let head = ui.children(dom).first().copied().expect("head");
 		let chip = ui.children(head).first().copied().expect("label");
 		ui.rect_now(chip).raw()
-	});
+	})
+}
+
+/// Clicks the chip of the code block at `pos`.
+fn click_chip(app: &mut App, pos: usize) {
+	let r = chip_rect(app, pos);
 	app.click(r.x + r.w / 2.0, r.y + r.h / 2.0);
 	frame(app, 50.0);
 	// The menu takes the focus once the press is done.
@@ -47,6 +52,75 @@ fn choosing_a_language_rewrites_only_the_fence_info() {
 	choose(&mut app.ui, app.md.root(), k);
 	assert!(app.md().chrome.language.is_none());
 	assert_eq!(app.text(), DOC.replace("```rust", "```python"));
+}
+
+/// The menu was placed at its capped height, then grew to the whole room
+/// above the chip: over the block and past the pane's foot. The block is
+/// drawn again before the menu is placed, as when its highlights land then:
+/// the menu was left where it was made, below the text, and revealing its
+/// row scrolled the document, which closed it.
+#[test]
+fn the_menu_of_a_block_near_the_foot_opens_above_it_inside_the_pane() {
+	let filler = "Text.\n\n".repeat(16);
+	let mut app = app(&format!("{filler}```rust\nfn main() {{}}\n```\n"));
+	let pos = app.with(|md, _, _| {
+		let doc = &md.editor.state().doc;
+		(0..16).map(|i| doc.child(i).node_size()).sum()
+	});
+	let r = chip_rect(&mut app, pos);
+	app.click(r.x + r.w / 2.0, r.y + r.h / 2.0);
+	app.with(|md, ui, _| {
+		let hooks = crate::markdown::hooks(ui, md.root);
+		md.editor
+			.view_mut()
+			.redraw(ui, pos, &mut md.kit.views(&hooks));
+	});
+	frame(&mut app, 50.0);
+	app.ui.run_callbacks();
+	frame(&mut app, 66.0);
+	app.with(|md, ui, _| {
+		let menu = md
+			.chrome
+			.language
+			.as_ref()
+			.expect("opening it does not scroll the document, which closes it");
+		let pop = ui.rect_now(menu.pop).raw();
+		let pane = crate::markdown::chrome::place::pane(ui, md.root);
+		let block = md.editor.view().node_dom(pos).expect("drawn");
+		let block = ui.rect_now(block).raw();
+		assert!(pane.bottom() - block.y < pop.h, "{block:?} has no room below in {pane:?}");
+		assert!(pop.y >= pane.y && pop.bottom() <= block.y + 8.0, "{pop:?} over {block:?}");
+	});
+}
+
+/// A grammar the user installed was highlighted but never offered.
+#[test]
+fn the_users_own_grammars_are_offered() {
+	let file =
+		std::env::temp_dir().join(format!("stencil-lang-{}.sublime-syntax", std::process::id()));
+	std::fs::write(
+		&file,
+		"%YAML 1.2\n---\nname: Systemd\nfile_extensions: [service]\nscope: \
+		 source.systemd\ncontexts:\n  main:\n    - match: '^\\['\n      scope: keyword.section\n",
+	)
+	.expect("a grammar");
+	stencil_highlight::user_syntaxes(vec![file.clone()]);
+	let mut app = app(DOC);
+	let pos = code_pos(&mut app);
+	click_chip(&mut app, pos);
+	std::fs::remove_file(&file).expect("removed");
+	let k = app
+		.md()
+		.chrome
+		.language
+		.as_ref()
+		.expect("open")
+		.langs
+		.iter()
+		.position(|lang| lang == "systemd")
+		.expect("listed");
+	choose(&mut app.ui, app.md.root(), k);
+	assert_eq!(app.text(), DOC.replace("```rust", "```systemd"));
 }
 
 #[test]

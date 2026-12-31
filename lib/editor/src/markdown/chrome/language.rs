@@ -1,7 +1,8 @@
 //! Code blocks' language chip: the language label in a code block's head
 //! is a chip; pressing it opens a menu of languages under it, and choosing
 //! one rewrites the block's info string (its first word; the rest of the
-//! info string stays).
+//! info string stays). The menu lists common languages and those of the
+//! user's own grammars ([`stencil_highlight::user_languages`]).
 //!
 //! A host that can give the menu more languages
 //! ([`EditorPolicy::adds_languages`]) gets an "Add a language…" last row,
@@ -27,12 +28,13 @@ use crate::{
 	markdown::{
 		MarkdownEditor, MarkdownHandle,
 		input::{report, with},
+		nodes::child_with,
 	},
 };
 
-/// The languages the menu offers (the info string written; empty: plain
-/// text).
-pub(in crate::markdown) const LANGS: &[&str] = &[
+/// The languages the menu always offers (the info string written; empty:
+/// plain text).
+const LANGS: &[&str] = &[
 	"",
 	"bash",
 	"c",
@@ -78,6 +80,16 @@ pub(in crate::markdown) struct Menu {
 	pos:   usize,
 }
 
+/// The languages the menu offers: [`LANGS`] and the user grammars', sorted
+/// (plain text first).
+fn offered() -> Vec<String> {
+	let mut langs: Vec<String> = LANGS.iter().map(|&lang| lang.to_owned()).collect();
+	langs.extend(stencil_highlight::user_languages());
+	langs.sort_unstable();
+	langs.dedup();
+	langs
+}
+
 /// A press in the document: on a code block's chip it opens the menu, or
 /// closes it when it is that block's; on the menu it is the menu's.
 pub(super) fn press(
@@ -104,6 +116,14 @@ pub(super) fn press(
 	let chip = ui.closest(target, ".code-head > span").unwrap_or(target);
 	open(ed, ui, pos, chip, adds);
 	true
+}
+
+/// The chip of the code block at `pos` as drawn now: a block drawn again
+/// (its highlights landing, say) has another than the one pressed.
+fn chip_at(ed: &MarkdownEditor, ui: &Document, pos: usize) -> Option<NodeId> {
+	let dom = ed.editor.view().node_dom(pos)?;
+	let head = child_with(ui, dom, "code-head")?;
+	ui.children(head).first().copied()
 }
 
 /// The code block whose chip is `target` (the position before it).
@@ -149,7 +169,7 @@ pub(in crate::markdown) fn open(
 		return;
 	};
 	let current = node.attrs().language().unwrap_or("").to_owned();
-	let mut langs: Vec<String> = LANGS.iter().map(|&l| l.to_owned()).collect();
+	let mut langs = offered();
 	if !langs.iter().any(|l| l.eq_ignore_ascii_case(&current)) {
 		langs.insert(1, current.clone());
 	}
@@ -219,7 +239,15 @@ pub(in crate::markdown) fn open(
 		})
 		.attach(ui, pop);
 	ed.chrome.language = Some(Menu { pop, layer, langs, add, index, pos });
-	put(ed, ui, pop, move |ui| ui.contains(chip).then(|| ui.rect_now(chip).raw()));
+	put(ed, ui, pop, move |ui| {
+		MarkdownHandle::from_root(root).with_view(ui, |ui, ed| {
+			let chip = chip_at(ed, ui, pos);
+			if chip.is_none() && ed.chrome.language.as_ref().is_some_and(|m| m.pop == pop) {
+				close(ed, ui);
+			}
+			chip.map(|chip| ui.rect_now(chip).raw())
+		})?
+	});
 	// After the press that opened it, which focuses the document.
 	ui.after_layout(list.root, move |ui| {
 		list.select(ui, Some(index), ListboxReveal::Nearest);

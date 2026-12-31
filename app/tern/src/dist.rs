@@ -33,10 +33,7 @@ pub(crate) const CONFIG: Config<'static> = Config {
 		(Some(origin), Some(key)) => Some((origin, key)),
 		_ => None,
 	},
-	marker: match option_env!("TERN_DIST_MARKER") {
-		Some(marker) => marker,
-		None => "orch",
-	},
+	marker: tern_plugins::version::DIST_MARKER,
 };
 
 /// The product a distribution replaces.

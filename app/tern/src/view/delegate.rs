@@ -290,9 +290,8 @@ fn choices(s: &Session, origin: u64, query: &str) -> Vec<Choice> {
 			let title = agent_panel::title(pane);
 			let tab = agent_panel::tab_name(s, pane);
 			let program = pane
-				.status_app()
-				.or_else(|| pane.term.as_ref()?.screen().surfaces().app())
-				.map_or_else(|| pane.program_name(), str::to_owned);
+				.with_screen_summary(|s| s.status_app.or(s.app).map(str::to_owned))
+				.unwrap_or_else(|| pane.program_name());
 			if !matches(&format!("{title} {program} {} {}", host.name, s.place(pane).label))
 				&& !tab.is_some_and(matches)
 			{

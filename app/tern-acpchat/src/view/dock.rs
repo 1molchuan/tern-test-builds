@@ -363,7 +363,9 @@ pub fn nodes(cx: &Dock<'_>, dialog: Option<Node<Msg>>) -> Vec<Node<Msg>> {
 
 /// The composer's column (a layout transition, so the dialog fades in over
 /// the composer and, answered, sinks back into it): the question the agent
-/// waits on in `omp.dock.dialog`, then the composer.
+/// waits on in `omp.dock.dialog`, then the composer. A question is put aside
+/// with its own Hide ([`crate::overlay::hide_button`]), which gives the
+/// composer the keys, so the view's collapse of docked questions stays off.
 fn column(cx: &Dock<'_>, dialog: Option<Node<Msg>>) -> Node<Msg> {
 	let mut col = ui::col().key("composer").transition(ui::Transition::Layout);
 	if let Some(dialog) = dialog {
@@ -372,6 +374,7 @@ fn column(cx: &Dock<'_>, dialog: Option<Node<Msg>>) -> Node<Msg> {
 				.key("dialog")
 				.role("omp.dock.dialog")
 				.motion_key("dialog")
+				.prop("collapses", false)
 				.child(dialog),
 		);
 	}

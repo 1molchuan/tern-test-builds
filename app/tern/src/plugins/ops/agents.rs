@@ -106,18 +106,10 @@ pub fn chat(pane: &Pane) -> Option<&Surface> {
 		.find(|surface| surface.chat())
 }
 
+/// The last reply in `pane`'s chat, whatever it says.
 #[cfg(native)]
 pub(crate) fn last_reply(pane: &Pane) -> Option<&Node> {
-	let doc = chat(pane)?.doc();
-	fn last<'a>(doc: &'a Document, node: &'a Node) -> Option<&'a Node> {
-		for child in node.children().iter().rev().filter_map(|id| doc.get(id)) {
-			if let Some(reply) = last(doc, child) {
-				return Some(reply);
-			}
-		}
-		(part::chat(node) == Some(part::Chat::Reply)).then_some(node)
-	}
-	last(doc, doc.get("main")?)
+	chat(pane)?.doc().chat_last_reply()
 }
 
 /// A prompt or reply in a chat transcript, in the order it shows.
@@ -406,7 +398,11 @@ pub(crate) fn last_answer(pane: &Pane, turn: bool) -> Option<String> {
 			_ => {},
 		}
 		for child in node.children().iter().rev().filter_map(|id| doc.get(id)) {
-			walk(doc, child, turn)?;
+			// A branch without a reply (the body of a rewound turn) says
+			// nothing, but may hold the prompt a turn's answer ends at.
+			if turn || child.subtree_replies() != 0 {
+				walk(doc, child, turn)?;
+			}
 		}
 		Continue(())
 	}

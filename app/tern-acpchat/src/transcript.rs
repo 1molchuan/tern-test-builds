@@ -224,7 +224,9 @@ pub struct Session {
 	pub goal:     Option<Goal>,
 	/// Plan windows arrive one at a time, independently of context usage.
 	pub limits:   Limits,
-	/// When the agent compacts the context on its own, when known.
+	/// When the agent compacts the context on its own, when known: by its
+	/// rule and the user's settings for it, or as Claude says in a
+	/// `usage_update` ([`ext::auto_compact`]) or its `/context` report.
 	pub compacts: Option<Compacts>,
 	/// The agent's `PromptResponse.usage` adds up over the session (Copilot)
 	/// rather than being the prompt's own.
@@ -1908,6 +1910,15 @@ impl Transcript {
 				let size = self.window(u.size);
 				self.session.usage = Some(Usage { used: u.used, size });
 				self.session.outdated = false;
+				// Where Claude says it compacts marks the gauge, which stays
+				// the window's.
+				match ext::auto_compact(u.meta.as_ref()) {
+					Some(ext::AutoCompact::At(tokens)) => {
+						self.session.compacts = Some(Compacts::Limit(1.0, tokens));
+					},
+					Some(ext::AutoCompact::Off) => self.session.compacts = None,
+					None => {},
+				}
 				self.measure_compaction(u.used, size);
 				return Effect::Usage;
 			},

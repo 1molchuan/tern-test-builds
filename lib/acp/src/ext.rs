@@ -17,6 +17,8 @@
 //!   over the limit with -32003 ([`QuotaExceeded`]).
 //! - Tokens per model call: `token_usage` updates ([`CallUsage`]), only for
 //!   clients that declare `session.tokenUsage`.
+//! - Auto-compaction: Claude's `usage_update._meta.claudeCode.autoCompact`
+//!   `{enabled, threshold}` ([`auto_compact`]).
 //! - Subagents: `session/update`s tagged `subagent_spawned`
 //!   `{subagentSessionId, name, task, prompt?}` and `subagent_state_update`
 //!   `{subagentSessionId, state}` on the owner session.
@@ -457,6 +459,29 @@ impl RateLimit {
 			resets_at: limit.get("resetsAt").and_then(Value::as_i64),
 		}
 	}
+}
+
+/// What Claude Code says of compacting the session by itself
+/// ([`auto_compact`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoCompact {
+	/// It doesn't.
+	Off,
+	/// It does once the context holds this many tokens.
+	At(u64),
+}
+
+/// Whether Claude Code compacts the session by itself, and at how many
+/// tokens, from a `usage_update`'s `_meta.claudeCode.autoCompact`. `None`
+/// when it says neither: no such key, or one that is on without a positive
+/// threshold.
+pub fn auto_compact(meta: Option<&acp::Meta>) -> Option<AutoCompact> {
+	let auto = meta?.get("claudeCode")?.get("autoCompact")?;
+	if !auto.get("enabled")?.as_bool()? {
+		return Some(AutoCompact::Off);
+	}
+	let tokens = auto.get("threshold")?.as_u64()?;
+	(tokens > 0).then_some(AutoCompact::At(tokens))
 }
 
 /// `quota/status` (request): the account's quota snapshot ([`QuotaStatus`]).
