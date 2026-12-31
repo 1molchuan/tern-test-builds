@@ -12,9 +12,11 @@
 //! A whole code span may be one; in text, one stands between a left
 //! boundary (the start, whitespace, `(`, `[`, `"`, `'`) and a right one (the
 //! end, whitespace, `)`, `]`, `"`, `'`, `,`, `.`, `;`, `:`, `!`, `?`), the
-//! punctuation outside it.
+//! punctuation outside it. Full-width punctuation is either.
 
 use std::{borrow::Cow, fmt::Write as _, ops::Range};
+
+use stencil_i18n::is_cjk_punct;
 
 use crate::is_artifact_path;
 
@@ -67,7 +69,7 @@ pub(crate) fn bare(s: &str, at: usize) -> Option<(Location, usize)> {
 	let left = s[..at]
 		.chars()
 		.next_back()
-		.is_none_or(|c| c.is_whitespace() || matches!(c, '(' | '[' | '"' | '\''));
+		.is_none_or(|c| c.is_whitespace() || matches!(c, '(' | '[' | '"' | '\'') || is_cjk_punct(c));
 	if !left {
 		return None;
 	}
@@ -76,6 +78,7 @@ pub(crate) fn bare(s: &str, at: usize) -> Option<(Location, usize)> {
 		let right = s[end..].chars().next().is_none_or(|c| {
 			c.is_whitespace()
 				|| matches!(c, ')' | ']' | '"' | '\'' | ',' | '.' | ';' | ':' | '!' | '?')
+				|| is_cjk_punct(c)
 		});
 		if right {
 			found = end;
@@ -240,5 +243,30 @@ mod tests {
 		let at = s.find("c.rs").expect("c.rs");
 		let (loc, end) = bare(s, at).expect("grep form");
 		assert_eq!((loc.line, loc.col, &s[at..end]), (5, None, "c.rs:5"));
+	}
+	#[test]
+	fn full_width_punctuation_bounds_a_bare_location() {
+		for mark in "，。、；：！？（）「」『』【】《》〈〉〔〕［］｛｝～．｡､“”".chars()
+		{
+			for (written, path) in [
+				("src/a.rs:3", "src/a.rs"),
+				("src/a.rs:3:7", "src/a.rs"),
+				("./b.ts:10-20", "./b.ts"),
+				("c.rs:7–9", "c.rs"),
+			] {
+				for rest in ["然后", "ok", " ok", ""] {
+					let s = format!("{mark}{written}{mark}{rest}");
+					let (loc, end) = bare(&s, mark.len_utf8()).unwrap_or_else(|| panic!("{s}"));
+					assert_eq!((&s[loc.path], end), (path, mark.len_utf8() + written.len()), "{s}");
+				}
+			}
+		}
+		// Letters go on with the text around it, as before.
+		for not in ["src/a.rs:3行", "见src/a.rs:3"] {
+			let at = not.find("src").expect("the path");
+			assert!(bare(not, at).is_none(), "{not}");
+		}
+		// The whole of a code span is one or it is not.
+		assert!(location("src/a.rs:3，").is_none());
 	}
 }

@@ -12,9 +12,13 @@
 //!
 //! Beyond kitty, two shapes written without a scheme are URLs too, opened as
 //! `http://`: a `www.` host at a word start (as chat markdown links it) and
-//! `localhost` or `127.0.0.1` followed by a port.
+//! `localhost` or `127.0.0.1` followed by a port. And full-width punctuation
+//! ends a URL, as it does in chat markdown: Chinese and Japanese go on right
+//! after it (`https://x.cn/1，然后`), while their letters may be in one.
 
 use std::borrow::Cow;
+
+use stencil_i18n::is_cjk_punct;
 
 use super::{
 	Screen,
@@ -54,7 +58,8 @@ pub struct CellUrl {
 struct Row<'a> {
 	/// The row's cells.
 	cells:   &'a [Cell],
-	/// Grid columns.
+	/// Grid columns, without the one a wide character left blank when it did
+	/// not fit and wrapped: the text goes straight on below.
 	cols:    usize,
 	/// Whether the row's text continues on the next one.
 	wrapped: bool,
@@ -279,7 +284,17 @@ impl Screen {
 			return None;
 		}
 		let line = self.line_at_range(y)?;
-		Some(Row { cells: line.cells(), cols: self.cols, wrapped: line.wrapped })
+		let (cells, mut cols) = (line.cells(), self.cols);
+		if line.wrapped
+			&& cells.get(cols - 1).is_none_or(|cell| cell.is_blank())
+			&& self
+				.line_at_range(y + 1)
+				.and_then(|next| next.cells().first())
+				.is_some_and(|cell| cell.width() == Width::Wide)
+		{
+			cols -= 1;
+		}
+		Some(Row { cells, cols, wrapped: line.wrapped })
 	}
 
 	/// Whether `ch` may not appear in a URL (`url_excluded_characters`).
@@ -323,9 +338,10 @@ impl Screen {
 			|| cp & 0xffff >= 0xfffe)
 	}
 
-	/// Whether `ch` may appear in a URL.
+	/// Whether `ch` may appear in a URL: legal there, no full-width
+	/// punctuation (the sentence around the URL) and not excluded.
 	fn url_char(&self, ch: char) -> bool {
-		Self::url_legal(ch) && !self.url_excluded(ch)
+		Self::url_legal(ch) && (ch.is_ascii() || !is_cjk_punct(ch)) && !self.url_excluded(ch)
 	}
 
 	/// Whether `ch` may appear in the hostname part of a URL (IPv6 literals
@@ -353,6 +369,9 @@ impl Screen {
 			.row(y + 1)
 			.is_some_and(|next| self.row_starts_with_url_chars(&next, true));
 		let sentinel = Self::url_sentinel(&row, start);
+		if Self::closed_before(&row, start, x, sentinel) {
+			return None;
+		}
 		let last_hostname = Self::last_hostname_char_pos(&row, start);
 		let end =
 			self.url_end_at(&row, x, true, sentinel, next_starts, x <= last_hostname, last_hostname);
@@ -372,7 +391,7 @@ impl Screen {
 		}
 		let start = self.bare_url_start_at(y, &row, x)?;
 		let sentinel = Self::url_sentinel(&row, start);
-		if sentinel != '\0' && (start..=x).any(|col| row.ch(col) == sentinel) {
+		if Self::closed_before(&row, start, x, sentinel) {
 			return None;
 		}
 		let next_starts = self
@@ -588,8 +607,15 @@ impl Screen {
 			'[' => ']',
 			'{' => '}',
 			'<' => '>',
+			'‘' => '’',
 			_ => '\0',
 		}
+	}
+
+	/// Whether the URL from `start` stopped at its `sentinel` at or before
+	/// `x`, which is then past it.
+	fn closed_before(row: &Row<'_>, start: usize, x: usize, sentinel: char) -> bool {
+		sentinel != '\0' && (start..=x).any(|col| row.ch(col) == sentinel)
 	}
 
 	/// Whether the row starts with characters a URL could continue into.
@@ -824,14 +850,12 @@ const fn is_punctuation(ch: char) -> bool {
 				| '}'
 		);
 	}
-	matches!(cp,
-		0xa1 | 0xa7 | 0xab | 0xb6 | 0xb7 | 0xbb | 0xbf
-		| 0x2010..=0x2027 | 0x2030..=0x205e
-		| 0x2e00..=0x2e4f
-		| 0x3001..=0x3003 | 0x3008..=0x3011 | 0x3014..=0x301f | 0x3030 | 0x303d
-		| 0xfe10..=0xfe19 | 0xfe30..=0xfe52 | 0xfe54..=0xfe61 | 0xfe63 | 0xfe68 | 0xfe6a..=0xfe6b
-		| 0xff01..=0xff03 | 0xff05..=0xff0a | 0xff0c..=0xff0f | 0xff1a..=0xff1b | 0xff1f..=0xff20
-		| 0xff3b..=0xff3d | 0xff3f | 0xff5b | 0xff5d | 0xff5f..=0xff65)
+	is_cjk_punct(ch)
+		|| matches!(cp,
+			0xa1 | 0xa7 | 0xab | 0xb6 | 0xb7 | 0xbb | 0xbf
+			| 0x2010..=0x2027 | 0x2030..=0x205e
+			| 0x2e00..=0x2e4f
+			| 0x3030 | 0x303d)
 }
 
 #[cfg(test)]
@@ -978,6 +1002,82 @@ mod tests {
 		detect_here("http://[::1]:8080", "http://[::1]:8080");
 		detect_here("http://[::1]:8080/x", "http://[::1]:8080/x");
 		detect_here("http://[::1]:8080/x]y34", "http://[::1]:8080/x");
+	}
+
+	/// The URL under every cell of `text`, printed from the top left corner of
+	/// a `cols`-wide screen, in the order they come and each once.
+	fn urls_in(cols: u16, text: &str) -> Vec<String> {
+		let mut screen = Screen::new(cols, 6);
+		screen.feed(text.as_bytes());
+		let mut urls = Vec::<String>::new();
+		for (row, col) in (0..6).flat_map(|row| (0..cols).map(move |col| (row, col))) {
+			if let Some(found) = screen.url_at(row, col)
+				&& urls.last() != Some(&found.url)
+			{
+				urls.push(found.url);
+			}
+		}
+		urls
+	}
+
+	#[test]
+	fn full_width_punctuation_ends_a_url_and_chinese_letters_do_not() {
+		for mark in "，。、；：！？（）「」『』【】《》〈〉〔〕［］｛｝～．｡､“”".chars()
+		{
+			for url in ["https://example.com/a", "https://example.com/a?b=c#d", "ftp://例子.cn/终端"]
+			{
+				for rest in ["然后重启服务", "ok", " ok", ""] {
+					let text = format!("详见 {url}{mark}{rest}");
+					assert_eq!(urls_in(80, &text), [url], "{text}");
+				}
+			}
+		}
+		for (text, expected) in [
+			("https://zh.wikipedia.org/wiki/终端", &["https://zh.wikipedia.org/wiki/终端"][..]),
+			("见 https://例子.cn/文档/说明.html 。", &["https://例子.cn/文档/说明.html"]),
+			// A bracket opened before the URL does not close in it; one the URL
+			// opened does.
+			("（见 https://a.cn/b）", &["https://a.cn/b"]),
+			("（https://a.cn/b）。", &["https://a.cn/b"]),
+			("（见 https://a.cn/b_(c)）", &["https://a.cn/b_(c)"]),
+			("“https://a.cn/b”查看", &["https://a.cn/b"]),
+			("“见 https://a.cn/b”查看", &["https://a.cn/b"]),
+			("‘https://a.cn/b’查看", &["https://a.cn/b"]),
+			("(https://a.cn/b)查看", &["https://a.cn/b"]),
+			// The marks around it end it on both sides.
+			("地址：https://a.cn/b、https://a.cn/c。", &["https://a.cn/b", "https://a.cn/c"]),
+			("访问：www.example.com，或localhost:3000。", &["http://www.example.com"]),
+			("访问：localhost:3000，然后", &["http://localhost:3000"]),
+			("https://，好", &[]),
+		] {
+			assert_eq!(urls_in(80, text), expected, "{text}");
+		}
+		// What the mark leaves at the end is trimmed as at any other end.
+		detect_here("https://example.com/a.）好", "https://example.com/a");
+	}
+
+	#[test]
+	fn a_url_ends_at_full_width_punctuation_on_the_row_it_wrapped_to() {
+		// From all of it on the first row to all but the scheme on the next.
+		let url = "https://example.com/docs/a";
+		for before in 0..=22 {
+			let text = format!("{}{url}，然后重启服务", " ".repeat(before));
+			assert_eq!(urls_in(30, &text), [url], "{before} columns before it");
+		}
+		// A wide character that does not fit leaves the last column blank.
+		let url = "https://zh.wikipedia.org/wiki/终端模拟器";
+		for cols in 30..=42 {
+			assert_eq!(urls_in(cols, &format!("{url}。好")), [url], "{cols} columns");
+		}
+	}
+
+	#[test]
+	fn a_selection_of_more_than_a_url_is_none() {
+		let screen = Screen::new(30, 3);
+		let url = "https://example.com/a";
+		assert_eq!(screen.url_of(&format!("{url}。")).as_deref(), Some(url));
+		assert_eq!(screen.url_of(&format!("{url}，然后重启服务")), None);
+		assert_eq!(screen.url_of("https://a.cn/终端").as_deref(), Some("https://a.cn/终端"));
 	}
 
 	#[test]

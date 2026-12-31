@@ -16,6 +16,7 @@
 use std::{borrow::Cow, cell::OnceCell, ops::Range};
 
 use stencil_color::Rgba8;
+use stencil_i18n::is_cjk_punct;
 
 use crate::{
 	ImageSize, Inline, MAX_DEPTH, Math, Options, Pill,
@@ -243,23 +244,6 @@ const fn is_space(c: char) -> bool {
 		c,
 		'\t' | '\n' | '\u{C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'
 			..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
-	)
-}
-
-/// Chinese and Japanese punctuation (`，`, `。`, `（`, `「`), with its
-/// full-width, half-width and vertical forms.
-const fn is_cjk_punct(c: char) -> bool {
-	matches!(
-		c,
-		'\u{3001}'..='\u{3003}' |
-			'\u{3008}'..='\u{3011}' |
-			'\u{3014}'..='\u{301F}' |
-			'\u{FE10}'..='\u{FE19}' |
-			'\u{FE30}'..='\u{FE6B}' |
-			'\u{FF01}'..='\u{FF0F}' |
-			'\u{FF1A}'..='\u{FF20}' |
-			'\u{FF3B}'..='\u{FF40}' |
-			'\u{FF5B}'..='\u{FF65}'
 	)
 }
 

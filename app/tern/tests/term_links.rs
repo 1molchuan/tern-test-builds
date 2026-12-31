@@ -398,6 +398,21 @@ fn a_quoted_name_needs_no_folder_or_modifier() {
 }
 
 #[test]
+fn full_width_punctuation_ends_a_path_but_not_a_files_own_name() {
+	for name in ["src/main.rs", "src/笔记（一）.md"] {
+		let mut window = Window::new("term-links-full-width", LinkClick::Click);
+		let file = window.dir.path().join(name);
+		std::fs::write(&file, "").expect("a file in it");
+		let file = dunce::canonicalize(file).unwrap();
+		let file = file.to_string_lossy().into_owned();
+		window.show(&format!("{name}，然后重启服务，再看看。"));
+		assert_eq!(window.hovered().as_ref(), Some(&file), "{name}");
+		window.run(&format!("click {AT}"));
+		assert_eq!(window.opened(), [file], "{name}");
+	}
+}
+
+#[test]
 fn a_path_is_looked_up_again_once_the_pointer_left_it() {
 	let mut window = Window::new("term-links-later", LinkClick::Click);
 	let late = window.main().replace("main.rs", "late.rs");

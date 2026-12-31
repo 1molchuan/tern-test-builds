@@ -74,9 +74,10 @@ pub struct OutputPath {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutputPaths {
 	/// The path to try first, including any quoted or space-containing name.
-	pub first:    OutputPath,
-	/// The single token to try if the first path does not exist.
-	pub fallback: Option<OutputPath>,
+	pub first: OutputPath,
+	/// The shorter ones to try while no earlier one exists, down to the
+	/// single token.
+	pub rest:  Vec<OutputPath>,
 }
 
 /// One mounted mini terminal (see the module docs).
@@ -410,12 +411,8 @@ impl Mini {
 			position: (found.line, found.col),
 			end:      found.end,
 		};
-		let token = text.token(i, plain);
-		if let Some(wider) = pathlink::expanded(&text.chars).find(|found| found.span.contains(&i)) {
-			Some(OutputPaths { first: path(wider), fallback: token.map(path) })
-		} else {
-			Some(OutputPaths { first: path(token?), fallback: None })
-		}
+		let mut paths = text.paths(i, plain).into_iter().map(path);
+		Some(OutputPaths { first: paths.next()?, rest: paths.collect() })
 	}
 }
 

@@ -5,16 +5,19 @@
 //! The grammar works on characters. A path is a run of characters up to
 //! whitespace, quotes, the brackets paths seldom hold (`()`, `{}`, `<>`),
 //! the separators tool output puts around paths (`|`, `,`, `;`, `=`), box
-//! drawing and icon glyphs. Trailing sentence punctuation and unbalanced
-//! `[`/`]` are not part of it. A position may follow: `:line`,
+//! drawing, icon glyphs and full-width punctuation (`src/a.rs，然后`).
+//! Trailing sentence punctuation and unbalanced `[`/`]` are not part of it.
+//! A position may follow: `:line`,
 //! `:line:col` (the first such group, so grep's `path:line:text` works),
 //! a range `:start-end`, a GitHub-style fragment `#Lline`, `#LlineCcol`,
 //! `#Lstart-Lend` or `#Lstart-end`, `(line)` / `(line,col)` (`MSBuild`,
 //! `tsc`) or Python's `", line N"`. Numbers (`12:30:45`), flags (`-v`) and
 //! URLs are not paths.
 //! Quotes and code spans can enclose paths with spaces. Prose also accepts
-//! shell-escaped spaces in POSIX paths; only a terminal tries to extend a
-//! path across unescaped, unquoted spaces.
+//! shell-escaped spaces in POSIX paths, and a full-width pair the name goes
+//! on right after (`笔记（一）.md`); only a terminal tries to extend a path
+//! across unescaped, unquoted spaces and any full-width punctuation
+//! ([`Row::paths`]).
 //!
 //! What a path names is the caller's to check: a terminal asks the disk;
 //! text drawn without asking it ([`files`], [`whole`] with [`names_file`])
@@ -22,8 +25,9 @@
 //! a position and an extension. There a mention's `@` (`@src/a.rs`, as
 //! prompts name files to an agent) is not part of the path.
 
-use std::ops::Range;
+use std::{cmp::Reverse, ops::Range};
 
+use stencil_i18n::{closes_cjk_pair, is_cjk_punct, opens_cjk_pair};
 use stencil_term::Screen;
 
 /// The maximum rows read from a single wrapped terminal line for path
@@ -94,6 +98,24 @@ impl Row {
 		let starts = &self.cells[..self.chars.len()];
 		let i = starts.partition_point(|&c| c <= cell).checked_sub(1)?;
 		(cell < self.cells[i + 1].max(starts[i] + 1)).then_some(i)
+	}
+
+	/// What the path under `i` may be, for callers that ask the disk: the
+	/// first that exists. Wider names come first ([`expanded`], then those
+	/// holding full-width punctuation), the single token under `i` last.
+	/// Plain clicks require explicit or quoted paths, as in [`Self::token`].
+	pub fn paths(&self, i: usize, plain: bool) -> Vec<Found> {
+		let mut paths: Vec<Found> = expanded(&self.chars)
+			.take_while(|found| found.span.start <= i)
+			.filter(|found| found.span.contains(&i))
+			.chain(
+				punctuated(&self.chars, i)
+					.into_iter()
+					.filter(|found| !plain || explicit(&self.chars, found)),
+			)
+			.collect();
+		paths.extend(self.token(i, plain));
+		paths
 	}
 
 	/// A single token under `i`. Plain clicks require an explicit or quoted
@@ -175,8 +197,20 @@ const SUFFIX_REACH: usize = 16;
 /// Longest file extension [`names_file`] takes (`.webmanifest`).
 const MAX_EXT: usize = 12;
 
+/// Longest file name file systems take, in characters.
+const MAX_NAME: usize = 255;
+/// How many full-width marks on either side of the pointer a name may be cut
+/// at: a long sentence between spaces is not worth more questions.
+const MAX_CUTS: usize = 6;
+
 /// Whether `c` ends an unquoted path token.
 pub fn breaks(c: char) -> bool {
+	separates(c) || is_cjk_punct(c)
+}
+
+/// The [`breaks`] that end any unquoted name. Full-width punctuation may
+/// stand in a file's name, which only the disk can tell ([`punctuated`]).
+fn separates(c: char) -> bool {
 	c.is_whitespace()
 		|| c.is_control()
 		|| matches!(c, '"' | '\'' | '`' | '(' | ')' | '{' | '}' | '<' | '>' | '|' | ',' | ';' | '=')
@@ -245,8 +279,71 @@ fn quoted(text: &[char]) -> impl Iterator<Item = Found> + '_ {
 	})
 }
 
+/// The names around `i` that hold full-width punctuation, longest first.
+///
+/// All the text up to the next separators is one; the others are what the
+/// marks nearest `i` cut from it, where that reads as a whole name
+/// (`docs/笔记（一）.md` in `改了：docs/笔记（一）.md，然后`). A pair in a name
+/// opens and closes there.
+pub fn punctuated(text: &[char], i: usize) -> Vec<Found> {
+	let mut names = Vec::new();
+	if text.get(i).is_none_or(|&c| separates(c)) {
+		return names;
+	}
+	let run = run(text, i, separates);
+	let mark = |&m: &usize| is_cjk_punct(text[m]);
+	if !run.clone().any(|m| mark(&m)) {
+		return names;
+	}
+	// A name starts after a mark or with an opening one, and ends before a
+	// mark or with a closing one.
+	let starts = (run.start..=i)
+		.rev()
+		.filter(mark)
+		.take(MAX_CUTS)
+		.flat_map(|m| [(m < i).then_some(m + 1), opens_cjk_pair(text[m]).then_some(m)]);
+	let ends = (i..run.end)
+		.filter(mark)
+		.take(MAX_CUTS)
+		.flat_map(|m| [(m > i).then_some(m), closes_cjk_pair(text[m]).then_some(m + 1)]);
+	let starts: Vec<usize> = starts.flatten().chain([run.start]).collect();
+	let ends: Vec<usize> = ends.flatten().chain([run.end]).collect();
+	for &start in &starts {
+		for &end in &ends {
+			let Some(found) = link(text, start..end) else {
+				continue;
+			};
+			let path = &text[found.path.clone()];
+			let whole = end == run.end
+				|| found.line.is_some()
+				|| closes_cjk_pair(text[end - 1])
+				|| has_extension(path);
+			// Without a mark in it, it is the token.
+			if whole && path.iter().any(|&c| is_cjk_punct(c)) && paired(path) {
+				names.push(found);
+			}
+		}
+	}
+	names.sort_by_key(|found| (Reverse(found.path.len()), found.path.start));
+	names.dedup();
+	names
+}
+
+/// Whether every full-width pair in `name` opens and closes in it.
+fn paired(name: &[char]) -> bool {
+	let open = name.iter().try_fold(0usize, |open, &c| {
+		if closes_cjk_pair(c) {
+			open.checked_sub(1)
+		} else {
+			Some(open + usize::from(opens_cjk_pair(c)))
+		}
+	});
+	open == Some(0)
+}
+
 /// Wider alternatives to [`at`] in row order, for callers that check
-/// existence before offering a terminal link.
+/// existence before offering a terminal link. One holding full-width
+/// punctuation comes before those in it.
 pub fn expanded(text: &[char]) -> impl Iterator<Item = Found> + '_ {
 	scan(text, Context::Terminal)
 }
@@ -260,6 +357,8 @@ enum Context {
 fn scan(text: &[char], context: Context) -> impl Iterator<Item = Found> + '_ {
 	let mut quotes = quoted(text).peekable();
 	let mut i = 0;
+	// Where the last word read whole, its full-width marks included, ends.
+	let mut whole = 0;
 	std::iter::from_fn(move || {
 		while i < text.len() {
 			if let Some(q) = quotes.next_if(|q| q.span.start <= i)
@@ -276,8 +375,20 @@ fn scan(text: &[char], context: Context) -> impl Iterator<Item = Found> + '_ {
 			}
 			let start = i;
 			i = token_end(text, i);
+			if context == Context::Terminal
+				&& start >= whole
+				&& text.get(i).is_some_and(|&c| is_cjk_punct(c))
+			{
+				whole = run_end(text, i, separates);
+				// The tokens the marks cut the word into follow it.
+				if let Some(found) = spaced(text, written_from(text, start..whole)..whole) {
+					i = start;
+					return Some(found);
+				}
+			}
 			let range = if context == Context::Prose {
 				i = escaped_end(text, start, i);
+				i = paired_end(text, start, i);
 				mentioned(text, start..i)
 			} else {
 				start..i
@@ -293,6 +404,49 @@ fn scan(text: &[char], context: Context) -> impl Iterator<Item = Found> + '_ {
 		}
 		None
 	})
+}
+
+/// Continues a prose token that names no file yet over the full-width pairs
+/// its name goes on right after (`docs/笔记（一）.md`, `项目（旧）/a.md`), if
+/// it names one then.
+fn paired_end(text: &[char], start: usize, first: usize) -> usize {
+	let names = |end| link(text, start..end).is_some_and(|found| names_file(text, &found));
+	let mut end = first;
+	while text.get(end).is_some_and(|&c| opens_cjk_pair(c)) && !names(end) {
+		let mut open = 0usize;
+		let close = text[end..run_end(text, end, separates)]
+			.iter()
+			.position(|&c| {
+				open += usize::from(opens_cjk_pair(c));
+				open -= usize::from(closes_cjk_pair(c) && open > 0);
+				open == 0
+			});
+		let Some(close) = close else { return first };
+		end += close + 1;
+		match text.get(end) {
+			Some('.' | '/' | '\\') => end = token_end(text, end),
+			Some(&c) if opens_cjk_pair(c) => {},
+			_ => return first,
+		}
+	}
+	if end > first && names(end) {
+		end
+	} else {
+		first
+	}
+}
+
+/// Where the path in `word` starts: after the sentence's own mark when it
+/// starts like one there (`改了：/tmp/项目（旧）/a.txt`), else with the word.
+fn written_from(text: &[char], word: Range<usize>) -> usize {
+	word
+		.clone()
+		.skip(1)
+		.find(|&at| {
+			let before = text[at - 1];
+			is_cjk_punct(before) && !closes_cjk_pair(before) && explicit_start(&text[at..word.end])
+		})
+		.unwrap_or(word.start)
 }
 
 /// Continues a prose token across escaped spaces only if it is a POSIX path.
@@ -360,8 +514,8 @@ fn spaced(text: &[char], first: Range<usize>) -> Option<Found> {
 		if next == end || next == limit || breaks(text[next]) {
 			break;
 		}
-		let stop = token_end(&text[..limit], next);
-		if stop == limit && limit < text.len() && !breaks(text[limit]) {
+		let stop = run_end(&text[..limit], next, separates);
+		if stop == limit && limit < text.len() && !separates(text[limit]) {
 			return None;
 		}
 		let piece = &text[next..stop];
@@ -369,12 +523,19 @@ fn spaced(text: &[char], first: Range<usize>) -> Option<Found> {
 			break;
 		}
 		end = stop;
-		if (piece.iter().any(|c| matches!(c, '.' | ':' | '#')) || text.get(end) == Some(&'('))
-			&& let Some(found) = link(text, start..end)
-			&& found.path.end > next
-			&& (names_file(text, &found) || found.line.is_some())
-		{
-			return Some(found);
+		if piece.iter().any(|c| matches!(c, '.' | ':' | '#')) || text.get(end) == Some(&'(') {
+			// The word, or the most a full-width mark leaves of it.
+			let marks = (next..stop.min(next + MAX_NAME))
+				.rev()
+				.filter(|&m| is_cjk_punct(text[m]));
+			for end in std::iter::once(stop).chain(marks) {
+				if let Some(found) = link(text, start..end)
+					&& found.path.end > next
+					&& (names_file(text, &found) || found.line.is_some())
+				{
+					return Some(found);
+				}
+			}
 		}
 	}
 	// The terminal can verify an extensionless name without checking
@@ -495,17 +656,26 @@ fn has_extension(path: &[char]) -> bool {
 
 /// The run of path characters around `i`.
 fn token(text: &[char], i: usize) -> Range<usize> {
-	let start = text[..i]
-		.iter()
-		.rposition(|&c| breaks(c))
-		.map_or_default(|b| b + 1);
-	start..token_end(text, i)
+	run(text, i, breaks)
 }
 
 fn token_end(text: &[char], i: usize) -> usize {
+	run_end(text, i, breaks)
+}
+
+/// The characters around `i` up to the next that `ends` one.
+fn run(text: &[char], i: usize, ends: fn(char) -> bool) -> Range<usize> {
+	let start = text[..i]
+		.iter()
+		.rposition(|&c| ends(c))
+		.map_or_default(|b| b + 1);
+	start..run_end(text, i, ends)
+}
+
+fn run_end(text: &[char], i: usize, ends: fn(char) -> bool) -> usize {
 	text[i..]
 		.iter()
-		.position(|&c| breaks(c))
+		.position(|&c| ends(c))
 		.map_or(text.len(), |b| i + b)
 }
 
@@ -925,6 +1095,137 @@ mod tests {
 		assert_eq!(find(line, "..."), "none");
 		assert_eq!(find("app/[slug]]].]...", "slug"), "app/[slug] | app/[slug] | -:-");
 		assert_eq!(find("[[[id]/page.tsx...", "id"), "[id]/page.tsx | [id]/page.tsx | -:-");
+	}
+
+	/// The link a terminal offers under the first character of `marker` in
+	/// `line` when only the paths in `disk` exist: the first of
+	/// [`Row::paths`] that does.
+	fn on_disk(line: &str, marker: &str, disk: &[&str]) -> String {
+		let row = Row { chars: line.chars().collect(), cells: Vec::new() };
+		let byte = line.find(marker).expect("the marker is in the line");
+		let i = line[..byte].chars().count();
+		let found = row.paths(i, false).into_iter().find(|found| {
+			let path: String = row.chars[found.path.clone()].iter().collect();
+			disk.contains(&path.as_str())
+		});
+		show(&row.chars, found)
+	}
+
+	#[test]
+	fn full_width_punctuation_ends_a_path_and_chinese_letters_do_not() {
+		for mark in "，。、；：！？（）「」『』【】《》〈〉〔〕［］｛｝～．｡､“”".chars()
+		{
+			for (path, position, at) in [
+				("src/main.rs", "", "-:-"),
+				("src/main.rs", ":12:5", "12:5"),
+				("文档/说明.md", "", "-:-"),
+				("说明.md", ":3", "3:-"),
+			] {
+				let link = format!("{path}{position} | {path} | {at}");
+				for rest in ["然后重启服务", "ok", " ok", ""] {
+					for before in ["改了 ", "改了："] {
+						let line = format!("{before}{path}{position}{mark}{rest}");
+						assert_eq!(on_disk(&line, path, &[path]), link, "{line}");
+					}
+				}
+			}
+		}
+		for (line, marker, link) in [
+			("改了 src/main.rs。", "src", "src/main.rs | src/main.rs | -:-"),
+			("（见 docs/a.md）", "docs", "docs/a.md | docs/a.md | -:-"),
+			("（docs/a.md:3）。", "docs", "docs/a.md:3 | docs/a.md | 3:-"),
+			("《docs/指南.md》", "docs", "docs/指南.md | docs/指南.md | -:-"),
+			("写入“out/a.txt”。", "out", "out/a.txt | out/a.txt | -:-"),
+			("src/a.rs、src/b.rs、src/c.rs", "src/b", "src/b.rs | src/b.rs | -:-"),
+			// What the mark leaves at the end is trimmed as at any other end.
+			("docs/a.md.）好", "docs", "docs/a.md | docs/a.md | -:-"),
+			("src/a.ts(12,5)：错误", "src", "src/a.ts(12,5) | src/a.ts | 12:5"),
+		] {
+			let path = link.split(" | ").nth(1).unwrap();
+			assert_eq!(on_disk(line, marker, &[path]), link, "{line}");
+		}
+	}
+
+	/// Without the disk to ask, a path ends at the marks, but for a pair the
+	/// name goes on right after.
+	#[test]
+	fn prose_ends_a_path_at_full_width_punctuation() {
+		for (line, files) in [
+			("改了 src/main.rs，然后重启。", &["src/main.rs"][..]),
+			("改了：src/a.rs、src/b.rs:3。", &["src/a.rs", "src/b.rs"]),
+			("（见 docs/a.md）和《docs/指南.md》", &["docs/a.md", "docs/指南.md"]),
+			("见 src/main.rs（入口）。", &["src/main.rs"]),
+			("写入“out/a.txt”，见“docs/”", &["out/a.txt"]),
+			("见 src/main.rs（即 src/lib.rs）.", &["src/main.rs", "src/lib.rs"]),
+			("见 docs/笔记（一）.md，再看", &["docs/笔记（一）.md"]),
+			("见 项目（旧，勿动）/src/main.rs:3。", &["项目（旧，勿动）/src/main.rs"]),
+			("见 docs/（一）（二）.md。", &["docs/（一）（二）.md"]),
+			("见 docs/“十四五”.md。", &["docs/“十四五”.md"]),
+			("目录 docs（见 a/b.md）/下", &["a/b.md"]),
+			("目录 docs（a/b.md）/下", &["a/b.md"]),
+			("docs/笔记（一", &[]),
+			("和/或，是/否。", &[]),
+		] {
+			let text: Vec<char> = line.chars().collect();
+			let found: Vec<String> = super::files(&text)
+				.into_iter()
+				.map(|f| text[f.path].iter().collect())
+				.collect();
+			assert_eq!(found, files, "{line}");
+		}
+		// A code span is one name, whatever stands in it.
+		assert_eq!(
+			code("报告：终稿/a，b。c.md"),
+			"报告：终稿/a，b。c.md | 报告：终稿/a，b。c.md | -:-"
+		);
+	}
+
+	#[test]
+	fn an_existing_name_keeps_the_full_width_punctuation_in_it() {
+		for name in [
+			"笔记（一）.md",
+			"报告：终稿.pdf",
+			"docs/笔记（一）.md",
+			"~/文档/报告（终稿）.docx",
+			"项目（旧）/src/main.rs",
+			"项目（旧）",
+			"《三体》.epub",
+			"【重要】关于2024年、2025年的通知（终稿）.docx",
+			"docs/example.com：说明.txt",
+			"docs/关于“十四五”的说明.docx",
+			"/tmp/My 文档/报告（终稿）.docx",
+			"/tmp/项目（旧）/My Docs/a.txt",
+		] {
+			for (before, after) in [
+				("", ""),
+				("改了 ", " 然后"),
+				("改了 ", "，然后重启服务，再看看。"),
+				("改了：", "。"),
+				("（见 ", "）"),
+				("请注意，文件已更新：", "，请检查，谢谢"),
+			] {
+				let line = format!("{before}{name}{after}");
+				for (i, c) in name.char_indices() {
+					if breaks(c) && c != '/' {
+						continue;
+					}
+					let marker = format!("{}{after}", &name[i..]);
+					let link = format!("{name} | {name} | -:-");
+					assert_eq!(on_disk(&line, &marker, &[name]), link, "{line} at {c}");
+				}
+			}
+		}
+		// The longest that exists, with the position written after it.
+		let line = "docs/笔记（一）.md:12:3，然后";
+		let both = ["docs/笔记", "docs/笔记（一）.md"];
+		assert_eq!(
+			on_disk(line, "docs", &both),
+			"docs/笔记（一）.md:12:3 | docs/笔记（一）.md | 12:3"
+		);
+		assert_eq!(on_disk(line, "docs", &both[..1]), "docs/笔记 | docs/笔记 | -:-");
+		assert_eq!(on_disk(line, "docs", &[]), "none");
+		// A listing's name that ends with a mark.
+		assert_eq!(on_disk("ls 怎么办？ a.md", "怎么办", &["怎么办？"]), "怎么办？ | 怎么办？ | -:-");
 	}
 
 	#[test]

@@ -55,7 +55,9 @@
 //! the mouse get no marks, nor do rows a surface stands over (a chat).
 
 use std::{
+	cmp::Reverse,
 	fmt::Write as _,
+	ops::Range,
 	path::{Path, PathBuf},
 };
 
@@ -67,7 +69,7 @@ use stencil_term::{Screen, SurfaceMode, SurfaceState};
 use stencil_termview::{
 	Grid,
 	mini::{OutputPath, OutputPaths},
-	pathlink::{Found, MAX_ROWS, Row, at, breaks, expanded, explicit},
+	pathlink::{Found, MAX_ROWS, Row, at, breaks, expanded, explicit, punctuated},
 };
 use stencil_ui::{
 	Document, EventKind, Modifiers, NodeId, PointerButton, ScrollPhase, SwipeKind, Tag,
@@ -206,10 +208,10 @@ enum Goal {
 }
 
 /// The path a click was on and, while that one may be missing, the shorter
-/// one inside it.
+/// ones inside it, longest first.
 struct Candidates {
-	path:     Destination,
-	fallback: Option<Destination>,
+	path: Destination,
+	rest: std::vec::IntoIter<Destination>,
 }
 
 struct Destination {
@@ -256,8 +258,9 @@ struct Mark {
 	start: u32,
 	/// Cell after the last.
 	end:   u32,
-	/// Only show an inner token if its wider path is missing.
-	wider: Option<usize>,
+	/// The wider paths of its line, longest first: it shows only where none
+	/// of them that shares its cells does.
+	wider: Range<usize>,
 	/// What it is.
 	link:  Link,
 }
@@ -309,7 +312,7 @@ struct Target {
 	/// Cell after the last.
 	end:   u32,
 	/// Pointer index for a pending wider candidate. Only a press needs
-	/// to resolve the original token before the pointer moves.
+	/// to resolve the shorter ones before the pointer moves.
 	token: Option<usize>,
 	/// Looked for without the link modifier: only [`explicit`] tokens count.
 	plain: bool,
@@ -521,19 +524,20 @@ impl Goal {
 }
 
 impl Candidates {
-	/// The pointer may have moved since the click. Only use the token
-	/// captured at press time, and only after a negative answer.
+	/// The pointer may have moved since the click. Only use the paths
+	/// captured at press time, each only after a negative answer.
 	fn resolve(&mut self, exists: &pathlink::Exists) -> Option<Kind> {
-		let file = &self.path.file;
-		let kind = exists.get(file.host, &file.path)?;
-		if kind == Kind::Missing
-			&& let Some(token) = self.fallback.take()
-		{
-			self.path = token;
+		loop {
 			let file = &self.path.file;
-			return exists.get(file.host, &file.path);
+			let kind = exists.get(file.host, &file.path)?;
+			if kind != Kind::Missing {
+				return Some(kind);
+			}
+			let Some(shorter) = self.rest.next() else {
+				return Some(kind);
+			};
+			self.path = shorter;
 		}
-		Some(kind)
 	}
 }
 
@@ -659,8 +663,8 @@ fn press(app: &mut Tern, over: Over, button: PointerButton, mods: Modifiers, cli
 			open_path(app, over.pane, file, (line, col), kind, mods.alt);
 			return;
 		}
-		let fallback = ask_token(app, over, file.host, held);
-		Goal::Path(Candidates { path: Destination { file, line, col }, fallback })
+		let rest = ask_shorter(app, over, file.host, held).into_iter();
+		Goal::Path(Candidates { path: Destination { file, line, col }, rest })
 	};
 	let from = if held { app.ui.now } else { f64::INFINITY };
 	app.links.armed = Some(PendingOpen {
@@ -674,21 +678,30 @@ fn press(app: &mut Tern, over: Over, button: PointerButton, mods: Modifiers, cli
 	});
 }
 
-/// The shorter path under the pointer while a wider one is being checked,
+/// The shorter paths under the pointer while a wider one is being checked,
 /// asked about too.
-fn ask_token(app: &mut Tern, over: Over, host: HostId, held: bool) -> Option<Destination> {
-	// Both requests share the click deadline. Ask in parallel, but
-	// never let a faster token answer override the wider path.
-	let i = app.links.target.token?;
-	let row = app.ui.state::<Row>(over.body)?;
-	let cwd = &app.session.pane(over.pane)?.dir.path;
-	let home = host_home(host, &mut app.links.home);
-	let token = token_destination(row, i, !held, host, cwd, home, &mut app.links.written)?;
-	let file = &token.file;
-	app.links
-		.exists
-		.ask(file.host, &file.path, |_| app.files.stat(file));
-	Some(token)
+fn ask_shorter(app: &mut Tern, over: Over, host: HostId, held: bool) -> Vec<Destination> {
+	// The requests share the click deadline. Ask in parallel, but never let
+	// a faster answer about a shorter path override a wider one.
+	let links = &mut app.links;
+	let (Some(i), Some(row), Some(pane)) =
+		(links.target.token, app.ui.state::<Row>(over.body), app.session.pane(over.pane))
+	else {
+		return Vec::new();
+	};
+	let home = host_home(host, &mut links.home);
+	let mut paths = destinations(row, i, !held, host, &pane.dir.path, home, &mut links.written);
+	let asked = paths
+		.iter()
+		.position(|path| path.file.path == links.target.path)
+		.map_or(paths.len(), |at| at + 1);
+	paths.drain(..asked);
+	for Destination { file, .. } in &paths {
+		links
+			.exists
+			.ask(file.host, &file.path, |_| app.files.stat(file));
+	}
+	paths
 }
 
 /// The press ended (`kept`: as a click may): one on a path without the link
@@ -750,7 +763,7 @@ pub(super) fn open_output_path(
 	};
 	let from = app.ui.now;
 	let path = resolve(paths.first);
-	let fallback = paths.fallback.map(resolve);
+	let rest: Vec<_> = paths.rest.into_iter().map(resolve).collect();
 	#[cfg(native)]
 	if !app.links.exists.started() {
 		app.links
@@ -758,7 +771,7 @@ pub(super) fn open_output_path(
 			.start(app.session.waker_for(Capability::Termlinks));
 	}
 	app.links.exists.forget_missing();
-	for destination in std::iter::once(&path).chain(fallback.as_ref()) {
+	for destination in std::iter::once(&path).chain(&rest) {
 		let file = &destination.file;
 		app.links
 			.exists
@@ -770,7 +783,7 @@ pub(super) fn open_output_path(
 		until: from + ARM_MS,
 		swiping: false,
 		pane,
-		goal: Goal::Path(Candidates { path, fallback }),
+		goal: Goal::Path(Candidates { path, rest: rest.into_iter() }),
 		beside: mods.alt,
 	};
 	if open.plain {
@@ -981,7 +994,8 @@ fn host_home(host: HostId, home: &mut Option<PathBuf>) -> &Path {
 	}
 }
 
-fn token_destination(
+/// Where the paths under `i` ([`Row::paths`]) point, in order.
+fn destinations(
 	row: &Row,
 	i: usize,
 	plain: bool,
@@ -989,14 +1003,16 @@ fn token_destination(
 	cwd: &Path,
 	home: &Path,
 	written: &mut String,
-) -> Option<Destination> {
-	let token = row.token(i, plain)?;
-	let line = lines(&token);
-	let mut path = PathBuf::new();
-	written.clear();
-	written.extend(&row.chars[token.path]);
-	pathlink::resolve_in(&mut path, host, written, cwd, home);
-	Some(Destination { file: FileRef { host, path }, line, col: token.col })
+) -> Vec<Destination> {
+	let destination = |found: Found| {
+		let line = lines(&found);
+		let mut path = PathBuf::new();
+		written.clear();
+		written.extend(&row.chars[found.path]);
+		pathlink::resolve_in(&mut path, host, written, cwd, home);
+		Destination { file: FileRef { host, path }, line, col: found.col }
+	};
+	row.paths(i, plain).into_iter().map(destination).collect()
 }
 
 impl Target {
@@ -1023,24 +1039,17 @@ impl Target {
 			pathlink::resolve_in(path, host, written, cwd, home);
 		};
 		self.token = None;
-		let mut missing = None;
-		if let Some(wider) = expanded(&text.chars).find(|f| f.span.contains(&i)) {
-			resolve(&mut self.path, &wider);
-			match exists.get(host, &self.path) {
-				Some(Kind::Missing) => missing = Some(wider),
-				Some(_) => return Some(wider),
-				None => {
-					self.token = Some(i);
-					return Some(wider);
-				},
+		let mut paths = text.paths(i, self.plain).into_iter().peekable();
+		// Keep the last missing span until `left`.
+		while let Some(found) = paths.next() {
+			resolve(&mut self.path, &found);
+			let kind = exists.get(host, &self.path);
+			if kind != Some(Kind::Missing) || paths.peek().is_none() {
+				self.token = (kind.is_none() && paths.peek().is_some()).then_some(i);
+				return Some(found);
 			}
 		}
-		let Some(token) = text.token(i, self.plain) else {
-			// Keep the missing span until `left`, even without a narrower token.
-			return missing;
-		};
-		resolve(&mut self.path, &token);
-		Some(token)
+		None
 	}
 }
 
@@ -1352,12 +1361,20 @@ fn marked(screen: &Screen) -> bool {
 }
 
 impl Mark {
+	/// Whether it has some of `cells`.
+	const fn covers(&self, cells: &Range<u32>) -> bool {
+		self.start < cells.end && cells.start < self.end
+	}
+
+	/// Whether no wider path stands in its place, nor may still turn out to.
 	fn eligible(&self, marks: &[Self], exists: &pathlink::Exists) -> bool {
-		let Some(k) = self.wider else { return true };
-		let Link::Path { file, .. } = &marks[k].link else {
-			return false;
+		let missing = |mark: &Self| match &mark.link {
+			Link::Path { file, .. } => exists.get(file.host, &file.path) == Some(Kind::Missing),
+			Link::Url { .. } | Link::Id(_) => false,
 		};
-		exists.get(file.host, &file.path) == Some(Kind::Missing)
+		marks[self.wider.clone()].iter().all(|wider| {
+			!wider.covers(&(self.start..self.end)) || missing(wider) || !wider.eligible(marks, exists)
+		})
 	}
 }
 
@@ -1398,7 +1415,7 @@ fn scan(
 			width: screen.cols(),
 			start: cells[start],
 			end: cells[end],
-			wider: None,
+			wider: 0..0,
 			link,
 		};
 		let url_at = |at: usize| {
@@ -1468,6 +1485,7 @@ fn scan(
 			mark(found.span.start, found.span.end, link)
 		};
 		let paths = out.len();
+		let mut names = Vec::new();
 		ids.extend(
 			jump::ids(chars)
 				.map(|(span, id)| mark(span.start, span.end, Link::Id(id)))
@@ -1502,34 +1520,32 @@ fn scan(
 			};
 			i = found.span.end;
 			if explicit(chars, &found) {
+				names.extend(punctuated(chars, found.path.start));
 				out.push(path_mark(found));
 			}
 		}
 		let end = out.len();
-		let mut token = paths;
-		for found in expanded(chars) {
-			let start = cells[found.span.start];
-			let stop = cells[found.span.end];
-			if out[urls..paths]
-				.iter()
-				.any(|url| url.start < stop && start < url.end)
-			{
+		// Longest first: a path waits for the wider ones ([`Mark::wider`]).
+		names.extend(expanded(chars));
+		names.sort_by_key(|found| (Reverse(found.span.len()), found.span.start));
+		names.dedup();
+		for found in names {
+			let cells = cells[found.span.start]..cells[found.span.end];
+			if out[urls..paths].iter().any(|url| url.covers(&cells)) {
 				continue;
 			}
-			while token < end && out[token].start < start {
-				token += 1;
-			}
-			if token < end && out[token].start < stop {
-				let parent = out.len();
-				while token < end && out[token].start < stop {
-					out[token].wider = Some(parent);
-					token += 1;
+			if !out[paths..end].iter().any(|token| token.covers(&cells)) {
+				if extra.len() < limit.saturating_sub(out.len()) {
+					extra.push(path_mark(found));
 				}
-				out.push(path_mark(found));
+			} else if limit < 2 * MAX_MARKS {
+				out.push(Mark { wider: end..out.len(), ..path_mark(found) });
 				limit += 1;
-			} else if extra.len() < limit - out.len() {
-				extra.push(path_mark(found));
 			}
+		}
+		let wider = end..out.len();
+		for token in &mut out[paths..end] {
+			token.wider = wider.clone();
 		}
 		r = last + 1;
 	}
@@ -1702,22 +1718,19 @@ mod tests {
 				.locate(&row, i, host, cwd, cwd, &mut String::new(), exists)
 				.unwrap()
 		};
+		let shorter = |row: &Row, i, written: &mut String| {
+			let mut paths = destinations(row, i, false, host, cwd, cwd, written).into_iter();
+			paths.next();
+			paths
+		};
 		let wide = locate(&mut target, &exists);
 		let mut click = Candidates {
-			path:     Destination {
+			path: Destination {
 				file: FileRef { host, path: target.path.clone() },
 				line: lines(&wide),
 				col:  wide.col,
 			},
-			fallback: token_destination(
-				&row,
-				target.token.unwrap(),
-				false,
-				host,
-				cwd,
-				cwd,
-				&mut written,
-			),
+			rest: shorter(&row, target.token.unwrap(), &mut written),
 		};
 		let token = cwd.join("src").join("main.rs");
 		let visible = |exists: &pathlink::Exists| {
@@ -1756,7 +1769,7 @@ mod tests {
 		exists.forget();
 		locate(&mut target, &exists);
 		click.path.file.path.clone_from(&target.path);
-		click.fallback = token_destination(&row, i, false, host, cwd, cwd, &mut written);
+		click.rest = shorter(&row, i, &mut written);
 		exists.ask(host, &target.path, |_| 5);
 		exists.ask(host, &token, |_| 6);
 		assert!(exists.answer(5, Kind::Missing));
@@ -1804,6 +1817,111 @@ mod tests {
 			})
 			.collect();
 		assert_eq!(visible, [(span.start as u32, span.end as u32, Some(3.into()), Some(2))]);
+	}
+
+	/// The paths linked in `text` when only those in `disk` exist: under
+	/// each character with the pointer, and marked on the phone.
+	fn linked(text: &str, disk: &[&str]) -> (Vec<String>, Vec<String>) {
+		let mut screen = Screen::new(80, 2);
+		screen.feed(text.as_bytes());
+		let (host, cwd) = (3, Path::new("/project"));
+		let (mut row, mut written, mut marks) = (Row::default(), String::new(), Vec::new());
+		scan(&mut marks, &mut row, &mut written, &screen, host, Some(cwd), cwd);
+		row.read(&screen, 0, 1);
+		let mut exists = pathlink::Exists::default();
+		let mut ticket = 0;
+		let mut kind = |exists: &mut pathlink::Exists, path: &Path| {
+			if exists.get(host, path).is_none() {
+				ticket += 1;
+				exists.ask(host, path, |_| ticket);
+				let there = disk.iter().any(|name| cwd.join(name) == path);
+				assert!(exists.answer(ticket, if there { Kind::File } else { Kind::Missing }));
+			}
+			exists.get(host, path).unwrap()
+		};
+		let name = |path: &Path| {
+			path
+				.strip_prefix(cwd)
+				.unwrap()
+				.to_string_lossy()
+				.into_owned()
+		};
+		let mut pointer: Vec<String> = Vec::new();
+		for i in 0..row.chars.len() {
+			let mut target = Target::default();
+			// Each answer may lead to the next shorter path.
+			let found = loop {
+				if target
+					.locate(&row, i, host, cwd, cwd, &mut written, &exists)
+					.is_none()
+				{
+					break false;
+				}
+				let known = exists.get(host, &target.path).is_some();
+				if kind(&mut exists, &target.path) == Kind::File {
+					break true;
+				}
+				if known {
+					break false;
+				}
+			};
+			if found && pointer.last() != Some(&name(&target.path)) {
+				pointer.push(name(&target.path));
+			}
+		}
+		exists.forget();
+		let file = |mark: &Mark| match &mark.link {
+			Link::Path { file, .. } => file.path.clone(),
+			link => panic!("no path: {link:?}"),
+		};
+		let mut phone = Vec::new();
+		loop {
+			let asked: Vec<_> = marks
+				.iter()
+				.filter(|m| m.eligible(&marks, &exists))
+				.map(|m| (m.start, file(m)))
+				.collect();
+			let before: Vec<_> = asked
+				.iter()
+				.map(|(_, path)| exists.get(host, path))
+				.collect();
+			for (_, path) in &asked {
+				kind(&mut exists, path);
+			}
+			if before.iter().all(Option::is_some) {
+				phone.extend(
+					asked
+						.into_iter()
+						.filter(|(_, path)| exists.get(host, path) == Some(Kind::File)),
+				);
+				break;
+			}
+		}
+		phone.sort();
+		(pointer, phone.into_iter().map(|(_, path)| name(&path)).collect())
+	}
+
+	/// Full-width punctuation ends a path unless a longer one holding it
+	/// exists, with the pointer as on the phone.
+	#[test]
+	fn the_longest_existing_name_wins_over_the_punctuation_in_it() {
+		for (text, disk) in [
+			("改了 src/main.rs，然后重启服务。", &["src/main.rs"][..]),
+			("改了 src/a.rs、src/b.rs 和 src/c.rs。", &["src/a.rs", "src/b.rs", "src/c.rs"]),
+			("改了：docs/笔记（一）.md，请看", &["docs/笔记（一）.md"]),
+			("docs/笔记（一）.md，见 src/a.rs", &["docs/笔记（一）.md", "src/a.rs"]),
+			("docs/笔记（一）.md，src/a.rs：好", &["docs/笔记（一）.md", "src/a.rs"]),
+			("项目（旧）/src/main.rs:3：错误", &["项目（旧）/src/main.rs"]),
+			("（见 ./My 文档/报告：终稿.pdf）", &["My 文档/报告：终稿.pdf"]),
+		] {
+			let (pointer, phone) = linked(text, disk);
+			assert_eq!(pointer, disk, "the pointer over {text}");
+			assert_eq!(phone, disk, "the phone's marks in {text}");
+			assert_eq!(linked(text, &[]), (Vec::new(), Vec::new()), "nothing exists: {text}");
+		}
+		// Without a folder only ⌘ links a name; the phone marks none.
+		let bare = ["报告：终稿.pdf"];
+		assert_eq!(linked("ls 报告：终稿.pdf", &bare), (vec![bare[0].to_owned()], Vec::new()));
 	}
 
 	#[test]
