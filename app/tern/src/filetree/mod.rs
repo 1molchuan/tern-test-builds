@@ -148,6 +148,14 @@ pub struct Filtered {
 	pub answered:   bool,
 	/// The paths matched (for highlights), by node.
 	pub matched:    HashSet<NodeIx>,
+	/// The query the rows answer: answering it again keeps the user's place.
+	rows_for:       Option<String>,
+	/// A complete answer to it arrived: the highlight no longer follows the
+	/// best match.
+	settled:        bool,
+	/// The path last highlighted as the best match: a highlight still on it
+	/// is one the user hasn't moved.
+	best:           Option<RelPath>,
 	/// Ranked worker matches, kept for immediate projection when settings
 	/// change.
 	items:          Vec<Match>,
@@ -156,8 +164,12 @@ pub struct Filtered {
 }
 
 impl Filtered {
-	/// Rebuilds the visible matches and places the cursor on the best one.
-	fn rebuild(&mut self, main: &Tree) -> Option<usize> {
+	/// Rebuilds the visible matches. A new query puts the highlight on the
+	/// best one; the same query answered again keeps the selection on its
+	/// paths ([`Self::keep`]), following the best match only until the first
+	/// complete answer, and only while the user hasn't moved. Returns how the
+	/// view follows.
+	fn rebuild(&mut self, main: &Tree) -> Option<Effect> {
 		let project = main.has_exclusions() && !matches!(self.count, MatchCount::Filtered(_));
 		let mut paths: Vec<_> = self
 			.items
@@ -176,18 +188,75 @@ impl Filtered {
 		paths.sort_unstable_by(|a, b| a.0.cmp(b.0));
 		let (tree, nodes) = Tree::from_paths(paths, main.statuses());
 		let best = best.and_then(|path| tree.resolve(path));
-		self.tree = tree;
-		self.matched = nodes.into_iter().collect();
+		let rows = self.flat.rows().to_vec();
+		let old = std::mem::replace(&mut self.tree, tree);
+		let matched = std::mem::replace(&mut self.matched, nodes.into_iter().collect());
 		let view = View { hidden: true, ignored: true, compact: false, ..View::default() };
 		self.flat.rebuild(&self.tree, view);
 		let _ = self.flat.take_splices();
 		let shown = self.flat.rows();
-		self.sel.clear();
-		let i = best
+		let best = best
 			.and_then(|node| self.flat.find(&self.tree, node))
-			.or_else(|| shown.iter().position(|r| self.matched.contains(&r.tail)))?;
-		self.sel.select_only(shown[i].tail);
-		Some(i)
+			.or_else(|| shown.iter().position(|r| self.matched.contains(&r.tail)));
+		if self.rows_for.as_ref() == Some(&self.query)
+			&& let Some(&cursor) = self.sel.cursor()
+		{
+			let unmoved = self.sel.len() == 1
+				&& self.sel.contains(&cursor)
+				&& self.best.as_ref() == Some(&old.rel(cursor));
+			if self.settled || !unmoved {
+				return self.keep(&old, &rows, &matched, cursor, best);
+			}
+		}
+		let Some(i) = best else {
+			self.sel.clear();
+			self.best = None;
+			return None;
+		};
+		let node = self.flat.rows()[i].tail;
+		self.sel.select_only(node);
+		self.best = Some(self.tree.rel(node));
+		Some(Effect::Scroll(i))
+	}
+
+	/// Carries the selection over to the rebuilt rows by path: `old`, `rows`
+	/// and `matched` are what showed, `cursor` the highlight among them. A
+	/// highlighted entry that is gone gives way to its neighbour, the next
+	/// match still there (else the one before it).
+	fn keep(
+		&mut self,
+		old: &Tree,
+		rows: &[Row],
+		matched: &HashSet<NodeIx>,
+		cursor: NodeIx,
+		best: Option<usize>,
+	) -> Option<Effect> {
+		let there = |node: NodeIx| self.tree.resolve(&old.rel(node));
+		let from = rows.iter().position(|r| r.tail == cursor);
+		let kept = there(cursor);
+		let next = kept
+			.or_else(|| {
+				let (before, after) = rows.split_at(from?);
+				after
+					.iter()
+					.chain(before.iter().rev())
+					.filter(|r| matched.contains(&r.tail))
+					.find_map(|r| there(r.tail))
+			})
+			.or_else(|| best.map(|i| self.flat.rows()[i].tail));
+		let Some(next) = next else {
+			self.sel.clear();
+			return None;
+		};
+		let mut picked: Vec<NodeIx> = self.sel.iter().filter_map(|&n| there(n)).collect();
+		if kept.is_none() && picked.is_empty() {
+			picked.push(next);
+		}
+		let anchor = self.sel.anchor().and_then(|&n| there(n)).unwrap_or(next);
+		self.sel.reset(picked, Some(next), Some(anchor));
+		let to = self.flat.find(&self.tree, next)?;
+		let from = from.filter(|&from| from != to)?;
+		Some(Effect::Shift { from, to })
 	}
 }
 
@@ -341,6 +410,14 @@ impl Root {
 /// What the view does after [`poll`] beyond redrawing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
+	/// The highlighted filter result moved under the same query: it stays
+	/// where it is on screen.
+	Shift {
+		/// The row it was on.
+		from: usize,
+		/// The row it is on now.
+		to:   usize,
+	},
 	/// A toast.
 	Toast {
 		/// Headline.
@@ -452,6 +529,9 @@ pub struct Files {
 	pub live:           bool,
 	/// A row to scroll into view at the next sync.
 	pub pending_scroll: Option<usize>,
+	/// A row to hold in place on screen at the next sync: where it was and
+	/// where it is now ([`Effect::Shift`]).
+	pub pending_shift:  Option<(usize, usize)>,
 	/// Answers wait in the engines (automation: shoot loading states).
 	pub hold:           bool,
 	/// Polling instead of watching (automation: the "Not live" state).
@@ -1498,15 +1578,18 @@ fn matches(
 	effects: &mut Vec<Effect>,
 ) {
 	let _span = tracing::trace_span!("filetree_matches", count = items.len(), total).entered();
+	if filter.rows_for.as_ref() != Some(&filter.query) {
+		filter.settled = false;
+	}
 	filter.indexed = indexed;
 	filter.done = done;
 	filter.ms = ms;
 	filter.answered = true;
 	items.truncate(MATCH_CAP);
 	filter.items = items;
-	if let Some(i) = filter.rebuild(main) {
-		effects.push(Effect::Scroll(i));
-	}
+	effects.extend(filter.rebuild(main));
+	filter.rows_for = Some(filter.query.clone());
+	filter.settled |= done;
 }
 
 /// Types `query` into the filter (empty clears it).
@@ -1515,6 +1598,8 @@ pub fn set_filter(session: &mut Session, query: &str) {
 	let Some(root) = files.roots.first_mut() else {
 		return;
 	};
+	// A row held for the previous results means nothing to these.
+	files.pending_shift = None;
 	if query.is_empty() {
 		root.filter = None;
 	} else {
@@ -1532,6 +1617,9 @@ pub fn set_filter(session: &mut Session, query: &str) {
 			ms:         0.0,
 			answered:   false,
 			matched:    HashSet::new(),
+			rows_for:   None,
+			settled:    false,
+			best:       None,
 			items:      Vec::new(),
 			scroll:     root.scroll,
 		});
@@ -1544,9 +1632,8 @@ pub fn set_filter(session: &mut Session, query: &str) {
 
 /// Starts revealing `rel` (listing its ancestors as needed).
 pub fn reveal(session: &mut Session, rel: RelPath, focus: bool) {
-	if let Some(root) = session.files.roots.first_mut() {
-		root.filter = None;
-	}
+	// Through `set_filter`: the engine follows the tree for a filter that shows.
+	set_filter(session, "");
 	open_to(session, rel, focus);
 }
 
@@ -1919,6 +2006,8 @@ pub fn sync_exclusions(session: &mut Session) {
 			if matches!(filter.count, MatchCount::Filtered(_)) {
 				filter.count = MatchCount::Stale;
 			}
+			// Other exclusions make it a new query.
+			filter.rows_for = None;
 			if filter.answered {
 				let _ = filter.rebuild(&root.tree);
 			}
@@ -1928,6 +2017,7 @@ pub fn sync_exclusions(session: &mut Session) {
 		files.request_filter();
 	}
 	files.pending_scroll = None;
+	files.pending_shift = None;
 	files.generation += 1;
 }
 
@@ -2179,6 +2269,153 @@ mod tests {
 		assert_eq!(visible, 6000);
 		event(&mut session, cleared, false, &["report.txt", "report.log"]);
 		assert_eq!(state(&session), (cleared, true, 6000));
+	}
+
+	/// A session filtering a remote root by `query`.
+	fn filtering(query: &str) -> Session {
+		let mut session =
+			Session::new(crate::settings::Settings::default(), std::env::temp_dir(), true);
+		let path = PathBuf::from("/remote/project");
+		session
+			.files
+			.roots
+			.push(Root::new(RootKey { host: LOCAL + 1, path: path.clone() }));
+		session.files.stream_roots.insert(LOCAL + 1, path);
+		set_filter(&mut session, query);
+		session
+	}
+
+	fn filtered(session: &mut Session) -> &mut Filtered {
+		session.files.root_mut().unwrap().filter.as_mut().unwrap()
+	}
+
+	/// The engine's answer to the showing query, best match first.
+	fn answer(session: &mut Session, paths: &[&str], done: bool) -> Vec<Effect> {
+		let generation = filtered(session).generation;
+		let view = view_of(session);
+		let mut effects = Vec::new();
+		let event = Event::Matches {
+			generation,
+			items: paths
+				.iter()
+				.map(|path| Match { path: path.as_bytes().to_vec(), dir: false, score: 1 })
+				.collect(),
+			total: paths.len() as u32,
+			indexed: 10,
+			done,
+			ms: 1.0,
+			exclusions_applied: true,
+		};
+		apply(session, LOCAL + 1, event, view, Rows::Now, &mut effects);
+		effects
+	}
+
+	/// Moves the highlight to `path`, or adds it to the selection.
+	fn pick(session: &mut Session, path: &str, add: bool) {
+		let filter = filtered(session);
+		let node = filter.tree.resolve(path.as_bytes()).unwrap();
+		if add {
+			filter.sel.toggle(node);
+		} else {
+			filter.sel.select_only(node);
+		}
+	}
+
+	/// The highlighted path and the selected ones.
+	fn highlight(session: &mut Session) -> (String, Vec<String>) {
+		let filter = filtered(session);
+		let path = |n: &NodeIx| String::from_utf8_lossy(&filter.tree.rel(*n)).into_owned();
+		let mut selected: Vec<String> = filter.sel.iter().map(path).collect();
+		selected.sort();
+		(filter.sel.cursor().map_or_default(path), selected)
+	}
+
+	fn on(path: &str) -> (String, Vec<String>) {
+		(path.to_owned(), vec![path.to_owned()])
+	}
+
+	#[test]
+	fn the_highlight_stays_on_its_path_as_results_change() {
+		let mut session = filtering("q");
+		answer(&mut session, &["b", "d", "f"], true);
+		assert_eq!(highlight(&mut session), on("b"));
+		pick(&mut session, "f", false);
+		// A better match appears above it.
+		let effects = answer(&mut session, &["a", "b", "d", "f"], true);
+		assert_eq!(highlight(&mut session), on("f"));
+		assert_eq!(effects, [Effect::Shift { from: 2, to: 3 }]);
+		// Several selected stay selected, and nothing moves when no row did.
+		pick(&mut session, "b", true);
+		let effects = answer(&mut session, &["a", "b", "d", "f", "g"], true);
+		let both = vec![String::from("b"), String::from("f")];
+		assert_eq!(highlight(&mut session), (String::from("b"), both));
+		assert!(effects.is_empty());
+		// Asked again with the same text (a reconnect): still the same place.
+		set_filter(&mut session, "q");
+		answer(&mut session, &["a", "b", "d", "f", "g"], true);
+		assert_eq!(highlight(&mut session).0, "b");
+	}
+
+	#[test]
+	fn a_highlighted_result_that_goes_gives_way_to_its_neighbour() {
+		let mut session = filtering("q");
+		answer(&mut session, &["a", "c", "e", "g"], true);
+		pick(&mut session, "c", false);
+		let effects = answer(&mut session, &["a", "e", "g"], true);
+		assert_eq!(highlight(&mut session), on("e"), "the row that took its place");
+		assert!(effects.is_empty());
+		// The last one gives way to the one before it.
+		pick(&mut session, "g", false);
+		answer(&mut session, &["a", "e"], true);
+		assert_eq!(highlight(&mut session), on("e"));
+		// A folder that goes with its only match: the next match, not a folder.
+		set_filter(&mut session, "qq");
+		answer(&mut session, &["m/x", "n/y", "z"], true);
+		pick(&mut session, "m/x", false);
+		answer(&mut session, &["n/y", "z"], true);
+		assert_eq!(highlight(&mut session), on("n/y"));
+		answer(&mut session, &[], true);
+		assert_eq!(highlight(&mut session), (String::new(), Vec::new()));
+		answer(&mut session, &["z"], true);
+		assert_eq!(highlight(&mut session), on("z"));
+	}
+
+	#[test]
+	fn an_unmoved_highlight_follows_the_best_match_until_the_first_complete_answer() {
+		let mut session = filtering("q");
+		answer(&mut session, &["d"], false);
+		let effects = answer(&mut session, &["b", "d"], false);
+		assert_eq!(highlight(&mut session), on("b"));
+		assert_eq!(effects, [Effect::Scroll(0)]);
+		answer(&mut session, &["c", "b", "d"], true);
+		assert_eq!(highlight(&mut session), on("c"), "the complete answer is still the first");
+		let effects = answer(&mut session, &["a", "c", "b", "d"], true);
+		assert_eq!(highlight(&mut session), on("c"), "afterwards it stays");
+		assert_eq!(effects, [Effect::Shift { from: 1, to: 2 }]);
+
+		// Moved while the first results come in, it stays.
+		set_filter(&mut session, "qq");
+		answer(&mut session, &["b", "d"], false);
+		pick(&mut session, "d", false);
+		answer(&mut session, &["a", "b", "d"], false);
+		assert_eq!(highlight(&mut session), on("d"));
+	}
+
+	#[test]
+	fn another_query_selects_its_best_match() {
+		let mut session = filtering("q");
+		answer(&mut session, &["a", "b", "c"], true);
+		pick(&mut session, "c", false);
+		set_filter(&mut session, "qx");
+		let effects = answer(&mut session, &["b", "a", "c"], true);
+		assert_eq!(highlight(&mut session), on("b"));
+		assert_eq!(effects, [Effect::Scroll(1)]);
+		// So do other exclusions.
+		pick(&mut session, "c", false);
+		session.settings.file_tree.exclude = vec![String::from("*.log")];
+		sync_exclusions(&mut session);
+		answer(&mut session, &["a", "c"], true);
+		assert_eq!(highlight(&mut session), on("a"));
 	}
 
 	#[test]

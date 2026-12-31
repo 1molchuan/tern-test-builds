@@ -243,6 +243,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- The Files filter now finds files created while you are filtering and drops deleted ones, without retyping or moving your selection
 - A background picture repeated in every pane of a split tab; the panes now show the parts of one picture
 - Background settings were mistranslated in Simplified Chinese (后台 instead of 背景)
 - Activating a Python virtual environment in fish or PowerShell made the prompt repeat without end and left the block unusable

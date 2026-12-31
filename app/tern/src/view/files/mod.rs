@@ -78,7 +78,8 @@ use stencil_kit::{
 	rows as vrows,
 };
 use stencil_ui::{
-	Document, NodeId, PointerButton, RetainedComponent, ScrollBlock, Sheet, Tag, TimerId,
+	Document, NodeId, PointerButton, RetainedComponent, ScrollBehavior, ScrollBlock, Sheet, Tag,
+	TimerId,
 	anim::{AnimId, Fill},
 	css::{Length, Property as P},
 	gfx::Rect,
@@ -992,8 +993,12 @@ pub fn sync(app: &mut Tern) {
 	// A pending scroll (a filter's best match, a reveal) goes first, over
 	// the new row count, so the rows fill once, where they land.
 	if let Some(i) = app.session.files.pending_scroll.take() {
+		app.session.files.pending_shift = None;
 		set_rows_len(app);
 		scroll_to(app, i, true);
+	} else if let Some((from, to)) = app.session.files.pending_shift.take() {
+		set_rows_len(app);
+		hold_row(app, from, to);
 	}
 	sync_rows(app);
 	sync_props(app);
@@ -1091,6 +1096,7 @@ fn remember_scroll(app: &mut Tern) {
 		r.scroll = scroll;
 	}
 	app.tree.last_root = key;
+	app.session.files.pending_shift = None;
 	// Edits accumulated while a different root was on screen have no
 	// previous positions in this viewport.
 	let to = app.session.files.root_mut().map_or_default(|r| {
@@ -1703,6 +1709,25 @@ pub(super) fn scroll_to_focus(app: &mut Tern, i: usize, center: bool, focus: boo
 	});
 }
 
+/// Scrolls so that the row which moved from `from` to `to` stays where it is
+/// on screen; one out of view leaves the list as it is.
+fn hold_row(app: &mut Tern, from: usize, to: usize) {
+	let Some(items) = items(app) else {
+		return;
+	};
+	let body = body(app);
+	let stride = rows::stride(app);
+	let top = from as f32 * stride - app.ui.node(body).scroll[1];
+	if top <= -stride || top >= app.ui.client_size(body).h {
+		return;
+	}
+	app.ui.after_layout(items, move |doc| {
+		let y = (to as f32 * stride - top).max(0.0);
+		doc.scroll_to(body, 0.0, y, ScrollBehavior::Instant);
+		doc.emit(items, TreeAction::RevealDone { row: to, focus: false });
+	});
+}
+
 /// Finishes a layout-deferred scroll: clears the pinned path line, updates it
 /// and the name field, and optionally moves focus to the revealed row.
 fn reveal_done(app: &mut Tern, i: usize, focus: bool) {
@@ -1803,8 +1828,8 @@ pub fn toggle_pin(app: &mut Tern) {
 /// Collapses every folder (⌘←).
 pub fn collapse_all(app: &mut Tern) {
 	let view = filetree::view_of(&app.session);
+	filetree::set_filter(&mut app.session, "");
 	if let Some(root) = app.session.files.root_mut() {
-		root.filter = None;
 		let mut stack = vec![root.tree.root()];
 		while let Some(at) = stack.pop() {
 			for j in 0..root.tree.kids(at).len() {
@@ -1989,6 +2014,11 @@ pub fn poll(app: &mut Tern) {
 				ops::toast(app, &text, &sub, error, undo);
 			},
 			Effect::Scroll(i) => app.session.files.pending_scroll = Some(i),
+			Effect::Shift { from, to } => {
+				// Several answers before a sync: from where the row first was.
+				let shift = &mut app.session.files.pending_shift;
+				*shift = Some((shift.map_or(from, |(first, _)| first), to));
+			},
 			Effect::Restored => {
 				if let Some(body) = part(&app.ui, app.tree.root, &["ft-main", "ft-body"]) {
 					let to = app.session.files.root().map_or_default(|r| r.scroll) * zoom::factor(app);

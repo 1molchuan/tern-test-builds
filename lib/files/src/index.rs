@@ -17,14 +17,19 @@ use std::{
 		atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
 	},
 	thread,
-	time::{Duration, Instant},
+	time::{Duration, Instant, SystemTime},
 };
 
 use flume::RecvTimeoutError;
 use parking_lot::{Condvar, Mutex};
+use stencil_hash::{HashMap, HashSet};
 use stencil_thread::{Builder, Qos};
 
-use crate::{matcher::PathMatcher, proto::Match, search::GlobFilter};
+use crate::{
+	matcher::PathMatcher,
+	proto::{Match, join},
+	search::GlobFilter,
+};
 
 /// A start's flag: the path is a directory (or a symlink to one).
 const DIR: u32 = 1 << 31;
@@ -151,15 +156,16 @@ impl PathIndex {
 	/// empty); returns how many paths went. Compacts once removed slots
 	/// outnumber live ones.
 	pub fn remove_prefix(&mut self, rel: &[u8]) -> usize {
+		self.remove_where(|p| {
+			rel.is_empty() || (p.starts_with(rel) && (p.len() == rel.len() || p[rel.len()] == b'/'))
+		})
+	}
+
+	/// Removes every path `gone` accepts, as [`Self::remove_prefix`] does.
+	fn remove_where(&mut self, gone: impl Fn(&[u8]) -> bool) -> usize {
 		let mut removed = 0;
 		for i in 0..self.starts.len() {
-			if self.is_removed(i) {
-				continue;
-			}
-			let p = self.path(i);
-			let under = rel.is_empty()
-				|| (p.starts_with(rel) && (p.len() == rel.len() || p[rel.len()] == b'/'));
-			if under {
+			if !self.is_removed(i) && gone(self.path(i)) {
 				self.starts[i] |= DEAD;
 				removed += 1;
 			}
@@ -172,11 +178,6 @@ impl PathIndex {
 			}
 		}
 		removed
-	}
-
-	/// The live slot holding `rel`, by a linear scan.
-	pub fn find(&self, rel: &[u8]) -> Option<usize> {
-		(0..self.starts.len()).find(|&i| !self.is_removed(i) && self.path(i) == rel)
 	}
 
 	/// Drops removed slots, renumbering the rest (walk order kept).
@@ -267,6 +268,20 @@ pub struct Built {
 	pub index: PathIndex,
 	/// Why the walk stopped.
 	pub end:   BuildEnd,
+	/// The `.gitignore`s the walk read under.
+	rules:     Rules,
+}
+
+/// A `.gitignore` as it was found: its modification time and length.
+type Stamp = (Option<SystemTime>, u64);
+
+/// Each listed folder's `.gitignore`, by the folder.
+type Rules = HashMap<Vec<u8>, Stamp>;
+
+/// The `.gitignore` in folder `dir` of `root` as it is now.
+fn rules_stamp(root: &Path, dir: &[u8]) -> Option<Stamp> {
+	let meta = std::fs::metadata(join(root, dir).join(".gitignore")).ok()?;
+	Some((meta.modified().ok(), meta.len()))
 }
 
 /// Indexes every path under `root`.
@@ -307,6 +322,7 @@ pub fn build(
 		stop: AtomicBool::new(false),
 		cancel,
 		spare: Mutex::new(Vec::new()),
+		rules: Mutex::default(),
 	};
 	let mut index = PathIndex::new();
 	let mut end = BuildEnd::Complete;
@@ -374,7 +390,7 @@ pub fn build(
 		progress(&index);
 	}
 	tracing::debug!(paths = index.len(), elapsed = ?started.elapsed(), "index built");
-	Ok(Built { index, end })
+	Ok(Built { index, end, rules: shared.rules.into_inner() })
 }
 
 /// A walker's paths on their way to the collector.
@@ -384,6 +400,19 @@ struct Batch {
 	bytes:  Vec<u8>,
 	/// Each path's start in `bytes`, with [`DIR`].
 	starts: Vec<u32>,
+}
+
+impl Batch {
+	/// Each path, and whether it is a folder.
+	fn paths(&self) -> impl Iterator<Item = (&[u8], bool)> {
+		self.starts.iter().enumerate().map(|(i, &start)| {
+			let end = self
+				.starts
+				.get(i + 1)
+				.map_or(self.bytes.len(), |&s| (s & OFFSET) as usize);
+			(&self.bytes[(start & OFFSET) as usize..end], start & DIR != 0)
+		})
+	}
 }
 
 /// Folders still to list.
@@ -407,6 +436,8 @@ struct Shared<'a> {
 	cancel: &'a AtomicBool,
 	/// Emptied batches for walkers to refill.
 	spare:  Mutex<Vec<Batch>>,
+	/// The `.gitignore`s seen.
+	rules:  Mutex<Rules>,
 }
 
 impl Shared<'_> {
@@ -526,6 +557,16 @@ impl<'a, 's> Walker<'a, 's> {
 		self.flushed = Instant::now();
 	}
 
+	/// Records folder `dir`'s `.gitignore` when entry `name` is one.
+	fn note_rules(&self, dir: &[u8], name: &[u8]) {
+		if name == b".gitignore"
+			&& !self.options.search_ignored
+			&& let Some(stamp) = rules_stamp(self.root, dir)
+		{
+			self.shared.rules.lock().insert(dir.to_vec(), stamp);
+		}
+	}
+
 	/// Whether an entry named `name` is skipped before looking at its kind.
 	fn skipped(&self, name: &[u8]) -> bool {
 		name == b".git" || (!self.options.hidden && name.first() == Some(&b'.'))
@@ -586,6 +627,7 @@ impl<'a, 's> Walker<'a, 's> {
 			if seen.is_multiple_of(CANCEL_EVERY) && self.shared.stopped() {
 				return;
 			}
+			self.note_rules(dir, name);
 			if self.skipped(name) {
 				continue;
 			}
@@ -632,6 +674,7 @@ impl<'a, 's> Walker<'a, 's> {
 			let name = entry.file_name();
 			let name = name.to_string_lossy();
 			let name = name.as_bytes();
+			self.note_rules(dir, name);
 			if self.skipped(name) {
 				continue;
 			}
@@ -1122,6 +1165,17 @@ fn push_top(top: &mut Vec<Hit>, h: Hit, limit: usize, index: &PathIndex) {
 
 /// How often an [`Indexer`] re-emits a query's results while it builds.
 const EMIT_EVERY: Duration = Duration::from_millis(50);
+/// Changed folders are applied at most this often, and no sooner than four
+/// times what applying the last ones took.
+pub(crate) const PATCH_GAP: Duration = Duration::from_millis(500);
+/// The tree is walked again at most this often, and no sooner than ten times
+/// what the last walk took.
+const REBUILD_GAP: Duration = Duration::from_secs(2);
+/// Past this many changed folders waiting, one walk replaces the patches.
+const MAX_CHANGED: usize = 65_536;
+/// The most paths a patch lists in folders new to it: a larger subtree is left
+/// to a walk, which goes in parallel and answers queries meanwhile.
+const PATCH_WALK: usize = 20_000;
 
 /// One emission of an [`Indexer`] query's results.
 #[derive(Clone, Debug, PartialEq)]
@@ -1144,10 +1198,12 @@ pub struct Found {
 enum Command {
 	/// Run this query (empty: stop emitting).
 	Query(u32, String, Vec<String>),
-	/// A path appeared.
-	Insert(Vec<u8>, bool),
-	/// A path (and its subtree) went.
-	Remove(Vec<u8>),
+	/// The entries directly inside these folders may have changed.
+	Changed(Vec<Vec<u8>>),
+	/// What changed is unknown.
+	Rebuild,
+	/// Leave changes waiting, or act on them again.
+	Hold(bool),
 }
 
 /// What the index thread reports back to its owner.
@@ -1171,8 +1227,10 @@ struct Stats {
 ///
 /// A `files-index` thread builds
 /// it (the walk's own threads fanned out under it), answers queries as it
-/// grows and afterwards, and applies the watcher's patches. Dropping it
-/// cancels the walk and joins the thread.
+/// grows and afterwards, and follows the changes it is told of. It applies
+/// them only while a query is active, in rounds at a bounded rate, and answers
+/// that query again when its results differ. Dropping it cancels the walk and
+/// joins the thread.
 pub struct Indexer {
 	/// Commands to the thread (taken on drop to hang up).
 	tx:     Option<flume::Sender<Command>>,
@@ -1194,8 +1252,9 @@ impl Indexer {
 		let (tx, rx) = flume::unbounded();
 		let stats = Arc::new(Stats::default());
 		let shared = Arc::clone(&stats);
-		let spawned = Builder::new("files-index", Qos::User)
-			.spawn(move || Service::new(emit, rx, shared).serve(&root, walk, &ignore));
+		let spawned = Builder::new("files-index", Qos::User).spawn(move || {
+			Service::new(emit, rx, shared).serve(&Source { root: &root, walk, ignore: &ignore });
+		});
 		if let Err(error) = &spawned {
 			tracing::error!(error = %error, "cannot spawn the index thread");
 		}
@@ -1210,23 +1269,33 @@ impl Indexer {
 	/// Runs `query` (empty: stop emitting) as generation `generation`: its
 	/// results are emitted now over what is indexed so far and again as the
 	/// index grows (about every 50 ms while building); the last one has
-	/// `done`. Watcher patches re-emit the active query.
+	/// `done`. Later changes to the tree re-emit the active query.
 	pub fn query(&self, generation: u32, query: String, exclude: Vec<String>) {
 		self.stats.stale.store(true, Relaxed);
 		self.send(Command::Query(generation, query, exclude));
 	}
 
-	/// Adds a path the watcher found (not already indexed).
-	pub fn insert(&self, rel: Vec<u8>, is_dir: bool) {
-		self.send(Command::Insert(rel, is_dir));
+	/// The entries directly inside `folders` (relative, empty for the root) may
+	/// have changed: the index compares each with what it holds and applies the
+	/// difference, subtrees of new and gone folders included.
+	pub fn changed(&self, folders: Vec<Vec<u8>>) {
+		self.send(Command::Changed(folders));
 	}
 
-	/// Drops a path the watcher saw go, with everything under it.
-	pub fn remove(&self, rel: Vec<u8>) {
-		self.send(Command::Remove(rel));
+	/// Changes went unreported: walk the tree again. Queries are answered from
+	/// the index as it is until the walk ends.
+	pub fn rebuild(&self) {
+		self.send(Command::Rebuild);
 	}
 
-	/// When the build finished (for staleness), or `None` while building.
+	/// Leaves changes waiting (`true`) or acts on them again: nobody looks at
+	/// the results meanwhile.
+	pub fn hold(&self, held: bool) {
+		self.send(Command::Hold(held));
+	}
+
+	/// When the last walk finished (for staleness), or `None` while the first
+	/// one runs.
 	pub fn built_at(&self) -> Option<Instant> {
 		*self.stats.built_at.lock()
 	}
@@ -1278,6 +1347,16 @@ impl std::fmt::Debug for Indexer {
 	}
 }
 
+/// What the index thread reads its tree with.
+struct Source<'a> {
+	/// The root.
+	root:   &'a Path,
+	/// What to index.
+	walk:   WalkOpts,
+	/// Makes each walking thread its ignore predicate.
+	ignore: &'a IgnoreFactory,
+}
+
 /// The index thread's state.
 struct Service {
 	/// Where results go.
@@ -1298,8 +1377,23 @@ struct Service {
 	changed:    bool,
 	/// When results were last emitted.
 	emitted:    Instant,
-	/// Patches that arrived during the build, applied after it.
-	pending:    Vec<Command>,
+	/// The complete results last emitted and their total, so that a change that
+	/// leaves them alone emits nothing.
+	last:       Option<(Vec<Match>, u32)>,
+	/// Folders whose entries may differ from the index's.
+	folders:    HashSet<Vec<u8>>,
+	/// Changes went unreported: only a walk can tell what they were.
+	unknown:    bool,
+	/// Changes wait ([`Indexer::hold`]).
+	held:       bool,
+	/// When the last walk or patch ended.
+	rested:     Instant,
+	/// How long the last walk took.
+	walk_took:  Duration,
+	/// How long the last patch took, matching included.
+	patch_took: Duration,
+	/// The `.gitignore`s the index was read under.
+	rules:      Rules,
 }
 
 impl Service {
@@ -1319,65 +1413,289 @@ impl Service {
 			fresh: false,
 			changed: false,
 			emitted: Instant::now(),
-			pending: Vec::new(),
+			last: None,
+			folders: HashSet::default(),
+			unknown: false,
+			held: false,
+			rested: Instant::now(),
+			walk_took: Duration::ZERO,
+			patch_took: Duration::ZERO,
+			rules: Rules::default(),
 		}
 	}
 
 	/// Builds the index, then answers commands until the owner hangs up.
-	fn serve(mut self, root: &Path, walk: WalkOpts, ignore: &IgnoreFactory) {
-		tracing::debug!(root = %root.display(), "index thread started");
-		let cancel = &Arc::clone(&self.stats);
-		let built = build(root, walk, Some(ignore), &cancel.cancel, &mut |index| {
-			self.publish(index);
-			while let Ok(command) = self.rx.try_recv() {
-				match command {
-					Command::Query(generation, query, exclude) => {
-						self.set_query(generation, query, exclude);
-					},
-					patch => self.pending.push(patch),
-				}
+	fn serve(mut self, source: &Source<'_>) {
+		tracing::debug!(root = %source.root.display(), "index thread started");
+		let Some(mut index) = self.walk(source, None) else {
+			tracing::debug!("index thread done");
+			return;
+		};
+		loop {
+			if self.due().is_some_and(|at| at <= Instant::now()) {
+				self.round(source, &mut index);
 			}
-			if !self.query.is_empty() && (self.fresh || self.emitted.elapsed() >= EMIT_EVERY) {
-				self.answer(index, false);
+			if self.stats.cancel.load(Relaxed) {
+				break;
+			}
+			if !self.query.is_empty() && (self.fresh || self.changed) {
+				self.answer(&index, true);
+			}
+			let command = match self.due() {
+				Some(at) => match self.rx.recv_deadline(at) {
+					Ok(command) => command,
+					Err(RecvTimeoutError::Timeout) => continue,
+					Err(RecvTimeoutError::Disconnected) => break,
+				},
+				None => match self.rx.recv() {
+					Ok(command) => command,
+					Err(_) => break,
+				},
+			};
+			self.command(command);
+			while let Ok(command) = self.rx.try_recv() {
+				self.command(command);
+			}
+		}
+		tracing::debug!("index thread done");
+	}
+
+	/// Walks the whole tree. Queries are answered meanwhile from `previous`, or
+	/// without one from the index as it grows. `None` when the owner hung up.
+	fn walk(&mut self, source: &Source<'_>, previous: Option<&PathIndex>) -> Option<PathIndex> {
+		let started = Instant::now();
+		let stats = Arc::clone(&self.stats);
+		let ignore = Some(source.ignore);
+		let built = build(source.root, source.walk, ignore, &stats.cancel, &mut |growing| {
+			if previous.is_none() {
+				self.publish(growing);
+			}
+			while let Ok(command) = self.rx.try_recv() {
+				self.command(command);
+			}
+			let again = previous.is_none() && self.emitted.elapsed() >= EMIT_EVERY;
+			if !self.query.is_empty() && (self.fresh || again) {
+				self.answer(previous.unwrap_or(growing), false);
 			}
 		});
 		if self.stats.cancel.load(Relaxed) {
-			tracing::debug!("index thread done");
-			return;
+			return None;
 		}
-		let mut index = match built {
+		let index = match built {
 			Ok(built) => {
 				self
 					.stats
 					.capped
 					.store(built.end == BuildEnd::Capped, Relaxed);
+				self.rules = built.rules;
 				built.index
 			},
 			Err(error) => {
-				tracing::warn!(root = %root.display(), error = %error, "cannot index the root");
+				tracing::warn!(root = %source.root.display(), error = %error, "cannot index the root");
+				self.rules.clear();
 				PathIndex::new()
 			},
 		};
-		for patch in mem::take(&mut self.pending) {
-			self.apply(&mut index, patch);
+		if previous.is_some() {
+			// Another index: the matches' slots mean nothing in it.
+			self.filter.reset();
 		}
-		*self.stats.built_at.lock() = Some(Instant::now());
+		self.rested = Instant::now();
+		self.walk_took = started.elapsed();
+		*self.stats.built_at.lock() = Some(self.rested);
 		self.publish(&index);
 		self.changed = true;
-		loop {
-			if !self.query.is_empty() && (self.fresh || self.changed) {
-				self.answer(&index, true);
-			}
-			let Ok(command) = self.rx.recv() else {
-				tracing::debug!("index thread done");
-				return;
-			};
-			self.apply(&mut index, command);
-			while let Ok(command) = self.rx.try_recv() {
-				self.apply(&mut index, command);
-			}
-			self.publish(&index);
+		Some(index)
+	}
+
+	/// Takes one command; none of them touches the index here.
+	fn command(&mut self, command: Command) {
+		match command {
+			Command::Query(generation, query, exclude) => self.set_query(generation, query, exclude),
+			Command::Changed(folders) => {
+				// A walk that is due covers them.
+				if !self.unknown {
+					self.folders.extend(folders);
+					if self.folders.len() > MAX_CHANGED {
+						self.forget_changes();
+					}
+				}
+			},
+			Command::Rebuild => self.forget_changes(),
+			Command::Hold(held) => self.held = held,
 		}
+	}
+
+	/// What changed is no longer known folder by folder.
+	fn forget_changes(&mut self) {
+		self.unknown = true;
+		self.folders.clear();
+	}
+
+	/// When the waiting changes are to be applied: never while held or with no
+	/// query to answer.
+	fn due(&self) -> Option<Instant> {
+		if self.held || self.query.is_empty() {
+			return None;
+		}
+		if self.unknown {
+			Some(self.rested + REBUILD_GAP.max(self.walk_took * 10))
+		} else if self.folders.is_empty() {
+			None
+		} else {
+			Some(self.rested + PATCH_GAP.max(self.patch_took * 4))
+		}
+	}
+
+	/// Applies the waiting changes and answers the query.
+	fn round(&mut self, source: &Source<'_>, index: &mut PathIndex) {
+		if mem::take(&mut self.unknown) {
+			if let Some(next) = self.walk(source, Some(index)) {
+				*index = next;
+			}
+			return;
+		}
+		let started = Instant::now();
+		let Some(changed) = self.patch(source, index) else {
+			// A walk, at a walk's pace.
+			self.forget_changes();
+			return;
+		};
+		self.changed |= changed;
+		self.publish(index);
+		if self.fresh || self.changed {
+			self.answer(index, true);
+		}
+		self.rested = Instant::now();
+		self.patch_took = started.elapsed();
+	}
+
+	/// Compares each changed folder's entries with what the index holds there
+	/// and applies the difference. Whether the index changed; `None` when only a
+	/// walk will do (ignore rules changed, or too much is new).
+	fn patch(&mut self, source: &Source<'_>, index: &mut PathIndex) -> Option<bool> {
+		let folders = mem::take(&mut self.folders);
+		// What the index holds directly in those folders, and which of them it
+		// holds at all (not those ignored, hidden or behind a link), in one pass.
+		let mut held: HashMap<&[u8], HashMap<&[u8], bool>> = HashMap::default();
+		let mut known: HashSet<&[u8]> = HashSet::from_iter([&b""[..]]);
+		for i in 0..index.len() {
+			if index.is_removed(i) {
+				continue;
+			}
+			let path = index.path(i);
+			let (parent, name) = match memchr::memrchr(b'/', path) {
+				Some(k) => (&path[..k], &path[k + 1..]),
+				None => (&b""[..], path),
+			};
+			if let Some(folder) = folders.get(parent) {
+				held
+					.entry(folder.as_slice())
+					.or_default()
+					.insert(name, index.is_dir(i));
+			}
+			if index.is_dir(i) && folders.contains(path) {
+				known.insert(path);
+			}
+		}
+		// A build writing under an ignored folder ends here.
+		if !folders.iter().any(|f| known.contains(f.as_slice())) {
+			return Some(false);
+		}
+		let shared = Shared {
+			queue:  Mutex::new(Queue { dirs: VecDeque::new(), busy: 0 }),
+			wake:   Condvar::new(),
+			stop:   AtomicBool::new(false),
+			cancel: &self.stats.cancel,
+			spare:  Mutex::new(Vec::new()),
+			rules:  Mutex::default(),
+		};
+		let ignore = (!source.walk.search_ignored).then(|| (source.ignore)());
+		let (tx, rx) = flume::unbounded();
+		// Listed as the walk lists, so the same entries are left out.
+		let mut walker = Walker::new(&shared, source.root, source.walk, ignore, tx);
+		let mut gone: HashSet<Vec<u8>> = HashSet::default();
+		let mut added: Vec<(Vec<u8>, bool)> = Vec::new();
+		let mut new_folders = Vec::new();
+		// A folder sorts before what is inside it.
+		let mut order: Vec<&Vec<u8>> = folders.iter().collect();
+		order.sort_unstable();
+		for dir in order {
+			if !known.contains(dir.as_slice()) || within(dir, &gone) {
+				continue;
+			}
+			let mut before = held.remove(dir.as_slice()).unwrap_or_default();
+			// One that went, or became a link, holds nothing now.
+			if dir.is_empty()
+				|| std::fs::symlink_metadata(join(source.root, dir)).is_ok_and(|m| m.is_dir())
+			{
+				if !source.walk.search_ignored
+					&& rules_stamp(source.root, dir) != self.rules.get(dir).copied()
+				{
+					return None;
+				}
+				walker.list(dir);
+				walker.flush();
+			}
+			let descend: HashSet<Vec<u8>> = walker.subdirs.drain(..).collect();
+			let name_start = if dir.is_empty() { 0 } else { dir.len() + 1 };
+			for batch in rx.try_iter() {
+				for (path, is_dir) in batch.paths() {
+					let was = before.remove(&path[name_start..]);
+					if was == Some(is_dir) {
+						continue;
+					}
+					// A file that became a folder, or the reverse.
+					if was.is_some() {
+						gone.insert(path.to_vec());
+					}
+					if descend.contains(path) {
+						new_folders.push(path.to_vec());
+					}
+					added.push((path.to_vec(), is_dir));
+				}
+			}
+			for name in before.into_keys() {
+				let mut path = dir.clone();
+				if !path.is_empty() {
+					path.push(b'/');
+				}
+				path.extend_from_slice(name);
+				gone.insert(path);
+			}
+		}
+		let mut changed = !gone.is_empty();
+		if changed {
+			index.remove_where(|path| within(path, &gone));
+		}
+		// A full index takes no more: don't list what it would drop.
+		let cap = source.walk.cap.min(MAX_PATHS);
+		let room = cap.saturating_sub(index.live());
+		while added.len() < room
+			&& !shared.stopped()
+			&& let Some(dir) = new_folders.pop()
+		{
+			walker.list(&dir);
+			walker.flush();
+			new_folders.append(&mut walker.subdirs);
+			for batch in rx.try_iter() {
+				added.extend(batch.paths().map(|(path, is_dir)| (path.to_vec(), is_dir)));
+			}
+			if added.len() > PATCH_WALK {
+				return None;
+			}
+		}
+		drop(walker);
+		self.rules.retain(|dir, _| !within(dir, &gone));
+		self.rules.extend(shared.rules.into_inner());
+		for (path, is_dir) in added {
+			if index.live() >= cap || !index.insert(&path, is_dir) {
+				self.stats.capped.store(true, Relaxed);
+				break;
+			}
+			changed = true;
+		}
+		Some(changed)
 	}
 
 	/// Makes `query` the active one.
@@ -1391,19 +1709,6 @@ impl Service {
 		}
 	}
 
-	/// Applies one command to the built index.
-	fn apply(&mut self, index: &mut PathIndex, command: Command) {
-		match command {
-			Command::Query(generation, query, exclude) => self.set_query(generation, query, exclude),
-			Command::Insert(rel, is_dir) => {
-				if index.find(&rel).is_none() && index.insert(&rel, is_dir) {
-					self.changed = true;
-				}
-			},
-			Command::Remove(rel) => self.changed |= index.remove_prefix(&rel) > 0,
-		}
-	}
-
 	/// Shares the index's size.
 	fn publish(&self, index: &PathIndex) {
 		self.stats.len.store(index.live(), Relaxed);
@@ -1411,11 +1716,13 @@ impl Service {
 	}
 
 	/// Matches the active query (fully when fresh, else what was appended or
-	/// changed) and emits the results, unless a newer query stopped it.
+	/// changed) and emits the results, unless a newer query stopped it or the
+	/// change left complete results as they were.
 	fn answer(&mut self, index: &PathIndex, done: bool) {
 		self.stats.stale.store(false, Relaxed);
 		let started = Instant::now();
-		let ok = if self.fresh {
+		let asked = self.fresh;
+		let ok = if asked {
 			self.filter.run(index, &self.query, &self.stats.stale)
 		} else {
 			self.filter.extend(index, &self.stats.stale)
@@ -1425,7 +1732,7 @@ impl Service {
 		}
 		self.fresh = false;
 		self.changed = false;
-		let items = self
+		let items: Vec<Match> = self
 			.filter
 			.results()
 			.iter()
@@ -1435,15 +1742,39 @@ impl Service {
 				score: h.score,
 			})
 			.collect();
+		let total = self.filter.total() as u32;
+		if !asked
+			&& done
+			&& self
+				.last
+				.as_ref()
+				.is_some_and(|(last, of)| *last == items && *of == total)
+		{
+			return;
+		}
+		self.last = done.then(|| (items.clone(), total));
 		(self.emit)(Found {
 			generation: self.generation,
 			items,
-			total: self.filter.total() as u32,
+			total,
 			indexed: index.live() as u32,
 			done,
 			ms: started.elapsed().as_secs_f32() * 1000.0,
 		});
 		self.emitted = Instant::now();
+	}
+}
+
+/// Whether `path` is one of `tops` or inside one.
+fn within(mut path: &[u8], tops: &HashSet<Vec<u8>>) -> bool {
+	loop {
+		if tops.contains(path) {
+			return true;
+		}
+		let Some(k) = memchr::memrchr(b'/', path) else {
+			return false;
+		};
+		path = &path[..k];
 	}
 }
 
@@ -1773,18 +2104,72 @@ mod tests {
 		assert_eq!(names(&found)[0], "src/main.rs");
 		assert!(found.items.iter().all(|m| !m.dir));
 
-		indexer.insert(b"src/new.rs".to_vec(), false);
-		indexer.remove(b"src/view".to_vec());
-		// The thread may answer between the two patches: wait for both.
-		let patched = |found: &Found| {
-			names(found).contains(&"src/new.rs".to_owned())
-				&& !names(found).iter().any(|n| n.starts_with("src/view"))
-		};
-		while !patched(&wait_done(3)) {}
+		fs::write(dir.path().join("src/new.rs"), b"x").expect("write");
+		fs::remove_dir_all(dir.path().join("src/view")).expect("remove");
+		indexer.changed(vec![b"src".to_vec(), b"src/view".to_vec()]);
+		let mut now = names(&wait_done(3));
+		now.sort();
+		assert_eq!(now, ["src/main.rs", "src/new.rs"]);
+
+		// Unreported changes: a walk finds them.
+		fs::write(dir.path().join("loop/found.rs"), b"x").expect("write");
+		indexer.rebuild();
+		assert!(names(&wait_done(3)).contains(&"loop/found.rs".to_owned()));
 
 		indexer.query(4, String::new(), Vec::new());
-		indexer.insert(b"other.rs".to_vec(), false);
+		fs::write(dir.path().join("other.rs"), b"x").expect("write");
+		indexer.changed(vec![Vec::new()]);
 		assert!(rx.recv_timeout(Duration::from_millis(200)).is_err(), "an empty query emits nothing");
+		drop(indexer);
+	}
+
+	#[test]
+	fn a_patch_walks_new_folders_and_leaves_what_a_build_leaves() {
+		let dir = fixture();
+		let root = dir.path();
+		let (tx, rx) = flume::unbounded();
+		let indexer = Indexer::start(root.to_path_buf(), WalkOpts::default(), ignore, move |found| {
+			let _ = tx.send(found);
+		});
+		let paths = || {
+			let found = loop {
+				let found = rx.recv_timeout(Duration::from_secs(10)).expect("results");
+				if found.done {
+					break found;
+				}
+			};
+			let mut paths: Vec<String> = found
+				.items
+				.iter()
+				.map(|m| String::from_utf8_lossy(&m.path).into_owned())
+				.collect();
+			paths.sort();
+			paths
+		};
+		indexer.query(1, "qq".into(), Vec::new());
+		assert_eq!(paths(), Vec::<String>::new());
+
+		for d in ["qq/deep/er", "qq/.hidden", "target/qq"] {
+			fs::create_dir_all(root.join(d)).expect("mkdir");
+		}
+		for f in ["qq/deep/er/a", "qq/.hidden/b", "qq/d.log", "target/qq/e"] {
+			fs::write(root.join(f), b"x").expect("write");
+		}
+		// The folders inside the new one and the ignored ones add nothing.
+		indexer.changed(vec![
+			Vec::new(),
+			b"qq/deep".to_vec(),
+			b"qq/deep/er".to_vec(),
+			b"target/qq".to_vec(),
+		]);
+		assert_eq!(paths(), ["qq", "qq/deep", "qq/deep/er", "qq/deep/er/a"]);
+
+		// A folder that becomes a file takes its subtree with it.
+		fs::remove_dir_all(root.join("qq/deep")).expect("remove");
+		fs::write(root.join("qq/deep"), b"x").expect("write");
+		indexer.changed(vec![b"qq".to_vec()]);
+		assert_eq!(paths(), ["qq", "qq/deep"]);
+		assert_eq!(indexer.len(), walk(root, WalkOpts::default()).0.len());
 		drop(indexer);
 	}
 

@@ -30,6 +30,11 @@
 //!   (as deltas) and status runs once. Root switches keep up to four inactive
 //!   roots and their watchers for the same grace period, without listing or
 //!   running status while inactive; rapid switches replay cached results.
+//! - `files-index` follows the changes: the watcher's folders go to the filter
+//!   index, which compares them with what it holds and answers the showing
+//!   query again. Where changes go unreported (an overflow, a watch that
+//!   stopped or covers listed folders only, no watch) it walks the tree again.
+//!   Both at a bounded rate, and only for the shown root with a query.
 //!
 //! Nothing here touches the front end's thread.
 
@@ -132,9 +137,10 @@ const RELIST_GAP: Duration = Duration::from_millis(250);
 const POLL: Duration = Duration::from_secs(5);
 /// Git status waits this long after the last change.
 const STATUS_DEBOUNCE: Duration = Duration::from_millis(300);
-/// The filter index is rebuilt when older than this at the next filter.
+/// The filter index is rebuilt when its last walk is older than this at the
+/// next filter.
 const INDEX_STALE: Duration = Duration::from_secs(60);
-/// An idle filter index is dropped after this.
+/// A filter index nobody looks at (no query, or hidden) is dropped after this.
 const INDEX_DROP: Duration = Duration::from_secs(300);
 
 /// How the engine runs.
@@ -634,8 +640,9 @@ struct Root {
 	index:               Option<Indexer>,
 	/// When the filter was last used.
 	index_used:          Instant,
-	/// A rescan made the index stale.
-	index_dirty:         bool,
+	/// The filter that shows, as it was asked ([`Request::Filter`]'s
+	/// generation, query and exclusions).
+	query:               Option<(u32, String, Vec<String>)>,
 	/// Exclude matchers older than this are rebuilt.
 	excludes_generation: u64,
 	/// The last poll without a live watcher.
@@ -653,6 +660,31 @@ impl Root {
 			.repo_watch
 			.as_ref()
 			.is_some_and(|slot| !slot.get().is_some_and(watch::RepoWatch::live))
+	}
+
+	/// Whether changes can go unreported to the filter index: no live watch, or
+	/// one of listed folders only with no repository watch beside it.
+	fn unseen_changes(&self) -> bool {
+		let shallow = self.watch.as_ref().is_some_and(|w| !w.recursive());
+		let repo_seen = self
+			.repo_watch
+			.as_ref()
+			.is_some_and(|slot| slot.get().is_some_and(watch::RepoWatch::live));
+		!self.live || (shallow && !repo_seen)
+	}
+
+	/// Has the filter index walk the tree again: changes went unreported.
+	fn rebuild_index(&self) {
+		if let Some(index) = &self.index {
+			index.rebuild();
+		}
+	}
+
+	/// Whether the filter index leaves changes waiting.
+	fn hold_index(&self, held: bool) {
+		if let Some(index) = &self.index {
+			index.hold(held);
+		}
 	}
 
 	/// Installing inotify watches walks the worktree. Don't hold up listings
@@ -1016,11 +1048,13 @@ impl Main {
 			},
 			Msg::Watch { session, events } => self.watched(session, events),
 			Msg::RepoChanged { session } => {
-				if self
+				if let Some(root) = self
 					.root
 					.as_ref()
-					.is_some_and(|r| r.session == session && r.repo_watch.is_some())
+					.filter(|r| r.session == session && r.repo_watch.is_some())
 				{
+					// It does not say where.
+					root.rebuild_index();
 					self.status_soon(STATUS_DEBOUNCE);
 				}
 			},
@@ -1161,6 +1195,7 @@ impl Main {
 			old.opts = old_opts;
 			// Its reader answers only for the shown root.
 			old.drop_ask(now);
+			old.hold_index(true);
 			self.warm.push(WarmRoot { at: now, root: old });
 		}
 		if let Some(i) = self.warm.iter().position(|r| r.root.path == path) {
@@ -1183,7 +1218,12 @@ impl Main {
 				for dir in root.cache.keys() {
 					root.due.entry(dir.clone()).or_insert(now);
 				}
-				root.index_dirty = true;
+				root.rebuild_index();
+			}
+			root.hold_index(!self.shown);
+			// What it answered while inactive was not published: answer again.
+			if let (Some(index), Some((generation, query, exclude))) = (&root.index, &root.query) {
+				index.query(*generation, query.clone(), exclude.clone());
 			}
 			let status_stale = root.repo_dirty
 				|| root.summary.is_none()
@@ -1273,7 +1313,7 @@ impl Main {
 			status_end: None,
 			index: None,
 			index_used: now,
-			index_dirty: false,
+			query: None,
 			excludes_generation: self.generation.load(Ordering::Relaxed),
 			polled: now,
 		});
@@ -1325,6 +1365,8 @@ impl Main {
 					}
 				}
 				root.watch = Some(w);
+				// Whatever changed while nothing watched went unreported.
+				root.rebuild_index();
 				if !root.live {
 					root.live = true;
 					self.emit(Event::Live(true));
@@ -1473,8 +1515,9 @@ impl Main {
 		}
 	}
 
-	/// The watcher's batch: listed folders are re-read (rate-limited),
-	/// changes to the worktree or `.git` schedule status.
+	/// The watcher's batch: listed folders are re-read (rate-limited), the
+	/// filter index hears of every folder, and changes to the worktree or `.git`
+	/// schedule status.
 	fn watched(&mut self, session: u64, events: Vec<watch::Event>) {
 		tracing::trace!(count = events.len(), "watcher batch");
 		let Some(root) = self.root.as_mut().filter(|r| r.session == session) else {
@@ -1484,6 +1527,10 @@ impl Main {
 		let mut status = false;
 		let mut rules = false;
 		let mut rel_buf = Vec::new();
+		// For the filter index: the folders that changed, or that it cannot be
+		// told which did.
+		let mut folders = Vec::new();
+		let mut unknown = false;
 		for event in events {
 			let (path, rescan) = match event {
 				watch::Event::Dir(p) | watch::Event::File(p) | watch::Event::Removed(p) => (p, false),
@@ -1493,17 +1540,20 @@ impl Main {
 				// The root itself moved or went away: re-read it.
 				if root.path.starts_with(&path) {
 					root.due.insert(Vec::new(), now);
+					unknown = true;
 				}
 				continue;
 			};
 			root.repo_dirty |= rel.is_empty() || rel == b".git" || rescan;
 			if rel == b".git" || rel.starts_with(b".git/") {
 				status |= watch::git_state_changed(&rel);
+				// `info/exclude` may ignore other files now.
+				unknown |= rel == b".git/info";
 				continue;
 			}
 			if rescan {
 				root.refresh_nested(&rel, now + STATUS_DEBOUNCE);
-				root.index_dirty = true;
+				unknown = true;
 				for dir in root.cache.keys() {
 					if under(dir, &rel) {
 						root.due.entry(dir.clone()).or_insert(now);
@@ -1519,6 +1569,9 @@ impl Main {
 					.map_or(now, |t| (*t + RELIST_GAP).max(now));
 				root.due.entry(rel.clone()).or_insert(at);
 			}
+			if root.index.is_some() {
+				folders.push(rel.clone());
+			}
 			if root.quiet.iter().any(|q| under(&rel, q)) {
 				continue;
 			}
@@ -1529,6 +1582,13 @@ impl Main {
 				rel_buf.extend_from_slice(&repo.prefix);
 				rel_buf.extend_from_slice(&rel);
 				status |= rel.is_empty() || !ex.is_ignored(&rel_buf, true);
+			}
+		}
+		if let Some(index) = &root.index {
+			if unknown {
+				index.rebuild();
+			} else if !folders.is_empty() {
+				index.changed(folders);
 			}
 		}
 		if rules && let Some(root) = self.root.as_mut() {
@@ -1748,9 +1808,11 @@ impl Main {
 			return;
 		};
 		root.index_used = Instant::now();
-		let stale = root.index.as_ref().is_some_and(|ix| {
-			root.index_dirty || ix.built_at().is_some_and(|at| at.elapsed() > INDEX_STALE)
-		});
+		root.query = (!query.is_empty()).then(|| (generation, query.clone(), exclude.clone()));
+		let stale = root
+			.index
+			.as_ref()
+			.is_some_and(|ix| ix.built_at().is_some_and(|at| at.elapsed() > INDEX_STALE));
 		if query.is_empty() {
 			if let Some(ix) = &root.index {
 				ix.query(generation, query, exclude);
@@ -1770,7 +1832,6 @@ impl Main {
 				});
 				return;
 			}
-			root.index_dirty = false;
 			let home = stencil_os::user::home();
 			let cap = if home.as_ref() == Some(&root.path) {
 				HOME_CAP
@@ -1812,6 +1873,13 @@ impl Main {
 			return;
 		}
 		self.shown = on;
+		if let Some(root) = &mut self.root {
+			root.hold_index(!on);
+			if !on {
+				// The index's idle time counts from here.
+				root.index_used = Instant::now();
+			}
+		}
 		if on {
 			self.hidden_at = None;
 			let had_watch = self
@@ -1874,10 +1942,16 @@ impl Main {
 				.map(|at| at + HIDDEN_GRACE)
 				.filter(|_| root.watch.is_some()),
 		);
-		if self.shown && ((!root.live && !root.cache.is_empty()) || root.poll_status()) {
+		if self.shown
+			&& ((!root.live && !root.cache.is_empty())
+				|| root.poll_status()
+				|| (root.query.is_some() && root.unseen_changes()))
+		{
 			take(Some(root.polled + POLL));
 		}
-		take(root.index.as_ref().map(|_| root.index_used + INDEX_DROP));
+		if root.query.is_none() || !self.shown {
+			take(root.index.as_ref().map(|_| root.index_used + INDEX_DROP));
+		}
 		next
 	}
 
@@ -1901,7 +1975,9 @@ impl Main {
 		let Some(root) = self.root.as_mut() else {
 			return;
 		};
-		let poll = self.shown && (!root.live || root.poll_status()) && now >= root.polled + POLL;
+		let unseen = root.query.is_some() && root.unseen_changes();
+		let poll =
+			self.shown && (!root.live || root.poll_status() || unseen) && now >= root.polled + POLL;
 		if poll {
 			root.polled = now;
 			if !root.live {
@@ -1909,13 +1985,28 @@ impl Main {
 					root.due.entry(dir.clone()).or_insert(now);
 				}
 			}
+			if unseen {
+				root.rebuild_index();
+			}
 		}
-		if root.index.is_some() && now >= root.index_used + INDEX_DROP {
+		// A query that shows keeps its index, to follow the changes.
+		if (root.query.is_none() || !self.shown) && now >= root.index_used + INDEX_DROP {
 			root.index = None;
 		}
 		if !self.shown {
 			return;
 		}
+		// The index went while its query shows (dropped while hidden, or other
+		// options): build it again.
+		if root.index.is_none()
+			&& !refuses_index(&root.path)
+			&& let Some((generation, query, exclude)) = root.query.clone()
+		{
+			self.filter(generation, query, exclude);
+		}
+		let Some(root) = self.root.as_mut() else {
+			return;
+		};
 		// A folder being read stays due: what changed after the read began
 		// may be missing from it.
 		let due: Vec<RelPath> = root
@@ -2502,6 +2593,193 @@ mod tests {
 		assert!(exclusions_applied);
 		assert!(items.is_empty());
 		assert_eq!(total, 0);
+	}
+
+	/// A worker on `root` with its listing asked, the index built and `query`
+	/// showing over `found` matches.
+	fn filtering(
+		root: &Path,
+		opts: Opts,
+		query: &str,
+		exclude: &[&str],
+		found: &[&str],
+	) -> (Worker, flume::Receiver<()>) {
+		let (tx, woke) = flume::unbounded();
+		let w = Worker::start(Config::default(), Wake::Channel(tx)).unwrap();
+		w.send(Request::Open { root: root.to_owned(), opts });
+		w.send(Request::List { dir: Vec::new(), prio: Prio::Visible });
+		w.send(Request::Filter {
+			generation: 1,
+			query:      query.to_owned(),
+			exclude:    exclude.iter().map(|&p| p.to_owned()).collect(),
+		});
+		wait_matches(&w, &woke, found);
+		(w, woke)
+	}
+
+	/// The paths of complete results for the first query, sorted.
+	fn matched(event: &Event) -> Option<Vec<String>> {
+		let Event::Matches { items, done: true, generation: 1, .. } = event else {
+			return None;
+		};
+		let mut paths: Vec<String> = items
+			.iter()
+			.map(|m| String::from_utf8_lossy(&m.path).into_owned())
+			.collect();
+		paths.sort();
+		Some(paths)
+	}
+
+	/// Waits until the showing query's results are exactly `want`.
+	fn wait_matches(w: &Worker, woke: &flume::Receiver<()>, want: &[&str]) {
+		wait_for(w, woke, |e| matched(e).is_some_and(|paths| paths == want));
+	}
+
+	fn git_init(root: &Path) {
+		let init = Command::new("git")
+			.current_dir(root)
+			.args(["init", "-q"])
+			.status()
+			.unwrap();
+		assert!(init.success());
+	}
+
+	#[test]
+	fn a_showing_filter_follows_the_tree_without_a_new_query() {
+		let dir = tempfile::tempdir().unwrap();
+		let root = std::fs::canonicalize(dir.path()).unwrap();
+		// Where only listed folders are watched, the repository's watch reports
+		// the rest.
+		git_init(&root);
+		std::fs::create_dir(root.join("src")).unwrap();
+		std::fs::write(root.join("src/zq_old.rs"), "").unwrap();
+		let (w, woke) = filtering(&root, Opts::default(), "zq", &[], &["src/zq_old.rs"]);
+
+		std::fs::write(root.join("src/zq_new.rs"), "").unwrap();
+		wait_matches(&w, &woke, &["src/zq_new.rs", "src/zq_old.rs"]);
+		std::fs::remove_file(root.join("src/zq_old.rs")).unwrap();
+		wait_matches(&w, &woke, &["src/zq_new.rs"]);
+		// A folder that appears with contents, and goes with them.
+		std::fs::create_dir_all(root.join("lib/deep")).unwrap();
+		std::fs::write(root.join("lib/zq_a"), "").unwrap();
+		std::fs::write(root.join("lib/deep/zq_b"), "").unwrap();
+		wait_matches(&w, &woke, &["lib/deep/zq_b", "lib/zq_a", "src/zq_new.rs"]);
+		std::fs::remove_dir_all(root.join("lib")).unwrap();
+		wait_matches(&w, &woke, &["src/zq_new.rs"]);
+		// A renamed file, then a renamed folder.
+		std::fs::rename(root.join("src/zq_new.rs"), root.join("src/zq_renamed.rs")).unwrap();
+		wait_matches(&w, &woke, &["src/zq_renamed.rs"]);
+		std::fs::rename(root.join("src"), root.join("moved")).unwrap();
+		wait_matches(&w, &woke, &["moved/zq_renamed.rs"]);
+	}
+
+	#[test]
+	fn a_burst_of_changes_answers_the_filter_at_a_bounded_rate() {
+		let dir = tempfile::tempdir().unwrap();
+		let root = std::fs::canonicalize(dir.path()).unwrap();
+		let (w, woke) = filtering(&root, Opts::default(), "zq", &[], &[]);
+		let (mut written, mut answers) = (0_u32, 0_u128);
+		let started = Instant::now();
+		// Writes all along, for several of the watcher's batches.
+		while started.elapsed() < Duration::from_secs(2) {
+			std::fs::write(root.join(format!("zq{written}")), "").unwrap();
+			written += 1;
+			let _ = woke.recv_timeout(Duration::from_millis(2));
+			while let Some(event) = w.try_recv() {
+				answers += u128::from(matches!(event, Event::Matches { .. }));
+			}
+		}
+		let most = started.elapsed().as_millis() / crate::index::PATCH_GAP.as_millis() + 1;
+		assert!(answers >= 1, "the filter waited for the burst to end");
+		assert!(answers <= most, "{answers} answers, at most {most} expected");
+		wait_for(&w, &woke, |e| matches!(e, Event::Matches { total, .. } if *total == written));
+	}
+
+	#[test]
+	fn a_showing_filter_keeps_ignored_files_out_as_they_change() {
+		let dir = tempfile::tempdir().unwrap();
+		let root = std::fs::canonicalize(dir.path()).unwrap();
+		git_init(&root);
+		std::fs::write(root.join(".gitignore"), "*.log\ntarget/\n").unwrap();
+		std::fs::write(root.join("zq_first"), "").unwrap();
+		let opts = Opts { hidden: false, ..Opts::default() };
+		let (w, woke) = filtering(&root, opts, "zq", &["skip/"], &["zq_first"]);
+
+		for d in ["target", "skip"] {
+			std::fs::create_dir(root.join(d)).unwrap();
+		}
+		for f in ["zq.log", "target/zq_built", ".zq_hidden", "skip/zq_excluded", "zq_last"] {
+			std::fs::write(root.join(f), "").unwrap();
+		}
+		wait_matches(&w, &woke, &["zq_first", "zq_last"]);
+		// New rules apply to what is indexed already.
+		std::fs::write(root.join(".gitignore"), "*.log\ntarget/\nzq_first\n").unwrap();
+		wait_matches(&w, &woke, &["zq_last"]);
+	}
+
+	/// Handles `main`'s messages until the filter's complete results are `want`.
+	fn pump(
+		main: &mut Main,
+		inbox: &flume::Receiver<Msg>,
+		events: &flume::Receiver<Event>,
+		want: &[&str],
+	) {
+		let end = Instant::now() + Duration::from_secs(10);
+		while !events
+			.try_iter()
+			.any(|e| matched(&e).is_some_and(|paths| paths == want))
+		{
+			let msg = inbox.recv_deadline(end).expect("results in time");
+			main.handle(msg);
+		}
+	}
+
+	#[test]
+	fn unreported_changes_rebuild_the_index_and_a_showing_query_keeps_it() {
+		let dir = tempfile::tempdir().unwrap();
+		let root = std::fs::canonicalize(dir.path()).unwrap();
+		let (tx, inbox) = flume::unbounded();
+		let (out, events) = flume::unbounded();
+		let mut main = Main::new(Config::default(), tx, out, Wake::Noop);
+		main.open(root.clone(), Opts::default());
+		let session = main.root.as_ref().unwrap().session;
+		main.filter(1, String::from("zq"), Vec::new());
+		pump(&mut main, &inbox, &events, &[]);
+		// Nothing watches from here on: what changes goes unreported.
+		main.request(Request::Watch(false));
+
+		// The watcher lost events.
+		std::fs::write(root.join("zq_lost"), "").unwrap();
+		main.handle(Msg::Watch { session, events: vec![watch::Event::Rescan(root.clone())] });
+		pump(&mut main, &inbox, &events, &["zq_lost"]);
+
+		// No watch at all: the poll walks again.
+		std::fs::write(root.join("zq_polled"), "").unwrap();
+		main.root.as_mut().unwrap().polled = Instant::now().checked_sub(POLL).unwrap();
+		main.timers();
+		pump(&mut main, &inbox, &events, &["zq_lost", "zq_polled"]);
+
+		// An index long unused stays while its query shows, and goes without one.
+		let long_ago = Instant::now().checked_sub(INDEX_DROP).unwrap();
+		main.root.as_mut().unwrap().index_used = long_ago;
+		main.timers();
+		assert!(main.root.as_ref().unwrap().index.is_some());
+		main.shown(false);
+		main.timers();
+		assert!(main.root.as_ref().unwrap().index.is_some(), "just hidden, it stays");
+		main.root.as_mut().unwrap().index_used = long_ago;
+		main.timers();
+		assert!(main.root.as_ref().unwrap().index.is_none(), "hidden for long, it goes");
+		// Shown again, the query is answered without being asked.
+		std::fs::write(root.join("zq_hidden_meanwhile"), "").unwrap();
+		main.shown(true);
+		main.timers();
+		pump(&mut main, &inbox, &events, &["zq_hidden_meanwhile", "zq_lost", "zq_polled"]);
+		main.filter(2, String::new(), Vec::new());
+		main.root.as_mut().unwrap().index_used = long_ago;
+		main.timers();
+		assert!(main.root.as_ref().unwrap().index.is_none());
+		main.stop();
 	}
 
 	#[test]
