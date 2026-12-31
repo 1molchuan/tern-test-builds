@@ -2172,6 +2172,18 @@
 	.sf-tool[data-role='omp.tool.task'] > .sf-tool-body {
 		gap: 0;
 	}
+	/* a workflow's phase: a heading over its agents, set off by air instead of a hairline */
+	.sf-tool[data-role='omp.tool.task'] > .sf-tool-body {
+		> [data-role='omp.task.phase'] {
+			padding: 8px 0 4px;
+			font: 500 12px/1.4 var(--sans);
+			color: var(--t3);
+		}
+		> [data-role='omp.task.phase'].sf-tool-hr::before,
+		> [data-role='omp.task.phase'] + .sf-tool-hr::before {
+			display: none;
+		}
+	}
 
 	/* ---------- tool: approval (status "ask", looks by `confirm`), resolved chips */
 	.sf-tool.card.st-ask {

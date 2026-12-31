@@ -6,7 +6,8 @@
 //! Antigravity's `send_message`/`manage_subagents`),
 //! `review` (Codex guardian) and `compaction`. A native subagent
 //! (`subagent_spawned`) is a synthetic `task` call (`rawInput {name,
-//! prompt}`, titled by its name) drawn as Claude's agent card.
+//! prompt}`, titled by its name) drawn as Claude's agent card, and so is each
+//! agent of Claude's `Workflow`, in the card of that call.
 
 use std::{borrow::Cow, path::Path};
 
@@ -51,7 +52,9 @@ pub(super) fn task<'a>(tool: &'a Tool, cx: &Cx<'a>) -> Card {
 		"disconnected" => stencil_i18n::tr!("transcript.disconnected").into_owned(),
 		other => other.to_owned(),
 	});
-	if input_value(tool, "receiverThreadIds").is_some()
+	if tool.runs_workflow() {
+		workflow(tool, cx, &mut card);
+	} else if input_value(tool, "receiverThreadIds").is_some()
 		|| input_value(tool, "agentThreadId").is_some()
 	{
 		collab(tool, cx, &mut card);
@@ -93,7 +96,9 @@ fn subagent<'a>(tool: &'a Tool, cx: &Cx<'a>, card: &mut Card) {
 	if tool.status == ToolStatus::Error {
 		card.tone = Some("error");
 	}
-	card.body.push(agent_card(tool, observed, &tool.id, cx));
+	card
+		.body
+		.push(agent_card(tool, observed, &tool.id, true, cx));
 }
 
 /// What the subagent of call `tool` used.
@@ -109,11 +114,13 @@ fn spent(tool: &Tool, observed: Option<Observed<'_>>) -> Spent {
 
 /// The agent row of subagent call `tool`, and under it, while it works, its
 /// latest steps and what can be done with it; once it finished, its
-/// assignment, calls and report. It folds with card `parent`.
+/// assignment, calls and report. It folds with card `parent`; `opens`: it is
+/// open by itself while it works.
 fn agent_card<'a>(
 	tool: &'a Tool,
 	observed: Option<Observed<'a>>,
 	parent: &str,
+	opens: bool,
 	cx: &Cx<'a>,
 ) -> Node<Msg> {
 	let response = tool_response(tool);
@@ -216,7 +223,7 @@ fn agent_card<'a>(
 	if let Some(prompt) = prompt {
 		agent = agent.hovercard(assignment(prompt));
 	}
-	let collapsed = collapsed(&key, parent, !working, cx);
+	let collapsed = collapsed(&key, parent, !(working && opens), cx);
 	if working && !collapsed {
 		agent = agent.prop("open", true);
 	}
@@ -441,7 +448,7 @@ fn collab<'a>(tool: &'a Tool, cx: &Cx<'a>, card: &mut Card) {
 			.find(|a| a.session() == Some(*thread));
 		if let Some(agent) = cx.children(tool).find(|child| child.id == *thread) {
 			own.push(agent);
-			card.body.push(agent_card(agent, known, &tool.id, cx));
+			card.body.push(agent_card(agent, known, &tool.id, true, cx));
 			continue;
 		}
 		let status = input_value(tool, "agentsStates")
@@ -468,6 +475,80 @@ fn collab<'a>(tool: &'a Tool, cx: &Cx<'a>, card: &mut Card) {
 			&& let Some(message) = error_message(tool)
 		{
 			card.body.push(error_text(&message));
+		}
+	}
+}
+
+/// Claude's `Workflow` (`rawInput {script}` or `{name}` or `{scriptPath}`):
+/// what its script is for, and a folded row for each of its agents, by phase.
+/// Without agents, as in a session read back, its script.
+fn workflow<'a>(tool: &'a Tool, cx: &Cx<'a>, card: &mut Card) {
+	card.title = tr!("view_tools_agents.workflow").into_owned();
+	let summary = tool_response(tool)
+		.and_then(|response| response.get("summary"))
+		.and_then(Value::as_str)
+		.or_else(|| {
+			let output = tool.raw_output.as_ref()?.as_str()?;
+			output
+				.lines()
+				.find_map(|line| line.strip_prefix("Summary: "))
+		});
+	card.target = summary
+		.map(one_line)
+		.filter(|summary| !summary.is_empty())
+		.or_else(|| tool.workflow_name().map(str::to_owned));
+	let agents: Vec<&Tool> = cx.children(tool).collect();
+	if agents.is_empty() {
+		if let Some(script) = input(tool, "script") {
+			card
+				.body
+				.push(ui::code(script.trim()).key("script").lang("js").into());
+		}
+	} else {
+		card
+			.meta
+			.push(tr!("counts.agents", count = agents.len()).into());
+		card.meta.push(tally(&agents, cx.now).into());
+	}
+	let mut phases: Vec<Option<&str>> = Vec::new();
+	for agent in &agents {
+		let phase = input(agent, "phase");
+		if !phases.contains(&phase) {
+			phases.push(phase);
+		}
+	}
+	let named = phases.len() > 1;
+	let mut tokens = 0;
+	for (i, phase) in phases.into_iter().enumerate() {
+		if let Some(phase) = phase.filter(|_| named) {
+			card.body.push(
+				ui::text(phase)
+					.key(format!("phase{i}"))
+					.role("omp.task.phase")
+					.tone("muted")
+					.wrap("none")
+					.truncate("end")
+					.into(),
+			);
+		}
+		for agent in agents.iter().filter(|agent| input(agent, "phase") == phase) {
+			let observed = cx.transcript.observed().find(|a| a.tool.id == agent.id);
+			tokens += spent(agent, observed).tokens.unwrap_or(0);
+			card
+				.body
+				.push(agent_card(agent, observed, &agent.id, false, cx));
+		}
+	}
+	if tokens > 0 {
+		card
+			.meta
+			.push(tr!("subagents.tokens", count = compact(tokens)).into());
+	}
+	card.open = agents.iter().any(|agent| !agent.status.settled());
+	if tool.status == ToolStatus::Error {
+		card.tone = Some("error");
+		if !tool.said.is_empty() {
+			card.body.push(error_text(&tool.said));
 		}
 	}
 }

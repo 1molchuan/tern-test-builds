@@ -158,8 +158,13 @@ impl Transcript {
 		}
 	}
 
-	/// A subagent used more, or a background command ended.
+	/// A subagent used more, a workflow went on, or a background command ended.
 	fn claude_task(&mut self, task: &Task<'_>, now: u64) {
+		if let Some(call) = task.call
+			&& self.tool(call).is_some_and(Tool::runs_workflow)
+		{
+			return self.workflow(call, task, now);
+		}
 		if let Some(call) = task.call
 			&& self.tool(call).is_some_and(Tool::backgrounded)
 		{

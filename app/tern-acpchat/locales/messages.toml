@@ -10993,6 +10993,11 @@ vi = "cô lập"
 zh-Hans = "隔离"
 zh-Hant = "隔離"
 
+[view_tools_agents.workflow]
+en = "Workflow"
+zh-Hans = "工作流"
+zh-Hant = "工作流程"
+
 [view_tools_agents.risk]
 en = "{risk} risk"
 ar = "مستوى المخاطر: {risk}"

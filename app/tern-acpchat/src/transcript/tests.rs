@@ -16,6 +16,7 @@ use crate::{
 
 mod claude;
 mod subagents;
+mod workflow;
 
 impl Transcript {
 	pub(crate) fn submit(&mut self, text: impl Into<String>, images: usize, now: u64) {

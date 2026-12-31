@@ -918,6 +918,23 @@ impl Tool {
 				.is_some_and(Value::is_string)
 	}
 
+	/// Whether this is Claude's `Workflow`, whose script runs agents in the
+	/// background.
+	pub fn runs_workflow(&self) -> bool {
+		self.given.as_deref() == Some("Workflow")
+	}
+
+	/// What the workflow this call runs is called.
+	pub fn workflow_name(&self) -> Option<&str> {
+		let response = || {
+			let response = self.meta.get("claudeCode")?.get("toolResponse")?;
+			response.get("workflowName")?.as_str()
+		};
+		response()
+			.or_else(|| self.raw_input.as_ref()?.get("name")?.as_str())
+			.filter(|name| !name.is_empty())
+	}
+
 	/// The process of a command `OpenCode` runs in the background: nothing
 	/// else tells when it ends.
 	pub fn shell_pid(&self) -> Option<u32> {
@@ -1121,7 +1138,7 @@ fn alias(given: &str, tool: &Tool) -> &'static str {
 		"glob" | "ls" | "list_directory" => "glob",
 		"find" | "fuzzy_file_search" => "find",
 		"websearch" | "web_search" | "google_web_search" | "search_web" => "web_search",
-		"task" | "agent" | "invoke_subagent" | "subagent" => "task",
+		"task" | "agent" | "invoke_subagent" | "subagent" | "workflow" => "task",
 		_ if todo_name(given).is_some() => "todo",
 		"exitplanmode" | "enterplanmode" | "createplan" => "plan_mode",
 		"askuserquestion" | "ask_user_question" | "question" | "ask" => "ask",

@@ -7,7 +7,8 @@
 //! lack:
 //!
 //! - `system` `task_progress` and `task_notification`: what a subagent has
-//!   used, how a background command ended;
+//!   used, how a background command ended, and where each agent of a running
+//!   workflow stands, which no other message tells ([`WorkflowAgent`]);
 //! - `system` `compact_boundary`: the context before and after a compaction;
 //! - `system` `api_retry`: a request to the API failed and goes again;
 //! - `user`: the id of a prompt just sent, and the to-dos' dependencies in the
@@ -78,17 +79,104 @@ pub enum SdkMessage<'a> {
 	Todo(Todo<'a>),
 }
 
-/// A subagent or a background command.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A subagent, a background command or a workflow.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Task<'a> {
 	/// Its id; a subagent's is its session's.
-	pub id:    &'a str,
+	pub id:     &'a str,
 	/// The call that started it.
-	pub call:  Option<&'a str>,
+	pub call:   Option<&'a str>,
 	/// What a subagent used so far.
-	pub usage: Option<TaskUsage>,
+	pub usage:  Option<TaskUsage>,
 	/// How it ended; `None` while it runs.
-	pub end:   Option<TaskEnd<'a>>,
+	pub end:    Option<TaskEnd<'a>>,
+	/// A workflow's agents so far; empty when the message doesn't list them.
+	pub agents: Vec<WorkflowAgent<'a>>,
+}
+
+/// An agent of a workflow (`workflow_progress[]` of type `workflow_agent`,
+/// recorded from Claude Code 2.1.321).
+///
+/// Claude lists them all at each change of state, and every 10 seconds while
+/// they only work on. The texts are previews.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorkflowAgent<'a> {
+	/// Which of the workflow's agents it is, the same over its retries.
+	pub index:   u64,
+	/// What the script calls it.
+	pub label:   &'a str,
+	/// The phase it belongs to.
+	pub phase:   Option<&'a str>,
+	/// The type of agent it is, when the script chose one.
+	pub kind:    Option<&'a str>,
+	/// The model it runs on.
+	pub model:   Option<&'a str>,
+	/// The start of what it was asked.
+	pub prompt:  Option<&'a str>,
+	/// Where it stands.
+	pub state:   AgentState,
+	/// When it started (Unix ms); `None` while it waits for its turn.
+	pub started: Option<u64>,
+	/// What it used so far.
+	pub usage:   TaskUsage,
+	/// Its latest call: the tool, and what it acts on.
+	pub step:    Option<(&'a str, Option<&'a str>)>,
+	/// The start of what it returned.
+	pub result:  Option<&'a str>,
+	/// Why it failed.
+	pub error:   Option<&'a str>,
+}
+
+/// Where a [`WorkflowAgent`] stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentState {
+	/// It waits for its turn.
+	Queued,
+	/// It works.
+	Running,
+	/// It ended.
+	Ended(Outcome),
+}
+
+impl<'a> WorkflowAgent<'a> {
+	/// From an entry of `workflow_progress`; `None` for a phase, a log line or
+	/// an agent in a state Tern doesn't know.
+	fn parse(entry: &'a Value) -> Option<Self> {
+		if str_of(entry, "type") != Some("workflow_agent") {
+			return None;
+		}
+		let text = |key: &str| str_of(entry, key).filter(|text| !text.trim().is_empty());
+		let count = |key: &str| entry.get(key).and_then(Value::as_u64);
+		let flag = |key: &str| entry.get(key).and_then(Value::as_bool) == Some(true);
+		let started = count("startedAt");
+		let state = match text("state")? {
+			"start" if started.is_none() => AgentState::Queued,
+			"start" | "progress" => AgentState::Running,
+			"done" => AgentState::Ended(Outcome::Completed),
+			// The user skipped it, or the workflow ended before it did.
+			"error" if flag("skipped") || flag("endedWithRun") => AgentState::Ended(Outcome::Stopped),
+			"error" => AgentState::Ended(Outcome::Failed),
+			_ => return None,
+		};
+		Some(Self {
+			index: count("index")?,
+			label: text("label")?,
+			phase: text("phaseTitle"),
+			kind: text("agentType"),
+			model: text("model"),
+			prompt: text("promptPreview"),
+			state,
+			started,
+			usage: TaskUsage {
+				tokens: count("tokens"),
+				tools:  count("toolCalls"),
+				took:   count("durationMs"),
+			},
+			step: text("lastToolName").map(|tool| (tool, text("lastToolSummary"))),
+			result: text("resultPreview"),
+			error: text("error"),
+		})
+	}
 }
 
 /// What a subagent used over its run.
@@ -180,9 +268,9 @@ impl<'a> SdkMessage<'a> {
 	fn task(message: &'a Value, ended: bool) -> Option<Self> {
 		let count = |value: &Value, key: &str| value.get(key).and_then(Value::as_u64);
 		Some(Self::Task(Task {
-			id:    str_of(message, "task_id")?,
-			call:  str_of(message, "tool_use_id"),
-			usage: message
+			id:     str_of(message, "task_id")?,
+			call:   str_of(message, "tool_use_id"),
+			usage:  message
 				.get("usage")
 				.filter(|usage| usage.is_object())
 				.map(|usage| TaskUsage {
@@ -190,7 +278,7 @@ impl<'a> SdkMessage<'a> {
 					tools:  count(usage, "tool_uses"),
 					took:   count(usage, "duration_ms"),
 				}),
-			end:   ended.then(|| TaskEnd {
+			end:    ended.then(|| TaskEnd {
 				outcome: match str_of(message, "status") {
 					Some("failed") => Outcome::Failed,
 					Some("stopped") => Outcome::Stopped,
@@ -199,6 +287,13 @@ impl<'a> SdkMessage<'a> {
 				summary: str_of(message, "summary").filter(|summary| !summary.trim().is_empty()),
 				took:    count(message, "duration_ms"),
 			}),
+			agents: message
+				.get("workflow_progress")
+				.and_then(Value::as_array)
+				.into_iter()
+				.flatten()
+				.filter_map(WorkflowAgent::parse)
+				.collect(),
 		}))
 	}
 

@@ -48,6 +48,7 @@ versions (`src/changelog.rs`).
 - Claude Code and Codex chats need neither Node.js nor Bun: a machine without them gets Tern's own copy of Bun with the first chat
 - **Fork and rewind anywhere**: right-click or long-press a message, in omp's chat too, to copy, edit, retry, rewind to or fork from it
 - **Subagent cards**: subagents show above the composer with their current step, result, tokens and time; open one to read it, or stop it from its card
+- **Claude Code workflows**: a workflow's agents show by phase in the chat and as cards above the composer, each with its latest step, result, tokens and time
 - In agent and subagent chats, click the current task above the composer to see the full checklist, as in omp.
 - `/hub` opens the Work Tape in every agent chat. Open a built-in subagent’s thread or jump to a delegated agent’s chat from its track.
 - **Plan reader**: agents' plans open with contents, comments, editing and a choice of model; `/plan-review` brings the last one back

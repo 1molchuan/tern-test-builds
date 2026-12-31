@@ -486,6 +486,15 @@ impl<'a> Observed<'a> {
 		}
 	}
 
+	/// Whether its calls are only those its agent happened to tell of, without
+	/// when they ran, as for an agent of a workflow.
+	pub fn sampled(&self) -> bool {
+		let parent = self.tool.parent.as_deref();
+		parent
+			.and_then(|call| self.parent.tool(call))
+			.is_some_and(Tool::runs_workflow)
+	}
+
 	/// Number of tools launched, including calls still running.
 	pub fn tools(&self) -> usize {
 		match self.log {
@@ -566,7 +575,7 @@ impl<'a> Observed<'a> {
 
 impl Agent {
 	/// A subagent that just started, its card call `call`.
-	const fn new(log: Log, call: String, name: String, task: String, seen: bool) -> Self {
+	pub(super) const fn new(log: Log, call: String, name: String, task: String, seen: bool) -> Self {
 		Self {
 			log,
 			alias: None,
@@ -1448,7 +1457,9 @@ impl Transcript {
 		for tool in chain.into_iter().rev() {
 			keys.push(self.card_key(&tool.id).unwrap_or_else(|| tool.id.clone()));
 			let threads = receiver_threads(tool);
-			if threads.is_empty() {
+			if tool.runs_workflow() {
+				// Its agents' nodes are right in its card.
+			} else if threads.is_empty() {
 				keys.push(format!("{}/agent", tool.id));
 			} else {
 				keys.extend(threads.iter().map(|thread| format!("{}/{thread}", tool.id)));

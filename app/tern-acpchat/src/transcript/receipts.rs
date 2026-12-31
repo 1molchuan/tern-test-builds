@@ -45,7 +45,7 @@ impl Transcript {
 
 	/// Whether the turn call `id` was made in ended while the chat watched: a
 	/// replayed one ran for no time at all.
-	fn outlived(&self, id: &str) -> bool {
+	pub(super) fn outlived(&self, id: &str) -> bool {
 		let Some(loc) = self.tools.get(id) else {
 			return false;
 		};
@@ -134,7 +134,7 @@ impl Transcript {
 		);
 	}
 
-	fn receipt(&mut self, receipt: Receipt, now: u64) {
+	pub(super) fn receipt(&mut self, receipt: Receipt, now: u64) {
 		if self.live.is_some() {
 			// What the agent writes and retries goes on around it.
 			let retrying = self.retrying.take();

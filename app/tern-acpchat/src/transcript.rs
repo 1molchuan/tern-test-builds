@@ -129,6 +129,7 @@ mod plans;
 mod receipts;
 mod relays;
 mod subagents;
+mod workflow;
 pub use subagents::{ChildPart, Log, NEEDS_INPUT, Observed, Spent, short_id, thread_status};
 #[cfg(test)]
 mod tests;

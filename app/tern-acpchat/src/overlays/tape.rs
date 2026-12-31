@@ -41,9 +41,16 @@ impl Tape {
 			if let Some(took) = call.took.filter(|_| call.status.settled()) {
 				lane = lane.prop("t1", call.started.saturating_add(took));
 			}
-			let calls = agent.latest(agent.tools());
+			// Calls without their times would read as moments in an idle lane:
+			// the run shows whole instead, as what it does or came to.
+			let calls = if agent.sampled() {
+				Vec::new()
+			} else {
+				agent.latest(agent.tools())
+			};
 			if calls.is_empty() {
-				lane = lane.child(span(call, call.status, call.took, agent.activity()));
+				let doing = tray::doing(agent, cwd).text();
+				lane = lane.child(span(call, call.status, call.took, &doing));
 			}
 			for step in calls {
 				start = start.min(step.started);

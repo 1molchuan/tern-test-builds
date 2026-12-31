@@ -32,9 +32,9 @@ use crate::{
 /// (call ids are unique in a session); a run of reads draws as one card
 /// keyed by its first read; a subagent's call sits in its parent's
 /// agent node (`<parent>/agent`), which for the thread of a Codex collab
-/// call is all there is of its card, a child of any other call (fast-agent's
-/// `parentToolCallId`) directly in its parent's card. `None` for an unknown
-/// call.
+/// call or an agent of a workflow is all there is of its card, a child of any
+/// other call (fast-agent's `parentToolCallId`) directly in its parent's card.
+/// `None` for an unknown call.
 pub fn tool_node(transcript: &Transcript, id: &str) -> Option<String> {
 	let tool = transcript.tool(id)?;
 	if let Some(parent) = &tool.parent {
@@ -46,9 +46,10 @@ pub fn tool_node(transcript: &Transcript, id: &str) -> Option<String> {
 		}
 		let collab = |call: &Tool| {
 			let input = call.raw_input.as_ref();
-			input.is_some_and(|i| {
-				i.get("receiverThreadIds").is_some() || i.get("agentThreadId").is_some()
-			})
+			call.runs_workflow()
+				|| input.is_some_and(|i| {
+					i.get("receiverThreadIds").is_some() || i.get("agentThreadId").is_some()
+				})
 		};
 		if collab(parent) {
 			return Some(format!("{card}.{id}/agent"));
