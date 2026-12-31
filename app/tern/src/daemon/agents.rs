@@ -298,6 +298,9 @@ machine that takes the user's leave.
 After dispatching with --watch, end your turn and do not poll.
 You will be woken when the task finishes, waits for an answer or stands still. The watch goes on until
 the turn ends: do not watch again after answering. Read the result with "$TERN_EXE" agents read REF.
+A task can finish while commands its agent started still run in the background: you are told how many
+(background= in tasks). Where that says the agent goes on by itself once they are done, you are woken
+again when it is through with that: end your turn until then, or unwatch REF.
 Read shows all the agent said in its last turn; with --turns N, the prompts and replies of the last
 N turns; with --from and --to, those turns with how each ended and what was done in it.
 Wait ends when the turn does or it needs an answer, else after --timeout (300 seconds) with an error.
@@ -488,6 +491,9 @@ fn task_line(out: &mut String, task: &Value) {
 	}
 	if task["watched"] == true {
 		out.push_str(" watched");
+	}
+	if let Some(left) = task["background"].as_u64() {
+		let _ = write!(out, " background={left}");
 	}
 	if let Some(branch) = task["setup"]["worktree"]["branch"].as_str() {
 		let _ = write!(out, " worktree={branch}");

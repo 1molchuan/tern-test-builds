@@ -325,6 +325,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- A chat that delegated a task was told it was done while the agent's build or tests still ran in the background; it now hears how many commands still run, and again once the agent finished the work after them
 - An agent's approval, question or plan could be answered by a key or click meant for something else, such as your message's Enter or a second press on the request before it
 - An omp chat reopened after a compaction had lost most of what came before it; scroll up to read all of it
 - An answered question's tab showed its name twice

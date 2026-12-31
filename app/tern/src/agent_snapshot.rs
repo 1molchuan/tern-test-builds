@@ -898,6 +898,34 @@ pub(crate) fn chat_subagent_count(doc: &Document) -> usize {
 	0
 }
 
+/// How many commands a chat's dock says its agent runs in the background: as
+/// cards on the tray or, where the host shows none, as job lines, which a
+/// command its turn waits for has too while that lasts.
+pub(crate) fn chat_job_count(doc: &Document) -> usize {
+	let Some(dock) = doc.get("dock") else {
+		return 0;
+	};
+	let mut count = 0;
+	for list in doc.children(dock) {
+		for node in doc.children(list) {
+			let prop = |name: &str| node.props().get(name).and_then(Value::as_str);
+			// Only what is at work has a line, which need not say so.
+			let runs = matches!(prop("status"), None | Some("queued" | "running"));
+			count += match (role(list), role(node)) {
+				("omp.tray", "omp.tray.card") if prop("item") == Some("job") && runs => 1,
+				("omp.hud.jobs", "omp.hud.job") if runs => 1,
+				// `+2`: those left without a line.
+				("omp.hud.jobs", "omp.hud.job.more") => {
+					let more = node_text(doc, node);
+					more.trim_start_matches('+').parse().unwrap_or(0)
+				},
+				_ => 0,
+			};
+		}
+	}
+	count
+}
+
 /// The step a chat's working row, over its composer, shows
 /// (`omp.working.label`), as [`OneLine`]; `None` without one, or while the row
 /// only says that the agent works (`Working…`).
@@ -1251,6 +1279,40 @@ mod tests {
 		// A lead-in cut that would fall inside a multibyte character.
 		assert_eq!(summarize_question("💾 Push now?", 80), "💾 Push now?");
 		assert_eq!(short_question("question", "Can💾p release builds today?"), "Can💾p?");
+	}
+
+	#[test]
+	fn counts_the_commands_a_chat_runs_in_the_background() {
+		let count = |dock: Value| {
+			let mut screen =
+				Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
+			let open = json!({"id": "s1", "mode": "inline", "role": "omp.session"});
+			let frame = json!({"sf": "s1", "s": 1, "ops": [
+				["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": dock}],
+			]});
+			screen.feed(format!("\x1b_tsp;o;{open}\x1b\\").as_bytes());
+			screen.feed(format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+			chat_job_count(chat_surface(&screen).expect("the chat").doc())
+		};
+		let card = |id: &str, item: &str, status: &str| {
+			json!({"id": id, "k": "col", "p": {"role": "omp.tray.card", "item": item, "ref": id,
+				"status": status}})
+		};
+		let tray = json!({"id": "tray", "k": "col", "p": {"role": "omp.tray"}, "c": [
+			card("Look", "agent", "running"), card("build", "job", "running"),
+			card("lint", "job", "failed"), card("test", "job", "queued"), card("done", "done", "done"),
+		]});
+		assert_eq!(count(json!([tray])), 2);
+		// Where the host has no tray, two of them have a line.
+		let line = |id: &str| json!({"id": id, "k": "row", "p": {"role": "omp.hud.job"}});
+		let more = json!({"id": "more", "k": "row", "p": {"role": "omp.hud.job.more"}, "c": [
+			{"id": "count", "k": "text", "p": {"text": "+3"}},
+			{"id": "next", "k": "icon", "p": {"name": "chevron-right"}},
+		]});
+		let lines = json!({"id": "jobs", "k": "col", "p": {"role": "omp.hud.jobs"},
+			"c": [line("a"), line("b"), more]});
+		assert_eq!(count(json!([lines])), 5);
+		assert_eq!(count(json!([])), 0);
 	}
 
 	#[test]

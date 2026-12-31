@@ -420,6 +420,33 @@ mod tests {
 	}
 
 	#[test]
+	fn a_file_from_before_tasks_kept_what_was_left_running_loads() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let path = dir.path().join("tasks");
+		// As level 4 wrote a task whose parent was told that it is done.
+		let task = serde_json::json!({
+			"id": "a", "chat": "c", "parent": "p", "node": "", "cwd": "/work", "agent": "claude",
+			"title": "a", "depth": 1, "launch": true, "state": "done", "reason": null, "turn": 1,
+			"prompts": [], "interrupt": false,
+			"mark": {"prompts": 0, "prompt": null, "reply": null},
+			"delivered": true, "stalled": false, "watched": false, "told": "completed",
+			"created_ms": state::unix_now_ms(), "updated_ms": state::unix_now_ms(),
+			"ended_ms": state::unix_now_ms(),
+		});
+		let file = serde_json::json!({ "tasks": [task], "wakes": [] });
+		std::fs::write(&path, file.to_string()).unwrap();
+		let mut tasks = Tasks::new(Some(path.clone()));
+		tasks.load();
+		let loaded = tasks.ledger.task("a").expect("the task");
+		assert_eq!((loaded.state, &loaded.left), (State::Done, &None));
+		// Nor does it write what that one would not know.
+		tasks.save();
+		let saved: serde_json::Value =
+			serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+		assert_eq!(saved, file);
+	}
+
+	#[test]
 	fn an_unreadable_file_is_set_aside() {
 		let dir = tempfile::tempdir().expect("tmp");
 		let path = dir.path().join("tasks");

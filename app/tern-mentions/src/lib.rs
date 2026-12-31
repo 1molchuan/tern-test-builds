@@ -1,5 +1,6 @@
 //! The prompt a chat sends to an agent and the part its author wrote.
 //! The window also reads the original wake id to acknowledge delivery.
+//! And what the window and the chat both know of the agents.
 
 use std::ops::Range;
 
@@ -14,6 +15,16 @@ use std::ops::Range;
 /// - `session`: the one that is open, which this tells of. The terminal hears
 ///   its name first.
 pub const STANDING: &str = "ternChat";
+
+/// Whether agent `id` goes on by itself with what it left at work.
+///
+/// Once a subagent or a command that still ran as its turn ended is done, it
+/// starts a turn nobody asked for. Others take that up only with their next
+/// prompt.
+#[must_use]
+pub fn goes_on_by_itself(id: &str) -> bool {
+	matches!(id, "claude" | "opencode")
+}
 
 /// The boundary before the instructions appended by the window.
 pub const INSTRUCTIONS: &str = "\n\n[tern orchestration]";

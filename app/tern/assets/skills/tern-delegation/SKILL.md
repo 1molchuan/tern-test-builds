@@ -38,6 +38,11 @@ finishes, needs an answer or stands still. Do not poll, and do not watch again a
 watch goes on until the turn ends. `agents wait REF` blocks instead, for when you must have the result
 within this turn; it fails after `--timeout` (300 seconds) while the task goes on.
 
+A task can finish while commands its agent started, a build say, still run in the background. You are told
+how many, and whether the agent goes on by itself once they are done. If so, do not go on with half a
+result: end your turn, and you are woken again when it is through with that. If not, ask it with `send`
+later. Nothing more comes of a server it left running: go on with what you have.
+
 The user can stop a task in its chat, and go on there. Told that they stopped it, do not run it again on
 your own: you are woken once more when they went on and it ended. A `read` then says that its reply is to
 what they wrote last; `--turns 10` shows what came before.
