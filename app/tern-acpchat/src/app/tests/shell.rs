@@ -184,6 +184,19 @@ fn a_chat_moved_to_another_folder_still_tells_the_agent_of_the_commands() {
 }
 
 #[test]
+fn a_command_being_typed_as_a_request_comes_up_still_runs_here() {
+	let mut chat = Chat::agy();
+	enter(&mut chat, "go");
+	chat.types("! echo x >> ran");
+	chat.asks(90, "t1", "make");
+	chat.app.show_waiting();
+	chat.hit("enter");
+	assert_eq!(settled(&mut chat).status, ToolStatus::Done);
+	assert!(chat.app.launch.cwd.join("ran").exists());
+	assert!(chat.app.requests.blocker().is_some(), "the request waits on");
+}
+
+#[test]
 fn only_the_composer_runs_commands() {
 	let mut chat = Chat::agy();
 	chat.app.render(&mut chat.ui);

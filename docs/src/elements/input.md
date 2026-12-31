@@ -272,6 +272,7 @@ existing scroll without pinning a particular line. Colors in `decor`,
 | `sendable` | boolean | `false` | The owner accepts an atomic `send` into this field ([Sending](../protocol/input.md#native-editing), with the `send` hello feature). Tern drops a `send` to a field that isn't `sendable: true` or is `readonly`, `disabled` or `hidden`. Plugin blocks don't advertise `send`, so it has no effect from a block |
 | `typeahead` | boolean | `false` | You cannot read input yet: while it is set and the field has the focus, Tern keeps the text typed into it, draws it at the caret (`span.sf-ed-ahead`) and writes it to the pty as typed once you clear it ([Typeahead](../protocol/input.md#typeahead)). No effect with a `mode` or `readonly` |
 | `hold` | string[] (key names) | none | Keys whose holds you hear as `hold` events while the field has the focus, named as Tern's `keybinds` name them (`space`, `shift+space`); they never auto-repeat ([Holding a key](../protocol/input.md#holding-a-key), with the `hold` terminal feature) |
+| `compose` | boolean | `false` | You hear as `compose` events when an input method begins to compose text in the field and when that ends: the text is not yours before ([Asking over a composer](../protocol/input.md#asking-over-a-composer)) |
 | `maxLines` | number | none | Cap the height at N lines (`--sf-ed-lines` on `.sf-ed-scroll`, `calc(N * var(--sf-lh))`) and scroll inside; adds `.capped`. `0` or absent: no cap |
 | `nowrap` | boolean | `false` | A long line clips like a terminal row instead of soft-wrapping (`white-space: pre`); adds `.nowrap`. A capped field still scrolls vertically |
 | `topline` | number (0-based line) | none | The program owns the scroll: that line sits at the top and the caret no longer scrolls the field. Absent: Tern keeps the caret in view (with `maxLines`) |
@@ -463,7 +464,7 @@ DOM as `editor`, with these differences:
 
 | Prop | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `text`, `cursor`, `anchor`, `decor`, `ghost`, `placeholder`, `prompt`, `mode`, `lang`, `readonly`, `sendable`, `hold` | as [`editor`](#editor) | | |
+| `text`, `cursor`, `anchor`, `decor`, `ghost`, `placeholder`, `prompt`, `mode`, `lang`, `readonly`, `sendable`, `hold`, `compose` | as [`editor`](#editor) | | |
 | `variant`, `icon`, `keys`, `mono`, `clear`, `prefix`, `suffix`, `unit`, `stepper`, `secret`, `reveal`, `buttons` | see [Addons](#addons) | | |
 | `aria` | string | `placeholder` or `"Search"` (`"Password"` for a `secret`) | Accessible name |
 

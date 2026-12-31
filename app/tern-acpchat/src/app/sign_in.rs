@@ -77,7 +77,7 @@ impl App {
 				self.agent.goose_configure(),
 			);
 		}
-		self.overlays.open(sheet);
+		self.overlays.raise(sheet);
 	}
 
 	/// A steer was refused with `err` for want of a sign-in: the turn keeps

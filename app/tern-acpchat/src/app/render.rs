@@ -314,6 +314,7 @@ impl App {
 			tracing::warn!(%err, "rendering the chat failed");
 			return;
 		}
+		self.overlays.drawn();
 		let focus = self
 			.overlays
 			.focus(INPUT_ID, DIALOG_ID)

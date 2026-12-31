@@ -37,9 +37,10 @@ impl Chat {
 		self.app.show_waiting();
 	}
 
-	/// Presses `keys` one after another.
+	/// Presses `keys` one after another, each after a look at what is open.
 	pub(super) fn press(&mut self, keys: &[&str]) {
 		for key in keys {
+			self.read();
 			self.app.key(&mut self.ui, &chord(key));
 		}
 	}
@@ -51,8 +52,9 @@ impl Chat {
 		sent.iter().find(of).expect("the answer")["result"].clone()
 	}
 
-	/// Clicks `act` on the sheet on top.
+	/// Clicks `act` on the sheet on top, after a look at it.
 	fn click(&mut self, act: &str) {
+		self.read();
 		let key = self.sheet();
 		let effect = self.app.overlays.action(&key, Action::Act(act.to_owned()));
 		if let Some(effect) = effect {
@@ -84,6 +86,11 @@ const CLAUDE_PLAN: [(&str, &str, &str); 3] = [
 /// A chat in Claude Code's plan mode, a turn running that asks to approve a
 /// plan.
 fn planning() -> Chat {
+	planning_under("")
+}
+
+/// [`planning`] with `draft` in the composer as the plan comes up.
+fn planning_under(draft: &str) -> Chat {
 	let mut chat = Chat::with(json!({"protocolVersion": 1}));
 	chat.app.session.modes = Some(
 		serde_json::from_value(json!({"currentModeId": "plan", "availableModes": [
@@ -98,6 +105,7 @@ fn planning() -> Chat {
 	]))
 	.expect("commands");
 	chat.submit("plan it", Delivery::Interrupt);
+	chat.app.draft.composer.set(draft, None);
 	chat.asks_permission(
 		&json!({
 			"toolCallId": "p1", "name": "ExitPlanMode", "kind": "switch_mode", "title": "Approve Plan",
@@ -441,4 +449,346 @@ fn an_answer_stays_in_the_conversation_unless_the_agent_shows_it() {
 	let asked = recorded(&chat);
 	assert_eq!(asked.len(), 1);
 	assert_eq!(asked[0]["answers"], json!({"Which one?": "b"}));
+}
+
+/// The answer that allows a request of [`Chat::asks`].
+fn allowed() -> Value {
+	json!({"outcome": {"outcome": "selected", "optionId": "allow"}})
+}
+
+/// A turn that asks leave for two commands, `draft` in the composer as the
+/// first sheet comes up.
+fn two_requests(draft: &str) -> Chat {
+	let mut chat = Chat::agy();
+	chat.submit("go", Delivery::Interrupt);
+	chat.types(draft);
+	chat.asks(90, "t1", "make");
+	chat.asks(91, "t2", "rm -rf dist");
+	chat.app.show_waiting();
+	chat
+}
+
+/// What the sheet holding up the turn asks leave for.
+fn waiting(chat: &Chat) -> &str {
+	chat.app.requests.blocker().expect("a request waits").1
+}
+
+/// The user clicks button `act` of the sheet in the dock this very moment.
+fn tap(chat: &mut Chat, act: &str) {
+	let id = format!("{DIALOG_ID}.{}.actions.{act}", chat.sheet());
+	chat.act(&id, "click", Value::Null);
+}
+
+/// The keys the sheet in the dock tells: its keycaps and those in tooltips.
+fn told_keys(chat: &Chat) -> Vec<String> {
+	fn collect(node: &Node<Msg>, out: &mut Vec<String>) {
+		let props = node.props();
+		out.extend(props.get("keys").map(Value::to_string));
+		let title = props.get("title").and_then(Value::as_str);
+		out.extend(
+			title
+				.filter(|title| title.contains("  "))
+				.map(str::to_owned),
+		);
+		for child in node.child_nodes() {
+			collect(child, out);
+		}
+	}
+	let mut keys = Vec::new();
+	collect(&chat.app.overlays.dialog(DIALOG_ID).expect("a sheet"), &mut keys);
+	keys
+}
+
+#[test]
+fn a_key_too_many_does_not_answer_the_next_request() {
+	let mut chat = two_requests("");
+	chat.read();
+	chat.hit("enter");
+	assert_eq!(waiting(&chat), "rm -rf dist");
+	// Before its sheet is drawn and right after.
+	chat.hit("enter");
+	chat.app.render(&mut chat.ui);
+	for key in ["enter", "1", "2"] {
+		chat.hit(key);
+	}
+	// Held down, where an older Tern passes its repeats on.
+	for _ in 0..20 {
+		chat.app.overlays.pass(Duration::from_millis(80));
+		chat.hit("enter");
+	}
+	assert_eq!(waiting(&chat), "rm -rf dist");
+	chat.app.overlays.pass(overlay::ARM);
+	assert_eq!(waiting(&chat), "rm -rf dist", "nothing was kept for later");
+	chat.hit("enter");
+	assert_eq!(chat.answered(90), allowed());
+	assert_eq!(chat.answered(91), allowed());
+}
+
+#[test]
+fn a_click_too_many_does_not_answer_the_next_request() {
+	let mut chat = two_requests("");
+	chat.read();
+	tap(&mut chat, "0");
+	assert_eq!(waiting(&chat), "rm -rf dist");
+	for _ in 0..4 {
+		tap(&mut chat, "0");
+		chat.app.overlays.pass(overlay::ARM / 4);
+	}
+	assert_eq!(waiting(&chat), "rm -rf dist");
+	tap(&mut chat, "0");
+	assert_eq!(chat.answered(91), allowed());
+}
+
+#[test]
+fn a_request_is_turned_down_without_waiting() {
+	let denied = json!({"outcome": {"outcome": "selected", "optionId": "deny"}});
+	let mut chat = two_requests("");
+	chat.hit("escape");
+	tap(&mut chat, "deny");
+	assert_eq!((chat.answered(90), chat.answered(91)), (denied.clone(), denied));
+}
+
+#[test]
+fn a_request_leaves_the_keys_to_what_is_being_written() {
+	let mut chat = two_requests("run");
+	chat.app.render(&mut chat.ui);
+	assert_eq!(chat.ui.focus.as_deref(), Some(INPUT_ID));
+	assert_eq!(told_keys(&chat), Vec::<String>::new(), "they do nothing there");
+	// However long it stands there.
+	chat.read();
+	chat.types(" 1 or 2 tests");
+	chat.hit("enter");
+	assert_eq!(texts(&chat.app.prompts.queue), ["run 1 or 2 tests"]);
+	chat.types("2");
+	chat.hit("enter");
+	assert_eq!(waiting(&chat), "make");
+
+	// Esc hands them over.
+	chat.hit("escape");
+	chat.app.render(&mut chat.ui);
+	assert_ne!(chat.ui.focus.as_deref(), Some(INPUT_ID));
+	assert!(!told_keys(&chat).is_empty());
+	chat.hit("enter");
+	assert_eq!(chat.answered(90), allowed());
+
+	// So does a click, once the sheet has been there long enough to be meant.
+	let mut chat = two_requests("run");
+	tap(&mut chat, "0");
+	chat.hit("enter");
+	assert_eq!(texts(&chat.app.prompts.queue), ["run"]);
+	assert_eq!(waiting(&chat), "make");
+	chat.read();
+	tap(&mut chat, "0");
+	assert_eq!(chat.answered(90), allowed());
+}
+
+#[test]
+fn a_question_that_came_up_over_a_draft_outlives_the_message() {
+	let mut chat = Chat::agy();
+	chat.submit("go", Delivery::Interrupt);
+	chat.types("use tabs");
+	chat.asks_a_question(91);
+	chat.read();
+	chat.hit("enter");
+	assert_eq!(texts(&chat.app.prompts.queue), ["use tabs"]);
+	assert!(chat.app.overlays.dialog(DIALOG_ID).is_some(), "nobody said it was seen");
+	// Gone back to instead of answering it, the composer skips it.
+	chat.hit("escape");
+	assert!(chat.app.overlays.lend(), "a click on its folded row");
+	chat.types("never mind");
+	chat.hit("enter");
+	assert_eq!(chat.answered(91), json!({"action": "decline"}));
+}
+
+#[test]
+fn a_plan_does_not_cover_what_is_being_written() {
+	let mut chat = planning_under("also");
+	chat.app.render(&mut chat.ui);
+	assert!(chat.app.overlays.nodes().is_empty());
+	assert_eq!(chat.ui.focus.as_deref(), Some(INPUT_ID));
+	chat.read();
+	chat.hit("enter");
+	assert_eq!(texts(&chat.app.prompts.queue), ["also"]);
+	assert_eq!(waiting(&chat), "Ship it");
+
+	// It comes up as the user goes to it, whatever they were writing, and has
+	// not been read before.
+	chat.types("then");
+	chat.hit("escape");
+	assert_eq!(chat.app.overlays.nodes().len(), 1);
+	chat.hit("enter");
+	chat.app.render(&mut chat.ui);
+	chat.hit("enter");
+	assert_eq!(waiting(&chat), "Ship it");
+	chat.press(&["enter"]);
+	assert_eq!(chat.answered(90)["outcome"]["optionId"], "exit-plan-default");
+	assert_eq!(chat.app.draft.composer.text, "then");
+}
+
+#[test]
+fn a_paste_made_as_a_question_comes_up_goes_to_the_composer() {
+	let mut chat = Chat::agy();
+	chat.submit("go", Delivery::Interrupt);
+	chat.asks_a_question(91);
+	chat.app.render(&mut chat.ui);
+	let text = Some("the log".to_owned());
+	let paste = tern_sdk::Key { name: "paste".into(), text, ..Default::default() };
+	chat.app.input(&mut chat.ui, tern_sdk::Input::Key(paste));
+	chat.read();
+	chat.hit("enter");
+	assert_eq!(texts(&chat.app.prompts.queue), ["the log"]);
+	assert!(chat.app.overlays.dialog(DIALOG_ID).is_some());
+}
+
+#[test]
+fn what_is_being_composed_keeps_the_keys_before_the_draft_has_any_of_it() {
+	fn asks(node: &Node<Msg>) -> bool {
+		let props = node.props();
+		(props.get("key") == Some(&json!("input")) && props.get("compose") == Some(&json!(true)))
+			|| node.child_nodes().iter().any(asks)
+	}
+	let compose = |chat: &mut Chat, on: bool| {
+		let input = chat.heard(json!({"ev": "compose", "id": INPUT_ID, "on": on}));
+		chat.app.input(&mut chat.ui, input);
+	};
+	let start = || {
+		let mut chat = Chat::agy();
+		chat.submit("go", Delivery::Interrupt);
+		compose(&mut chat, true);
+		chat
+	};
+	let mut chat = start();
+	assert!(chat.dock().iter().any(asks), "or Tern tells nothing of it");
+	chat.asks_a_question(91);
+	chat.app.render(&mut chat.ui);
+	assert_eq!(chat.ui.focus.as_deref(), Some(INPUT_ID), "it stays where it is drawn");
+	chat.types("你好");
+	compose(&mut chat, false);
+	chat.read();
+	chat.hit("enter");
+	assert_eq!(texts(&chat.app.prompts.queue), ["你好"]);
+	assert!(chat.app.overlays.dialog(DIALOG_ID).is_some());
+
+	// Given up, there is nothing to keep them for.
+	let mut chat = start();
+	compose(&mut chat, false);
+	chat.asks_a_question(91);
+	chat.press(&["2", "enter"]);
+	assert_eq!(chat.answered(91)["content"]["question_0"], "b");
+}
+
+/// A chat whose user searches its earlier prompts for `query` as a request
+/// comes up.
+fn searching(query: &str) -> Chat {
+	let mut chat = Chat::agy();
+	chat.types("first");
+	chat.hit("enter");
+	chat.hit("ctrl+r");
+	chat.types(query);
+	chat.asks(90, "t1", "make");
+	chat.app.show_waiting();
+	chat
+}
+
+#[test]
+fn a_picker_the_user_opened_loses_no_key_to_a_request() {
+	let mut chat = searching("fi");
+	chat.types("rst");
+	chat.hit("enter");
+	assert_eq!(chat.app.draft.composer.text, "first");
+	// What was picked is still to be sent, so the request leaves that the keys.
+	chat.hit("enter");
+	assert_eq!(texts(&chat.app.prompts.queue), ["first"]);
+	assert_eq!(waiting(&chat), "make");
+
+	// A key too many for the picker does not answer what was under it.
+	let mut chat = searching("");
+	chat.read();
+	chat.hit("escape");
+	chat.hit("enter");
+	assert_eq!(waiting(&chat), "make");
+	chat.press(&["enter"]);
+	assert_eq!(chat.answered(90), allowed());
+}
+
+/// `event` as Tern sends it for a "needs you" card, a notification or another
+/// agent (`tern::attention::Prompt::events`).
+fn from_outside(chat: &mut Chat, mut event: Value) {
+	event["elsewhere"] = json!(true);
+	chat.event(event);
+}
+
+#[test]
+fn an_answer_from_outside_the_chat_counts_at_once() {
+	for draft in ["", "also"] {
+		let mut chat = two_requests(draft);
+		let id = format!("{DIALOG_ID}.{}.actions.0", chat.sheet());
+		from_outside(&mut chat, json!({"ev": "action", "id": id, "act": "click"}));
+		assert_eq!(chat.answered(90), allowed());
+		assert_eq!(chat.app.draft.composer.text, draft);
+
+		let mut chat = Chat::agy();
+		chat.submit("go", Delivery::Interrupt);
+		chat.types(draft);
+		chat.asks_a_question(91);
+		let sheet = format!("{DIALOG_ID}.{}", chat.sheet());
+		let list = format!("{sheet}.body.f0.options");
+		let row = format!("{list}.1");
+		from_outside(&mut chat, json!({"ev": "select", "id": list, "item": row}));
+		// The composer has the keys as long as the question is open.
+		chat.types("x");
+		assert_eq!(chat.app.draft.composer.text.ends_with('x'), !draft.is_empty());
+		let submit = format!("{sheet}.actions.submit");
+		from_outside(&mut chat, json!({"ev": "action", "id": submit, "act": "click"}));
+		assert_eq!(chat.answered(91)["content"]["question_0"], "b");
+
+		let mut chat = planning_under(draft);
+		let id = if draft.is_empty() {
+			format!("layer.{}.page.dock.decide.approve", chat.sheet())
+		} else {
+			format!("{DIALOG_ID}.{}.approve", chat.sheet())
+		};
+		from_outside(&mut chat, json!({"ev": "action", "id": id, "act": "click"}));
+		assert_eq!(chat.answered(90)["outcome"]["optionId"], "exit-plan-default");
+	}
+}
+
+#[test]
+fn an_answer_from_outside_that_does_not_fit_leaves_the_draft_its_keys() {
+	let mut chat = Chat::agy();
+	chat.submit("go", Delivery::Interrupt);
+	chat.types("use");
+	chat.asks_a_question(91);
+	told(&mut chat, "answer", json!([["a"], ["b"]]));
+	chat.types(" tabs");
+	assert_eq!(chat.app.draft.composer.text, "use tabs");
+}
+
+#[test]
+fn leaving_vims_insert_mode_is_not_going_to_the_sheet() {
+	let mut chat = Chat::agy();
+	chat.submit("go", Delivery::Interrupt);
+	chat.app.draft.composer.set_vim(true);
+	chat.types("also");
+	chat.asks(90, "t1", "make");
+	chat.app.show_waiting();
+	chat.read();
+	chat.hit("escape");
+	chat.hit("enter");
+	assert_eq!(texts(&chat.app.prompts.queue), ["also"]);
+	assert_eq!(waiting(&chat), "make");
+}
+
+#[test]
+fn a_completion_list_stays_open_as_a_request_comes_up() {
+	let mut chat = Chat::agy();
+	chat.submit("go", Delivery::Interrupt);
+	chat.types("/exp");
+	chat.app.render(&mut chat.ui);
+	chat.asks(90, "t1", "make");
+	chat.app.show_waiting();
+	chat.app.render(&mut chat.ui);
+	chat.hit("tab");
+	assert_eq!(chat.app.draft.composer.text.trim(), "/export");
+	assert_eq!(waiting(&chat), "make");
 }

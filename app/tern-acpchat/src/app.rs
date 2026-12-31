@@ -625,6 +625,9 @@ struct Draft {
 	/// The window sent the draft and it came back: the edit that empties it
 	/// there is about to come.
 	returned:   bool,
+	/// The user composes text in it with an input method: the window's until
+	/// that is committed (`compose` events).
+	composing:  bool,
 }
 
 /// What the view keeps between renders.
@@ -796,6 +799,7 @@ impl App {
 				escaped:    None,
 				outside:    false,
 				returned:   false,
+				composing:  false,
 				looked:     None,
 				named:      Named::default(),
 				typed:      Vec::new(),

@@ -777,23 +777,29 @@ impl Pane {
 	/// A dialog can be the prerequisite for the editor becoming sendable.
 	/// Its keystrokes and pastes must go to it, never into a pending prompt.
 	fn prerequisite(surface: &stencil_term::Surface) -> bool {
-		use stencil_term::surface::{Kind, part};
+		use stencil_term::surface::part;
 		let doc = surface.doc();
-		if doc
-			.focus()
-			.and_then(|id| doc.get(id))
-			.is_some_and(|field| !part::in_prompt_composer(doc, field))
-		{
-			return true;
-		}
-		if doc.get("layer").is_some_and(|layer| {
+		let field = doc.focus().and_then(|id| doc.get(id));
+		field.is_some_and(|field| !part::in_prompt_composer(doc, field))
+			|| Self::modal(doc)
+			|| Self::asks(doc)
+	}
+
+	/// Whether an overlay of `doc` takes its keys.
+	pub(crate) fn modal(doc: &stencil_term::surface::Document) -> bool {
+		use stencil_term::surface::Kind;
+		doc.get("layer").is_some_and(|layer| {
 			doc.children(layer).any(|n| {
 				n.kind() != Kind::Toast
 					&& n.prop("modal").and_then(serde_json::Value::as_bool) != Some(false)
 			})
-		}) {
-			return true;
-		}
+		})
+	}
+
+	/// Whether `doc` asks something in its dock: in a dialog over the composer,
+	/// or in place of it.
+	pub(crate) fn asks(doc: &stencil_term::surface::Document) -> bool {
+		use stencil_term::surface::part;
 		fn dialog(doc: &stencil_term::surface::Document, node: &stencil_term::Node) -> bool {
 			node.role() == Some("omp.dock.dialog")
 				|| part::asks(node)

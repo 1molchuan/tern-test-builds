@@ -47,9 +47,14 @@ impl App {
 			.commands
 			.iter()
 			.any(|command| command.name == COMPACT);
+		let asked = proposal.id.is_some();
 		let sheet = PlanReview::new(self.name(), proposal, self.executors(), compacts);
 		let opened = (sheet.key().to_owned(), sheet.title().to_owned());
-		self.overlays.open(sheet);
+		if asked {
+			self.overlays.raise(sheet);
+		} else {
+			self.overlays.open(sheet);
+		}
 		opened
 	}
 

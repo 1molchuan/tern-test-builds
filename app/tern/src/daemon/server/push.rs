@@ -1731,9 +1731,9 @@ mod tests {
 		assert_eq!(actions(&typed), Vec::<serde_json::Value>::new());
 		*answers.lock() = vec![reply("opt:0")];
 		answered(&mut daemon, &wakeup);
-		assert_eq!(actions(&typed), [
-			serde_json::json!({ "ev": "action", "sf": "s1", "id": "p.deny", "act": "click" })
-		]);
+		assert_eq!(actions(&typed), [serde_json::json!({
+			"ev": "action", "sf": "s1", "id": "p.deny", "act": "click", "elsewhere": true
+		})]);
 	}
 
 	#[test]

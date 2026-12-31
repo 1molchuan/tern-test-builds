@@ -34,6 +34,7 @@ use super::{
 };
 use crate::{
 	model::{Block, Tone},
+	overlay,
 	transcript::End,
 	view::dock::{self, Delivery, Dock},
 };
@@ -1401,23 +1402,55 @@ impl Chat {
 		let client = Client::spawn(command, dir.to_owned(), Wake::Channel(woke)).expect("the agent");
 		let watch = client.watch_traffic();
 		app.agent.client = Some(client);
+		// What the agent raises waits by the time the tests say it is.
+		app.overlays.pass(Duration::ZERO);
 		Self { app, ui, input, wakes, _watch: watch, _cwd: cwd }
+	}
+
+	/// What the agent raised has been on screen long enough to be answered.
+	fn read(&mut self) {
+		self.app.overlays.drawn();
+		self.app.overlays.pass(overlay::ARM);
 	}
 
 	/// The user runs `act` with `value` on node `id`, as Tern reports it.
 	fn act(&mut self, id: &str, act: &str, value: Value) {
+		self.event(json!({"ev": "action", "id": id, "act": act, "value": value}));
+	}
+
+	/// Tern reports `event` on a node of the chat as it stands now.
+	fn event(&mut self, event: Value) {
+		let input = self.heard(event.clone());
+		assert!(matches!(input, tern_sdk::Input::Msg(..)), "nothing takes {event}");
+		self.app.input(&mut self.ui, input);
+	}
+
+	/// What the chat, as it stands now, reads of Tern's `event`.
+	fn heard(&mut self, mut event: Value) -> tern_sdk::Input<Msg> {
 		self.app.render(&mut self.ui);
-		let event = json!({"ev": "action", "sf": SURFACE, "id": id, "act": act, "value": value});
+		event["sf"] = json!(SURFACE);
 		let bytes = format!("\x1b_tsp;e;{event}\x1b\\").into_bytes();
 		self.input.send(bytes).expect("the terminal");
-		let input = self
-			.ui
-			.tern
-			.next(Some(Duration::ZERO))
-			.expect("reading the terminal")
-			.expect("the action");
-		assert!(matches!(input, tern_sdk::Input::Msg(..)), "nothing on {id} takes {act}");
-		self.app.input(&mut self.ui, input);
+		let input = self.ui.tern.next(Some(Duration::ZERO));
+		input.expect("reading the terminal").expect("the event")
+	}
+
+	/// The user presses `key` this very moment, as Tern reports it.
+	fn hit(&mut self, key: &str) {
+		self
+			.app
+			.input(&mut self.ui, tern_sdk::Input::Key(chord(key)));
+	}
+
+	/// The user types `text` without a pause.
+	fn types(&mut self, text: &str) {
+		for c in text.chars() {
+			let mut key = chord(&c.to_string());
+			if c == ' ' {
+				"space".clone_into(&mut key.name);
+			}
+			self.app.input(&mut self.ui, tern_sdk::Input::Key(key));
+		}
 	}
 
 	/// The user picks `dir` from the composer bar's folder chip.

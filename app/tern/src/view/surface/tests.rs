@@ -217,6 +217,60 @@ fn a_key_opens_a_collapsed_question_before_it_answers_it() {
 	assert_eq!(&*written.lock(), b"\r");
 }
 
+/// The program has none of a composition before it is committed: its field
+/// hears that one is under way, and, once the text got there, that it ended.
+#[test]
+fn a_field_that_asks_hears_of_the_text_composed_in_it() {
+	use stencil_ui::InputEvent;
+	use stencil_window::Doc;
+
+	use crate::{
+		session::{Session, tests::heard_pane},
+		settings::Settings,
+	};
+
+	for asks in [true, false] {
+		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let pane = app.session.focus_id().unwrap();
+		let (_inbox, written) = heard_pane(&mut app.session, pane);
+		let mut now = 0.0;
+		let mut input = |app: &mut Tern, input: InputEvent| {
+			app.ui().handle_input(input);
+			app.stage.reclaim_terms(&mut app.session);
+			for _ in 0..3 {
+				now += 16.0;
+				stencil_window::update(app, now);
+			}
+			String::from_utf8(std::mem::take(&mut *written.lock())).unwrap()
+		};
+		let open = json!({"id": "s:1", "mode": "inline"});
+		let editor = json!({"id": "ed", "k": "editor", "p": {"text": "", "compose": asks}});
+		let dock = json!({"id": "dock", "k": "col", "c": [editor]});
+		let ops = json!([["add", "dock", "s:1", null, dock], ["focus", "ed"]]);
+		let frame = json!({"sf": "s:1", "s": 1, "ops": ops});
+		let term = app.session.pane_mut(pane).unwrap().term.as_mut().unwrap();
+		let shown = format!("\x1b_tsp;o;{open}\x1b\\\x1b_tsp;f;{frame}\x1b\\");
+		term.screen_mut().feed(shown.as_bytes());
+		input(&mut app, InputEvent::Text(String::new()));
+
+		let told = |on: bool| {
+			let event = json!({"ev": "compose", "sf": "s:1", "id": "ed", "on": on});
+			let bytes = format!("\x1b_tsp;e;{event}\x1b\\");
+			if asks { bytes } else { String::new() }
+		};
+		let compose = |text: &str| InputEvent::Preedit { text: text.into(), cursor: None };
+		assert_eq!(input(&mut app, compose("ni")), told(true));
+		assert_eq!(input(&mut app, compose("ni hao")), "", "told once");
+		let typed = input(&mut app, InputEvent::Text("你好".into()));
+		assert_eq!(typed, format!("你好{}", told(false)));
+		assert_eq!(input(&mut app, compose("a")), told(true));
+		assert_eq!(input(&mut app, compose("")), told(false), "given up");
+	}
+}
+
 /// A frame as Tern draws it: events, deferred work, then the keys it publishes.
 fn draw_frame(app: &mut Tern) {
 	app.render();

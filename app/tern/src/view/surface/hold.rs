@@ -19,6 +19,10 @@
 //! cannot dictate ([`dictate::offered`]) the key is the program's alone and
 //! repeats as typed.
 //!
+//! A key held down never answers what the program asks: the question may have
+//! come up under it, and a program can't tell its repeats from presses
+//! ([`answers`]).
+//!
 //! Each decision is the document's capture listener's ([`event`]), ahead
 //! of the grid's own handling of the key, and each event goes to the
 //! program through the terminal the window lends the document while it
@@ -33,7 +37,10 @@ use stencil_term::{
 use stencil_termview::GridHandle;
 use stencil_ui::{Code, Document, Event, EventKind, Key, KeyPress, NodeId, Shortcut, TimerId};
 
-use crate::view::{Tern, carly::dictate};
+use crate::{
+	session::Pane,
+	view::{Tern, carly::dictate},
+};
 
 /// How long a key stays down before its press is a hold (ms): past a
 /// typing tap's release.
@@ -111,6 +118,11 @@ pub fn event(doc: &mut Document, ev: &mut Event) {
 		return;
 	}
 	let down = ev.kind == EventKind::KeyDown;
+	if down && ev.repeat && answers(doc, ev.target, &press) {
+		ev.prevent();
+		ev.stop();
+		return;
+	}
 	let Some(held) = doc.state::<Down>(body) else {
 		if down {
 			arm(doc, ev.target, &press);
@@ -126,6 +138,36 @@ pub fn event(doc: &mut Document, ev: &mut Event) {
 	} else if down || same {
 		release(doc);
 	}
+}
+
+/// Whether `press` in grid input `input` could answer what its program asks:
+/// Enter or Escape under an overlay or a question docked over the composer, and
+/// there a digit, which picks an answer unless a field takes it as text. None
+/// does while the composer has the focus.
+fn answers(doc: &mut Document, input: NodeId, press: &KeyPress) -> bool {
+	let m = press.mods;
+	let digit = matches!(press.key, Key::Char('1'..='9'));
+	let settles = matches!(press.key, Key::Enter | Key::Escape);
+	if m.shift || m.alt || m.primary || m.secondary || !(digit || settles) {
+		return false;
+	}
+	let asked = |term: &Terminal| {
+		let doc = term.screen().surfaces().live()?.doc();
+		let focus = doc.focus().and_then(|id| doc.get(id));
+		if focus.is_some_and(|field| part::in_prompt_composer(doc, field)) {
+			return Some(false);
+		}
+		let typing = focus.is_some_and(|field| matches!(field.kind(), Kind::Editor | Kind::Input));
+		Some(match (digit, typing) {
+			(true, true) => false,
+			(true, false) | (false, true) => Pane::asks(doc),
+			(false, false) => Pane::asks(doc) || Pane::modal(doc),
+		})
+	};
+	super::super::input_grid(doc, input)
+		.and_then(|grid| grid.with(doc, |_, _, term| term.and_then(|term| asked(term))))
+		.flatten()
+		.unwrap_or(false)
 }
 
 /// The window went to the background, where the key's release goes to
@@ -431,6 +473,50 @@ mod tests {
 		up(&mut app, Key::Space);
 		wait(&mut app, 400.0);
 		assert_eq!(heard(&written), [" ", "b"]);
+	}
+
+	/// omp's frame `s` changes its chat by `ops`.
+	fn frame(app: &mut Tern, s: u64, ops: Value) {
+		let body = json!({"sf": "s:1", "s": s, "ops": ops});
+		let pane = app.session.focus_id().expect("the chat's pane");
+		let term = app.session.pane_mut(pane).and_then(|p| p.term.as_mut());
+		let bytes = format!("\x1b_tsp;f;{body}\x1b\\");
+		term.expect("the chat").screen_mut().feed(bytes.as_bytes());
+		app.render();
+		app.ui.dispatch_pending();
+		app.drain_deferred();
+	}
+
+	#[test]
+	fn a_key_held_since_before_answers_nothing_that_comes_up_under_it() {
+		let (mut app, written) = chat();
+		// What gets there of Enter, Escape and 1, each repeating twice.
+		let held = |app: &mut Tern| {
+			[(Key::Enter, "\r"), (Key::Escape, "\x1b"), (Key::Char('1'), "1")].map(|(key, text)| {
+				down(app, key, text, true);
+				down(app, key, text, true);
+				heard(&written).concat()
+			})
+		};
+		let typed = ["\r\r", "\x1b\x1b", "11"];
+		assert_eq!(held(&mut app), typed, "in the composer");
+
+		let asks = json!({"id": "asks", "k": "col", "p": {"role": "omp.dock.dialog"}, "c": [
+			{"id": "asks/field", "k": "input", "p": {"text": "", "cursor": 0}},
+		]});
+		frame(&mut app, 5, json!([["add", "asks", "dock", null, asks], ["focus", null]]));
+		assert_eq!(held(&mut app), ["", "", ""]);
+		frame(&mut app, 6, json!([["focus", "asks/field"]]));
+		assert_eq!(held(&mut app), ["", "", "11"], "a digit is text in its field");
+		frame(&mut app, 7, json!([["focus", "k.line/input"]]));
+		assert_eq!(held(&mut app), typed, "the composer has the keys under it");
+
+		let over = json!({"id": "over", "k": "overlay", "p": {"modal": true}});
+		let ops = json!([["del", "asks"], ["add", "over", "layer", null, over], ["focus", null]]);
+		frame(&mut app, 8, ops);
+		assert_eq!(held(&mut app), ["", "", "11"], "a picker filters by digits");
+		down(&mut app, Key::Enter, "\r", false);
+		assert_eq!(heard(&written), ["\r"], "one press is an answer");
 	}
 
 	#[test]

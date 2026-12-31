@@ -805,6 +805,7 @@ fn composer(cx: &Dock<'_>) -> Node<Msg> {
 		.placeholder(cx.placeholder.clone())
 		.sendable(cx.sendable)
 		.prop("maxLines", 18)
+		.prop("compose", true)
 		.on_edit(|e| msg(Action::Edit(e.clone())))
 		.on_undo(msg(Action::Undo))
 		.on_send(|text| msg(Action::Send(text.to_owned())));
@@ -871,6 +872,7 @@ fn message_line(name: &str, draft: &Composer) -> Node<Msg> {
 				.placeholder(stencil_i18n::tr!("subagents.write_to", name = name))
 				.sendable(true)
 				.prop("maxLines", 18)
+				.prop("compose", true)
 				.on_edit(|e| msg(Action::Edit(e.clone())))
 				.on_undo(msg(Action::Undo))
 				.on_send(|text| msg(Action::Send(text.to_owned()))),
