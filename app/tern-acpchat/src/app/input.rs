@@ -206,6 +206,15 @@ impl App {
 			},
 			Input::Msg(msg, _) => self.msg(ui, msg),
 			Input::Event(event) => self.tern_event(ui, &event),
+			Input::Clipboard(bytes) if self.screen.git.is_some() => {
+				for step in self.draft.paste.feed(&bytes) {
+					match step {
+						PasteStep::Write(bytes) => ui.raw(&bytes),
+						PasteStep::Attach(_) => {},
+						PasteStep::Text(text) => self.paste_git(&text),
+					}
+				}
+			},
 			// A message to a subagent takes text alone.
 			Input::Clipboard(bytes) if self.screen.child.is_some() => {
 				for step in self.draft.paste.feed(&bytes) {
@@ -260,6 +269,9 @@ impl App {
 	pub(super) fn key(&mut self, ui: &mut Ui, key: &Key) {
 		if self.screen.walk.is_some() {
 			return self.rewind_key(ui, key);
+		}
+		if self.screen.git.is_some() {
+			return self.git_key(ui, key);
 		}
 		if key.is("ctrl+c") && self.screen.child.is_none() {
 			return self.ctrl_c(ui);
@@ -530,6 +542,7 @@ impl App {
 					.update_aside(id, |aside| aside.folded = folded);
 			},
 			Msg::Dock(action) => self.dock(ui, action),
+			Msg::Git(action) => self.git_action(ui, action),
 			Msg::Overlay(key, action) if key == completion::KEY => {
 				self
 					.draft
@@ -736,6 +749,10 @@ impl App {
 
 	/// A Tern event no handler took.
 	fn tern_event(&mut self, ui: &mut Ui, event: &wire::Event) {
+		// Its size and what Tern can show may have changed.
+		if let Some(page) = &mut self.screen.git {
+			return page.stale();
+		}
 		let wire::Event::Focus(focus) = event else {
 			return;
 		};

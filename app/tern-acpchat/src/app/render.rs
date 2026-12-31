@@ -318,7 +318,8 @@ impl App {
 			.overlays
 			.focus(INPUT_ID, DIALOG_ID)
 			.filter(|id| child.is_none_or(|child| self.reach().reaches(child)) || id != INPUT_ID);
-		if focus != ui.focus {
+		// The page over the chat has the caret.
+		if self.screen.git.is_none() && focus != ui.focus {
 			if let Err(err) = ui.tern.focus(ui.sf, focus.as_deref()) {
 				tracing::warn!(%err, "moving the caret failed");
 			}

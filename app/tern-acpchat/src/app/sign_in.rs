@@ -150,6 +150,8 @@ impl App {
 	/// Gives the pane to a program for as long as `run` takes: TSP closes,
 	/// then reconnects. What it returned; `None` when TSP can't come back.
 	pub(super) fn step_aside<T>(&mut self, mut ui: Ui, run: impl FnOnce() -> T) -> Option<(Ui, T)> {
+		// Its surface ends with the connection.
+		self.close_git(&mut ui);
 		let off = self.draft.paste.stop();
 		ui.raw(&off);
 		if let Err(err) = ui.tern.close() {

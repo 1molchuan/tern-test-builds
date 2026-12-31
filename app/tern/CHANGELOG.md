@@ -71,7 +71,8 @@ versions (`src/changelog.rs`).
 - **Feedback from a chat**: ask Claude Code or Codex to write up a bug or a feature idea, then edit the draft and save it with Tern's reports (off by default, Settings › Agents › MCP servers)
 - **Guided goals in agent chats**: `/guided-goal` has Claude Code, Codex, OpenCode or Antigravity ask you what the goal is and how to check it, then work on it in its own goal mode.
 - **Precise mode in agent chats**: `/precise` has a small model check each reply for work left undone and the agent finish it, up to three times; `/precise model` picks the model.
-- Use `/restart` to restart the agent in the same chat and `/git` to open or reuse a Git block for its checkout, including on remote hosts.
+- **Git in agent chats**: `/git` opens the repository's changes over the chat, as in omp: read diffs side by side, stage files or hunks, and commit with a message the agent can write.
+- Use `/restart` to restart the agent in the same chat.
 - **Settings for every agent**: `/settings` in agent chats has pages made for that agent, as its own apps and documentation have them, saved for you or for the project; `/settings WORDS` finds one.
 - **Speeds and Ultracode**: Codex's Fast and Ultrafast and Claude Code's fast mode and Ultracode are switches beside the thinking level in the model menu, and commands (`/fast`, `/ultrafast`, `/ultracode`).
 - **Command reference**: `/help` in agent chats explains every command of the agent, what it takes and which ones work in Tern, with a link to its documentation.
@@ -242,6 +243,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- A background picture repeated in every pane of a split tab; the panes now show the parts of one picture
 - Background settings were mistranslated in Simplified Chinese (后台 instead of 背景)
 - Activating a Python virtual environment in fish or PowerShell made the prompt repeat without end and left the block unusable
 - Connections to remote hosts stayed on the relay when one side used IPv6 or sat behind a strict router, or the computer had just woken or changed networks
@@ -340,6 +342,8 @@ versions (`src/changelog.rs`).
 - Reopened agent chats showed as working until their first turn, and lost their session's title
 - Idle chats went to sleep while a background command or subagent still ran, which stopped it
 - Agent chats that woke from sleep or were opened again went back to the agent's default model and thinking level
+- Agent chats with an unsent draft could fail to wake from sleep with "The program did not resume", every time if the draft held a secret
+- Agent chats woken or restarted in a hidden tab could stop updating until you showed them
 - Stopping an agent with `tern agents` could start leaving its chat instead of ending its turn
 - The shortcuts sheet left out what some shortcuts do
 - Answering a second question in the same turn could freeze the chat with the question still open

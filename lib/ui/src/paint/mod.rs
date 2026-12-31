@@ -395,7 +395,18 @@ impl PaintCx<'_> {
 			padding: l.padding,
 			lines:   None,
 		};
-		let fitted = object_fit(self.style, layout.content_box(), natural);
+		self.object_rect_in(layout.content_box(), natural)
+	}
+
+	/// [`Self::object_rect`] in `bounds` (scene coordinates, not snapped) in
+	/// place of the node's content box: neighbors that each pass the box
+	/// around them all draw their parts of one image.
+	pub fn object_rect_in(
+		&self,
+		bounds: gfx::Rect,
+		natural: gfx::Size,
+	) -> geometry::PxRect<geometry::LocalPx> {
+		let fitted = object_fit(self.style, bounds, natural);
 		geometry::PxRect::new(geometry::snap_rect(fitted, self.snap, self.doc.scale))
 	}
 

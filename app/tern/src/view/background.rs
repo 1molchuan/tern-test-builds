@@ -1,5 +1,7 @@
 //! One slideshow per window. Grids paint the same uploaded images behind
-//! their children, leaving cursor, selection and program colors alone.
+//! their children, leaving cursor, selection and program colors alone. The
+//! panes tiled over the stage each show their part of one picture filling
+//! it; a pane floating over them ([`FLOATING`]) shows a whole one.
 
 mod deck;
 mod playback;
@@ -49,12 +51,26 @@ struct Frame {
 	start:    f64,
 	fade_ms:  f64,
 	opacity:  u8,
+	/// The box the picture fills, from the grid's border box: the stage's
+	/// ([`place`]); `None`, the grid's own.
+	over:     Option<gfx::Rect>,
 }
 
+/// The classes of panes that lie over the tiled ones: pictures in picture
+/// and the sheets and tiles of a workplane.
+const FLOATING: [&str; 3] = ["pip", "sheet", "tile"];
+
 impl Slide {
-	fn draw(self, cx: &mut PaintCx<'_>, opacity: f32) {
+	fn draw(self, cx: &mut PaintCx<'_>, over: Option<gfx::Rect>, opacity: f32) {
 		if let Some(id) = cx.image(self.key) {
-			let rect = cx.object_rect(self.size).raw();
+			let rect = match over {
+				Some(over) => {
+					let bounds = over.translate(cx.origin.x, cx.origin.y);
+					cx.object_rect_in(bounds, self.size)
+				},
+				None => cx.object_rect(self.size),
+			}
+			.raw();
 			cx.scene
 				.image(rect, gfx::Radii::ZERO, id, opacity, cx.image_sampling());
 		}
@@ -75,11 +91,11 @@ impl Painted for Frame {
 			// Source-over attenuates the back image by (1 - incoming).
 			// Compensate so the text contrast stays steady through the fade.
 			if incoming < opacity {
-				previous.draw(cx, (opacity - incoming) / (1.0 - incoming));
+				previous.draw(cx, self.over, (opacity - incoming) / (1.0 - incoming));
 			}
 			cx.request_frame();
 		}
-		self.current.draw(cx, incoming);
+		self.current.draw(cx, self.over, incoming);
 		cx.scene.pop_clip();
 	}
 }
@@ -253,8 +269,14 @@ fn show(app: &mut Tern, deck: Deck, media: Media) {
 	{
 		app.ui.remove_image(old.key);
 	}
-	background.frame =
-		Some(Frame { current, previous, start: app.ui.now, fade_ms, opacity: settings.opacity });
+	background.frame = Some(Frame {
+		current,
+		previous,
+		start: app.ui.now,
+		fade_ms,
+		opacity: settings.opacity,
+		over: None,
+	});
 	if let Some(old) = previous {
 		app.ui.after_for(owner, fade_ms, move |doc| {
 			defer_tracked(doc, move |app| retire(app, old));
@@ -282,9 +304,39 @@ fn publish(app: &mut Tern) {
 	if let Some(frame) = frame {
 		frame.opacity = app.session.settings.background.opacity;
 	}
-	for (_, _, grid) in app.stage.grid_handles() {
-		apply(&mut app.ui, grid.root(), *frame);
+	let stage = app.stage.root();
+	for (_, pane, grid) in app.stage.grid_handles() {
+		let root = grid.root();
+		let wanted = frame.map(|frame| Frame { over: over(&app.ui, stage, pane, root), ..frame });
+		apply(&mut app.ui, root, wanted);
 	}
+}
+
+/// Runs after each layout: a pane that moved, or whose stage changed size,
+/// shows another part of the picture though its own box may be as it was.
+pub(super) fn place(app: &mut Tern) {
+	if app.desktop.background.frame.is_none() {
+		return;
+	}
+	let stage = app.stage.root();
+	for (_, pane, grid) in app.stage.grid_handles() {
+		let root = grid.root();
+		let wanted = over(&app.ui, stage, pane, root);
+		let shown = app.ui.painted::<Frame>(root).map(|frame| frame.over);
+		if shown.is_some_and(|shown| shown != wanted) {
+			app.ui
+				.update_painted(root, |frame: &mut Frame| frame.over = wanted);
+		}
+	}
+}
+
+/// The box a picture behind `grid` of `pane` fills ([`Frame::over`]).
+fn over(ui: &Document, stage: NodeId, pane: NodeId, grid: NodeId) -> Option<gfx::Rect> {
+	if FLOATING.iter().any(|class| ui.has_class(pane, class)) {
+		return None;
+	}
+	let at = ui.offset_in(grid, stage);
+	Some(gfx::Rect::from_origin_size(-at, ui.box_size(stage)))
 }
 
 fn apply(ui: &mut Document, root: NodeId, wanted: Option<Frame>) {
@@ -423,6 +475,42 @@ mod tests {
 				assert!(color >= 3.0, "{}: color {i} {color:.2}", theme.name);
 			}
 		}
+	}
+
+	#[test]
+	fn split_panes_show_the_parts_of_one_picture() {
+		let (mut app, rx) = window(BackgroundSource::File(photo().display().to_string()));
+		wait_for(&mut app, &rx, |bg| bg.frame.is_some());
+		app.session.split(crate::layout::Axis::Row);
+		app.render();
+		let settle = |app: &mut Tern| {
+			app.ui.update(app.ui.now + 1_000.0);
+			place(app);
+		};
+		settle(&mut app);
+		let stage = app.stage.root();
+		// Where each pane's picture lies in the stage.
+		let pictures = |app: &Tern| -> Vec<(gfx::Vec2, gfx::Rect)> {
+			app.stage
+				.grid_handles()
+				.map(|(_, _, grid)| {
+					let at = app.ui.offset_in(grid.root(), stage);
+					let over = app.ui.painted::<Frame>(grid.root()).expect("picture").over;
+					(at, over.expect("a tiled pane").translate(at.x, at.y))
+				})
+				.collect()
+		};
+		let whole = gfx::Rect::from_origin_size(gfx::Vec2::ZERO, app.ui.box_size(stage));
+		let split = pictures(&app);
+		assert_eq!(split.len(), 2);
+		assert_ne!(split[0].0, split[1].0, "side by side");
+		assert!(split.iter().all(|(_, picture)| *picture == whole), "{split:?}");
+
+		let (_, pane, grid) = app.stage.grid_handles().next().expect("shell");
+		app.ui.add_class(pane, "pip");
+		settle(&mut app);
+		let floating = app.ui.painted::<Frame>(grid.root()).expect("picture").over;
+		assert_eq!(floating, None, "a floating pane shows a whole picture");
 	}
 
 	#[test]

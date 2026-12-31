@@ -3824,6 +3824,42 @@ fn a_streaming_diff_settles_its_layout_once_it_ends() {
 	assert!(split(&pane), "side by side once complete");
 }
 
+#[test]
+fn a_diff_jumps_to_a_change_once_per_request() {
+	let mut text = String::from("@@ -1,300 +1,303 @@\n");
+	for n in 1..=300 {
+		let _ = writeln!(text, " line {n}");
+		if n % 100 == 0 {
+			let _ = writeln!(text, "+added {n}");
+		}
+	}
+	for mode in ["unified", "split"] {
+		let mut pane = Pane::new();
+		pane.sheet("clip", Some("[data-id='d'] { height: 200px; overflow-y: auto; }"));
+		pane.main(&[json!({"id": "d", "k": "diff", "p": {"text": text, "mode": mode}})]);
+		pane.sync();
+		let d = pane.el("d").expect("diff");
+		let scrolled = |pane: &mut Pane, jump: Value| {
+			pane.frame(json!([["set", "d", {"jump": jump}]]));
+			for _ in 0..4 {
+				pane.sync();
+			}
+			pane.app.ui.node(d).scroll.y
+		};
+		assert!(scrolled(&mut pane, json!({"change": 1, "n": 1})) > 0.0);
+		let added = all(&pane, "[data-id='d'] .sf-dl.add")
+			.into_iter()
+			.find(|&row| pane.app.ui.text_content(row).contains("added 200"))
+			.expect("the second change is drawn");
+		let below = pane.app.ui.rect(added).raw().y - pane.app.ui.rect(d).raw().y;
+		assert!((1.0..150.0).contains(&below), "{mode}: near the top, lines above it: {below}");
+
+		pane.app.ui.set_scroll(d, 0.0, 0.0);
+		assert_eq!(scrolled(&mut pane, json!({"change": 1, "n": 1})), 0.0, "{mode}: made already");
+		assert!(scrolled(&mut pane, json!({"change": 1, "n": 2})) > 0.0, "{mode}: asked again");
+	}
+}
+
 /// A diff's text and wrapping changing in one frame: the new rows' height
 /// estimates read the new lines, never the old layout's.
 #[test]

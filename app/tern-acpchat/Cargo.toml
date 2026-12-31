@@ -22,6 +22,7 @@ stencil-acp.workspace = true
 stencil-diff.workspace = true
 stencil-encoding.workspace = true
 stencil-filetype.workspace = true
+stencil-git.workspace = true
 stencil-i18n.workspace = true
 stencil-image.workspace = true
 stencil-os.workspace = true

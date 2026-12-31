@@ -2013,6 +2013,20 @@ impl Settings {
 		agents
 	}
 
+	/// The saved [`Settings::git`] alone, or the defaults: what an agent
+	/// chat's Git page runs git with, without building every setting.
+	#[cfg(native)]
+	pub fn saved_git() -> stencil_git::settings::GitSettings {
+		/// The one field read of `settings.json`.
+		#[derive(Deserialize, Default)]
+		#[serde(default)]
+		struct Saved {
+			/// [`Settings::git`].
+			git: stencil_git::settings::GitSettings,
+		}
+		saved::<Saved>().git
+	}
+
 	/// The saved [`Settings::background_profiling`] alone, or the default:
 	/// what `tern perf` reads to explain an empty report.
 	#[cfg(native)]

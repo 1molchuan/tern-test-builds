@@ -184,7 +184,11 @@ pub struct Launch {
 	pub fork:          Option<ForkHook>,
 	/// Finds the sessions open in Tern's panes; `None` outside a daemon pane.
 	pub open_sessions: Option<OpenHook>,
-	/// Opens Tern's Git view (`/git`); `None` outside a daemon pane.
+	/// How git runs for the Git page (`/git`): the user's executable,
+	/// identity and signing.
+	pub git:           stencil_git::GitConfig,
+	/// Opens a repository in Tern's Git block (from the Git page); `None`
+	/// outside a daemon pane.
 	pub open_git:      Option<PathHook>,
 	/// Opens an agent configuration file in Tern's editor (`/settings`).
 	pub open_file:     Option<PathHook>,

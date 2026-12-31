@@ -1,0 +1,454 @@
+[git.detached]
+en = "detached HEAD"
+zh-Hans = "游离的 HEAD"
+zh-Hant = "分離的 HEAD"
+
+[git.staged]
+en = "Staged"
+zh-Hans = "已暂存"
+zh-Hant = "已暫存"
+
+[git.unstaged]
+en = "Unstaged"
+zh-Hans = "未暂存"
+zh-Hant = "未暫存"
+
+[git.agent_waits]
+en = "Agent is waiting"
+zh-Hans = "智能体在等你"
+zh-Hant = "智慧代理在等你"
+
+[git.agent_waits_about]
+en = "Back to the chat, where the agent is waiting for your answer"
+zh-Hans = "回到对话，智能体在等你答复"
+zh-Hant = "回到對話，智慧代理在等你答覆"
+
+[git.previous_change]
+en = "Previous change"
+zh-Hans = "上一处更改"
+zh-Hant = "上一處變更"
+
+[git.next_change]
+en = "Next change"
+zh-Hans = "下一处更改"
+zh-Hant = "下一處變更"
+
+[git.view_file]
+en = "File"
+zh-Hans = "文件"
+zh-Hant = "檔案"
+
+[git.view_split]
+en = "Split"
+zh-Hans = "并排"
+zh-Hant = "並排"
+
+[git.view_inline]
+en = "Inline"
+zh-Hans = "行内"
+zh-Hant = "行內"
+
+[git.view_hunks]
+en = "Hunks"
+zh-Hans = "区块"
+zh-Hant = "區塊"
+
+[git.ignore_whitespace]
+en = "Ignore whitespace"
+zh-Hans = "忽略空白"
+zh-Hant = "忽略空白"
+
+[git.ignore_formatting]
+en = "Ignoring whitespace; ignore formatting too"
+zh-Hans = "已忽略空白；再忽略格式调整"
+zh-Hant = "已忽略空白；再忽略格式調整"
+
+[git.show_every_change]
+en = "Ignoring formatting; show every change"
+zh-Hans = "已忽略格式调整；显示全部更改"
+zh-Hant = "已忽略格式調整；顯示全部變更"
+
+[git.wrap_lines]
+en = "Wrap long lines"
+zh-Hans = "长行自动换行"
+zh-Hant = "長行自動換行"
+
+[git.stage_file]
+en = "Stage file"
+zh-Hans = "暂存文件"
+zh-Hant = "暫存檔案"
+
+[git.unstage_file]
+en = "Unstage file"
+zh-Hans = "取消暂存文件"
+zh-Hant = "取消暫存檔案"
+
+[git.open_block]
+en = "Open in a Git block"
+zh-Hans = "在 Git 区块中打开"
+zh-Hant = "在 Git 區塊中開啟"
+
+[git.shortcuts]
+en = "Keyboard shortcuts"
+zh-Hans = "键盘快捷键"
+zh-Hant = "鍵盤快速鍵"
+
+[git.close]
+en = "Close"
+zh-Hans = "关闭"
+zh-Hant = "關閉"
+
+[git.no_diff]
+en = "This diff can't be shown"
+zh-Hans = "无法显示这份差异"
+zh-Hant = "無法顯示這份差異"
+
+[git.reading]
+en = "Reading the repository…"
+zh-Hans = "正在读取仓库…"
+zh-Hant = "正在讀取儲存庫…"
+
+[git.pick_a_file]
+en = "Pick a file to see its changes."
+zh-Hans = "选择一个文件查看更改。"
+zh-Hant = "選擇一個檔案檢視變更。"
+
+[git.clean]
+en = "The working tree is clean."
+zh-Hans = "工作区没有未提交的更改。"
+zh-Hant = "工作區沒有未提交的變更。"
+
+[git.no_changes]
+en = "No changes"
+zh-Hans = "没有更改"
+zh-Hant = "沒有變更"
+
+[git.loading]
+en = "Loading {path}…"
+zh-Hans = "正在加载 {path}…"
+zh-Hant = "正在載入 {path}…"
+
+[git.only_whitespace]
+en = "Only whitespace or formatting changed. Press b to show it."
+zh-Hans = "只有空白或格式改动，按 b 显示。"
+zh-Hant = "只有空白或格式變動，按 b 顯示。"
+
+[git.no_lines]
+en = "No changed lines"
+zh-Hans = "没有改动的行"
+zh-Hant = "沒有變更的行"
+
+[git.stage_hunk]
+en = "Stage"
+zh-Hans = "暂存"
+zh-Hant = "暫存"
+
+[git.unstage_hunk]
+en = "Unstage"
+zh-Hans = "取消暂存"
+zh-Hant = "取消暫存"
+
+[git.discard_hunk]
+en = "Discard"
+zh-Hans = "丢弃"
+zh-Hant = "捨棄"
+
+[git.discard_really]
+en = "Confirm discard"
+zh-Hans = "确认丢弃"
+zh-Hant = "確認捨棄"
+
+[git.before]
+en = "Before"
+zh-Hans = "之前"
+zh-Hant = "之前"
+
+[git.after]
+en = "After"
+zh-Hans = "之后"
+zh-Hant = "之後"
+
+[git.no_commits]
+en = "No commits yet"
+zh-Hans = "还没有提交"
+zh-Hant = "還沒有提交"
+
+[git.unstage_all]
+en = "Unstage all"
+zh-Hans = "全部取消暂存"
+zh-Hant = "全部取消暫存"
+
+[git.unstage_all_about]
+en = "Unstage every change"
+zh-Hans = "取消暂存全部更改"
+zh-Hant = "取消暫存全部變更"
+
+[git.stage_all]
+en = "Stage all"
+zh-Hans = "全部暂存"
+zh-Hant = "全部暫存"
+
+[git.stage_all_about]
+en = "Stage every change"
+zh-Hans = "暂存全部更改"
+zh-Hant = "暫存全部變更"
+
+[git.paths]
+en = "Path"
+zh-Hans = "路径"
+zh-Hant = "路徑"
+
+[git.tree]
+en = "Tree"
+zh-Hans = "目录树"
+zh-Hant = "目錄樹"
+
+[git.nothing_staged]
+en = "Nothing staged yet"
+zh-Hans = "还没有暂存的更改"
+zh-Hant = "還沒有暫存的變更"
+
+[git.nothing_to_stage]
+en = "Nothing to stage"
+zh-Hans = "没有可暂存的更改"
+zh-Hant = "沒有可暫存的變更"
+
+[git.writing]
+en = "Writing the message…"
+zh-Hans = "正在撰写提交信息…"
+zh-Hant = "正在撰寫提交訊息…"
+
+[git.write_message]
+en = "Generate message"
+zh-Hans = "生成提交信息"
+zh-Hant = "產生提交訊息"
+
+[git.write_message_about]
+en = "Have the agent write the commit message; with nothing staged, stages everything first"
+zh-Hans = "让智能体撰写提交信息；没有暂存内容时会先暂存全部更改"
+zh-Hant = "讓智慧代理撰寫提交訊息；沒有暫存內容時會先暫存全部變更"
+
+[git.amend]
+en = "Amend"
+zh-Hans = "修补"
+zh-Hant = "修補"
+
+[git.amend_about]
+en = "Amend the previous commit"
+zh-Hans = "修补上一次提交"
+zh-Hant = "修補上一次提交"
+
+[git.commit]
+en = "Commit"
+zh-Hans = "提交"
+zh-Hant = "提交"
+
+[git.commit_about]
+en = "Commit the staged changes"
+zh-Hans = "提交已暂存的更改"
+zh-Hant = "提交已暫存的變更"
+
+[git.stage_first]
+en = "Stage something to commit first"
+zh-Hans = "请先暂存要提交的更改"
+zh-Hant = "請先暫存要提交的變更"
+
+[git.summary]
+en = "Summary"
+zh-Hans = "标题"
+zh-Hant = "標題"
+
+[git.description]
+en = "Description"
+zh-Hans = "说明"
+zh-Hant = "說明"
+
+[git.binary]
+en = "Binary file"
+zh-Hans = "二进制文件"
+zh-Hant = "二進位檔案"
+
+[git.no_file]
+en = "No file"
+zh-Hans = "文件不存在"
+zh-Hant = "檔案不存在"
+
+[git.too_large]
+en = "Too large to compare ({size})"
+zh-Hans = "文件过大，无法比较（{size}）"
+zh-Hant = "檔案過大，無法比較（{size}）"
+
+[git.not_fetched]
+en = "LFS file not downloaded ({size})"
+zh-Hans = "LFS 文件尚未下载（{size}）"
+zh-Hant = "LFS 檔案尚未下載（{size}）"
+
+[git.unstage_to_discard]
+en = "Unstage it first to discard it"
+zh-Hans = "请先取消暂存，再丢弃"
+zh-Hant = "請先取消暫存，再捨棄"
+
+[git.resolve_first]
+en = "Resolve the conflict first"
+zh-Hans = "请先解决冲突"
+zh-Hant = "請先解決衝突"
+
+[git.discard_file_again]
+en = "Press ⌫ again to discard the changes to {path}"
+zh-Hans = "再按一次 ⌫，丢弃 {path} 的更改"
+zh-Hant = "再按一次 ⌫，捨棄 {path} 的變更"
+
+[git.discard_hunk_again]
+en = "Press again to discard this hunk"
+zh-Hans = "再按一次，丢弃这个区块"
+zh-Hant = "再按一次，捨棄這個區塊"
+
+[git.hunks_to_discard]
+en = "Switch to Hunks (4) to discard part of a file"
+zh-Hans = "切换到区块视图（4）可丢弃部分更改"
+zh-Hant = "切換到區塊檢視（4）可捨棄部分變更"
+
+[git.no_agent]
+en = "{agent} isn't connected"
+zh-Hans = "{agent} 未连接"
+zh-Hant = "{agent} 未連線"
+
+[git.no_message]
+en = "No commit message: {error}"
+zh-Hans = "没能生成提交信息：{error}"
+zh-Hant = "未能產生提交訊息：{error}"
+
+[git.help_move]
+en = "Move"
+zh-Hans = "移动"
+zh-Hant = "移動"
+
+[git.help_stage]
+en = "Stage"
+zh-Hans = "暂存"
+zh-Hant = "暫存"
+
+[git.help_view]
+en = "View"
+zh-Hans = "视图"
+zh-Hant = "檢視"
+
+[git.help_commit]
+en = "Commit"
+zh-Hans = "提交"
+zh-Hant = "提交"
+
+[git.key_move]
+en = "Move the selection"
+zh-Hans = "移动选择"
+zh-Hant = "移動選擇"
+
+[git.key_fold]
+en = "Fold or unfold a folder or section"
+zh-Hans = "折叠或展开文件夹、分组"
+zh-Hant = "摺疊或展開資料夾、分組"
+
+[git.key_switch]
+en = "Switch between the changes and the diff"
+zh-Hans = "在更改列表和差异之间切换"
+zh-Hant = "在變更清單和差異之間切換"
+
+[git.key_file]
+en = "Next or previous file"
+zh-Hans = "下一个或上一个文件"
+zh-Hant = "下一個或上一個檔案"
+
+[git.key_change]
+en = "Next or previous change"
+zh-Hans = "下一处或上一处更改"
+zh-Hant = "下一處或上一處變更"
+
+[git.key_stage_row]
+en = "Stage or unstage the row"
+zh-Hans = "暂存或取消暂存所选行"
+zh-Hant = "暫存或取消暫存所選列"
+
+[git.key_stage]
+en = "Stage or unstage (in Hunks, the hunk)"
+zh-Hans = "暂存或取消暂存（区块视图中为当前区块）"
+zh-Hant = "暫存或取消暫存（區塊檢視中為目前區塊）"
+
+[git.key_discard_hunk]
+en = "Discard the hunk (press twice)"
+zh-Hans = "丢弃当前区块（按两次）"
+zh-Hant = "捨棄目前區塊（按兩次）"
+
+[git.key_discard]
+en = "Discard the file or folder (press twice)"
+zh-Hans = "丢弃文件或文件夹的更改（按两次）"
+zh-Hant = "捨棄檔案或資料夾的變更（按兩次）"
+
+[git.key_view]
+en = "Next view"
+zh-Hans = "切换视图"
+zh-Hant = "切換檢視"
+
+[git.key_views]
+en = "File, Split, Inline or Hunks"
+zh-Hans = "文件、并排、行内或区块视图"
+zh-Hant = "檔案、並排、行內或區塊檢視"
+
+[git.key_wrap]
+en = "Wrap long lines"
+zh-Hans = "长行自动换行"
+zh-Hant = "長行自動換行"
+
+[git.key_whitespace]
+en = "Ignore whitespace, then formatting"
+zh-Hans = "忽略空白，再忽略格式"
+zh-Hant = "忽略空白，再忽略格式"
+
+[git.key_tree]
+en = "Folder tree or paths"
+zh-Hans = "目录树或路径"
+zh-Hant = "目錄樹或路徑"
+
+[git.key_refresh]
+en = "Refresh"
+zh-Hans = "刷新"
+zh-Hant = "重新整理"
+
+[git.key_message]
+en = "Write the commit message"
+zh-Hans = "填写提交信息"
+zh-Hant = "填寫提交訊息"
+
+[git.key_amend]
+en = "Amend the previous commit"
+zh-Hans = "修补上一次提交"
+zh-Hant = "修補上一次提交"
+
+[git.key_commit]
+en = "Commit, or generate a message if there is none"
+zh-Hans = "提交；没有提交信息时先生成"
+zh-Hant = "提交；沒有提交訊息時先產生"
+
+[git.key_close]
+en = "Close"
+zh-Hans = "关闭"
+zh-Hant = "關閉"
+
+[git.changes]
+en = "{count, plural, one {{count} change} other {{count} changes}}"
+zh-Hans = "{count, plural, other {{count} 个更改}}"
+zh-Hant = "{count, plural, other {{count} 個變更}}"
+
+[git.files]
+en = "{count, plural, one {{count} file} other {{count} files}}"
+zh-Hans = "{count, plural, other {{count} 个文件}}"
+zh-Hant = "{count, plural, other {{count} 個檔案}}"
+
+[git.more_hunks]
+en = "{count, plural, one {{count} more hunk: switch to Inline to see it} other {{count} more hunks: switch to Inline to see them}}"
+zh-Hans = "{count, plural, other {还有 {count} 个区块，切换到行内视图查看}}"
+zh-Hant = "{count, plural, other {還有 {count} 個區塊，切換到行內檢視查看}}"
+
+[git.discard_files_again]
+en = "{count, plural, one {Press ⌫ again to discard the changes to {count} file} other {Press ⌫ again to discard the changes to {count} files}}"
+zh-Hans = "{count, plural, other {再按一次 ⌫，丢弃 {count} 个文件的更改}}"
+zh-Hant = "{count, plural, other {再按一次 ⌫，捨棄 {count} 個檔案的變更}}"

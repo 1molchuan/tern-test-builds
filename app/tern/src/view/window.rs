@@ -2275,6 +2275,8 @@ impl Doc for Tern {
 		self.drain_deferred();
 		stage::fit_floor(self);
 		stage::fit(self);
+		#[cfg(desktop)]
+		super::background::place(self);
 		// Below the banners, which placed themselves in the stage's fit.
 		super::needs::place(self);
 		super::pip::fit(self);
