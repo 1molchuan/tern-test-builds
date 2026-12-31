@@ -51,7 +51,8 @@
 //! focused pane's directory that exists there) lists "Open …" and "Open …
 //! in a split" first. The Files scope (⌘P, ⌘O) fuzzy-finds files under the
 //! focused pane's directory (a bounded, gitignore-aware background walk on
-//! the pane's host, [`crate::browse`]), recently opened files on top;
+//! the pane's host, [`crate::browse`], anew each time the palette opens:
+//! [`start_walk`]), recently opened files on top;
 //! `path:line[:col]` opens at that line. ↵ opens it in the default place,
 //! ⌘↵ in a split, ⌥↵ in a tab of its own ([`super::file::open`]).
 //!
@@ -466,10 +467,17 @@ pub struct Palette {
 	back:              Option<Scope>,
 	/// The scope tablist and its tabs, parallel to [`Scope::TABS`].
 	scope_tabs:        TabsHandle,
-	/// The Files scope's walk: its root, and the listing while it runs.
-	walk:              Option<(PathBuf, crate::browse::Listing)>,
-	/// Files the walk found so far (relative to its root).
+	/// The Files scope's walk.
+	walk:              Option<Walk>,
+	/// The palette opened since that walk started: the Files scope walks anew
+	/// once it lists.
+	walk_due:          bool,
+	/// The files the Files scope lists: what its walk found so far (relative
+	/// to the walk's root), or found before while that is held
+	/// ([`Walk::held`]).
 	entries:           Vec<crate::browse::Entry>,
+	/// How often `entries` changed or a walk failed ([`files_version`]).
+	entries_version:   u64,
 	/// The Search scope's search.
 	search:            Search,
 	/// A search started while `search` shows an earlier one's outcome: it
@@ -540,11 +548,30 @@ pub(in crate::view) fn install(app: &mut Tern) {
 	app.palette.landed = Landed::new(app.ui.work_wake());
 	let root = app.palette.controller().root;
 	reactive::install::<Palette>(&mut app.ui, root, ());
-	app.subscribe(root, &[Capability::Palette, Capability::Browse], poll);
+	app.subscribe_tracked(root, &[Capability::Palette, Capability::Browse], |app| {
+		if poll(app) {
+			app.render_heard();
+		}
+	});
 }
 
 /// A file row's target: file, line, column.
 type FileTarget = (FileRef, Option<stencil_code::LineRange>, Option<u32>);
+
+/// The Files scope's walk of a folder.
+struct Walk {
+	/// The folder's host.
+	host:    crate::session::hosts::HostId,
+	/// The folder.
+	root:    PathBuf,
+	/// What it finds, until it ended.
+	listing: Option<crate::browse::Listing>,
+	/// What it found so far, while the list keeps showing what the walk of
+	/// this folder before it did; `None`: its finds list as they come.
+	held:    Option<Vec<crate::browse::Entry>>,
+	/// Why the folder's host could not list it.
+	error:   Option<String>,
+}
 
 /// What a listed search row's label marks.
 struct HitMarks {
@@ -1240,6 +1267,7 @@ fn take_scope(app: &mut Tern, scope: Scope) {
 		symbols_status(app);
 	} else {
 		app.palette.empty_note.replace(None);
+		files_status(app);
 	}
 	let input = app.palette.controller().input;
 	app.ui.set_attr(input, "placeholder", scope.placeholder());
@@ -1338,6 +1366,7 @@ pub fn open(app: &mut Tern) {
 	super::menus::close(app);
 	let was_open = is_open(app);
 	if !was_open {
+		app.palette.walk_due = true;
 		// The pane's own actions are those claimed where focus is now; the
 		// palette taking focus must not change them.
 		let focus = app.ui.focused();
@@ -2544,8 +2573,10 @@ impl Found {
 }
 
 /// Readies the palette's rows for a search outside it (the phone's search
-/// pill): the focused repository's git rows and the plugins' commands.
+/// pill) as that opens: the focused repository's git rows, the plugins'
+/// commands and a new walk for the Files scope.
 pub fn prepare(app: &mut Tern) {
+	app.palette.walk_due = true;
 	app.hosts.pick = super::hosts::Pick::default();
 	super::git::palette::prepare(app);
 	let block = crate::plugins::focused_block(app).map(str::to_owned);
@@ -2555,7 +2586,7 @@ pub fn prepare(app: &mut Tern) {
 
 /// What `query` finds in `scope` for the phone's search pill: the
 /// palette's rows, ranked as it ranks them (the Files scope walks the
-/// focused pane's directory, its finds arriving as [`files_found`] grows).
+/// focused pane's directory, its finds arriving as [`files_version`] moves).
 pub fn find(app: &mut Tern, scope: Scope, query: &str) -> Vec<Found> {
 	if scope == Scope::Files && (app.palette.scope != Scope::Files || app.palette.walk.is_none()) {
 		start_walk(app);
@@ -2574,9 +2605,18 @@ pub fn find(app: &mut Tern, scope: Scope, query: &str) -> Vec<Found> {
 		.collect()
 }
 
-/// How many files the Files scope's walk found so far.
-pub const fn files_found(app: &Tern) -> usize {
-	app.palette.entries.len()
+/// The version of the files the Files scope lists: another once they changed,
+/// or their folder could not be listed ([`files_failed`]).
+pub const fn files_version(app: &Tern) -> u64 {
+	app.palette.entries_version
+}
+
+/// Whether the Files scope's folder could not be listed.
+pub fn files_failed(app: &Tern) -> bool {
+	app.palette
+		.walk
+		.as_ref()
+		.is_some_and(|walk| walk.error.is_some())
 }
 
 /// Runs `found` as choosing its palette row would, `query` standing for
@@ -3094,39 +3134,108 @@ fn choose_action(app: &mut Tern, action: Action, how: Option<Where>) {
 }
 
 /// Starts the Files scope's walk under the focused pane's directory (on
-/// its host), unless one of that directory runs or finished already.
+/// its host), unless one of that directory started since the palette opened.
+/// What the walk before it found there stays listed until this one is
+/// through, or has found the same.
 fn start_walk(app: &mut Tern) {
+	use crate::session::hosts::{host_of, on_this_machine};
 	let Some(pane) = app.session.focused() else {
 		return;
 	};
+	let host = host_of(pane.id);
 	let root = pane.file().map_or_else(
 		|| pane.dir.path.clone(),
 		|b| crate::gitinfo::root_of(&b.file.path).unwrap_or_else(|| b.file.dir()),
 	);
-	if app.palette.walk.as_ref().is_some_and(|(r, _)| *r == root) {
+	let due = std::mem::take(&mut app.palette.walk_due);
+	let again = app
+		.palette
+		.walk
+		.as_ref()
+		.is_some_and(|walk| walk.host == host && walk.root == root);
+	if again && !due {
 		return;
 	}
-	let source = app.session.source_of(pane.id);
-	let listing = source.walk(&root, false, app.service_wake(Capability::Palette));
-	app.palette.entries.clear();
-	app.palette.walk = Some((root, listing));
+	// A host out of reach lists nothing: its folder is not this machine's, which
+	// stands in for a host without a client.
+	let reached = on_this_machine(host) || app.session.files_client(host).is_some();
+	let listing = reached.then(|| {
+		let wake = app.service_wake(Capability::Palette);
+		app.session.source_on(host).walk(&root, false, wake)
+	});
+	let error = listing.is_none().then(|| {
+		let name = app
+			.session
+			.host(host)
+			.map_or_default(|host| host.name.clone());
+		stencil_i18n::tr!("cli.session.not_connected_to", name = name)
+	});
+	let p = &mut app.palette;
+	if !again {
+		p.entries.clear();
+	}
+	let held = (!p.entries.is_empty()).then(Vec::new);
+	p.walk = Some(Walk { host, root, listing, held, error });
+	p.entries_version += 1;
 }
 
-/// Takes what the Files scope's walk found since; re-lists when it grew.
-pub fn poll(app: &mut Tern) {
-	let Some((_, listing)) = app.palette.walk.as_mut() else {
-		return;
+/// Takes what the Files scope's walk found since; whether the files listed
+/// changed, or their folder could not be listed.
+fn poll(app: &mut Tern) -> bool {
+	let p = &mut app.palette;
+	let Some(walk) = &mut p.walk else {
+		return false;
 	};
-	let (entries, _) = listing.drain();
-	if entries.is_empty() {
+	let Some(listing) = &mut walk.listing else {
+		return false;
+	};
+	let (mut found, done) = listing.drain();
+	found.retain(|entry| !entry.dir);
+	if done {
+		walk.error = listing.error();
+		walk.listing = None;
+	}
+	let mut changed = walk.error.is_some();
+	if let Some(held) = &mut walk.held {
+		held.append(&mut found);
+		// Once it found all that is listed, the rest only adds to that: the walk
+		// before it may not have come to its end.
+		let caught_up = held.starts_with(&p.entries);
+		// A walk that failed leaves what the one before it found.
+		if (done || caught_up)
+			&& let Some(held) = walk.held.take()
+			&& walk.error.is_none()
+			&& held != p.entries
+		{
+			p.entries = held;
+			changed = true;
+		}
+	} else if !found.is_empty() {
+		p.entries.append(&mut found);
+		changed = true;
+	}
+	if changed {
+		p.entries_version += 1;
+		files_status(app);
+	}
+	changed
+}
+
+/// Has the Files scope's empty list say that its folder could not be listed,
+/// and why, where it would look like an empty folder's.
+fn files_status(app: &Tern) {
+	if app.palette.scope != Scope::Files {
 		return;
 	}
-	app.palette
-		.entries
-		.extend(entries.into_iter().filter(|e| !e.dir));
-	if is_open(app) && app.palette.scope == Scope::Files {
-		refresh(app);
-	}
+	let error = app
+		.palette
+		.walk
+		.as_ref()
+		.and_then(|walk| walk.error.clone());
+	app.palette.empty_note.replace(
+		error
+			.map(|error| (stencil_i18n::tr!("stage.picker.could_not_list_the_folder").into(), error)),
+	);
 }
 
 /// How well `query` (`path[:line[:col]]`) matches a file path: the file
@@ -3149,13 +3258,9 @@ fn file_score(query: &str, path: &str) -> f64 {
 /// best matches for the query (its `:line[:col]` kept for the open).
 fn file_items(app: &Tern, query: &str) -> Vec<Item> {
 	let (q, line, col) = stencil_editor::file::split_position(query);
-	let Some((root, _)) = &app.palette.walk else {
+	let Some(&Walk { host, ref root, .. }) = app.palette.walk.as_ref() else {
 		return Vec::new();
 	};
-	let host = app
-		.session
-		.focus_id()
-		.map_or(crate::session::hosts::LOCAL, crate::session::hosts::host_of);
 	let mut rows: Vec<(&'static str, FileRef, String)> = Vec::new();
 	for file in app.files.recent().iter().filter(|f| f.host == host) {
 		let rel = file
@@ -3794,10 +3899,18 @@ fn palette_key(doc: &mut Document, ev: &mut Event, handle: PaletteHandle) -> boo
 
 #[cfg(test)]
 mod tests {
+	use std::{
+		path::Path,
+		time::{Duration, Instant},
+	};
+
 	use stencil_ui::{InputEvent, Key, Modifiers};
 
 	use super::{Action, Command, Scope, Tern};
-	use crate::{session::Session, settings::Settings};
+	use crate::{
+		session::{Session, hosts::LOCAL},
+		settings::Settings,
+	};
 
 	#[cfg(desktop)]
 	#[test]
@@ -4114,6 +4227,225 @@ mod tests {
 			.commands
 			.running = None;
 		assert!(panes(&mut app, Scope::Running).is_empty(), "nothing runs");
+	}
+
+	/// A window whose focused pane is in `dir`.
+	fn window_in(dir: &Path) -> Tern {
+		let mut app = Tern::new(Session::new(Settings::default(), dir.to_path_buf(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		set(&mut app, "zsh", dir.to_str().expect("UTF-8"));
+		app
+	}
+
+	/// Makes `names` empty files in `dir`.
+	fn touch(dir: &Path, names: &[&str]) {
+		for name in names {
+			std::fs::write(dir.join(name), "").expect("writes");
+		}
+	}
+
+	/// The files the palette lists, in order.
+	fn listed(app: &Tern) -> Vec<String> {
+		let rows = app.palette.rows.borrow();
+		rows
+			.iter()
+			.map(|row| format!("{}{}", row.detail, row.label))
+			.collect()
+	}
+
+	/// Hands the window what its scan finds until `done`.
+	fn until(app: &mut Tern, done: impl Fn(&Tern) -> bool) {
+		let deadline = Instant::now() + Duration::from_secs(10);
+		while !done(app) {
+			assert!(Instant::now() < deadline, "still {:?}", listed(app));
+			app.deliver_services();
+			std::thread::sleep(Duration::from_millis(1));
+		}
+	}
+
+	/// ⌘P lists what is in the folder now each time it opens: at once what it
+	/// found there last, then what the new scan did.
+	#[test]
+	fn the_file_list_matches_the_folder_each_time_it_opens() {
+		let dir = tempfile::tempdir().expect("tmp");
+		touch(dir.path(), &["a.txt", "b.txt", "c.txt"]);
+		let mut app = window_in(dir.path());
+		super::toggle_scope(&mut app, Scope::Files);
+		until(&mut app, |app| listed(app) == ["a.txt", "b.txt", "c.txt"]);
+		super::close(&mut app);
+
+		std::fs::remove_file(dir.path().join("b.txt")).expect("removes");
+		touch(dir.path(), &["d.txt"]);
+		super::toggle_scope(&mut app, Scope::Files);
+		assert_eq!(listed(&app), ["a.txt", "b.txt", "c.txt"], "what it found last, at once");
+		until(&mut app, |app| listed(app) == ["a.txt", "c.txt", "d.txt"]);
+	}
+
+	/// The files a new scan found take the place of the last one's under what
+	/// the user does: the query and the highlighted file stay. Typing lists
+	/// what was found; only opening the palette scans again.
+	#[test]
+	fn a_new_scan_leaves_the_query_and_the_highlight_and_typing_starts_none() {
+		let dir = tempfile::tempdir().expect("tmp");
+		touch(dir.path(), &["m1.txt", "m2.txt", "m3.txt"]);
+		let mut app = window_in(dir.path());
+		super::toggle_scope(&mut app, Scope::Files);
+		until(&mut app, |app| listed(app).len() == 3);
+		super::close(&mut app);
+
+		std::fs::remove_file(dir.path().join("m1.txt")).expect("removes");
+		touch(dir.path(), &["m0.txt", "m00.txt", "other.txt"]);
+		super::toggle_scope(&mut app, Scope::Files);
+		super::set_query(&mut app, "m");
+		let list = app.palette.controller().list(&app.ui).expect("the list");
+		list.select(&mut app.ui, Some(1), stencil_kit::ListboxReveal::None);
+		let highlighted = |app: &Tern| {
+			let at = list.selected_source(&app.ui).expect("a highlighted row");
+			listed(app)[at].clone()
+		};
+		assert_eq!(highlighted(&app), "m2.txt");
+		until(&mut app, |app| listed(app).iter().any(|file| file == "m0.txt"));
+		let mut files = listed(&app);
+		files.sort();
+		assert_eq!(files, ["m0.txt", "m00.txt", "m2.txt", "m3.txt"]);
+		assert_eq!(super::query(&app), "m");
+		assert_eq!(highlighted(&app), "m2.txt", "it stays on its file");
+
+		touch(dir.path(), &["late.txt"]);
+		for query in ["l", "la", ">", "late"] {
+			super::set_query(&mut app, query);
+			if query == ">" {
+				super::set_scope(&mut app, Scope::Files);
+			}
+			let deadline = Instant::now() + Duration::from_millis(50);
+			while Instant::now() < deadline {
+				app.deliver_services();
+				std::thread::sleep(Duration::from_millis(1));
+			}
+		}
+		assert!(listed(&app).is_empty(), "typing scanned: {:?}", listed(&app));
+		super::close(&mut app);
+		super::toggle_scope(&mut app, Scope::Files);
+		until(&mut app, |app| listed(app).iter().any(|file| file == "late.txt"));
+	}
+
+	/// The files of a folder are not those of the folder at the same path on
+	/// another host. While that host is out of reach the list says so.
+	#[test]
+	fn a_folder_of_the_same_path_on_another_host_lists_its_own_files() {
+		let dir = tempfile::tempdir().expect("tmp");
+		touch(dir.path(), &["here.txt"]);
+		let path = dir.path().to_str().expect("UTF-8");
+		let mut app = window_in(dir.path());
+		super::toggle_scope(&mut app, Scope::Files);
+		until(&mut app, |app| listed(app) == ["here.txt"]);
+		super::close(&mut app);
+
+		let devbox = app.session.stage_host("me@devbox").expect("a host");
+		app.session.switch_host(devbox);
+		set(&mut app, "zsh", path);
+		super::toggle_scope(&mut app, Scope::Files);
+		let deadline = Instant::now() + Duration::from_millis(100);
+		while Instant::now() < deadline {
+			app.deliver_services();
+			assert!(listed(&app).is_empty(), "this machine's: {:?}", listed(&app));
+			std::thread::sleep(Duration::from_millis(1));
+		}
+		let note = app.palette.empty_note.borrow().clone();
+		let (title, why) = note.expect("why it lists none");
+		assert_eq!(title, stencil_i18n::tr!("stage.picker.could_not_list_the_folder"));
+		assert!(why.contains("devbox"), "{why}");
+		super::close(&mut app);
+
+		app.session.switch_host(LOCAL);
+		super::toggle_scope(&mut app, Scope::Files);
+		until(&mut app, |app| listed(app) == ["here.txt"]);
+		assert_eq!(*app.palette.empty_note.borrow(), None);
+	}
+
+	/// A folder its host could not list is asked for again as the palette
+	/// opens next. Until then the empty list says why it is empty, and a list
+	/// there was before stays.
+	#[cfg(all(desktop, unix))]
+	#[test]
+	fn a_remote_folder_that_could_not_be_listed_is_tried_again() {
+		use crate::daemon::client::Client;
+
+		let dir = tempfile::tempdir().expect("tmp");
+		let socket = crate::daemon::private_socket(dir.path());
+		let served = socket.clone();
+		stencil_thread::Builder::new("tern-daemon", stencil_thread::Qos::User)
+			.spawn(move || crate::daemon::serve(&served))
+			.expect("spawn");
+		let deadline = Instant::now() + Duration::from_secs(5);
+		// This window's ids are past those of the daemon's first connection.
+		let _first = loop {
+			match Client::connect_to(&socket) {
+				Ok(attached) => break attached,
+				Err(error) => assert!(Instant::now() < deadline, "no daemon: {error}"),
+			}
+			std::thread::sleep(Duration::from_millis(5));
+		};
+		let (client, welcome) = Client::connect_to(&socket).expect("a second connection");
+		let mut app = window_in(dir.path());
+		let host = app
+			.session
+			.attach_client("box", client, welcome)
+			.expect("the host attaches");
+		app.session.switch_host(host);
+		let checkout = dir.path().join("checkout");
+		set(&mut app, "zsh", checkout.to_str().expect("UTF-8"));
+
+		super::toggle_scope(&mut app, Scope::Files);
+		until(&mut app, |app| app.palette.empty_note.borrow().is_some());
+		let note = app.palette.empty_note.borrow().clone();
+		let title = stencil_i18n::tr!("stage.picker.could_not_list_the_folder");
+		assert_eq!(note.expect("a note").0, title);
+		assert!(listed(&app).is_empty());
+		super::close(&mut app);
+
+		std::fs::create_dir(&checkout).expect("the folder is back");
+		touch(&checkout, &["a.txt"]);
+		super::toggle_scope(&mut app, Scope::Files);
+		until(&mut app, |app| listed(app) == ["a.txt"]);
+		assert_eq!(*app.palette.empty_note.borrow(), None);
+		let target = app.palette.targets.borrow()[0].0.clone();
+		assert_eq!((target.host, target.path), (host, checkout.join("a.txt")));
+		super::close(&mut app);
+
+		std::fs::remove_dir_all(&checkout).expect("removes");
+		super::toggle_scope(&mut app, Scope::Files);
+		until(&mut app, |app| app.palette.empty_note.borrow().is_some());
+		assert_eq!(listed(&app), ["a.txt"], "what it found last stays");
+	}
+
+	/// The phone's search finds files through [`super::find`]: it scans again
+	/// each time it opens ([`super::prepare`]), and hears of a file that took
+	/// another's place.
+	#[test]
+	fn the_phones_search_scans_again_each_time_it_opens() {
+		let dir = tempfile::tempdir().expect("tmp");
+		touch(dir.path(), &["a.txt", "b.txt"]);
+		let mut app = window_in(dir.path());
+		let mut opened = |names: [&str; 2]| {
+			super::prepare(&mut app);
+			super::find(&mut app, Scope::All, "");
+			let deadline = Instant::now() + Duration::from_secs(10);
+			loop {
+				let found = super::find(&mut app, Scope::Files, "");
+				let version = super::files_version(&app);
+				if found.iter().map(|f| f.label.as_str()).eq(names) {
+					break version;
+				}
+				assert!(Instant::now() < deadline, "{} files", found.len());
+				app.deliver_services();
+				std::thread::sleep(Duration::from_millis(1));
+			}
+		};
+		let before = opened(["a.txt", "b.txt"]);
+		std::fs::remove_file(dir.path().join("a.txt")).expect("removes");
+		touch(dir.path(), &["c.txt"]);
+		assert_ne!(opened(["b.txt", "c.txt"]), before, "as many files, but others");
 	}
 
 	/// ⌫ in the empty query of the palette ⇧⌘P opened stays in Commands:

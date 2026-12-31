@@ -27,18 +27,20 @@ const ROWS: usize = 40;
 #[derive(Default)]
 pub struct Search {
 	/// The field shows in the pill's place.
-	on:    bool,
+	on:     bool,
 	/// `.dw-q`, the field's row.
-	bar:   NodeId,
+	bar:    NodeId,
 	/// The field.
-	input: NodeId,
+	input:  NodeId,
 	/// The scope chosen.
-	scope: Pick,
-	/// What the results show: query, scope, the session's version and how
-	/// many files the walk found.
-	shown: Option<(String, Pick, u64, usize)>,
+	scope:  Pick,
+	/// What the results show: query, scope, the session's version and that of
+	/// the files found.
+	shown:  Option<(String, Pick, u64, u64)>,
 	/// The rows listed, in order.
-	rows:  Vec<Hit>,
+	rows:   Vec<Hit>,
+	/// The files could not be listed: no rows doesn't mean there are none.
+	failed: bool,
 }
 
 /// An action can occur more than once in the palette. Its occurrence among
@@ -220,7 +222,7 @@ pub const fn is_open(app: &Tern) -> bool {
 	app.phone_ui.bar.search.on
 }
 
-/// Lists again when the session changed or the walk found more files.
+/// Lists again when the session changed or the walk found other files.
 pub fn sync(app: &mut Tern) {
 	if app.phone_ui.bar.search.on {
 		list(app);
@@ -233,12 +235,12 @@ fn list(app: &mut Tern) {
 	let query = app.ui.input_value(s.input);
 	let pick = s.scope;
 	let version = app.session.version;
-	let files = palette::files_found(app);
-	if let Some((text, scope, session, count)) = &s.shown
+	let files = palette::files_version(app);
+	if let Some((text, scope, session, listed)) = &s.shown
 		&& text == query
 		&& *scope == pick
 		&& *session == version
-		&& *count == files
+		&& *listed == files
 	{
 		return;
 	}
@@ -265,8 +267,10 @@ fn list(app: &mut Tern) {
 		*occurrence += 1;
 	}
 	let parent = super::phone::drawer_parts(app).results;
+	let failed = pick == Pick::Files && palette::files_failed(app);
 	let s = &mut app.phone_ui.bar.search;
 	s.rows = rows;
+	s.failed = failed;
 	s.shown = Some((query, pick, version, files));
 	results(&mut app.ui, parent, s);
 }
@@ -316,7 +320,9 @@ fn results(doc: &mut Document, parent: NodeId, search: &Search) {
 		},
 		Part::Row(id) => hit(doc, node, &rows[i].found, id, i == 0),
 		Part::Empty => {
-			let text = if search
+			let text = if search.failed {
+				tr!("stage.picker.could_not_list_the_folder")
+			} else if search
 				.shown
 				.as_ref()
 				.is_some_and(|(q, ..)| q.trim().is_empty())
