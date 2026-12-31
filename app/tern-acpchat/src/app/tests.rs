@@ -3076,6 +3076,84 @@ fn opencode_startup_replaces_a_session_that_was_deleted() {
 	assert_eq!(chat.wire(3)[2]["params"]["sessionId"], "fresh");
 }
 
+/// The error cards and the notices of tone info in `chat`'s transcript.
+fn told(chat: &Chat) -> (usize, usize) {
+	let count = |of: fn(&Entry) -> bool| {
+		let items = chat.app.transcript.items();
+		items.iter().filter(|item| of(&item.entry)).count()
+	};
+	(
+		count(|entry| matches!(entry, Entry::Error { .. })),
+		count(|entry| matches!(entry, Entry::Notice { tone: Tone::Info, .. })),
+	)
+}
+
+/// The protocol's refusal of a request naming a session the agent has not,
+/// as Claude Code's adapter 0.120.1 answers the load of one that was never
+/// prompted.
+fn unknown_session(id: &str) -> RpcError {
+	RpcError {
+		code:    RpcError::RESOURCE_NOT_FOUND,
+		message: "Resource not found".into(),
+		data:    Some(json!({"sessionId": id})),
+	}
+}
+
+#[test]
+fn startup_replaces_a_session_the_agent_does_not_know() {
+	let reopening = |p: &Pending| matches!(p, Pending::Load(_) | Pending::Resume(_));
+	let restore = |caps: Value| {
+		let mut chat = Chat::with(json!({"protocolVersion": 1, "agentCapabilities": caps}));
+		chat.app.session.id = None;
+		chat.app.launch.start = crate::Start::Resume("saved".into());
+		chat.app.open_start();
+		chat
+	};
+	for (method, caps) in [
+		("session/load", json!({"loadSession": true})),
+		("session/resume", json!({"sessionCapabilities": {"resume": {}}})),
+	] {
+		let mut chat = restore(caps);
+		chat.reply(reopening, Err(unknown_session("saved")));
+		assert_eq!(chat.sent(2), [method, "session/new"]);
+		// It is said in a line, and nothing keeps the chat from a prompt.
+		assert_eq!(told(&chat), (0, 1));
+		assert_eq!(chat.app.agent.failure, None);
+		chat.reply(|p| matches!(p, Pending::New(..)), Ok(json!({"sessionId": "fresh"})));
+		chat.submit("hello", Delivery::Interrupt);
+		assert_eq!(chat.wire(3)[2]["params"]["sessionId"], "fresh");
+	}
+	// What the agent misses is another session's, or no session at all: an
+	// error like any other.
+	for data in [json!({"sessionId": "other"}), json!({"uri": "file:///work/notes"})] {
+		let mut chat = restore(json!({"loadSession": true}));
+		let missing = RpcError { data: Some(data), ..unknown_session("saved") };
+		chat.reply(reopening, Err(missing));
+		assert_eq!(told(&chat), (1, 0));
+	}
+}
+
+#[test]
+fn a_restarted_agent_replaces_the_session_nobody_wrote_in_without_a_word() {
+	let opens = |sent: &[Value]| sent.iter().filter(|m| m["method"] == "session/new").count();
+	let mut chat =
+		Chat::opened(json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}}));
+	let before = told(&chat);
+	// As a restart leaves it: the session it had is the one to come back to.
+	chat.app.session.id = None;
+	chat.app.launch.start = crate::Start::Resume("s1".into());
+	chat.app.open_start();
+	chat.reply(|p| matches!(p, Pending::Load(_)), Err(unknown_session("s1")));
+	chat.wire_until(|sent| opens(sent) == 2);
+	assert_eq!(told(&chat), before);
+	chat.reply(|p| matches!(p, Pending::New(..)), Ok(json!({"sessionId": "fresh"})));
+	chat.submit("hello", Delivery::Interrupt);
+	let prompt = |m: &Value| m["method"] == "session/prompt";
+	let sent = chat.wire_until(|sent| sent.iter().any(prompt));
+	let sent = sent.iter().find(|m| prompt(m)).expect("the prompt");
+	assert_eq!(sent["params"]["sessionId"], "fresh");
+}
+
 #[test]
 fn continuing_skips_the_sessions_of_subagents() {
 	let newest = |p: &Pending| matches!(p, Pending::Newest);

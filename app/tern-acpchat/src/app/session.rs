@@ -621,18 +621,22 @@ impl App {
 			.is_some_and(|info| info.name.eq_ignore_ascii_case("opencode"))
 	}
 
-	/// Whether `err` is `OpenCode` saying on startup that it has no session
-	/// `id`: it deletes one closed before its first prompt, and
-	/// `opencode --session` takes the id of one yet to be created. A session
-	/// of another folder is refused with that folder (`cwd`) as well.
+	/// Whether `err` is the agent saying on startup that it has no session
+	/// `id`: the protocol's answer, or the one `OpenCode` gives in its place.
+	/// A session nobody wrote in is not kept (Claude Code stores one at its
+	/// first prompt, `OpenCode` deletes one closed before it), and
+	/// `opencode --session` takes the id of one yet to be created. `OpenCode`
+	/// refuses a session of another folder with that folder (`cwd`) as well.
 	pub(super) fn session_is_gone(&self, id: &acp::SessionId, err: &RpcError) -> bool {
-		self.session.id.is_none()
-			&& err.code == RpcError::INVALID_PARAMS
-			&& self.is_open_code()
-			&& err.data.as_ref().is_some_and(|data| {
-				data.get("sessionId").and_then(Value::as_str) == Some(&id.0)
-					&& data.get("cwd").is_none()
-			})
+		let open_code = || {
+			err.code == RpcError::INVALID_PARAMS
+				&& self.is_open_code()
+				&& err.data.as_ref().is_some_and(|data| {
+					data.get("sessionId").and_then(Value::as_str) == Some(&id.0)
+						&& data.get("cwd").is_none()
+				})
+		};
+		self.session.id.is_none() && (err.unknown_session(&id.0) || open_code())
 	}
 
 	/// Follows the saved directory reported by `OpenCode` on startup, not

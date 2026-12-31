@@ -201,7 +201,7 @@ versions (`src/changelog.rs`).
 - An agent chat's tab kept the title of the session opened before
 - Subagents of older Codex versions had no cards and could show as finished while they worked
 - "Press Esc again" and "Copied" stayed in the conversation of agent chats
-- An agent chat whose session no longer exists showed an error instead of opening a new one
+- An agent chat woken or reopened before its first message, or whose session no longer exists, showed an error instead of opening a new one
 - Restarting or updating Tern's background service counted idle agent chats as programs that would stop
 - A message sent after an agent had exited, or refused for a missing sign-in, could be lost or leave the chat stuck
 - Picking another session while one was still opening could show a blank chat or jump back
