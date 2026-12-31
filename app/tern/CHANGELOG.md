@@ -136,6 +136,7 @@ versions (`src/changelog.rs`).
 
 - Moving blocks with attached decorations during a view update could freeze the window
 - Background settings were mistranslated in Simplified Chinese (后台 instead of 背景)
+- Activating a Python virtual environment in fish or PowerShell made the prompt repeat without end and left the block unusable
 - The terminal Copy shortcut now copies text selected inside full-screen Claude Code and Codex
 - Find opened an empty Find in scrollback over blocks without scrollback, such as files and canvases
 - Typing in a find box moved its buttons as the clear button appeared

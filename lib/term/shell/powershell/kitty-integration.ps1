@@ -61,7 +61,6 @@ $global:__ksi = @{
 	# prompt, whose history holds the command that ran this file.
 	history = $null
 	host    = if ($env:COMPUTERNAME) { $env:COMPUTERNAME } else { [System.Net.Dns]::GetHostName() }
-	prompt  = $function:prompt
 	readline = $null
 	# The LocationChangedAction there was before ours, which ours runs first.
 	location = $null
@@ -73,8 +72,13 @@ $global:__ksi = @{
 	# Whether PSReadLine is reading a line: a prompt drawn meanwhile redraws
 	# the one that is up (InvokePrompt, Ctrl+L).
 	reading = $false
-	# Ours, to take the prompt back from a profile that replaces it later.
+	# Our prompt function, to take the prompt back from a profile that
+	# replaces it later, and every one of ours so far (see
+	# __ksi_prompt_over).
 	self    = $null
+	ours    = [System.Collections.ArrayList]::new()
+	# Whether the user's prompt is running.
+	inside  = $false
 	# The native prompt's style at startup, the columns its prompt takes
 	# (TERN_PROMPT_COLUMNS), the environment variables it reports
 	# (TERN_PROMPT_ENV), the file with the style to draw now
@@ -305,12 +309,28 @@ function global:__ksi_hint([string] $line) {
 	}
 }
 
-function global:prompt {
-	$ok = $?
+# Our prompt in place of the user's `user`. A tool may wrap the prompt it
+# finds: a Python environment's Activate.ps1 copies `prompt`, which is one of
+# ours, and defines one that calls the copy. So each of ours runs the prompt it
+# took the place of, never the newest: a copy goes on to the prompt from before
+# the wrapper, whether the wrapper calls it or puts it back.
+function global:__ksi_prompt_over([scriptblock] $user) {
+	$ours = { __ksi_prompt $? $user }.GetNewClosure()
+	[void]$global:__ksi.ours.Add($ours)
+	$ours
+}
+
+# The prompt: `ok` is the `$?` it was called with, `user` the user's own.
+function global:__ksi_prompt([bool] $ok, [scriptblock] $user) {
 	# Before reading $LASTEXITCODE, which strict mode refuses until a program
 	# has run.
 	Set-StrictMode -Off
 	$code = $global:LASTEXITCODE
+	if ($global:__ksi.inside) {
+		# Called by a prompt that wraps this one: the outer one reports.
+		if (-not $ok) { Write-Error 'failure' -ErrorAction Ignore }
+		return -join $user.Invoke()
+	}
 	$failure = $global:Error[0]
 	try { __ksi_unhint } catch {}
 	$esc = [char]27
@@ -359,15 +379,21 @@ function global:prompt {
 	} else {
 		# The user's prompt sees the status of the command the way it ended.
 		$global:LASTEXITCODE = $code
-		if (-not $ok) { Write-Error 'failure' -ErrorAction Ignore }
-		$out += -join $global:__ksi.prompt.Invoke()
+		$global:__ksi.inside = $true
+		try {
+			if (-not $ok) { Write-Error 'failure' -ErrorAction Ignore }
+			$out += -join $user.Invoke()
+		} finally {
+			$global:__ksi.inside = $false
+		}
 	}
 	if ($global:__ksi.marks) { $out += __ksi_osc '133;B' }
 	# Read last: the user's prompt may have failed somewhere too.
 	$global:__ksi.error = $global:Error[0]
 	$done + $out
 }
-$global:__ksi.self = $function:prompt
+$global:__ksi.self = __ksi_prompt_over $function:prompt
+$function:global:prompt = $global:__ksi.self
 
 # PSReadLine reads each command line through this function: the line is
 # reported as it is accepted, before PowerShell runs it.
@@ -384,7 +410,11 @@ if (Get-Command PSConsoleHostReadLine -CommandType Function -ErrorAction Ignore)
 		# A prompt defined while the line was read (a profile that sets up its
 		# prompt framework once idle) is the user's: the native prompt stays.
 		if ($global:__npp -and -not [object]::ReferenceEquals($function:prompt, $global:__ksi.self)) {
-			$global:__ksi.prompt = $function:prompt
+			$global:__ksi.self = if ($global:__ksi.ours.Contains($function:prompt)) {
+				$function:prompt
+			} else {
+				__ksi_prompt_over $function:prompt
+			}
 			$function:global:prompt = $global:__ksi.self
 		}
 		# Whatever goes wrong reporting the line, the line itself must get through

@@ -516,6 +516,52 @@ fn imported_leaves_the_profiles_prompt_alone_and_reports_the_state() {
 	assert_eq!(session.state()["status"], 4, "{}", session.state());
 }
 
+#[test]
+fn a_prompt_wrapped_around_terns_is_drawn_once() {
+	// What a Python environment's Activate.ps1 and its `deactivate` do: copy
+	// the prompt they find, which is Tern's by then, define one that calls the
+	// copy, and put the copy back.
+	let home = Home::new("pwsh-wrapped");
+	home.write(PROFILE_PATH, PROFILE);
+	home.write(
+		"wrap.ps1",
+		"function global:_OLD_PROMPT { '' }
+Copy-Item -Path function:prompt -Destination function:_OLD_PROMPT
+function global:prompt { \"(venv) $(_OLD_PROMPT)\" }
+",
+	);
+	home.write(
+		"unwrap.ps1",
+		"Copy-Item -Path function:_OLD_PROMPT -Destination function:prompt
+Remove-Item -Path function:_OLD_PROMPT
+",
+	);
+	let Some(mut session) = Session::start(&home, &home.dir, PromptStyle::Imported) else {
+		return;
+	};
+	let shown = session.wait_raw(|term, raw| screen_text(term).contains("PROFILE>") && reading(raw));
+	assert!(shown, "{}", dump(&session.term));
+	for (line, prompt) in [
+		(". ~/wrap.ps1", "(venv) PROFILE>"),
+		("'again'", "(venv) PROFILE>"),
+		(". ~/unwrap.ps1", "PROFILE>"),
+		("'again'", "PROFILE>"),
+	] {
+		let read = count_of(&session.raw, b"\x1b[6n");
+		run(&mut session.term, line);
+		let drawn = session.wait_raw(|term, raw| {
+			count_of(raw, b"\x1b[6n") > read
+				&& reading(raw)
+				&& screen_text(term)
+					.trim_end()
+					.lines()
+					.last()
+					.is_some_and(|last| last.trim_end() == prompt)
+		});
+		assert!(drawn, "after {line}: {}", dump(&session.term));
+	}
+}
+
 /// Has the screen draw in `style`, as the terminal does when the user picks
 /// it.
 fn pick(term: &mut Terminal, style: PromptStyle) {

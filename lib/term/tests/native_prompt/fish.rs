@@ -515,6 +515,54 @@ fn fish_keeps_its_own_prompt_with_imported() {
 }
 
 #[test]
+fn fish_draws_a_prompt_wrapped_around_its_own_once() {
+	// What a Python environment's activate.fish and its `deactivate` do: copy
+	// the prompt they find, which is Tern's by then, define one that calls the
+	// copy, and put the copy back.
+	let home = Home::new("fish-wrapped");
+	home.write(CONFIG_PATH, STATUS_CONFIG);
+	home.write(
+		"wrap.fish",
+		"functions --copy fish_prompt _old_fish_prompt
+function fish_prompt
+	set -l old $status
+	printf '(venv) '
+	echo \"exit $old\" | .
+	_old_fish_prompt
+end
+",
+	);
+	home.write(
+		"unwrap.fish",
+		"functions --erase fish_prompt
+functions --copy _old_fish_prompt fish_prompt
+functions --erase _old_fish_prompt
+",
+	);
+	let Some(mut session) = Session::start(&home, &home.dir, PromptStyle::Imported) else {
+		return;
+	};
+	assert!(session.wait(|term| screen_text(term).contains("OWN[0]> ")), "{}", dump(&session.term));
+	for (line, prompt) in [
+		("source ~/wrap.fish", "(venv) OWN[0]>"),
+		("false", "(venv) OWN[1]>"),
+		("source ~/unwrap.fish", "OWN[0]>"),
+		("false", "OWN[1]>"),
+	] {
+		let sent = states_sent(&session.raw);
+		run(&mut session.term, line);
+		let drawn = session.wait_raw(|term, raw| {
+			states_sent(raw) == sent + 1
+				&& term
+					.screen()
+					.cursor_cell()
+					.is_some_and(|(row, _)| row_text(term, row).starts_with(prompt))
+		});
+		assert!(drawn, "after {line}: {}", dump(&session.term));
+	}
+}
+
+#[test]
 fn fish_switches_between_styles_at_the_next_prompt() {
 	let home = Home::new("fish-switch");
 	home.write(CONFIG_PATH, STATUS_CONFIG);

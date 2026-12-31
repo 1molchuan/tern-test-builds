@@ -139,18 +139,39 @@ end
 # Keeps the user's own prompt functions (what config.fish, a theme or the
 # functions directory defines, autoloaded here) and puts the native
 # prompt's in their place.
+#
+# A tool may wrap the prompt it finds: a Python environment's activate.fish
+# copies fish_prompt, which is one of ours, and defines one that calls the
+# copy. So each of ours runs the prompt it took the place of, under a name of
+# its own (`__npp_user_<n>_<name>`), and never the newest: a copy of ours goes
+# on to the prompt from before the wrapper, whether the wrapper calls it or
+# puts it back.
+set --global __npp_taken 0
 function __npp_claim --description "Makes the native prompt fish's prompt"
 	for name in fish_prompt fish_right_prompt fish_mode_prompt
-		functions -q $name; or continue
-		# Ours say so in their description (where fish says a function
-		# comes from depends on how it was run).
-		set --local details (functions --details --verbose $name)
-		test "$details[5]" = "$__npp_mark $name"; and continue
-		functions --erase __npp_user_$name
-		functions --copy $name __npp_user_$name
+		set --local user ''
+		if functions -q $name
+			# Ours say so in their description (where fish says a function
+			# comes from depends on how it was run).
+			set --local details (functions --details --verbose $name)
+			test "$details[5]" = "$__npp_mark $name"; and continue
+			set __npp_taken (math $__npp_taken + 1)
+			set user __npp_user_"$__npp_taken"_$name
+			functions --copy $name $user
+		end
+		__npp_put_$name $user
 	end
-	function fish_prompt --description "$__npp_mark fish_prompt"
+end
+
+function __npp_put_fish_prompt --argument-names user --description "Puts the native prompt over the user's"
+	function fish_prompt --inherit-variable user --description "$__npp_mark fish_prompt"
 		set --local last $status
+		# Called by a prompt that wraps this one: the marks and the columns
+		# are the outer one's.
+		if set -q __npp_inside
+			__npp_user "$user" $last
+			return
+		end
 		if set -q __npp_line[1]
 			printf %s $__npp_line
 			return
@@ -160,23 +181,31 @@ function __npp_claim --description "Makes the native prompt fish's prompt"
 		# (On its last line: a prompt that ends its output with a newline, as
 		# `echo` does, is not one line longer.)
 		__ksi_prompt_start
-		printf '%s\e]133;B\a' (string join \n -- (__npp_user fish_prompt $last) | string collect)
-	end
-	function fish_right_prompt --description "$__npp_mark fish_right_prompt"
-		set --local last $status
-		set -q __npp_line[1]; or __npp_user fish_right_prompt $last
-	end
-	function fish_mode_prompt --description "$__npp_mark fish_mode_prompt"
-		set --local last $status
-		set -q __npp_line[1]; or __npp_user fish_mode_prompt $last
+		set --global __npp_inside 1
+		printf '%s\e]133;B\a' (string join \n -- (__npp_user "$user" $last) | string collect)
+		set --erase __npp_inside
 	end
 end
 
-# Runs the user's own prompt function `name`, with `$status` back at `last`.
-function __npp_user --argument-names name last --description "Runs the user's own prompt function"
-	functions -q __npp_user_$name; or return 0
+function __npp_put_fish_right_prompt --argument-names user --description "Puts the native prompt over the user's"
+	function fish_right_prompt --inherit-variable user --description "$__npp_mark fish_right_prompt"
+		set --local last $status
+		set -q __npp_line[1]; or __npp_user "$user" $last
+	end
+end
+
+function __npp_put_fish_mode_prompt --argument-names user --description "Puts the native prompt over the user's"
+	function fish_mode_prompt --inherit-variable user --description "$__npp_mark fish_mode_prompt"
+		set --local last $status
+		set -q __npp_line[1]; or __npp_user "$user" $last
+	end
+end
+
+# Runs the user's own prompt function `user`, with `$status` back at `last`.
+function __npp_user --argument-names user last --description "Runs the user's own prompt function"
+	functions -q -- "$user"; or return 0
 	__npp_return $last
-	__npp_user_$name
+	$user
 end
 
 function __npp_return --argument-names code --description "Sets the status"
@@ -199,6 +228,8 @@ end
 # Every prompt starts here, on the prompt's row, before fish runs
 # fish_prompt.
 function __npp_prompt --on-event fish_prompt --description "Takes the prompt and sends its state"
+	# Left over when Ctrl+C cut the user's prompt short.
+	set --erase __npp_inside
 	__npp_style
 	__npp_claim
 	# A duration only when a command line ran since the last prompt.
