@@ -246,16 +246,57 @@ impl Status {
 	/// exited, the chat closes); nothing is reported until the next turn.
 	pub(super) fn clear(&mut self, ui: &mut Ui) {
 		self.settled = None;
+		self.held = None;
+		self.left.clear();
 		self.children.clear();
 		if self.reported.take().is_some() {
 			ui.raw(osc::STATUS_CLEAR);
+		}
+	}
+
+	/// Reports the child records `now` that are new or changed.
+	fn tell(&mut self, ui: &mut Ui, now: &stencil_hash::HashMap<String, Vec<u8>>) {
+		for (id, report) in now {
+			if self.children.get(id) != Some(report) {
+				ui.raw(report);
+				self.children.insert(id.clone(), report.clone());
+			}
+		}
+	}
+
+	/// Clears the child records that aren't in `now`. That takes those under
+	/// them along: the ones that stay are told again.
+	fn untell(&mut self, ui: &mut Ui, now: &stencil_hash::HashMap<String, Vec<u8>>) {
+		let gone = self.children.extract_if(|id, _| !now.contains_key(id));
+		let gone: Vec<String> = gone.map(|(id, _)| id).collect();
+		for id in &gone {
+			ui.raw(&osc::child_clear(id));
+		}
+		self.children.retain(|id, _| {
+			let under = |gone: &String| {
+				id.strip_prefix(gone.as_str())
+					.is_some_and(|rest| rest.starts_with('/'))
+			};
+			!gone.iter().any(under)
+		});
+		self.tell(ui, now);
+	}
+
+	/// The agent goes on with nothing any more: a finished turn that waited
+	/// for it is told as done.
+	pub(super) fn let_go(&mut self) {
+		self.left.clear();
+		if let Some(done) = self.held.take() {
+			self.settled = Some(done);
 		}
 	}
 }
 
 impl App {
 	/// The turn that just ended in the transcript settles the program status
-	/// as `settled`, a finished one with the agent's last words.
+	/// as `settled`, a finished one with the agent's last words. One that
+	/// finished while subagents the agent goes on with are at work leaves the
+	/// chat idle until it did ([`Self::follow_left`]).
 	pub(super) fn settle_status(&mut self, settled: (osc::State, Option<String>)) {
 		let (state, msg) = settled;
 		let said = (state == osc::State::Done)
@@ -265,7 +306,15 @@ impl App {
 			.as_deref()
 			.is_some_and(|said| activity::failed(&self.launch.agent.id, said));
 		let state = if failed { osc::State::Error } else { state };
-		self.status.settled = Some((state, msg.or(said)));
+		let settled = (state, msg.or(said));
+		self.status.held = None;
+		self.follow_left();
+		if state == osc::State::Done && !self.status.left.is_empty() {
+			self.status.settled = Some((osc::State::Idle, None));
+			self.status.held = Some(settled);
+		} else {
+			self.status.settled = Some(settled);
+		}
 	}
 
 	/// What the running turn is at, for the program status: the to-do being
@@ -293,6 +342,7 @@ impl App {
 	/// the last turn settled; cleared once none of those remain (a sheet
 	/// opened before any turn was answered).
 	pub(super) fn sync_status(&mut self, ui: &mut Ui) {
+		self.follow_left();
 		let sign_in = (self.requests.blocker().is_none() && self.overlays.contains(auth::KEY))
 			.then(|| stencil_i18n::tr!("app_prompts.sign_in_to", agent = self.name()));
 		let doing = self.doing();
@@ -307,7 +357,8 @@ impl App {
 			.blocker()
 			.map(|(kind, _)| kind)
 			.or_else(|| waits.is_some().then_some(osc::Kind::Question));
-		self.report_children(ui, kind);
+		let children = self.children(kind);
+		self.status.tell(ui, &children);
 		let blocker = self
 			.requests
 			.blocker()
@@ -316,6 +367,7 @@ impl App {
 		let Some((state, kind, msg)) =
 			run_status(blocker, doing.as_deref(), self.status.settled.as_ref())
 		else {
+			self.status.untell(ui, &children);
 			if self.status.reported.take().is_some() {
 				ui.raw(osc::STATUS_CLEAR);
 			}
@@ -344,6 +396,8 @@ impl App {
 			ui.raw(&report);
 			self.status.reported = Some(report);
 		}
+		// After the chat's own: it isn't seen at rest in between.
+		self.status.untell(ui, &children);
 	}
 
 	/// Rejects a blank draft before taking it; empty Enter still controls the

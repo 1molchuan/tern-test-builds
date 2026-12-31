@@ -976,6 +976,40 @@ fn program_status_refreshes_attention_and_progress_without_repeating_completion(
 	assert_eq!(entry.detail, "Next?", "one output batch keeps the latest question");
 }
 
+/// A chat whose turn ended over a subagent still at work says that it rests,
+/// and that it is done once it went on with what that one reported.
+#[test]
+fn a_chat_that_waits_for_its_subagent_works_on_and_finishes_once() {
+	use crate::view::deck::Mark;
+
+	let mut s = session();
+	let id = s.focus_id().expect("a pane");
+	let feed = stencil_term::Inbox::new();
+	s.pane_mut(id).expect("the pane").term =
+		Some(Terminal::remote(stencil_term::Screen::new(80, 24), Played, &feed));
+	s.set_window_focused(false);
+	let mut play = |reports: &[&str]| {
+		for report in reports {
+			feed.push(format!("\x1b]7501;{report}\x07").as_bytes());
+		}
+		s.poll();
+		let pane = s.pane(id).expect("the pane");
+		(Mark::of(pane), pane.in_turn(), s.inbox.entries().iter().map(|e| e.count).sum::<u32>())
+	};
+	let subagent = "state=working:id=agents/c1:title=QXVkaXQ=";
+	assert_eq!(play(&["state=working:app=claude", subagent]), (Some(Mark::Working), true, 0));
+	assert_eq!(play(&["state=idle:app=claude"]), (Some(Mark::Working), false, 0));
+	let goes_on = ["state=working:app=claude", "state=clear:id=agents/c1"];
+	assert_eq!(play(&goes_on), (Some(Mark::Working), true, 0));
+	assert_eq!(play(&["state=done:app=claude"]), (Some(Mark::Done), false, 1));
+
+	// Or it has nothing to add.
+	play(&["state=working:app=claude", subagent, "state=idle:app=claude"]);
+	let done = ["state=done:app=claude", "state=clear:id=agents/c1"];
+	assert_eq!(play(&done), (Some(Mark::Done), false, 2), "one for each");
+	assert_eq!(s.pane(id).map(|p| p.signals.turns), Some(2));
+}
+
 /// While tabs show what agents say, a record other than the current one
 /// changing is news too: the tab may have been showing it.
 #[test]

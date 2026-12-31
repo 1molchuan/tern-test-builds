@@ -9,8 +9,9 @@
 //! The loop blocks in [`Session::next`]: the agent's threads and the install
 //! thread wake it through the session's [`Waker`], and Tern animates spinners
 //! and timers itself. Only while a retry counts down, a background command
-//! writes to a file or a turn `OpenCode` woke for may be over does it look by
-//! itself, once a second ([`App::tick`]).
+//! writes to a file, a turn `OpenCode` woke for may be over or the agent may
+//! still go on with what a subagent reported does it look by itself, once a
+//! second ([`App::tick`]).
 //!
 //! A closing pane (SIGHUP; SIGTERM too, and the console's close event on
 //! Windows) wakes the loop the same way and quits it as the user would
@@ -573,9 +574,9 @@ struct Prompts {
 /// ([`stencil_acp::ext::ClaudeMessage`]).
 #[derive(Default)]
 struct ClaudeCycle {
-	/// A cycle started with no turn running and showed no output yet. Its first
-	/// output opens a turn: many cycles end without any.
-	begun:      bool,
+	/// When a cycle started with no turn running that showed no output yet. Its
+	/// first output opens a turn: many cycles end without any.
+	begun:      Option<Instant>,
 	/// The cycle opened a background turn. Its final cost still belongs to
 	/// it if Stop lets the next prompt go before the result arrives.
 	background: bool,
@@ -597,11 +598,27 @@ struct Status {
 	/// How the last turn settled, for the program status; `None` reports
 	/// nothing until something happens.
 	settled:  Option<(osc::State, Option<String>)>,
+	/// How a finished turn settled that isn't told yet: the agent goes on by
+	/// itself with what the subagents [left](Self::left) at work report, and is
+	/// done after that.
+	held:     Option<(osc::State, Option<String>)>,
+	/// The subagents that were at work while no turn ran, until the agent went
+	/// on with what they reported or won't any more ([`App::follow_left`]).
+	left:     Vec<Left>,
 	/// The program status report last written.
 	reported: Option<Vec<u8>>,
 	/// The reports last written of the subagents and background commands, by
 	/// record id.
 	children: stencil_hash::HashMap<String, Vec<u8>>,
+}
+
+/// A subagent that goes on without the turn that started it.
+struct Left {
+	/// Its launch call.
+	call:  String,
+	/// Since when the agent could go on with what it reported: it ended, and no
+	/// turn runs.
+	since: Option<Instant>,
 }
 
 /// The prompt being written: the editor and what feeds it.

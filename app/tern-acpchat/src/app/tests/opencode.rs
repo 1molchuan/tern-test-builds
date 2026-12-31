@@ -107,6 +107,26 @@ fn updates_without_a_prompt_are_a_turn_that_ends_when_they_stop() {
 	assert_eq!(chat.wire(3)[2]["params"]["prompt"][0]["text"], "later");
 }
 
+/// Nothing but its output says that the agent goes on with what a subagent
+/// reported.
+#[test]
+fn a_turn_whose_subagent_runs_on_is_done_with_the_turn_it_wakes() {
+	let mut chat = Told::by("opencode");
+	let init = json!({"protocolVersion": 1, "agentInfo": {"name": "OpenCode", "version": "2.4.0"}});
+	chat.chat.app.agent.init = Some(serde_json::from_value(init).expect("an initialize answer"));
+	chat.delegates("A", &["c1"]);
+	chat.now();
+	chat.answered("A");
+	assert_eq!(chat.now(), ["idle"]);
+	chat.finishes("c1");
+	assert!(chat.now().is_empty());
+	chat.chat.stream("The audit passed.");
+	assert_eq!(chat.now(), ["working", "c1 clear"]);
+	chat.chat.rest(Duration::from_secs(5));
+	assert_eq!(chat.now(), ["done"]);
+	assert_eq!(chat.chat.app.tick(), None);
+}
+
 #[test]
 fn a_woken_turn_that_paused_goes_on_as_itself() {
 	let mut chat = open_code();

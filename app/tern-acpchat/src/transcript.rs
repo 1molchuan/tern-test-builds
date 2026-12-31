@@ -460,6 +460,9 @@ struct Agent {
 	/// ([`Transcript::claim_threads`]): nothing announces how it ends but
 	/// those calls.
 	thread:      bool,
+	/// Its state is `unknown`: it may run on, but the agent can't see it any
+	/// more, nor will it hear from it.
+	lost:        bool,
 }
 
 /// A message between sessions (`session_message`,

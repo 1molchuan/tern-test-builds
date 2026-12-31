@@ -2104,6 +2104,352 @@ fn claudes_own_turns_run_from_their_first_output_to_their_result() {
 	assert_eq!(chat.turns().len(), 3);
 }
 
+/// A chat whose program status reports (OSC 7501) are read as Tern gets them.
+struct Told {
+	chat: Chat,
+	tape: std::sync::Arc<parking_lot::Mutex<Vec<u8>>>,
+}
+
+impl Told {
+	/// A chat with `agent`.
+	fn by(agent: &str) -> Self {
+		let mut chat = Chat::with(json!({"protocolVersion": 1}));
+		agent.clone_into(&mut chat.app.launch.agent.id);
+		let (input, typed) = flume::unbounded();
+		input.send(HELLO.to_vec()).expect("the terminal");
+		let tape = std::sync::Arc::default();
+		let terminal = Taped(Scripted(typed), std::sync::Arc::clone(&tape));
+		let mut tern = Session::with_terminal(terminal, Options::new().record(None))
+			.expect("the handshake")
+			.expect("a TSP session");
+		let sf = tern
+			.open(SurfaceOptions::inline().id(SURFACE))
+			.expect("the surface");
+		chat.ui = Ui { tern, sf, focus: None };
+		chat.input = input;
+		Self { chat, tape }
+	}
+
+	/// What the chat reports now, in order and without repeats: its state, and
+	/// `<name> <state>` for its subagents and background commands.
+	fn now(&mut self) -> Vec<String> {
+		self.chat.app.sync_status(&mut self.chat.ui);
+		let bytes = std::mem::take(&mut *self.tape.lock());
+		let text = String::from_utf8_lossy(&bytes);
+		let mut told: Vec<String> = Vec::new();
+		for report in text.split("\x1b]7501;").skip(1) {
+			let body = report.split('\x1b').next().unwrap_or_default();
+			let field = |key: &str| body.split(':').find_map(|field| field.strip_prefix(key));
+			let state = field("state=").expect("a state");
+			let said = match field("id=") {
+				Some(id) => format!("{} {state}", id.rsplit('/').next().unwrap_or_default()),
+				None => state.to_owned(),
+			};
+			if told.last() != Some(&said) {
+				told.push(said);
+			}
+		}
+		told
+	}
+
+	/// The chat is at rest and doesn't say that it is done.
+	#[track_caller]
+	fn waits(&mut self) {
+		let told = self.now();
+		assert_eq!(told.last().map(String::as_str), Some("idle"), "{told:?}");
+		assert!(!told.contains(&"done".to_owned()), "{told:?}");
+	}
+
+	/// The user asks for `text`, and the agent starts the subagents `ids`.
+	fn delegates(&mut self, text: &str, ids: &[&str]) {
+		self.chat.submit(text, Delivery::Interrupt);
+		for id in ids {
+			self.subagent(id, json!({"state": "running"}));
+		}
+		self.chat.stream("Started.");
+	}
+
+	/// Subagent `id` is in `state`.
+	fn subagent(&mut self, id: &str, state: Value) {
+		self.chat.update_in(
+			"s1",
+			json!({"sessionUpdate": "subagent_update", "sessionId": id, "title": id, "state": state}),
+		);
+	}
+
+	/// Subagent `id` finished.
+	fn finishes(&mut self, id: &str) {
+		self.subagent(id, json!({"state": "idle", "stopReason": "end_turn"}));
+	}
+
+	/// The prompt `text` is answered.
+	fn answered(&mut self, text: &str) {
+		self
+			.chat
+			.answer(Some(text), Ok(json!({"stopReason": "end_turn"})));
+	}
+
+	/// Claude Code goes on by itself, says `text` and is done.
+	fn goes_on(&mut self, text: &str) {
+		self.chat.claude_init();
+		self.chat.stream(text);
+		self.chat.claude_result(1, 0.10);
+	}
+
+	/// The chat takes in what came, then nothing happens for `quiet`.
+	fn rest(&mut self, quiet: Duration) {
+		self.chat.app.sync_status(&mut self.chat.ui);
+		let back = |at: &mut Instant| *at = at.checked_sub(quiet).expect("an earlier time");
+		let app = &mut self.chat.app;
+		app.status
+			.left
+			.iter_mut()
+			.filter_map(|left| left.since.as_mut())
+			.for_each(back);
+		app.prompts.claude.begun.as_mut().map(back);
+	}
+}
+
+#[test]
+fn a_turn_whose_subagent_runs_on_is_done_once_nothing_follows() {
+	let mut chat = Told::by("claude");
+	chat.delegates("A", &["c1"]);
+	assert_eq!(chat.now(), ["c1 working", "working"]);
+	chat.answered("A");
+	assert_eq!(chat.now(), ["idle"], "at rest, its subagent at work");
+	chat.finishes("c1");
+	assert!(chat.now().is_empty(), "its report is with the agent");
+	assert!(chat.chat.app.tick().is_some(), "it looks again by itself");
+	chat.rest(Duration::from_secs(9));
+	assert!(chat.now().is_empty());
+	chat.rest(Duration::from_secs(1));
+	assert_eq!(chat.now(), ["done", "c1 clear"]);
+	assert_eq!(chat.chat.app.tick(), None);
+	chat.rest(Duration::from_secs(60));
+	assert!(chat.now().is_empty(), "once");
+}
+
+#[test]
+fn a_turn_whose_subagent_runs_on_is_done_with_the_agents_own_turn_after_it() {
+	let mut chat = Told::by("claude");
+	chat.delegates("A", &["c1"]);
+	chat.answered("A");
+	chat.waits();
+	chat.finishes("c1");
+	chat.now();
+	chat.rest(Duration::from_secs(3));
+	chat.chat.claude_init();
+	// The model may take its time.
+	chat.rest(Duration::from_secs(60));
+	assert!(chat.now().is_empty());
+	chat.chat.stream("The audit passed.");
+	assert_eq!(chat.now(), ["working", "c1 clear"]);
+	chat.chat.claude_result(1, 0.10);
+	assert_eq!(chat.now(), ["done"]);
+	assert_eq!(reported(&chat.chat).1.as_deref(), Some("The audit passed."));
+	chat.rest(Duration::from_secs(60));
+	assert!(chat.now().is_empty(), "once");
+}
+
+/// The agent answers what its first subagent reported, and later the second
+/// one's report, which came before or after that turn ended.
+#[test]
+fn a_chat_is_done_once_the_last_of_its_subagents_was_answered() {
+	for early in [false, true] {
+		let mut chat = Told::by("claude");
+		chat.delegates("A", &["c1", "c2"]);
+		chat.answered("A");
+		chat.waits();
+		chat.finishes("c1");
+		chat.chat.claude_init();
+		chat.chat.stream("One passed.");
+		assert_eq!(chat.now(), ["working", "c1 clear"]);
+		if early {
+			chat.finishes("c2");
+			assert_eq!(chat.now().last().map(String::as_str), Some("c2 clear"));
+		}
+		chat.chat.claude_result(1, 0.10);
+		let rests: &[&str] = if early {
+			&["c2 working", "idle"]
+		} else {
+			&["idle"]
+		};
+		assert_eq!(chat.now(), rests, "ended early: {early}");
+		chat.finishes("c2");
+		chat.rest(Duration::from_secs(5));
+		assert!(chat.now().is_empty());
+		chat.goes_on("Both passed.");
+		assert_eq!(chat.now(), ["done", "c2 clear"]);
+		assert_eq!(reported(&chat.chat).1.as_deref(), Some("Both passed."));
+	}
+}
+
+/// The agent doesn't hear from one it can't see any more, as after its own
+/// `/clear`.
+#[test]
+fn a_subagent_the_agent_lost_sight_of_is_not_waited_for() {
+	let mut chat = Told::by("claude");
+	chat.delegates("A", &["c1"]);
+	chat.answered("A");
+	chat.waits();
+	chat.subagent("c1", json!({"state": "unknown"}));
+	chat.rest(Duration::from_secs(10));
+	assert_eq!(chat.now(), ["done", "c1 clear"]);
+	chat.chat.submit("B", Delivery::Interrupt);
+	chat.now();
+	chat.answered("B");
+	assert_eq!(chat.now(), ["done", "c1 clear"]);
+}
+
+/// Two reports can come together: the agent answers both at once.
+#[test]
+fn reports_that_come_together_are_answered_once() {
+	let mut chat = Told::by("claude");
+	chat.delegates("A", &["c1", "c2"]);
+	chat.answered("A");
+	chat.waits();
+	// All of it arrives in one go.
+	chat.finishes("c1");
+	chat.finishes("c2");
+	chat.chat.claude_init();
+	chat.chat.claude_result(0, 0.10);
+	chat.goes_on("Both passed.");
+	let mut told = chat.now();
+	told.sort();
+	assert_eq!(told, ["c1 clear", "c2 clear", "done"]);
+	chat.rest(Duration::from_secs(60));
+	assert!(chat.now().is_empty());
+}
+
+#[test]
+fn a_subagent_that_failed_or_was_stopped_is_waited_for_like_one_that_finished() {
+	for reason in ["error", "refusal", "cancelled"] {
+		let mut chat = Told::by("claude");
+		chat.delegates("A", &["c1"]);
+		chat.answered("A");
+		chat.waits();
+		chat.subagent("c1", json!({"state": "idle", "stopReason": reason}));
+		assert!(!chat.now().contains(&"done".to_owned()), "{reason}");
+		chat.rest(Duration::from_secs(10));
+		assert_eq!(chat.now(), ["done", "c1 clear"], "{reason}");
+	}
+}
+
+#[test]
+fn an_agent_that_takes_reports_with_its_next_prompt_is_done_at_once() {
+	let mut chat = Told::by("codex");
+	chat.delegates("A", &["c1"]);
+	chat.now();
+	chat.answered("A");
+	assert_eq!(chat.now(), ["done", "c1 clear"]);
+	chat.finishes("c1");
+	assert!(chat.now().is_empty());
+}
+
+/// Only a turn that ended well waits for what is still at work.
+#[test]
+fn a_stopped_or_failed_turn_says_so_at_once_whatever_runs_on() {
+	let failed =
+		|| Err(RpcError { code: -32603, message: "overloaded".to_owned(), data: None });
+	let cancelled = || Ok(json!({"stopReason": "cancelled"}));
+	for (end, says) in [(cancelled(), "idle"), (failed(), "error")] {
+		let mut chat = Told::by("claude");
+		chat.delegates("A", &["c1"]);
+		chat.now();
+		if says == "idle" {
+			chat.chat.app.cancel_turn(&mut chat.chat.ui);
+		}
+		chat.chat.answer(Some("A"), end);
+		assert_eq!(chat.now(), [says, "c1 clear"]);
+		chat.finishes("c1");
+		chat.rest(Duration::from_secs(60));
+		assert!(chat.now().is_empty(), "{says} stays");
+	}
+
+	// So does a turn of its own that the user stops while another waits.
+	let mut chat = Told::by("claude");
+	chat.delegates("A", &["c1", "c2"]);
+	chat.answered("A");
+	chat.finishes("c1");
+	chat.chat.claude_init();
+	chat.chat.stream("Now I will");
+	chat.now();
+	chat.chat.app.cancel_turn(&mut chat.chat.ui);
+	assert_eq!(chat.now(), ["idle", "c2 clear"]);
+	chat.finishes("c2");
+	chat.rest(Duration::from_secs(60));
+	assert!(chat.now().is_empty(), "nothing is done after it");
+}
+
+#[test]
+fn a_chat_whose_agent_exits_says_at_once_that_its_turn_is_done() {
+	let mut chat = Told::by("claude");
+	chat.delegates("A", &["c1"]);
+	chat.answered("A");
+	chat.waits();
+	let closed = Event::Closed { status: None, stderr: Vec::new() };
+	chat.chat.app.event(&mut chat.chat.ui, closed);
+	assert_eq!(chat.now(), ["done", "c1 clear", "clear"]);
+}
+
+/// A server or a build left running is no work the agent waits for.
+#[test]
+fn a_background_command_does_not_keep_a_turn_from_being_done() {
+	let mut chat = Told::by("claude");
+	chat.chat.submit("A", Delivery::Interrupt);
+	let serve = json!({"sessionUpdate": "tool_call", "toolCallId": "b1", "title": "Bash",
+		"kind": "execute", "status": "completed",
+		"rawInput": {"command": "npm run dev", "run_in_background": true},
+		"_meta": {"claudeCode": {"toolName": "Bash"}, "terminal_info": {"terminal_id": "b1"}}});
+	chat.chat.update_in("s1", serve);
+	chat.chat.stream("It serves.");
+	assert_eq!(chat.now(), ["b1 working", "working"]);
+	chat.answered("A");
+	assert_eq!(chat.now(), ["done", "b1 clear"]);
+	assert_eq!(chat.chat.app.transcript.jobs().count(), 1, "it runs on");
+}
+
+/// A message to a chat at rest starts a turn like any other.
+#[test]
+fn a_prompt_to_a_chat_whose_subagent_runs_on_is_done_with_it() {
+	let mut chat = Told::by("claude");
+	chat.delegates("A", &["c1"]);
+	chat.answered("A");
+	chat.waits();
+	chat.chat.submit("B", Delivery::Interrupt);
+	assert_eq!(chat.now(), ["working"]);
+	chat.chat.stream("Noted.");
+	chat.answered("B");
+	chat.waits();
+	chat.finishes("c1");
+	chat.rest(Duration::from_secs(10));
+	assert_eq!(chat.now(), ["done", "c1 clear"]);
+	assert_eq!(reported(&chat.chat).1.as_deref(), Some("Noted."));
+}
+
+/// A record takes those under it along when it goes, while what one of them
+/// tells of still runs.
+#[test]
+fn a_subagent_that_outlives_the_one_that_started_it_is_still_told() {
+	let mut chat = Told::by("claude");
+	chat.delegates("A", &["c1"]);
+	chat.chat.update_in(
+		"c1",
+		json!({"sessionUpdate": "subagent_update", "sessionId": "g1", "title": "g1",
+			"state": {"state": "running"}}),
+	);
+	chat.answered("A");
+	chat.waits();
+	chat.finishes("c1");
+	chat.now();
+	chat.rest(Duration::from_secs(10));
+	assert_eq!(chat.now(), ["c1 clear", "g1 working"], "not done yet");
+	chat.subagent("g1", json!({"state": "idle", "stopReason": "end_turn"}));
+	chat.now();
+	chat.rest(Duration::from_secs(10));
+	assert_eq!(chat.now(), ["done", "g1 clear"]);
+}
+
 #[test]
 fn a_prompt_never_pays_for_a_background_result_before_the_first_usage_update() {
 	for stop in [false, true] {

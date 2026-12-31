@@ -2102,7 +2102,13 @@ fn a_chats_light_is_out_once_its_finish_was_seen() {
 	feed_status(&mut r.app.session, main, "working");
 	r.app.session.poll();
 	assert_eq!(light(&mut r), "running");
+	// At rest until its subagent reports, it isn't done.
+	feed_status(&mut r.app.session, main, "working:id=agents/look");
+	feed_status(&mut r.app.session, main, "idle");
+	r.app.session.poll();
+	assert_eq!(light(&mut r), "running");
 	feed_status(&mut r.app.session, main, "done");
+	feed_status(&mut r.app.session, main, "clear:id=agents/look");
 	r.app.session.poll();
 	assert_eq!(light(&mut r), "done", "nobody was there");
 	// Its program tells of the finish still, until its next turn.

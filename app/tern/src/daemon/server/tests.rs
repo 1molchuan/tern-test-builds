@@ -8902,7 +8902,8 @@ fn automatic_sleep_waits_for_background_work_on_the_tray() {
 }
 
 /// A failed turn outranks the jobs and helpers still at work in the tab, and
-/// must not let the pane sleep and end them.
+/// must not let the pane sleep and end them. Nor must a chat that rests until
+/// they report.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn automatic_sleep_waits_for_work_that_outlives_a_failed_turn() {
@@ -8917,6 +8918,8 @@ fn automatic_sleep_waits_for_work_that_outlives_a_failed_turn() {
 		answer(7, pane);
 	};
 	report(&mut daemon, "state=working:id=jobs/helper");
+	report(&mut daemon, "state=idle");
+	assert!(daemon.sleep_candidate(7, false).is_err(), "the chat waits for the helper");
 	report(&mut daemon, "state=error");
 	assert!(daemon.sleep_candidate(7, false).is_err(), "the helper keeps the pane awake");
 	assert!(daemon.can_sleep(7), "an explicit Hibernate pane is still allowed");

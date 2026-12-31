@@ -309,7 +309,7 @@ impl Session {
 		if tern_surface::View::viewing(surface).is_some() {
 			return Err(changed());
 		}
-		let idle = !pane.working() && pane.state() != Some(State::Error);
+		let idle = !pane.in_turn() && pane.state() != Some(State::Error);
 		let turns = turns(surface.doc(), idle, cutoff);
 		let turn = turns
 			.last()

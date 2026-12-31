@@ -1306,7 +1306,7 @@ impl Session {
 			});
 		}
 		let shows = after.shows.as_ref().map_or(&[][..], |shows| &shows.prompts);
-		let working = pane.working();
+		let working = pane.in_turn();
 		if !after.known {
 			if working {
 				// Still the turn's end, or the window opened as the chat went on.
@@ -1352,8 +1352,9 @@ impl Session {
 	/// on what came of them, or ask for something at once.
 	fn went_on_unasked(&self, task: &Record, pane: &Pane, after: &mut After) -> Option<Op> {
 		let now = self.tasks_ms();
-		let asks = task.left.is_some() && after.work.is_some() && pane.working();
-		let works = asks || pane.state() == Some(Status::Working);
+		let working = pane.in_turn();
+		let asks = working && task.left.is_some() && after.work.is_some();
+		let works = asks || working && pane.state() == Some(Status::Working);
 		after.work = works.then(|| after.work.unwrap_or(now));
 		let worked = after
 			.work
@@ -1784,7 +1785,7 @@ impl Session {
 			&& !task.interrupt
 			&& self.follows(host)
 			&& let Some(newest) = turns.as_deref().and_then(newest)
-			&& (pane.working() || run.live && newest.answered)
+			&& (pane.in_turn() || run.live && newest.answered)
 			&& let Some(op) = self.follow(task, newest)
 		{
 			return Act::Follow(op);
@@ -1850,10 +1851,16 @@ impl Session {
 			run.sure = true;
 			return Self::look_unsent(task, run, pane, now.saturating_sub(open), step);
 		}
-		let working = pane.working() || pane.agent.prompt.is_some();
-		if task.interrupt && task.join.is_none() && may && working && !run.stopped {
+		let turn = pane.in_turn() || pane.agent.prompt.is_some();
+		if task.interrupt && task.join.is_none() && may && turn && !run.stopped {
 			return Act::Stop;
 		}
+		// A chat at rest whose subagents work on, which it goes on with. What
+		// comes of them is part of a task that has the chat for itself; one of
+		// any other chat is over with its turn.
+		let rests =
+			!turn && !task.launch && pane.working() && tern_mentions::goes_on_by_itself(&task.agent);
+		let working = turn || pane.working() && !rests;
 		// A prompt nobody took up yet: unless it shows in the transcript,
 		// where a turn may end without ever reporting work.
 		let pending = pane.agent.pending && !view.started && view.reply.is_none();
@@ -1906,7 +1913,7 @@ impl Session {
 			return agents::failure(pane).map_or_else(|| fail(Reason::AgentError), Act::Crashed);
 		}
 		// How it ended is not to be seen: that it did is.
-		if turns.is_none() && pane.state() != Some(Status::Done) {
+		if turns.is_none() && pane.state() != Some(Status::Done) && !rests {
 			return Act::Nothing;
 		}
 		if run.stopped || view.taken || view.aborted {
@@ -1921,7 +1928,7 @@ impl Session {
 			});
 		}
 		// Whether the turn is known to be over, not cut off by a restart.
-		let over = run.sent || pane.state() == Some(Status::Done);
+		let over = run.sent || pane.state() == Some(Status::Done) || rests;
 		if view.reply.is_some() && over {
 			return Act::End(State::Done, None);
 		}
@@ -1973,7 +1980,7 @@ impl Session {
 		let current = task
 			.join
 			.as_ref()
-			.filter(|_| !task.launch && pane.working())
+			.filter(|_| !task.launch && pane.in_turn())
 			.map(|_| mark_at(&turns));
 		let join = task
 			.join

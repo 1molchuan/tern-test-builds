@@ -909,7 +909,7 @@ fn at_work(session: &Session, by: By<'_>, spec: &str) -> Result<Named, Error> {
 	if !task.state.ended() || names(spec, &task.id) {
 		return Ok(found);
 	}
-	let busy = |pane: &&Pane| pane.working() || tasks::awaits_user(pane);
+	let busy = |pane: &&Pane| pane.in_turn() || tasks::awaits_user(pane);
 	Ok(match session.task_pane(*host, task).filter(busy) {
 		Some(pane) => Named::Chat(pane.id),
 		None => found,
@@ -1662,7 +1662,7 @@ fn ask(
 		&& session
 			.host(hosts::host_of(pane.id))
 			.is_some_and(|h| h.link.state == HostState::Connected)
-		&& pane.working()
+		&& pane.in_turn()
 		&& ((task.state == State::Running && task.delivered && tasks::same_turn(task, pane))
 			|| (!task.launch && task.state == State::Queued && task.join.is_none()))
 		&& let Some(event) = agents::user_message(pane, &prompt)
@@ -1677,7 +1677,7 @@ fn ask(
 		return view(session, host, &id);
 	}
 	let join = if task.state.ended() && !task.launch && delivery == Delivery::Steer {
-		target.filter(|pane| pane.working()).map(tasks::mark_of)
+		target.filter(|pane| pane.in_turn()).map(tasks::mark_of)
 	} else {
 		None
 	};
@@ -1716,7 +1716,7 @@ fn ask_chat(
 	if session.works_for(parent, &task.chat) {
 		return Err(Error::NotYours(task.chat.to_string()));
 	}
-	let join = (delivery == Delivery::Steer && pane.working()).then(|| tasks::mark_of(pane));
+	let join = (delivery == Delivery::Steer && pane.in_turn()).then(|| tasks::mark_of(pane));
 	add(session, home, Record { join, ..task })
 }
 
@@ -1752,7 +1752,7 @@ fn follow(
 ) -> Result<Task, Error> {
 	let at = session.pane(pane).ok_or(Error::Unreachable)?;
 	let mark: Option<Mark> = tasks::mark_before_turn(at);
-	let busy = at.working() || tasks::awaits_user(at);
+	let busy = at.in_turn() || tasks::awaits_user(at);
 	let Some(mark) = mark.filter(|_| busy) else {
 		return Err(Error::Ended);
 	};
@@ -2140,7 +2140,7 @@ pub(crate) fn cancel(session: &mut Session, by: By<'_>, spec: &str) -> Result<Sh
 	let target = pane
 		.and_then(|pane| session.pane_mut(pane))
 		.ok_or(Error::Unreachable)?;
-	if !target.working() && !tasks::awaits_user(target) {
+	if !target.in_turn() && !tasks::awaits_user(target) {
 		return Err(Error::Ended);
 	}
 	agents::stop_turn(target);
@@ -2316,7 +2316,7 @@ fn cancel_task(
 	if task.delivered
 		&& let Some(pane) = pane.and_then(|id| session.pane_mut(id))
 	{
-		if pane.working() {
+		if pane.in_turn() {
 			agents::stop_turn(pane);
 		} else if pane.agent.prompt.is_none() {
 			pane.agent.pending = false;

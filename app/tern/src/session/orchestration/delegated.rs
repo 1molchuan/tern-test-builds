@@ -72,7 +72,7 @@ impl Session {
 	/// work.
 	pub(super) fn task_busy(&self, task: &Record, pane: Option<&Pane>) -> bool {
 		!task.state.ended()
-			|| pane.is_some_and(Pane::working)
+			|| pane.is_some_and(Pane::in_turn)
 			|| self
 				.task_records()
 				.any(|(_, t)| t.parent == task.chat && !t.state.ended())

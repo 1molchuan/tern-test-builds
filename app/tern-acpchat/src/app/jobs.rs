@@ -31,8 +31,8 @@ pub(super) struct Jobs {
 
 impl App {
 	/// How long the loop may wait for input: a second while a countdown, an
-	/// output file or a turn that ends by going quiet moves on without
-	/// telling, else as long as it takes.
+	/// output file, a turn that ends by going quiet or the wait for one the
+	/// agent may start moves on without telling, else as long as it takes.
 	pub(super) fn tick(&self) -> Option<Duration> {
 		let counts = self
 			.transcript
@@ -49,7 +49,9 @@ impl App {
 			.turn
 			.as_ref()
 			.is_some_and(|turn| turn.woken.is_some());
-		(counts || woken || self.screen.git.is_some() || follows()).then_some(TICK)
+		let awaits =
+			self.status.held.is_some() && self.status.left.iter().any(|left| left.since.is_some());
+		(counts || woken || awaits || self.screen.git.is_some() || follows()).then_some(TICK)
 	}
 
 	/// A second passed ([`App::tick`]).

@@ -617,7 +617,11 @@ impl App {
 		let cycle = &mut self.prompts.claude;
 		match *message {
 			ext::ClaudeMessage::Init => {
-				cycle.begun = self.prompts.turn.is_none();
+				// It answers what ended before it.
+				self.follow_left();
+				let rests = self.prompts.turn.is_none();
+				let cycle = &mut self.prompts.claude;
+				cycle.begun = rests.then(Instant::now);
 				cycle.background = own;
 				cycle.compacted = false;
 			},
@@ -629,7 +633,7 @@ impl App {
 				} else {
 					// Several placeholders can share one idle.
 					cycle.owed_idles = 0;
-					cycle.begun = false;
+					cycle.begun = None;
 					cycle.background = false;
 					if own {
 						self.end_agent_turn(ui, (osc::State::Done, None));
@@ -637,14 +641,14 @@ impl App {
 				}
 			},
 			ext::ClaudeMessage::Placeholder => {
-				cycle.begun = false;
+				cycle.begun = None;
 				cycle.owed_idles += 1;
 				if own {
 					cycle.stand_ins += 1;
 				}
 			},
 			ext::ClaudeMessage::Result { reason, cost } => {
-				cycle.begun = false;
+				cycle.begun = None;
 				cycle.owed_idles += 1;
 				if std::mem::take(&mut cycle.background)
 					&& let Some(amount) = cost
@@ -675,7 +679,7 @@ impl App {
 		{
 			return;
 		}
-		if self.prompts.claude.begun
+		if let Some(begun) = self.prompts.claude.begun
 			&& self.prompts.turn.is_none()
 			&& !self.opening_session()
 			&& self.session.id.as_ref() == Some(&note.session_id)
@@ -686,9 +690,10 @@ impl App {
 					| acp::SessionUpdate::ToolCall(_)
 					| acp::SessionUpdate::UsageUpdate(_)
 			) {
-			self.prompts.claude.begun = false;
+			self.prompts.claude.begun = None;
 			self.prompts.claude.background = true;
 			self.prompts.claude.stand_ins = 0;
+			self.went_on(begun);
 			self.start_agent_turn(ui, "background_notification");
 		}
 	}
@@ -759,7 +764,8 @@ impl App {
 		self.session.undo = None;
 		self.transcript.forget_undo();
 		self.prompts.claude = ClaudeCycle::default();
-		if self.prompts.turn.take().is_some() {
+		let ran = self.prompts.turn.take().is_some();
+		if ran {
 			self.transcript.end_turn(End::Interrupted, now_ms());
 			self.record_turn();
 			ui.raw(osc::IDLE);
@@ -767,6 +773,11 @@ impl App {
 		self.session.observer = None;
 		self.screen.child = None;
 		self.transcript.agent_gone(now_ms());
+		if !ran && self.status.held.is_some() {
+			// Nothing goes on with its last turn any more.
+			self.status.let_go();
+			self.sync_status(ui);
+		}
 		self.status.clear(ui);
 		let status = status.map_or_else(|| "killed".to_owned(), |s| s.to_string());
 		let tail = stderr[stderr.len().saturating_sub(STDERR_LINES)..].join("\n");

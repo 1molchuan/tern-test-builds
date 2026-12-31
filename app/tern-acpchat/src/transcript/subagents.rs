@@ -359,6 +359,11 @@ impl<'a> Observed<'a> {
 		self.agent.cancellable && !self.tool.status.settled()
 	}
 
+	/// Whether it is at work and its agent will hear how it ends.
+	pub const fn runs(&self) -> bool {
+		!self.agent.lost && !self.tool.status.settled()
+	}
+
 	/// Whether it waits for the user.
 	pub fn waits(&self) -> bool {
 		self.tool.note == Some(NEEDS_INPUT) && !self.tool.status.settled()
@@ -594,6 +599,7 @@ impl Agent {
 			why: None,
 			seen,
 			thread: false,
+			lost: false,
 		}
 	}
 

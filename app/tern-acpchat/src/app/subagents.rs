@@ -386,15 +386,25 @@ impl App {
 		Some(stencil_i18n::tr!("subagents.asks", name = name))
 	}
 
-	/// Tells Tern of each subagent and background command at work, as child
-	/// records of the program status (OSC 7501): its name, what it does, and
-	/// under which one it runs. A record goes as its work ends, and all do
-	/// with the turn: how that ended is then what the chat says.
-	pub(super) fn report_children(&mut self, ui: &mut Ui, blocker: Option<osc::Kind>) {
+	/// What Tern is told of each subagent and background command at work, by
+	/// the id of its child record of the program status (OSC 7501): its name,
+	/// what it does, and under which one it runs. A record goes as its work
+	/// ends, and all do with the turn: how that ended is then what the chat
+	/// says. While a finished turn is held back, the chat is at rest and the
+	/// subagents it waits for keep theirs, until the agent went on with them.
+	pub(super) fn children(&self, blocker: Option<osc::Kind>) -> HashMap<String, Vec<u8>> {
 		let mut now = HashMap::default();
-		if self.prompts.turn.is_some() {
+		let works = self.prompts.turn.is_some();
+		let waits = self.status.held.is_some();
+		if works || waits {
 			for agent in self.transcript.observed() {
-				if agent.tool.status.settled() {
+				let told = if works {
+					!agent.tool.status.settled()
+				} else {
+					let left = &self.status.left;
+					left.iter().any(|left| left.call == agent.tool.id)
+				};
+				if !told {
 					continue;
 				}
 				let mut id = String::from("agents");
@@ -415,6 +425,8 @@ impl App {
 				let report = osc::child(&id, state, kind, agent.name, &msg, model.as_deref());
 				now.insert(id, report);
 			}
+		}
+		if works {
 			for job in self.transcript.jobs() {
 				let mut id = String::from("jobs");
 				osc::push_segment(&mut id, &job.id);
@@ -423,19 +435,6 @@ impl App {
 				now.insert(id, report);
 			}
 		}
-		let told = &mut self.status.children;
-		told.retain(|id, _| {
-			let stays = now.contains_key(id);
-			if !stays {
-				ui.raw(&osc::child_clear(id));
-			}
-			stays
-		});
-		for (id, report) in now {
-			if told.get(&id) != Some(&report) {
-				ui.raw(&report);
-				told.insert(id, report);
-			}
-		}
+		now
 	}
 }

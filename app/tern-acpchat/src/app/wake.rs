@@ -1,6 +1,10 @@
-//! Turns `OpenCode` starts on its own: a finished subagent or background
-//! command wakes the session, whose updates then come with no prompt running
-//! and nothing to mark where they start or end.
+//! Turns an agent starts on its own, once a subagent or background command it
+//! left at work is done. While such a subagent runs, a finished turn is not
+//! told as done ([`App::follow_left`]).
+//!
+//! `OpenCode` doesn't say when it starts one: its session's updates then come
+//! with no prompt running and nothing to mark where they start or end. Claude
+//! Code does ([`super::ClaudeCycle`]).
 
 use std::time::{Duration, Instant};
 
@@ -8,12 +12,12 @@ use serde_json::json;
 use stencil_acp::{acp, ext::opencode};
 
 use super::{
-	App, Turn, Ui,
+	App, Left, Turn, Ui,
 	requests::{Cancel, Pending},
 };
 use crate::{
 	osc,
-	transcript::{End, Pause, now_ms},
+	transcript::{End, Observed, Pause, now_ms},
 };
 
 /// How long such a turn may say nothing after its last words before it
@@ -21,6 +25,9 @@ use crate::{
 const SAID: Duration = Duration::from_secs(4);
 /// How long the model may take to go on after a thought or a call.
 const THOUGHT: Duration = Duration::from_secs(30);
+/// How long an agent may take to go on with what its subagents reported. One
+/// that didn't by then has nothing to add.
+const GOES_ON: Duration = Duration::from_secs(10);
 
 /// Whether `update` says that the agent began to work.
 fn starts(update: &acp::SessionUpdate) -> bool {
@@ -49,6 +56,59 @@ const fn sets(update: &acp::SessionUpdate) -> bool {
 }
 
 impl App {
+	/// Follows the subagents at work while no turn runs. The turn that left
+	/// them is told as done only once the agent went on with what they reported
+	/// ([`Self::went_on`]) or won't any more: it would be done twice.
+	pub(super) fn follow_left(&mut self) {
+		// Until a session opened the transcript may be another's.
+		if !tern_mentions::goes_on_by_itself(&self.launch.agent.id) || self.opening_session() {
+			return;
+		}
+		let now = Instant::now();
+		let rests = self.prompts.turn.is_none();
+		let running: Vec<&str> = self
+			.transcript
+			.observed()
+			.filter(Observed::runs)
+			.map(|agent| agent.tool.id.as_str())
+			.collect();
+		let left = &mut self.status.left;
+		if rests {
+			for &call in &running {
+				if !left.iter().any(|left| left.call == call) {
+					left.push(Left { call: call.to_owned(), since: None });
+				}
+			}
+		}
+		for left in &mut *left {
+			left.since = if !rests || running.contains(&left.call.as_str()) {
+				None
+			} else {
+				left.since.or(Some(now))
+			};
+		}
+		// With a cycle of Claude's begun, its model is at them.
+		let begun = self.prompts.claude.begun.is_some();
+		left.retain(|left| {
+			begun
+				|| left
+					.since
+					.is_none_or(|since| now.duration_since(since) < GOES_ON)
+		});
+		if left.is_empty() {
+			self.status.let_go();
+		}
+	}
+
+	/// The agent works on by itself since `begun`, with what the subagents that
+	/// had ended by then reported.
+	pub(super) fn went_on(&mut self, begun: Instant) {
+		self
+			.status
+			.left
+			.retain(|left| left.since.is_none_or(|since| since > begun));
+	}
+
 	/// `note` arrived for the open session. With no turn running it starts
 	/// one, or goes on with the one that ended a moment ago.
 	pub(super) fn hear(&mut self, ui: &mut Ui, note: &acp::SessionNotification) {
@@ -81,7 +141,9 @@ impl App {
 			};
 			self.transcript.agent_turn(source, now);
 		}
+		self.follow_left();
 		let heard = Instant::now();
+		self.went_on(heard);
 		self.prompts.turn = Some(Turn {
 			started:   heard
 				.checked_sub(Duration::from_millis(ran.unwrap_or(0)))

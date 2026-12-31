@@ -363,7 +363,7 @@ pub(crate) fn turns(pane: &Pane) -> Vec<ChatTurn> {
 		walk(doc, main, &mut out);
 	}
 	if let Some(last) = out.last_mut() {
-		if pane.working() || pane.state() == Some(stencil_term::status::State::Blocked) {
+		if pane.in_turn() || pane.state() == Some(stencil_term::status::State::Blocked) {
 			last.outcome = Outcome::Running;
 		} else if pane.state() == Some(stencil_term::status::State::Error) {
 			last.outcome = Outcome::Failed;
@@ -734,7 +734,7 @@ pub(crate) fn chat_input(pane: &Pane, prompt: &str, steer: bool) -> SendState {
 	if exited(pane) {
 		return SendState::Unsupported;
 	}
-	if (!steer && pane.working())
+	if (!steer && pane.in_turn())
 		|| pane.agent.pending
 		|| pane.agent.prompt.is_some()
 		|| pane.state() == Some(stencil_term::status::State::Blocked)
@@ -1249,7 +1249,7 @@ fn type_prompt(pane: &mut Pane, prompt: &str, delivery: Delivery) {
 	// turn starts to take it up (poll clears `pending` only on entering
 	// work), so marking it pending would leave the pane "working" forever
 	// and refuse every later ask.
-	pane.agent.pending = !pane.working();
+	pane.agent.pending = !pane.in_turn();
 }
 
 /// Which sessions an agent inspection includes.

@@ -498,6 +498,7 @@ impl App {
 				self.keep_shell();
 				self.prompts.turn = None;
 				self.status.settled = Some((osc::State::Idle, None));
+				self.status.held = None;
 				ui.raw(osc::IDLE);
 				self.sign_in.resend = Some(Queued {
 					text,

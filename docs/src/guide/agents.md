@@ -257,6 +257,14 @@ on a card when the agent allows it. For Antigravity, Tern reads the
 transcripts, and the pictures the subagents looked at, saved on the machine
 running the chat.
 
+Claude Code and OpenCode go on by themselves with what a subagent reports. When
+one of them answers you while a subagent still works in the background, its tab
+keeps showing work, and you can write to it meanwhile. The chat counts as
+finished, and you hear so, once the agent has taken up the last report, or ten
+seconds after it when the agent has nothing to add. A command left running in
+the background, such as a development server, doesn't keep a chat from
+finishing.
+
 Commands running in the background get a card too, with their latest output.
 When one ends, a line in the chat says how it went; a failed one keeps its
 card until you put it away. OpenCode's can be stopped from the card or from

@@ -83,6 +83,9 @@ impl Transcript {
 		{
 			agent.why = failure.error.as_ref().map(|error| error.message.clone());
 		}
+		if let Some(state) = state {
+			agent.lost = matches!(state, acp::StateUpdate::Unknown(_));
+		}
 		let state = state.and_then(subagent_status);
 		if state.is_some_and(|(status, _)| !status.settled()) {
 			// Running again after the private path settled it: its updates

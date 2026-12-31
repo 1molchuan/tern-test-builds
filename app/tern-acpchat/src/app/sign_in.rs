@@ -129,6 +129,7 @@ impl App {
 		client.shutdown();
 		self.recover();
 		self.transcript.agent_gone(now_ms());
+		self.status.let_go();
 		self.sign_in.signed_out = false;
 		self.sign_in.owed = false;
 		self.sign_in.offer = None;

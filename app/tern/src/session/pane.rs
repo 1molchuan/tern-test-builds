@@ -1685,6 +1685,16 @@ impl Pane {
 		!self.hibernated && self.state().is_some_and(State::under_way)
 	}
 
+	/// Whether its program itself is mid-work, not only what it left at work: a
+	/// chat waits at rest for its subagents, and takes messages meanwhile.
+	pub fn in_turn(&self) -> bool {
+		self.working()
+			&& self
+				.statuses()
+				.and_then(|records| records.get(""))
+				.is_none_or(|own| own.state.under_way())
+	}
+
 	/// The step its chat shows while it works without saying at what
 	/// ([`crate::agent_snapshot::working_step`]).
 	pub fn step(&self) -> Option<String> {

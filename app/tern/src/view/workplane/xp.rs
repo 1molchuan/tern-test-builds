@@ -910,7 +910,7 @@ fn escape_free(app: &Tern, pane: u64) -> bool {
 	let Some(block) = app.session.pane(pane) else {
 		return true;
 	};
-	if block.working() {
+	if block.in_turn() {
 		return false;
 	}
 	let Some(term) = block.term.as_ref() else {

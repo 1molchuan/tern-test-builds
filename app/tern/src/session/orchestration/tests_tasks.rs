@@ -776,6 +776,99 @@ fn a_task_is_not_over_while_subagents_of_its_agent_report_back() {
 	assert_eq!(r.at(&left).state, State::Cancelled);
 }
 
+/// `pane`'s chat ends its turn with `text` while a subagent runs on: it is at
+/// rest, and not done yet.
+fn waits(s: &mut Session, pane: u64, node: &str, text: &str) {
+	status(s, pane, "working:id=agents/look");
+	reply(s, pane, node, text);
+	status(s, pane, "idle");
+	s.poll();
+}
+
+/// `pane`'s chat has the state `state`, and its subagent's record goes.
+fn over(s: &mut Session, pane: u64, state: &str) {
+	status(s, pane, state);
+	status(s, pane, "clear:id=agents/look");
+	gather(s);
+}
+
+/// How the chats of Claude Code and `OpenCode` report themselves.
+#[test]
+fn a_task_is_over_once_its_chat_is_done_with_its_subagents() {
+	for goes_on in [true, false] {
+		let mut r = rig();
+		let offered = r#"{"available_agents":[["claude","Claude"]]}"#;
+		r.s.hear_host_prefs(r.devbox, offered, String::new());
+		let (task, pane, log) = r.running_on("claude", "split it up");
+		waits(&mut r.s, pane, "waits", "one is looking");
+		tick(&mut r.s, 60_000);
+		assert_eq!(r.at(&task).state, State::Running);
+		assert!(texts(&r.log).is_empty());
+		// It takes messages all the same.
+		let chat = r.s.pane(pane).unwrap();
+		assert!(matches!(agents::chat_send_state(chat, "hi"), agents::SendState::Ready(_)));
+		assert!(texts(&log).is_empty(), "nothing went in yet");
+
+		// However long the model takes with the report.
+		tick(&mut r.s, 60_000);
+		if goes_on {
+			over(&mut r.s, pane, "working");
+			assert_eq!(r.at(&task).state, State::Running);
+			reply(&mut r.s, pane, "whole", "it found two");
+		}
+		over(&mut r.s, pane, "done");
+		let read = api::read(&r.s, &task.id).unwrap();
+		let said = if goes_on {
+			"it found two"
+		} else {
+			"one is looking"
+		};
+		assert_eq!((read.task.state, read.last.as_deref()), (State::Done, Some(said)));
+		assert_eq!(texts(&r.log).len(), 1);
+		r.parent_rests();
+		tick(&mut r.s, 60_000);
+		assert!(texts(&r.log).is_empty(), "once");
+	}
+}
+
+#[test]
+fn a_parent_that_waits_for_its_own_subagent_is_woken_meanwhile() {
+	let mut r = rig();
+	let (task, pane, _) = r.running("look into it");
+	waits(&mut r.s, r.main, "handed", "two look into it");
+	r.finish(pane, "found", "nothing there");
+	assert_eq!(r.at(&task).state, State::Done);
+	assert_eq!(texts(&r.log).len(), 1);
+}
+
+/// What is asked of a chat that is there already is over with its answer.
+#[test]
+fn a_request_to_an_open_chat_does_not_wait_for_its_subagents() {
+	let mut r = rig();
+	r.s.new_tab();
+	let pane = r.s.focus_id().unwrap();
+	let log = add_chat(&mut r.s, pane, true);
+	session_of(&mut r.s, pane, "claude", "s1");
+	let chat = api::chat_ref(&mut r.s, pane).unwrap().to_string();
+	r.s.focus(r.main);
+	let (me, queue) = (r.agent(), Delivery::Queue);
+	let task = api::send(&mut r.s, by(&me), &chat, "look".into(), queue, true, None).unwrap();
+	r.s.poll();
+	assert_eq!(texts(&log), ["look"]);
+	prompt(&mut r.s, pane, "asked", "look");
+	status(&mut r.s, pane, "working");
+	r.s.poll();
+	waits(&mut r.s, pane, "answer", "one is looking");
+	gather(&mut r.s);
+	assert_eq!(r.at(&task).state, State::Done);
+	assert_eq!(texts(&r.log).len(), 1);
+	r.parent_rests();
+	// Its subagent's work is none of the task's.
+	tick(&mut r.s, 60_000);
+	assert_eq!(r.at(&task).state, State::Done);
+	assert!(texts(&r.log).is_empty());
+}
+
 #[test]
 fn a_chat_opened_again_does_not_bring_its_task_back() {
 	let mut r = rig();
@@ -3014,8 +3107,13 @@ fn a_daemon_that_drops_what_was_left_running_has_the_parent_told_once() {
 
 /// What `tern acp` tells of its session as it opens one.
 fn acp_session(s: &mut Session, id: u64, name: &str) {
+	session_of(s, id, "codex", name);
+}
+
+/// The chat in `id` is session `name` of `agent`.
+fn session_of(s: &mut Session, id: u64, agent: &str, name: &str) {
 	let term = s.pane_mut(id).unwrap().term.as_mut().expect("terminal");
-	let value = STANDARD.encode(format!("codex:{name}"));
+	let value = STANDARD.encode(format!("{agent}:{name}"));
 	let said = format!("\x1b]1337;SetUserVar=tern_acp_session={value}\x07");
 	term.screen_mut().feed(said.as_bytes());
 	s.poll();
