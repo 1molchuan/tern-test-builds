@@ -28,7 +28,7 @@ use std::{
 	mem::ManuallyDrop,
 	panic::{AssertUnwindSafe, catch_unwind},
 	sync::Arc,
-	time::{Duration, Instant},
+	time::Instant,
 };
 
 use parking_lot::Mutex;
@@ -60,7 +60,9 @@ use zune_jpeg::{
 };
 
 use super::{
-	VideoBackend, VideoFrame, VideoInfo, VideoState, notify_wake, premul_rgba_bytes_to_bitmap,
+	VideoBackend, VideoFrame, VideoInfo, VideoState, notify_wake,
+	pace::{Pacer, ahead_of, next_cmd},
+	premul_rgba_bytes_to_bitmap,
 };
 use crate::{
 	AvError, MediaSource, Result,
@@ -409,18 +411,31 @@ fn run_worker(
 	let mut rate = 1.0f32;
 	let mut looping = false;
 	let mut last_pts = first_pts;
-	let mut pts_origin = first_pts;
-	let mut wall_origin = Instant::now();
+	let (fps, room) = {
+		let info = &shared.lock().info;
+		(info.fps, ahead_of(info.width, info.height, info.has_audio && !headless))
+	};
+	let mut pacer: Pacer<RgbaFrame> = Pacer::new(first_pts, room);
+	// The clip has no more frames than those waiting in `pacer`.
+	let mut over = false;
 	let mut pending_cmd: Option<Cmd> = None;
 
 	while !cmd_rx.is_disconnected() {
 		let cmd = if let Some(c) = pending_cmd.take() {
 			Some(c)
-		} else if playing {
-			cmd_rx.try_recv().ok()
-		} else {
+		} else if !playing {
 			let Ok(c) = cmd_rx.recv() else { break };
 			Some(c)
+		} else if let Some(due) = pacer.due()
+			&& ((over && !looping) || !pacer.wants_frame())
+		{
+			match next_cmd(&cmd_rx, due) {
+				Ok(c) => Some(c),
+				Err(flume::RecvTimeoutError::Timeout) => None,
+				Err(flume::RecvTimeoutError::Disconnected) => break,
+			}
+		} else {
+			cmd_rx.try_recv().ok()
 		};
 
 		if let Some(cmd) = cmd {
@@ -435,10 +450,11 @@ fn run_worker(
 						} else {
 							last_pts = 0.0;
 						}
+						over = false;
+						pacer.reset(last_pts);
 					}
 					playing = true;
-					pts_origin = last_pts;
-					wall_origin = Instant::now();
+					pacer.restart();
 					stream.set_audio_volume(if muted { 0.0 } else { volume });
 					stream.resume_audio();
 					{
@@ -485,8 +501,8 @@ fn run_worker(
 						},
 					}
 					shared.lock().ended = false;
-					pts_origin = last_pts;
-					wall_origin = Instant::now();
+					over = false;
+					pacer.reset(last_pts);
 				},
 				Cmd::StepFrame(delta) => {
 					if playing {
@@ -495,9 +511,29 @@ fn run_worker(
 						shared.lock().playing = false;
 					}
 					stream.flush_audio();
-					match stream.step_frame(delta, last_pts) {
+					// Frames already decoded come first.
+					let mut left = delta;
+					let mut stepped = None;
+					while left > 0
+						&& let Some(frame) = pacer.step()
+					{
+						stepped = Some(frame);
+						left -= 1;
+					}
+					let frame = if left == 0 {
+						Ok(stepped)
+					} else {
+						stream
+							.step_frame(left, last_pts)
+							.map(|frame| frame.or(stepped))
+					};
+					match frame {
 						Ok(Some(frame)) => {
 							last_pts = frame.pts_secs;
+							if left != 0 {
+								over = false;
+								pacer.reset(last_pts);
+							}
 							shared.lock().ended = false;
 							publish_frame(&shared, frame, wake.as_ref());
 						},
@@ -522,8 +558,7 @@ fn run_worker(
 					notify_wake(wake.as_ref());
 				},
 				Cmd::SetRate(r) => {
-					pts_origin = last_pts;
-					wall_origin = Instant::now();
+					pacer.set_rate(r);
 					rate = r;
 					shared.lock().rate = r;
 					notify_wake(wake.as_ref());
@@ -540,51 +575,47 @@ fn run_worker(
 			continue;
 		}
 
-		let play_audio = !muted && (rate - 1.0).abs() < 0.05;
-		let gain = if play_audio { volume } else { 0.0 };
-		match stream.next_video_frame(play_audio, gain) {
-			Ok(Some(frame)) => {
-				let target_wall = ((frame.pts_secs - pts_origin) / f64::from(rate)).max(0.0);
-				let elapsed = wall_origin.elapsed().as_secs_f64();
-				if target_wall > elapsed {
-					let wait = Duration::from_secs_f64((target_wall - elapsed).min(0.5));
-					if let Ok(early) = cmd_rx.recv_timeout(wait) {
-						pending_cmd = Some(early);
-						// Still publish or wait? If Pause/Seek arrived, handle
-						// command next.
-						if matches!(pending_cmd, Some(Cmd::Pause | Cmd::Seek(_) | Cmd::StepFrame(_))) {
-							continue;
-						}
-					}
-				}
+		if pacer.due().is_some_and(|due| due <= Instant::now()) {
+			if let Some(frame) = pacer.show() {
 				last_pts = frame.pts_secs;
 				publish_frame(&shared, frame, wake.as_ref());
-			},
-			Ok(None) => {
-				if looping {
-					stream.flush_audio();
-					if let Ok(Some(frame)) = stream.seek(0.0) {
-						last_pts = frame.pts_secs;
-						pts_origin = last_pts;
-						wall_origin = Instant::now();
-						publish_frame(&shared, frame, wake.as_ref());
-					} else {
-						playing = false;
-						shared.lock().playing = false;
-						notify_wake(wake.as_ref());
-					}
+			}
+			continue;
+		}
+		if over {
+			if looping {
+				stream.flush_audio();
+				if let Ok(Some(frame)) = stream.seek(0.0) {
+					pacer.push_first(frame.pts_secs, frame, None, fps);
+					over = false;
 				} else {
 					playing = false;
-					let mut s = shared.lock();
-					s.playing = false;
-					s.ended = true;
-					if let Some(dur) = s.duration_secs {
-						s.position_secs = dur;
-					}
-					drop(s);
+					shared.lock().playing = false;
 					notify_wake(wake.as_ref());
 				}
-			},
+			} else if pacer.due().is_none() {
+				playing = false;
+				let mut s = shared.lock();
+				s.playing = false;
+				s.ended = true;
+				if let Some(dur) = s.duration_secs {
+					s.position_secs = dur;
+				}
+				drop(s);
+				notify_wake(wake.as_ref());
+			}
+			continue;
+		}
+		if !pacer.wants_frame() {
+			continue;
+		}
+
+		let play_audio = !muted && (rate - 1.0).abs() < 0.05;
+		let gain = if play_audio { volume } else { 0.0 };
+		let started = Instant::now();
+		match stream.next_video_frame(play_audio, gain) {
+			Ok(Some(frame)) => pacer.push(frame.pts_secs, frame, started.elapsed()),
+			Ok(None) => over = true,
 			Err(err) => {
 				tracing::debug!(%err, "portable video decode error");
 				playing = false;
@@ -981,7 +1012,8 @@ impl SymphoniaVideoStream {
 		}
 	}
 
-	fn reprobe_mp4(&mut self) -> Result<()> {
+	/// Reads the source anew: a reader that came to the end cannot go back.
+	fn reprobe(&mut self) -> Result<()> {
 		let mut source = self
 			.format
 			.take()
@@ -997,62 +1029,54 @@ impl SymphoniaVideoStream {
 		Ok(())
 	}
 
+	/// Moves the demuxer to `secs`, or as near as its index allows.
+	fn seek_format(&mut self, secs: f64) -> Result<()> {
+		let time = Time::try_from_secs_f64(secs).unwrap_or_default();
+		let track_id = Some(self.video_track);
+		let format = self.format.as_mut().ok_or(AvError::NoVideoTrack)?;
+		if format
+			.seek(SeekMode::Coarse, SeekTo::Time { time, track_id })
+			.is_err()
+		{
+			// As a Matroska reader at its end answers.
+			self.reprobe()?;
+			if let Some(format) = self.format.as_mut() {
+				let _ = format.seek(SeekMode::Coarse, SeekTo::Time { time, track_id });
+			}
+		}
+		Ok(())
+	}
+
 	fn seek(&mut self, secs: f64) -> Result<Option<RgbaFrame>> {
 		let secs = secs.max(0.0);
-		let target_time = Time::try_from_secs_f64(secs).unwrap_or_default();
-		let reprobed = self.mp4_eof
-			&& self
-				.format
-				.as_ref()
-				.is_some_and(|format| format.format_info().format == FORMAT_ID_ISOMP4);
-		if reprobed {
-			self.reprobe_mp4()?;
-		}
-		let format = self.format.as_mut().ok_or(AvError::NoVideoTrack)?;
-		#[cfg(target_os = "android")]
 		match &mut self.video_codec {
-			SymphoniaVideoCodec::Avc(avc) if format.format_info().format == FORMAT_ID_ISOMP4 => {
-				avc.reset()?;
-				if secs > 0.0 {
-					avc::mp4_seek(
-						&mut **format,
-						self.video_track,
-						self.video_tb,
-						secs,
-						avc.length_size(),
-					)?;
-				} else if !reprobed {
-					let _ = format.seek(SeekMode::Coarse, SeekTo::Time {
-						time:     target_time,
-						track_id: Some(self.video_track),
-					});
-				}
-			},
-			codec => {
-				if !reprobed || secs > 0.0 {
-					let _ = format.seek(SeekMode::Coarse, SeekTo::Time {
-						time:     target_time,
-						track_id: Some(self.video_track),
-					});
-				}
-				match codec {
-					SymphoniaVideoCodec::Av1(av1) => av1.reset()?,
-					SymphoniaVideoCodec::Avc(avc) => avc.reset()?,
-					SymphoniaVideoCodec::Mjpeg => {},
-				}
-			},
+			SymphoniaVideoCodec::Av1(av1) => av1.reset()?,
+			#[cfg(target_os = "android")]
+			SymphoniaVideoCodec::Avc(avc) => avc.reset()?,
+			SymphoniaVideoCodec::Mjpeg => {},
 		}
-		#[cfg(not(target_os = "android"))]
+		// An MP4 reader at its end does not say that it cannot go back.
+		let reprobed = self.mp4_eof;
+		if reprobed {
+			self.reprobe()?;
+		}
+		#[cfg_attr(
+			not(target_os = "android"),
+			expect(unused_mut, reason = "Android seeks AVC itself")
+		)]
+		let mut there = reprobed && secs == 0.0;
+		#[cfg(target_os = "android")]
+		if secs > 0.0
+			&& let SymphoniaVideoCodec::Avc(avc) = &self.video_codec
 		{
-			if !reprobed || secs > 0.0 {
-				let _ = format.seek(SeekMode::Coarse, SeekTo::Time {
-					time:     target_time,
-					track_id: Some(self.video_track),
-				});
+			let format = self.format.as_mut().ok_or(AvError::NoVideoTrack)?;
+			if format.format_info().format == FORMAT_ID_ISOMP4 {
+				avc::mp4_seek(&mut **format, self.video_track, self.video_tb, secs, avc.length_size())?;
+				there = true;
 			}
-			if let SymphoniaVideoCodec::Av1(av1) = &mut self.video_codec {
-				av1.reset()?;
-			}
+		}
+		if !there {
+			self.seek_format(secs)?;
 		}
 		if let Some(dec) = self.audio_decoder.as_mut() {
 			dec.reset();

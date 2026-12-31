@@ -74,6 +74,12 @@ impl Leaving {
 		self.unsent.remove(id);
 	}
 
+	/// The agent has no session `id` any more. Whether nothing was said in
+	/// it: the chat created it and never wrote in it.
+	pub(super) fn lost(&mut self, id: &str) -> bool {
+		self.unsent.remove(id).is_some()
+	}
+
 	/// An option of `id` was set (or is about to be).
 	pub(super) fn touched(&mut self, id: &str) {
 		if let Some(unsent) = self.unsent.get_mut(id) {

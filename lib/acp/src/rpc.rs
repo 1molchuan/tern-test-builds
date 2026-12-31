@@ -81,12 +81,19 @@ impl RpcError {
 	pub const QUOTA_EXCEEDED: i64 = -32003;
 	/// The request was withdrawn with `$/cancel_request`.
 	pub const REQUEST_CANCELLED: i64 = -32800;
-	/// A file or terminal that does not exist.
+	/// A file, terminal or session that does not exist.
 	pub const RESOURCE_NOT_FOUND: i64 = -32002;
 
 	/// An error with `code` and `message` and no data.
 	pub fn new(code: i64, message: impl Into<String>) -> Self {
 		Self { code, message: message.into(), data: None }
+	}
+
+	/// Whether the agent says it knows no session `id`: the protocol's answer
+	/// to a request naming one, `-32002` with that `sessionId` in `data`.
+	pub fn unknown_session(&self, id: &str) -> bool {
+		let named = self.data.as_ref().and_then(|data| data.get("sessionId"));
+		self.code == Self::RESOURCE_NOT_FOUND && named.and_then(Value::as_str) == Some(id)
 	}
 }
 

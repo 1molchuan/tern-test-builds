@@ -20,6 +20,7 @@
 //!   works too, rather than waiting for a pool thread to start.
 //! - [`PriorityMutex`]: for state the UI thread takes every frame and shares
 //!   with lower-QoS threads.
+//! - [`sleep_until`]: for presenting at a set time, which other waits miss.
 //!
 //! Async I/O (a tokio runtime per class, async child processes, bounded
 //! helper-program output) lives in `stencil-os`, so this crate needs no tokio.
@@ -67,12 +68,14 @@ pub mod blocking;
 #[cfg(any(target_os = "linux", test))]
 mod commit;
 mod lock;
+mod sleep;
 #[cfg(all(native, feature = "ureq"))]
 pub mod ureq;
 
 #[cfg(any(target_os = "linux", test))]
 pub use commit::CommitGate;
 pub use lock::{PriorityMutex, PriorityMutexGuard, RawPriorityMutex};
+pub use sleep::sleep_until;
 
 /// Wakes the thread that owns a worker's results, from any thread.
 ///

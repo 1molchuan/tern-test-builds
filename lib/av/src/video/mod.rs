@@ -24,6 +24,8 @@ mod browser;
 #[cfg(not(target_arch = "wasm32"))]
 mod ffmpeg_fallback;
 #[cfg(not(target_arch = "wasm32"))]
+mod pace;
+#[cfg(not(target_arch = "wasm32"))]
 mod portable;
 #[cfg(target_os = "windows")]
 mod windows;

@@ -248,6 +248,7 @@ versions (`src/changelog.rs`).
 - Open file… (⌘P, Ctrl+F12) and the phone's file search kept listing deleted files and missed new ones; they now scan the folder each time they open
 - The Files filter now finds files created while you are filtering and drops deleted ones, without retyping or moving your selection
 - A background picture repeated in every pane of a split tab; the panes now show the parts of one picture
+- Video backgrounds stuttered as they played, each time they looped, and after a still stretch in a screen recording
 - Background settings were mistranslated in Simplified Chinese (后台 instead of 背景)
 - Activating a Python virtual environment in fish or PowerShell made the prompt repeat without end and left the block unusable
 - Connections to remote hosts stayed on the relay when one side used IPv6 or sat behind a strict router, or the computer had just woken or changed networks
@@ -287,7 +288,7 @@ versions (`src/changelog.rs`).
 - The Find box closes when you switch from a floating Markdown editor to another file in the Files sidebar
 - Notebooks whose first save failed or was cancelled could never finish saving to the same place, and choosing Reload when the file had changed on disk emptied them
 - PowerPoint slides show their layout or master background, tables have rows of the right height with their text, and charts saved with a fallback picture show it
-- AV1 videos in MP4 files could stop instead of looping or replaying; on Android, some H.264 videos did too, didn't play, or showed corrupted frames after seeking
+- AV1 videos could stop after playing once instead of looping or replaying; on Android, some H.264 videos did too, didn't play, or showed corrupted frames after seeking
 - In Settings, the sidebar highlight no longer blanks or jumps as the selection slides, and the title, search and version line stay put while the pages scroll
 - Searching settings for a shortcut preset such as `kitty` or `tmux` did not find Shortcuts, and the Markdown view switch shortcut was mislabeled Use Selection for Find
 - Repeated options in pickers could overlap other rows, including `off` and `low` in omp's `/effort` menu
@@ -342,7 +343,7 @@ versions (`src/changelog.rs`).
 - An agent chat's tab kept the title of the session opened before
 - Subagents of older Codex versions had no cards and could show as finished while they worked
 - "Press Esc again" and "Copied" stayed in the conversation of agent chats
-- An agent chat whose session no longer exists showed an error instead of opening a new one
+- An agent chat woken or reopened before its first message, or whose session no longer exists, showed an error instead of opening a new one
 - Restarting or updating Tern's background service counted idle agent chats as programs that would stop
 - A message sent after an agent had exited, or refused for a missing sign-in, could be lost or leave the chat stuck; it now waits and goes out once the agent is back
 - Picking another session while one was still opening could show a blank chat or jump back

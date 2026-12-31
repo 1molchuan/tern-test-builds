@@ -539,11 +539,15 @@ impl App {
 					return;
 				}
 				if self.session_is_gone(&id, &err) {
+					// The chat goes on as it was when it had said nothing there.
+					let empty = self.session.leaving.lost(&id.0);
 					self.reopen_failed(ui, &id, |app| {
-						app.transcript.notice(
-							Tone::Info,
-							stencil_i18n::tr!("app_session.session_gone_this_is_a_new_one"),
-						);
+						if !empty {
+							app.transcript.notice(
+								Tone::Info,
+								stencil_i18n::tr!("app_session.session_gone_this_is_a_new_one"),
+							);
+						}
 					});
 				} else if let Some(home) = ext::session_folder(&err) {
 					self.renew_away(&id, home.to_owned());
