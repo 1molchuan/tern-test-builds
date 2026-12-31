@@ -45,6 +45,7 @@ mod news;
 mod notes;
 mod opencode;
 mod panels;
+mod reference;
 mod restarts;
 mod rewind;
 mod secrets;
@@ -168,6 +169,148 @@ fn codex_persistent_is_picked_only_when_the_agent_offers_it() {
 	let sent = chat.wire(1);
 	assert_eq!(sent[0]["params"]["configId"], "reasoning_effort");
 	assert_eq!(sent[0]["params"]["value"], "persistent");
+}
+
+/// Claude Code's options on a model with Fast mode, `fast` and `ultracode` as
+/// told.
+fn claude_options(fast: bool, ultracode: bool) -> Value {
+	json!([
+		{"id": "model", "name": "Model", "category": "model", "type": "select",
+			"currentValue": "fable", "options": [{"value": "fable", "name": "Fable 5.2"}]},
+		{"id": "effort", "name": "Effort", "category": "thought_level", "type": "select",
+			"currentValue": "high", "options": [
+				{"value": "low", "name": "Low"}, {"value": "high", "name": "High"}]},
+		{"id": "fast", "name": "Fast mode", "category": "speed", "type": "boolean",
+			"currentValue": fast},
+		{"id": "ultracode", "name": "Ultracode", "category": "model_config", "type": "boolean",
+			"currentValue": ultracode},
+	])
+}
+
+/// Codex's speeds, `current` on.
+fn codex_speeds(current: &str) -> Value {
+	json!([{"id": "fast-mode", "name": "Speed", "category": "speed", "type": "select",
+		"currentValue": current, "options": [{"value": "off", "name": "Standard"},
+			{"value": "fast", "name": "Fast"}, {"value": "ultrafast", "name": "Ultrafast"}]}])
+}
+
+#[test]
+fn an_agents_speeds_and_ultracode_are_commands_that_set_its_options() {
+	let mut chat = Chat::with(json!({"protocolVersion": 1}));
+	let mut asked = 0;
+	let mut run = |options: Value, line: &str| {
+		chat.app.transcript.session.config = serde_json::from_value(options).unwrap();
+		chat.submit(line, Delivery::FollowUp);
+		let sent = chat
+			.app
+			.requests
+			.ids(|p| matches!(p, Pending::SetConfig { .. }))
+			.len();
+		assert!(chat.prompted(0).is_empty(), "{line} is no prompt");
+		if sent == asked {
+			return None;
+		}
+		asked = sent;
+		let last = chat.wire(sent).pop().unwrap();
+		Some((last["params"]["configId"].clone(), last["params"]["value"].clone()))
+	};
+	let set = |id: &str, value: Value| Some((json!(id), value));
+	let claude = |fast, ultracode| claude_options(fast, ultracode);
+	assert_eq!(run(claude(false, false), "/fast"), set("fast", json!(true)));
+	assert_eq!(run(claude(true, false), "/fast"), set("fast", json!(false)));
+	assert_eq!(run(claude(true, false), "/fast on"), None);
+	assert_eq!(run(claude(true, false), "/fast please"), None);
+	assert_eq!(run(claude(false, false), "/ultracode on"), set("ultracode", json!(true)));
+	// Claude Code's own way of writing it turns it on, never the other way.
+	assert_eq!(run(claude(false, false), "/effort ultracode"), set("ultracode", json!(true)));
+	assert_eq!(run(claude(false, true), "/effort ultracode"), None);
+	assert_eq!(run(claude(false, true), "/effort ultracode off"), set("ultracode", json!(false)));
+	assert_eq!(run(claude(false, true), "/effort low"), set("effort", json!("low")));
+
+	assert_eq!(run(codex_speeds("off"), "/ultrafast"), set("fast-mode", json!("ultrafast")));
+	// Codex's own does the same: the speed that is on goes back to Standard.
+	assert_eq!(run(codex_speeds("fast"), "/fast"), set("fast-mode", json!("off")));
+	assert_eq!(run(codex_speeds("fast"), "/ultrafast off"), None);
+}
+
+#[test]
+fn an_option_the_agent_refuses_goes_back_to_where_it_was() {
+	let mut chat = Chat::with(json!({"protocolVersion": 1}));
+	chat.app.transcript.session.config =
+		serde_json::from_value(claude_options(false, false)).unwrap();
+	chat.submit("/fast", Delivery::FollowUp);
+	let fast = |chat: &Chat| {
+		let toggles = crate::config::toggles(&chat.app.transcript.session.config);
+		toggles.iter().any(|toggle| toggle.is("fast") && toggle.on)
+	};
+	assert!(fast(&chat), "shown at once");
+	let refusal = RpcError::new(RpcError::INTERNAL, "Fast mode requires usage credits");
+	chat.reply(|p| matches!(p, Pending::SetConfig { .. }), Err(refusal));
+	assert!(!fast(&chat));
+}
+
+#[test]
+fn the_commands_of_switches_are_listed_only_while_the_agent_has_them() {
+	let mut chat = Chat::with(json!({"protocolVersion": 1}));
+	let listed = |chat: &Chat, name: &str| {
+		let commands = chat.app.all_commands();
+		let command = commands.into_iter().find(|c| c.name == name)?;
+		Some(command.value)
+	};
+	assert_eq!(listed(&chat, "fast"), None);
+	chat.app.transcript.session.config =
+		serde_json::from_value(claude_options(true, false)).unwrap();
+	assert_eq!(listed(&chat, "fast"), Some(Some("on".into())));
+	assert_eq!(listed(&chat, "ultracode"), Some(Some("off".into())));
+	assert_eq!(listed(&chat, "ultrafast"), None);
+}
+
+#[test]
+fn the_model_chip_marks_the_speed_and_names_ultracode_while_they_are_on() {
+	/// The keys of the marks between the chip's name and its chevron.
+	fn marks(chat: &mut Chat, options: Value) -> Vec<Value> {
+		fn chip(nodes: &[Node<Msg>]) -> Option<&Node<Msg>> {
+			nodes.iter().find_map(|node| {
+				let role = node.props().get("role").and_then(Value::as_str);
+				if role == Some("omp.composer.model") {
+					return Some(node);
+				}
+				chip(node.child_nodes())
+			})
+		}
+		chat.app.transcript.session.config = serde_json::from_value(options).unwrap();
+		let dock = chat.dock();
+		let parts = chip(&dock).expect("the model chip").child_nodes();
+		let keys: Vec<Value> = parts
+			.iter()
+			.map(|part| part.props()["key"].clone())
+			.collect();
+		let at = |key: &str| keys.iter().position(|k| k == key).expect("a part");
+		keys[at("name") + 1..at("chev")].to_vec()
+	}
+	let mut chat = Chat::with(json!({"protocolVersion": 1}));
+	assert!(marks(&mut chat, claude_options(false, false)).is_empty());
+	assert_eq!(marks(&mut chat, claude_options(true, true)), ["fast", "ultracode-dot", "ultracode"]);
+	assert!(marks(&mut chat, codex_speeds("off")).is_empty());
+	assert_eq!(marks(&mut chat, codex_speeds("ultrafast")), ["fast-mode=ultrafast"]);
+}
+
+#[test]
+fn stepping_through_the_levels_passes_over_persistent() {
+	let options = |current: &str| -> Vec<acp::SessionConfigOption> {
+		let levels = ["high", "ultra", "persistent"].map(|id| json!({"value": id, "name": id}));
+		serde_json::from_value(json!([{"id": "effort", "name": "Effort",
+			"category": "thought_level", "type": "select", "currentValue": current,
+			"options": levels}]))
+		.expect("options")
+	};
+	let next = |current: &str| {
+		let level = acp::SessionConfigOptionCategory::ThoughtLevel;
+		next_value(&options(current), &level).map(|(_, value)| value.0.to_string())
+	};
+	assert_eq!(next("high").as_deref(), Some("ultra"));
+	assert_eq!(next("ultra").as_deref(), Some("high"));
+	assert_eq!(next("persistent").as_deref(), Some("high"));
 }
 
 #[test]
@@ -4111,7 +4254,7 @@ fn late_answers_about_the_old_session_leave_the_new_one_alone() {
 		Pending::Halt,
 		Pending::Reattach,
 		Pending::Report,
-		Pending::SetConfig { effort: None },
+		Pending::SetConfig { effort: None, before: None },
 		Pending::SetMode(acp::SessionModeId::new("plan")),
 		Pending::SetLegacyModel { model: "b".into(), effort: None },
 	] {
@@ -4154,7 +4297,7 @@ fn late_answers_about_the_old_session_leave_the_new_one_alone() {
 fn an_option_answered_while_another_session_loads_stays_with_its_own() {
 	let mut chat = Chat::with(loads());
 	chat.app.send(Request {
-		what:   Pending::SetConfig { effort: None },
+		what:   Pending::SetConfig { effort: None, before: None },
 		method: "test/late",
 		params: json!({"sessionId": "s1"}),
 	});

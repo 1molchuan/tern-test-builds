@@ -15,10 +15,13 @@
 //! another step, sends `action {act:"level", value: <step id>}`; the keys stay
 //! the program's (its `keys` show in the track's tooltip).
 //!
+//! The picker's `toggles` ([`super::picker_toggles`]) end the row, and stand on
+//! it alone without a slider.
+//!
 //! DOM: `div.pk-level[.dis][data-heat] > [span.pk-lv-l,
 //! div.pk-lv-track(role=slider) > [i.pk-lv-glow, div.pk-lv-fill,
 //! div.pk-lv-ticks > i.pk-lv-tick[.lit][.mid]…, span.pk-lv-chip >
-//! [span.sf-effort, span.pk-lv-name, span.pk-lv-note]]]`.
+//! [span.sf-effort, span.pk-lv-name, span.pk-lv-note]], div.pk-toggles]`.
 
 use serde_json::{Value, json};
 use stencil_ui::{
@@ -32,6 +35,7 @@ use crate::{
 		chips,
 		effort::{self, Glyph},
 		picker::{disabled, level_of},
+		picker_toggles,
 	},
 	props::Props,
 	view::{Cx, State},
@@ -44,31 +48,34 @@ const HEAT: f32 = 5.0;
 /// ladder.
 const RUNGS: [&str; 6] = ["off", "minimal", "low", "medium", "high", "max"];
 
-/// A mounted level slider.
+/// A mounted level row: the slider, then the toggles.
 pub struct Level {
 	/// The root, `div.pk-level`.
-	el:     NodeId,
-	label:  NodeId,
-	track:  NodeId,
-	glow:   NodeId,
-	fill:   NodeId,
-	ticks:  NodeId,
+	el:      NodeId,
+	label:   NodeId,
+	track:   NodeId,
+	glow:    NodeId,
+	fill:    NodeId,
+	ticks:   NodeId,
 	/// The thinking ring in the chip, and what it drew.
-	ring:   NodeId,
-	glyph:  Glyph,
+	ring:    NodeId,
+	glyph:   Glyph,
 	/// The value's name in the chip, and the dim note after it (`detail`).
-	name:   NodeId,
-	note:   NodeId,
+	name:    NodeId,
+	note:    NodeId,
 	/// The steps' ids and labels, low to high.
-	steps:  Vec<(String, String)>,
+	steps:   Vec<(String, String)>,
 	/// The step the program set.
-	value:  usize,
+	value:   usize,
 	/// The step shown: the program's, or the one under a drag.
-	shown:  usize,
+	shown:   usize,
 	/// A press is dragging across the steps.
-	drag:   bool,
+	drag:    bool,
 	/// Drawn but frozen (`disabled`).
-	frozen: bool,
+	frozen:  bool,
+	/// The toggles after the slider, and whether there are any.
+	toggles: NodeId,
+	toggled: bool,
 }
 
 /// Appends a `<tag class=class>` to `parent`.
@@ -103,6 +110,12 @@ pub fn mount(cx: &mut Cx<'_>, sheet: NodeId, before: NodeId, picker: &str) -> Le
 	let note = add(ui, chip, Tag::Span, "pk-lv-note");
 	for n in [glow, fill, ticks, chip] {
 		ui.set_attr(n, "aria-hidden", "true");
+	}
+	let toggles = add(ui, el, Tag::Div, "pk-toggles");
+	// As the slider does: the search keeps the keys, and a phone its keyboard.
+	ui.set_attr(toggles, "data-preserve-focus", true);
+	for n in [label, track, toggles] {
+		ui.add_class(n, "sf-hidden");
 	}
 
 	let id = picker.to_owned();
@@ -170,13 +183,28 @@ pub fn mount(cx: &mut Cx<'_>, sheet: NodeId, before: NodeId, picker: &str) -> Le
 		shown: 0,
 		drag: false,
 		frozen: false,
+		toggles,
+		toggled: false,
 	}
 }
 
 impl Level {
-	/// Whether the slider shows: it hides without steps.
+	/// Whether the row shows: it hides without steps and without toggles.
 	pub const fn shown(&self) -> bool {
-		!self.steps.is_empty()
+		!self.steps.is_empty() || self.toggled
+	}
+
+	/// Shows the parts that have something to draw.
+	fn settle(&self, ui: &mut Document) {
+		let still = self.steps.is_empty();
+		for (el, hidden) in [
+			(self.label, still),
+			(self.track, still),
+			(self.toggles, !self.toggled),
+			(self.el, !self.shown()),
+		] {
+			ui.toggle_class(el, "sf-hidden", hidden);
+		}
 	}
 
 	/// The row's height from the last layout, 0 while it hides.
@@ -249,8 +277,16 @@ impl Level {
 	}
 }
 
-/// Draws the `level` prop `p` into `lv`; hides it without one or without
-/// steps.
+/// Draws the picker's `toggles` prop at the row's end, `selected` the one the
+/// program's keys are on; without any the slider has the row alone.
+pub fn draw_toggles(ui: &mut Document, lv: &mut Level, toggles: &[Value], selected: Option<&str>) {
+	lv.toggled = picker_toggles::any(toggles);
+	picker_toggles::draw(ui, lv.toggles, toggles, selected);
+	lv.settle(ui);
+}
+
+/// Draws the `level` prop `p` into `lv`; hides the slider without one or
+/// without steps.
 #[expect(clippy::cast_precision_loss, reason = "a handful of steps")]
 pub fn draw(ui: &mut Document, lv: &mut Level, p: Option<Props<'_>>) {
 	let steps: Vec<(String, String)> = p
@@ -272,10 +308,11 @@ pub fn draw(ui: &mut Document, lv: &mut Level, p: Option<Props<'_>>) {
 	}
 	let Some(p) = p.filter(|_| !steps.is_empty()) else {
 		lv.steps.clear();
-		ui.add_class(lv.el, "sf-hidden");
+		ui.set_attr(lv.el, "data-heat", "0");
+		ui.remove_class(lv.el, "dis");
+		lv.settle(ui);
 		return;
 	};
-	ui.remove_class(lv.el, "sf-hidden");
 	let label = p.str("label").unwrap_or_default();
 	// An icon stands in for the label, which becomes its tooltip.
 	if let Some(icon) = p.str("icon").and_then(icons::named) {
@@ -328,6 +365,7 @@ pub fn draw(ui: &mut Document, lv: &mut Level, p: Option<Props<'_>>) {
 		.and_then(|v| steps.iter().position(|(id, _)| id == v))
 		.unwrap_or(0);
 	lv.steps = steps;
+	lv.settle(ui);
 	let reason = disabled(p.get("disabled"));
 	lv.frozen = reason.is_some();
 	ui.toggle_class(lv.el, "dis", lv.frozen);

@@ -1,0 +1,879 @@
+[vibe.page_models]
+en = "Models"
+zh-Hans = "模型"
+zh-Hant = "模型"
+
+[vibe.page_models_about]
+en = "What you save to the project counts once Vibe trusts the folder. Vibe asks about that when you start it there in a terminal."
+zh-Hans = "保存到项目的设置，要在 Vibe 信任该文件夹后才生效。在终端中进入该文件夹启动 Vibe 时，它会询问是否信任。"
+zh-Hant = "儲存至專案的設定，要在 Vibe 信任該資料夾後才生效。在終端機中進入該資料夾啟動 Vibe 時，它會詢問是否信任。"
+
+[vibe.page_permissions_about]
+en = "What you save to the project counts once Vibe trusts the folder."
+zh-Hans = "保存到项目的设置，要在 Vibe 信任该文件夹后才生效。"
+zh-Hant = "儲存至專案的設定，要在 Vibe 信任該資料夾後才生效。"
+
+[vibe.page_agents]
+en = "Agents"
+zh-Hans = "智能体"
+zh-Hant = "智慧代理"
+
+[vibe.page_tools]
+en = "Tools"
+zh-Hans = "工具"
+zh-Hant = "工具"
+
+[vibe.page_tools_about]
+en = "What you save to the project counts once Vibe trusts the folder."
+zh-Hans = "保存到项目的设置，要在 Vibe 信任该文件夹后才生效。"
+zh-Hant = "儲存至專案的設定，要在 Vibe 信任該資料夾後才生效。"
+
+[vibe.page_extensions]
+en = "MCP, skills & plugins"
+zh-Hans = "MCP、技能与插件"
+zh-Hant = "MCP、技能與外掛"
+
+[vibe.page_network]
+en = "Network"
+zh-Hans = "网络"
+zh-Hant = "網路"
+
+[vibe.page_privacy]
+en = "Privacy & logs"
+zh-Hans = "隐私与日志"
+zh-Hant = "隱私與日誌"
+
+[vibe.page_advanced]
+en = "Advanced"
+zh-Hans = "高级"
+zh-Hant = "進階"
+
+[vibe.sec_compaction]
+en = "Compaction"
+zh-Hans = "压缩"
+zh-Hant = "壓縮"
+
+[vibe.sec_helpers]
+en = "Models for side tasks"
+zh-Hans = "辅助任务的模型"
+zh-Hant = "輔助任務的模型"
+
+[vibe.sec_helpers_about]
+en = "Left alone, Vibe uses a small, fast Mistral model where there is one, else the chat's model."
+zh-Hans = "不设置时，Vibe 会使用小型快速的 Mistral 模型，没有则使用对话的模型。"
+zh-Hant = "不設定時，Vibe 會使用小型快速的 Mistral 模型，沒有則使用對話的模型。"
+
+[vibe.sec_auto]
+en = "Running without approval"
+zh-Hans = "免审批运行"
+zh-Hant = "免核准執行"
+
+[vibe.sec_subagents]
+en = "Subagents"
+zh-Hans = "子智能体"
+zh-Hant = "子智慧代理"
+
+[vibe.sec_background]
+en = "Long work"
+zh-Hans = "长时间任务"
+zh-Hant = "長時間任務"
+
+[vibe.sec_commands]
+en = "Commands"
+zh-Hans = "命令"
+zh-Hant = "指令"
+
+[vibe.sec_commands_about]
+en = "For commands the agent runs. On native Windows, Vibe reads these from the tables for Git Bash or PowerShell in the file instead."
+zh-Hans = "适用于智能体执行的命令。在原生 Windows 上，Vibe 改为读取文件中 Git Bash 或 PowerShell 对应的表。"
+zh-Hant = "適用於智慧代理執行的指令。在原生 Windows 上，Vibe 改為讀取檔案中 Git Bash 或 PowerShell 對應的表。"
+
+[vibe.sec_web]
+en = "Web pages"
+zh-Hans = "网页"
+zh-Hant = "網頁"
+
+[vibe.sec_web_about]
+en = "A project can only make these stricter than your own settings."
+zh-Hans = "项目只能让这些设置比你自己的更严格。"
+zh-Hant = "專案只能讓這些設定比你自己的更嚴格。"
+
+[vibe.sec_servers]
+en = "MCP servers and connectors"
+zh-Hans = "MCP 服务器与连接器"
+zh-Hant = "MCP 伺服器與連接器"
+
+[vibe.sec_certificates]
+en = "Certificates"
+zh-Hans = "证书"
+zh-Hant = "憑證"
+
+[vibe.sec_requests]
+en = "Requests to the model"
+zh-Hans = "模型请求"
+zh-Hant = "模型請求"
+
+[vibe.sec_sessions]
+en = "Sessions and logs"
+zh-Hans = "会话与日志"
+zh-Hant = "工作階段與日誌"
+
+[vibe.sec_traces]
+en = "OpenTelemetry traces"
+zh-Hans = "OpenTelemetry 跟踪"
+zh-Hant = "OpenTelemetry 追蹤"
+
+[vibe.sec_traces_about]
+en = "A record of each turn for a collector of yours or Mistral's. Changes count once Vibe restarts, and only from your user file."
+zh-Hans = "把每个回合的记录发送到你自己或 Mistral 的收集器。更改在 Vibe 重启后生效，且只读取你的用户文件。"
+zh-Hant = "把每個回合的記錄傳送到你自己或 Mistral 的收集器。變更在 Vibe 重新啟動後生效，且只讀取你的使用者檔案。"
+
+[vibe.k_model_about]
+en = "What new chats run on. Left at the default, Vibe follows the model Mistral recommends."
+zh-Hans = "新对话使用的模型。保持默认时，Vibe 使用 Mistral 推荐的模型。"
+zh-Hant = "新對話使用的模型。保持預設時，Vibe 使用 Mistral 推薦的模型。"
+
+[vibe.k_catalog]
+en = "Mistral's model catalog"
+zh-Hans = "Mistral 模型目录"
+zh-Hant = "Mistral 模型目錄"
+
+[vibe.k_catalog_about]
+en = "Lists the models Mistral offers for your plan. Off, only the built-in model and your own are left."
+zh-Hans = "列出 Mistral 为你的套餐提供的模型。关闭后只剩内置模型和你自己添加的模型。"
+zh-Hant = "列出 Mistral 為你的方案提供的模型。關閉後只剩內建模型和你自己新增的模型。"
+
+[vibe.k_models]
+en = "Your models"
+zh-Hans = "自定义模型"
+zh-Hant = "自訂模型"
+
+[vibe.k_models_about]
+en = "Adds models or changes known ones: alias, prices, image support. The thinking level a model starts at is set here too."
+zh-Hans = "添加模型或调整已有模型：别名、价格、图片支持。模型起始的思考强度也在这里设置。"
+zh-Hant = "新增模型或調整已有模型：別名、價格、圖片支援。模型起始的思考強度也在這裡設定。"
+
+[vibe.k_providers]
+en = "Providers"
+zh-Hans = "提供方"
+zh-Hant = "供應商"
+
+[vibe.k_providers_about]
+en = "The services models are reached at, each with its address and where its key is."
+zh-Hans = "模型所在的服务，各有地址和密钥来源。"
+zh-Hant = "模型所在的服務，各有位址和金鑰來源。"
+
+[vibe.k_allowed_models]
+en = "Allowed models"
+zh-Hans = "允许的模型"
+zh-Hant = "允許的模型"
+
+[vibe.k_allowed_models_about]
+en = "With any entry here, only matching models can be picked. Write model names, not aliases; * stands for anything."
+zh-Hans = "只要有条目，就只能选用匹配的模型。请填写模型名称而不是别名，* 代表任意内容。"
+zh-Hant = "只要有項目，就只能選用符合的模型。請填寫模型名稱而不是別名，* 代表任意內容。"
+
+[vibe.k_compact_at]
+en = "Compact at"
+zh-Hans = "压缩阈值"
+zh-Hant = "壓縮門檻"
+
+[vibe.k_compact_at_about]
+en = "How full the context gets before Vibe sums it up. It is for models without a limit of their own; most of Mistral's have one."
+zh-Hans = "上下文达到多少时 Vibe 会将其总结压缩。只用于没有自带阈值的模型，而 Mistral 的多数模型都自带。"
+zh-Hant = "上下文達到多少時 Vibe 會將其摘要壓縮。只用於沒有自帶門檻的模型，而 Mistral 的多數模型都自帶。"
+
+[vibe.k_compaction_model]
+en = "Compaction model"
+zh-Hans = "压缩用模型"
+zh-Hant = "壓縮用模型"
+
+[vibe.k_compaction_model_about]
+en = "Sums up long chats in place of the chat's model. It must come from the same provider."
+zh-Hans = "代替对话的模型来总结长对话，必须来自同一提供方。"
+zh-Hant = "代替對話的模型來摘要長對話，必須來自同一供應商。"
+
+[vibe.k_title_model]
+en = "Titles"
+zh-Hans = "标题"
+zh-Hant = "標題"
+
+[vibe.k_title_model_about]
+en = "Writes the titles of chats. Pick Other and type active for the chat's own model."
+zh-Hans = "用于撰写对话标题。选择“其他”并输入 active，即使用对话自己的模型。"
+zh-Hant = "用於撰寫對話標題。選擇「其他」並輸入 active，即使用對話自己的模型。"
+
+[vibe.k_approve_model]
+en = "Smart Approve"
+zh-Hans = "智能审批"
+zh-Hant = "智慧核准"
+
+[vibe.k_approve_model_about]
+en = "Judges each tool call under Smart Approve. A small model is faster and cheaper, a large one judges better."
+zh-Hans = "在智能审批策略下判断每次工具调用。小模型更快更省，大模型判断更准。"
+zh-Hant = "在智慧核准策略下判斷每次工具呼叫。小模型更快更省，大模型判斷更準。"
+
+[vibe.k_vision_model]
+en = "Images"
+zh-Hans = "图片"
+zh-Hant = "圖片"
+
+[vibe.k_vision_model_about]
+en = "Describes images to a model that can't see them. Needed only to use a model from another provider."
+zh-Hans = "为看不了图片的模型描述图片。只有要使用其他提供方的模型时才需要设置。"
+zh-Hant = "為看不了圖片的模型描述圖片。只有要使用其他供應商的模型時才需要設定。"
+
+[vibe.k_policy]
+en = "Default approval policy"
+zh-Hans = "默认审批策略"
+zh-Hant = "預設核准策略"
+
+[vibe.k_policy_about]
+en = "What new chats may do before asking you. The mode menu changes the open chat."
+zh-Hans = "新对话在询问你之前可以做什么。当前对话请用模式菜单切换。"
+zh-Hant = "新對話在詢問你之前可以做什麼。目前對話請用模式選單切換。"
+
+[vibe.k_outside_about]
+en = "What happens when a tool reaches for a path outside the project and the folders you added. Auto Approve skips this check."
+zh-Hans = "工具访问项目和已添加文件夹之外的路径时如何处理。自动批准策略会跳过此检查。"
+zh-Hant = "工具存取專案和已新增資料夾之外的路徑時如何處理。自動核准策略會略過此檢查。"
+
+[vibe.k_timeout]
+en = "Deny unanswered requests after"
+zh-Hans = "未答复的请求在多久后拒绝"
+zh-Hant = "未答覆的請求在多久後拒絕"
+
+[vibe.k_timeout_about]
+en = "The agent then goes on without that call. 0 waits forever. Left alone, only Smart Approve has a limit, of 5 minutes."
+zh-Hans = "之后智能体会跳过该调用继续工作。0 表示一直等待。不设置时，只有智能审批有 5 分钟的时限。"
+zh-Hant = "之後智慧代理會略過該呼叫繼續工作。0 表示一直等待。不設定時，只有智慧核准有 5 分鐘的時限。"
+
+[vibe.k_offer_auto]
+en = "Offer Auto Approve"
+zh-Hans = "提供自动批准策略"
+zh-Hant = "提供自動核准策略"
+
+[vibe.k_offer_auto_about]
+en = "Off takes Auto Approve out of the mode menu, and Skip all approvals stops working."
+zh-Hans = "关闭后，模式菜单中不再有 Auto Approve，“跳过所有审批”也会失效。"
+zh-Hant = "關閉後，模式選單中不再有 Auto Approve，「略過所有核准」也會失效。"
+
+[vibe.k_bypass]
+en = "Skip all approvals"
+zh-Hans = "跳过所有审批"
+zh-Hant = "略過所有核准"
+
+[vibe.k_bypass_about]
+en = "Runs every tool call unasked, whatever policy a chat is on. Lists of denied commands are skipped too."
+zh-Hans = "无论对话使用哪种策略，所有工具调用都直接执行，禁止命令列表也不再检查。"
+zh-Hant = "無論對話使用哪種策略，所有工具呼叫都直接執行，禁止指令清單也不再檢查。"
+
+[vibe.k_agent_about]
+en = "Its instructions, model and tools. For one of your own, pick Other and type its file's name without .toml. With a name that doesn't exist, new chats fail to open."
+zh-Hans = "决定指令、模型和工具。使用自己的智能体时，选择“其他”并输入其文件名（不含 .toml）。填写不存在的名称会使新对话无法打开。"
+zh-Hant = "決定指示、模型和工具。使用自己的智慧代理時，選擇「其他」並輸入其檔案名稱（不含 .toml）。填寫不存在的名稱會使新對話無法開啟。"
+
+[vibe.k_agent_folders]
+en = "More agent folders"
+zh-Hans = "更多智能体文件夹"
+zh-Hant = "更多智慧代理資料夾"
+
+[vibe.k_agent_folders_about]
+en = "Vibe looks for agent files there too, besides ~/.vibe/agents. Write full paths, without ~."
+zh-Hans = "除 ~/.vibe/agents 外，Vibe 也会在这些文件夹中查找智能体文件。请填写完整路径，不要使用 ~。"
+zh-Hant = "除 ~/.vibe/agents 外，Vibe 也會在這些資料夾中尋找智慧代理檔案。請填寫完整路徑，不要使用 ~。"
+
+[vibe.k_subagents_on]
+en = "Use subagents"
+zh-Hans = "使用子智能体"
+zh-Hant = "使用子智慧代理"
+
+[vibe.k_subagents_on_about]
+en = "The agent hands parts of a task to helpers. Off, it works alone."
+zh-Hans = "智能体可以把部分任务交给助手。关闭后它独自工作。"
+zh-Hant = "智慧代理可以把部分任務交給助手。關閉後它獨自工作。"
+
+[vibe.k_running]
+en = "Working at the same time"
+zh-Hans = "同时工作的数量"
+zh-Hant = "同時工作的數量"
+
+[vibe.k_running_about]
+en = "Starting one more fails until another is done."
+zh-Hans = "达到上限后，要等其中一个完成才能再启动。"
+zh-Hant = "達到上限後，要等其中一個完成才能再啟動。"
+
+[vibe.k_alive]
+en = "Open at the same time"
+zh-Hans = "同时保留的数量"
+zh-Hant = "同時保留的數量"
+
+[vibe.k_alive_about]
+en = "Counts waiting ones too. One more closes the one that has waited longest."
+zh-Hans = "等待中的也计算在内。超出时会关闭等待最久的一个。"
+zh-Hant = "等待中的也計算在內。超出時會關閉等待最久的一個。"
+
+[vibe.k_processes]
+en = "Background commands"
+zh-Hans = "后台命令"
+zh-Hant = "背景指令"
+
+[vibe.k_processes_about]
+en = "The agent may leave commands such as a dev server running while it goes on. Off, it waits for each to end."
+zh-Hans = "智能体可以让开发服务器等命令在后台运行，同时继续工作。关闭后，每个命令都要等它结束。"
+zh-Hant = "智慧代理可以讓開發伺服器等指令在背景執行，同時繼續工作。關閉後，每個指令都要等它結束。"
+
+[vibe.k_awake]
+en = "Keep the computer awake"
+zh-Hans = "防止电脑休眠"
+zh-Hant = "防止電腦休眠"
+
+[vibe.k_awake_about]
+en = "While the agent works or waits for you. The display may still turn off, and closing the lid still puts it to sleep."
+zh-Hans = "在智能体工作或等待你时生效。屏幕仍可能关闭，合上盖子仍会休眠。"
+zh-Hant = "在智慧代理工作或等待你時生效。螢幕仍可能關閉，闔上蓋子仍會休眠。"
+
+[vibe.k_permission]
+en = "Tool permissions"
+zh-Hans = "工具权限"
+zh-Hant = "工具權限"
+
+[vibe.k_permission_about]
+en = "The approval policy goes first: Accept Edits runs edit and write_file whatever stands here. A project can make web_fetch stricter, but can't allow it. MCP tools are set in the file, as server_tool."
+zh-Hans = "审批策略优先：在自动接受编辑策略下，无论这里如何设置，edit 和 write_file 都会直接执行。项目设置只能收紧 web_fetch，不能放行。MCP 工具请在文件中设置，名称格式为 server_tool。"
+zh-Hant = "核准策略優先：在自動接受編輯策略下，無論這裡如何設定，edit 和 write_file 都會直接執行。專案設定只能收緊 web_fetch，不能放行。MCP 工具請在檔案中設定，名稱格式為 server_tool。"
+
+[vibe.k_command_time]
+en = "Time limit"
+zh-Hans = "时间限制"
+zh-Hant = "時間限制"
+
+[vibe.k_command_time_about]
+en = "How long a command may run when the agent names no limit."
+zh-Hans = "智能体没有指定时限时，命令最多可以运行多久。"
+zh-Hant = "智慧代理沒有指定時限時，指令最多可以執行多久。"
+
+[vibe.k_commands_allowed]
+en = "Allowed commands"
+zh-Hans = "允许的命令"
+zh-Hant = "允許的指令"
+
+[vibe.k_commands_allowed_about]
+en = "Run unasked, on top of the reading commands Vibe allows by itself. An entry covers every command that starts with it."
+zh-Hans = "免询问执行，是对 Vibe 默认允许的只读命令的补充。每一项适用于所有以它开头的命令。"
+zh-Hant = "免詢問執行，是對 Vibe 預設允許的唯讀指令的補充。每一項適用於所有以它開頭的指令。"
+
+[vibe.k_commands_denied]
+en = "Denied commands"
+zh-Hans = "禁止的命令"
+zh-Hant = "禁止的指令"
+
+[vibe.k_commands_denied_about]
+en = "Never run, except under Auto Approve, which skips this list. The first entry replaces Vibe's own list of interactive programs such as vim and tmux, and a project's list replaces yours: add again what you want to keep."
+zh-Hans = "不会执行，但自动批准策略会跳过此列表。添加第一项后，Vibe 自带的 vim、tmux 等交互程序列表会被替换；项目的列表还会替换你的列表。需要保留的请重新加入。"
+zh-Hant = "不會執行，但自動核准策略會略過此清單。新增第一項後，Vibe 自帶的 vim、tmux 等互動程式清單會被取代；專案的清單還會取代你的清單。需要保留的請重新加入。"
+
+[vibe.k_commands_asked]
+en = "Commands that always ask"
+zh-Hans = "始终询问的命令"
+zh-Hant = "一律詢問的指令"
+
+[vibe.k_commands_asked_about]
+en = "Ask you even when commands are allowed. Only the first word counts: git, not git push. A project's list replaces yours."
+zh-Hans = "即使已允许执行命令，也会询问你。只看第一个词：写 git，而不是 git push。项目的列表会替换你的列表。"
+zh-Hant = "即使已允許執行指令，也會詢問你。只看第一個詞：寫 git，而不是 git push。專案的清單會取代你的清單。"
+
+[vibe.k_fetch]
+en = "Open web pages with"
+zh-Hans = "打开网页的方式"
+zh-Hant = "開啟網頁的方式"
+
+[vibe.k_fetch_about]
+en = "Which tool the agent reads web pages with."
+zh-Hans = "智能体用哪种工具读取网页。"
+zh-Hant = "智慧代理用哪種工具讀取網頁。"
+
+[vibe.k_loopback]
+en = "Open localhost"
+zh-Hans = "允许访问 localhost"
+zh-Hant = "允許存取 localhost"
+
+[vibe.k_loopback_about]
+en = "Lets it open pages your own computer serves, such as a dev server. Only ports 80 and 443 are open unless the file says otherwise."
+zh-Hans = "允许打开本机提供的页面，例如开发服务器。除非在文件中另行设置，否则只能访问 80 和 443 端口。"
+zh-Hant = "允許開啟本機提供的頁面，例如開發伺服器。除非在檔案中另行設定，否則只能存取 80 和 443 連接埠。"
+
+[vibe.k_sites_denied]
+en = "Blocked sites"
+zh-Hans = "禁止的网站"
+zh-Hant = "禁止的網站"
+
+[vibe.k_sites_denied_about]
+en = "Never opened, even when allowed below."
+zh-Hans = "即使在下方允许，也不会打开。"
+zh-Hant = "即使在下方允許，也不會開啟。"
+
+[vibe.k_sites_allowed]
+en = "Allowed sites"
+zh-Hans = "允许的网站"
+zh-Hant = "允許的網站"
+
+[vibe.k_sites_allowed_about]
+en = "With any entry here, only these are opened. **.example.com covers the site and everything under it."
+zh-Hans = "只要有条目，就只打开这些网站。**.example.com 包含该网站及其所有子域名。"
+zh-Hant = "只要有項目，就只開啟這些網站。**.example.com 包含該網站及其所有子網域。"
+
+[vibe.k_hosts_private]
+en = "Internal hosts"
+zh-Hans = "内网主机"
+zh-Hant = "內部主機"
+
+[vibe.k_hosts_private_about]
+en = "Hosts on a private network that may be opened, by name or address range. All others are blocked."
+zh-Hans = "允许访问的内网主机，可填写名称或地址段，其余一律拦截。"
+zh-Hant = "允許存取的內部主機，可填寫名稱或位址範圍，其餘一律攔截。"
+
+[vibe.k_tools_off]
+en = "Tools turned off"
+zh-Hans = "停用的工具"
+zh-Hant = "停用的工具"
+
+[vibe.k_tools_off_about]
+en = "The agent doesn't get these, by name or pattern: web_search, or github_* for all of a server's tools."
+zh-Hans = "智能体无法使用这些工具，可填写名称或通配符：例如 web_search，或用 github_* 表示某个服务器的全部工具。"
+zh-Hant = "智慧代理無法使用這些工具，可填寫名稱或萬用字元：例如 web_search，或用 github_* 表示某個伺服器的全部工具。"
+
+[vibe.k_tools_only]
+en = "Only these tools"
+zh-Hans = "仅使用这些工具"
+zh-Hant = "僅使用這些工具"
+
+[vibe.k_tools_only_about]
+en = "With any entry here, the agent has no other tools."
+zh-Hans = "只要有条目，智能体就没有其他工具可用。"
+zh-Hant = "只要有項目，智慧代理就沒有其他工具可用。"
+
+[vibe.k_mcp_on]
+en = "Allow MCP servers"
+zh-Hans = "允许 MCP 服务器"
+zh-Hant = "允許 MCP 伺服器"
+
+[vibe.k_mcp_on_about]
+en = "Off blocks every server, those of plugins too."
+zh-Hans = "关闭后会阻止所有服务器，包括插件提供的。"
+zh-Hant = "關閉後會阻止所有伺服器，包括外掛提供的。"
+
+[vibe.k_connectors_on]
+en = "Allow Mistral's connectors"
+zh-Hans = "允许 Mistral 连接器"
+zh-Hant = "允許 Mistral 連接器"
+
+[vibe.k_connectors_on_about]
+en = "Services connected to your Mistral account. Off also takes away the connector that searches the web."
+zh-Hans = "已连接到你 Mistral 账户的服务。关闭后，用于网页搜索的连接器也不可用。"
+zh-Hant = "已連接到你 Mistral 帳戶的服務。關閉後，用於網頁搜尋的連接器也無法使用。"
+
+[vibe.k_connectors]
+en = "Single connectors"
+zh-Hans = "单个连接器"
+zh-Hant = "個別連接器"
+
+[vibe.k_connectors_about]
+en = "Turns a connector or some of its tools off."
+zh-Hans = "停用某个连接器或其中的部分工具。"
+zh-Hant = "停用某個連接器或其中的部分工具。"
+
+[vibe.k_skills_off]
+en = "Skills turned off"
+zh-Hans = "停用的技能"
+zh-Hant = "停用的技能"
+
+[vibe.k_skills_off_about]
+en = "By name or pattern. Not used while the list below has entries."
+zh-Hans = "可填写名称或通配符。下方列表有条目时，此列表不起作用。"
+zh-Hant = "可填寫名稱或萬用字元。下方清單有項目時，此清單不起作用。"
+
+[vibe.k_skills_only]
+en = "Only these skills"
+zh-Hans = "仅使用这些技能"
+zh-Hant = "僅使用這些技能"
+
+[vibe.k_skills_only_about]
+en = "With any entry here, no other skill loads."
+zh-Hans = "只要有条目，就不会加载其他技能。"
+zh-Hant = "只要有項目，就不會載入其他技能。"
+
+[vibe.k_skill_folders]
+en = "More skill folders"
+zh-Hans = "更多技能文件夹"
+zh-Hant = "更多技能資料夾"
+
+[vibe.k_skill_folders_about]
+en = "Vibe looks for skills there too, besides ~/.vibe/skills."
+zh-Hans = "除 ~/.vibe/skills 外，Vibe 也会在这些文件夹中查找技能。"
+zh-Hant = "除 ~/.vibe/skills 外，Vibe 也會在這些資料夾中尋找技能。"
+
+[vibe.k_plugins_off]
+en = "Plugins turned off"
+zh-Hans = "停用的插件"
+zh-Hant = "停用的外掛"
+
+[vibe.k_plugins_off_about]
+en = "They stay installed but add nothing to chats."
+zh-Hans = "插件仍保持安装，但不会用于对话。"
+zh-Hant = "外掛仍保持安裝，但不會用於對話。"
+
+[vibe.k_plugins_on]
+en = "Plugins turned on"
+zh-Hans = "启用的插件"
+zh-Hant = "啟用的外掛"
+
+[vibe.k_plugins_on_about]
+en = "For plugins that are off by themselves, or that you turned off for all projects and want in this one."
+zh-Hans = "用于默认停用的插件，或你已对所有项目停用、但想在此项目中使用的插件。"
+zh-Hant = "用於預設停用的外掛，或你已對所有專案停用、但想在此專案中使用的外掛。"
+
+[vibe.k_credit_about]
+en = "Vibe adds a \"Generated by Mistral Vibe\" line and itself as a co-author to the commits it makes."
+zh-Hans = "Vibe 会在它创建的提交中加上“Generated by Mistral Vibe”一行，并把自己列为共同作者。"
+zh-Hant = "Vibe 會在它建立的提交中加上「Generated by Mistral Vibe」一行，並把自己列為共同作者。"
+
+[vibe.k_context_about]
+en = "Tells the model about the Git repository and reads AGENTS.md files. Off leaves out both, your instructions too."
+zh-Hans = "告诉模型 Git 仓库的情况，并读取 AGENTS.md。关闭后两者都不附带，你写的指令也不会生效。"
+zh-Hant = "告訴模型 Git 儲存庫的情況，並讀取 AGENTS.md。關閉後兩者都不附帶，你寫的指示也不會生效。"
+
+[vibe.k_wait]
+en = "Wait for an answer"
+zh-Hans = "等待回答"
+zh-Hant = "等待回答"
+
+[vibe.k_wait_about]
+en = "How long a request to the model may take."
+zh-Hans = "向模型发出的请求最长可以持续多久。"
+zh-Hant = "向模型發出的請求最長可以持續多久。"
+
+[vibe.k_retry]
+en = "Keep retrying for"
+zh-Hans = "持续重试"
+zh-Hant = "持續重試"
+
+[vibe.k_retry_about]
+en = "How long Vibe tries again after a failed request."
+zh-Hans = "请求失败后，Vibe 会在多长时间内反复重试。"
+zh-Hant = "請求失敗後，Vibe 會在多長時間內反覆重試。"
+
+[vibe.k_silence]
+en = "Silence before retrying"
+zh-Hans = "无响应多久后重试"
+zh-Hant = "無回應多久後重試"
+
+[vibe.k_silence_about]
+en = "When an answer stops halfway. 0 waits as long as for an answer to begin."
+zh-Hans = "用于回答中途停住的情况。0 表示与等待回答开始的时间相同。"
+zh-Hant = "用於回答中途停住的情況。0 表示與等待回答開始的時間相同。"
+
+[vibe.k_trust]
+en = "Trust the system's certificates"
+zh-Hans = "信任系统证书"
+zh-Hant = "信任系統憑證"
+
+[vibe.k_trust_about]
+en = "Needed behind a company proxy with a certificate of its own. Off, only the certificates Vibe comes with count."
+zh-Hans = "使用带有自有证书的公司代理时需要开启。关闭后只信任 Vibe 自带的证书。"
+zh-Hant = "使用帶有自有憑證的公司代理時需要開啟。關閉後只信任 Vibe 自帶的憑證。"
+
+[vibe.k_certificate]
+en = "Client certificate"
+zh-Hans = "客户端证书"
+zh-Hant = "用戶端憑證"
+
+[vibe.k_certificate_about]
+en = "A PEM file for servers that ask who you are. The full path, or one that starts with ~."
+zh-Hans = "供要求验证身份的服务器使用的 PEM 文件。填写完整路径，或以 ~ 开头的路径。"
+zh-Hant = "供要求驗證身分的伺服器使用的 PEM 檔案。填寫完整路徑，或以 ~ 開頭的路徑。"
+
+[vibe.k_certificate_key]
+en = "Its private key"
+zh-Hans = "证书私钥"
+zh-Hant = "憑證私鑰"
+
+[vibe.k_certificate_key_about]
+en = "Only when the key is in a file of its own."
+zh-Hans = "仅当私钥在单独的文件中时填写。"
+zh-Hant = "僅當私鑰在單獨的檔案中時填寫。"
+
+[vibe.k_telemetry_about]
+en = "Usage data and crash reports to Mistral. A project can only turn it off."
+zh-Hans = "向 Mistral 发送使用数据和崩溃报告。项目只能将其关闭。"
+zh-Hant = "向 Mistral 傳送使用資料和當機報告。專案只能將其關閉。"
+
+[vibe.k_experiments]
+en = "Take part in Mistral's experiments"
+zh-Hans = "参与 Mistral 的实验"
+zh-Hant = "參與 Mistral 的實驗"
+
+[vibe.k_experiments_about]
+en = "Mistral can try new defaults and features on you. Off keeps to what the release comes with."
+zh-Hans = "Mistral 可以在你这里试用新的默认值和功能。关闭后只使用发布版本自带的设置。"
+zh-Hant = "Mistral 可以在你這裡試用新的預設值和功能。關閉後只使用發佈版本自帶的設定。"
+
+[vibe.k_saved]
+en = "Save chats"
+zh-Hans = "保存对话"
+zh-Hant = "儲存對話"
+
+[vibe.k_saved_about]
+en = "Off, a chat can't be opened again once it is closed."
+zh-Hans = "关闭后，对话一旦关闭就无法再打开。"
+zh-Hant = "關閉後，對話一旦關閉就無法再開啟。"
+
+[vibe.k_titles]
+en = "Write titles"
+zh-Hans = "撰写标题"
+zh-Hant = "撰寫標題"
+
+[vibe.k_titles_about]
+en = "A model names each chat, with two short requests at most. Off, the first message stands in."
+zh-Hans = "由模型为每个对话命名，最多发出两次简短请求。关闭后以第一条消息代替。"
+zh-Hant = "由模型為每個對話命名，最多發出兩次簡短請求。關閉後以第一則訊息代替。"
+
+[vibe.k_saved_in]
+en = "Folder for saved chats"
+zh-Hans = "对话保存位置"
+zh-Hant = "對話儲存位置"
+
+[vibe.k_saved_in_about]
+en = "Chats saved in the old folder are no longer listed."
+zh-Hans = "旧文件夹中保存的对话将不再列出。"
+zh-Hant = "舊資料夾中儲存的對話將不再列出。"
+
+[vibe.k_log]
+en = "Log level"
+zh-Hans = "日志级别"
+zh-Hant = "日誌層級"
+
+[vibe.k_log_about]
+en = "How much Vibe writes to vibe.log in ~/.vibe/logs."
+zh-Hans = "Vibe 向 ~/.vibe/logs 中的 vibe.log 写入多少内容。"
+zh-Hant = "Vibe 向 ~/.vibe/logs 中的 vibe.log 寫入多少內容。"
+
+[vibe.k_traces]
+en = "Export traces"
+zh-Hans = "导出跟踪数据"
+zh-Hant = "匯出追蹤資料"
+
+[vibe.k_traces_about]
+en = "Goes to Mistral unless you name a collector below. Works only while usage data is sent."
+zh-Hans = "如未在下方指定收集器，则发送给 Mistral。仅在开启发送使用数据时有效。"
+zh-Hant = "如未在下方指定收集器，則傳送給 Mistral。僅在開啟傳送使用資料時有效。"
+
+[vibe.k_redaction]
+en = "Remove before export"
+zh-Hans = "导出前移除"
+zh-Hant = "匯出前移除"
+
+[vibe.k_redaction_about]
+en = "What is taken out of the traces before they leave your computer."
+zh-Hans = "跟踪数据离开你的电脑之前，会移除哪些内容。"
+zh-Hant = "追蹤資料離開你的電腦之前，會移除哪些內容。"
+
+[vibe.k_collector]
+en = "Collector address"
+zh-Hans = "收集器地址"
+zh-Hant = "收集器位址"
+
+[vibe.k_collector_about]
+en = "Vibe adds /v1/traces to it."
+zh-Hans = "Vibe 会在其后加上 /v1/traces。"
+zh-Hant = "Vibe 會在其後加上 /v1/traces。"
+
+[vibe.k_prompt]
+en = "System prompt"
+zh-Hans = "系统提示词"
+zh-Hant = "系統提示詞"
+
+[vibe.k_prompt_about]
+en = "For one of your own, pick Other and type its file's name in ~/.vibe/prompts without .md. With a name that doesn't exist, new chats fail to open."
+zh-Hans = "使用自己的提示词时，选择“其他”并输入 ~/.vibe/prompts 中的文件名（不含 .md）。填写不存在的名称会使新对话无法打开。"
+zh-Hant = "使用自己的提示詞時，選擇「其他」並輸入 ~/.vibe/prompts 中的檔案名稱（不含 .md）。填寫不存在的名稱會使新對話無法開啟。"
+
+[vibe.k_answer_cap]
+en = "Longest answer"
+zh-Hans = "回答长度上限"
+zh-Hant = "回答長度上限"
+
+[vibe.k_answer_cap_about]
+en = "Holds for each request of the agent and its subagents. 0 leaves it to the model."
+zh-Hans = "对智能体及其子智能体的每次请求生效。0 表示由模型决定。"
+zh-Hant = "對智慧代理及其子智慧代理的每次請求生效。0 表示由模型決定。"
+
+[vibe.k_summary_cap]
+en = "Longest summary"
+zh-Hans = "摘要长度上限"
+zh-Hant = "摘要長度上限"
+
+[vibe.k_summary_cap_about]
+en = "Holds when a long chat is summed up. 0 leaves it to the model."
+zh-Hans = "在总结长对话时生效。0 表示由模型决定。"
+zh-Hant = "在摘要長對話時生效。0 表示由模型決定。"
+
+[vibe.k_cut_off]
+en = "Retries of cut-off answers"
+zh-Hans = "回答被截断时的重试次数"
+zh-Hant = "回答被截斷時的重試次數"
+
+[vibe.k_cut_off_about]
+en = "An answer that hits the length limit is thrown away and asked for again, shorter. 0 ends the turn instead."
+zh-Hans = "达到长度上限的回答会被丢弃，并要求模型重新给出更短的回答。0 表示直接结束本回合。"
+zh-Hant = "達到長度上限的回答會被捨棄，並要求模型重新給出更短的回答。0 表示直接結束本回合。"
+
+[vibe.v_policy_ask]
+en = "Ask"
+zh-Hans = "询问"
+zh-Hant = "詢問"
+
+[vibe.v_policy_ask_about]
+en = "Asks before edits and commands"
+zh-Hans = "编辑和执行命令前都会询问"
+zh-Hant = "編輯和執行指令前都會詢問"
+
+[vibe.v_policy_edits]
+en = "Accept Edits"
+zh-Hans = "自动接受编辑"
+zh-Hant = "自動接受編輯"
+
+[vibe.v_policy_edits_about]
+en = "Edits files unasked and asks for the rest"
+zh-Hans = "免询问编辑文件，其他操作仍会询问"
+zh-Hant = "免詢問編輯檔案，其他操作仍會詢問"
+
+[vibe.v_policy_smart]
+en = "Smart Approve"
+zh-Hans = "智能审批"
+zh-Hant = "智慧核准"
+
+[vibe.v_policy_smart_about]
+en = "A model runs what looks safe and asks about the rest. Picking it here also adds it to the mode menu"
+zh-Hans = "由模型判断，看起来安全的直接执行，其余询问你。在这里选用后，模式菜单中也会出现它"
+zh-Hant = "由模型判斷，看起來安全的直接執行，其餘詢問你。在這裡選用後，模式選單中也會出現它"
+
+[vibe.v_policy_auto]
+en = "Auto Approve"
+zh-Hans = "自动批准"
+zh-Hant = "自動核准"
+
+[vibe.v_policy_auto_about]
+en = "Runs everything unasked, skipping denied commands and the check on outside paths"
+zh-Hans = "免询问执行一切操作，并跳过禁止命令和项目外路径的检查"
+zh-Hant = "免詢問執行一切操作，並略過禁止指令和專案外路徑的檢查"
+
+[vibe.v_agent_default]
+en = "Vibe's own"
+zh-Hans = "Vibe 自带"
+zh-Hant = "Vibe 自帶"
+
+[vibe.v_fetch_auto]
+en = "Automatic"
+zh-Hans = "自动"
+zh-Hant = "自動"
+
+[vibe.v_fetch_auto_about]
+en = "Mistral's connector when it is ready, else your computer"
+zh-Hans = "Mistral 连接器可用时使用它，否则由本机打开"
+zh-Hant = "Mistral 連接器可用時使用它，否則由本機開啟"
+
+[vibe.v_fetch_local]
+en = "Your computer"
+zh-Hans = "本机"
+zh-Hant = "本機"
+
+[vibe.v_fetch_connector]
+en = "Mistral's connector"
+zh-Hans = "Mistral 连接器"
+zh-Hant = "Mistral 連接器"
+
+[vibe.v_fetch_off]
+en = "Not at all"
+zh-Hans = "不打开网页"
+zh-Hant = "不開啟網頁"
+
+[vibe.v_debug]
+en = "Everything"
+zh-Hans = "全部"
+zh-Hant = "全部"
+
+[vibe.v_info]
+en = "Normal events"
+zh-Hans = "常规事件"
+zh-Hant = "一般事件"
+
+[vibe.v_warning]
+en = "Warnings and errors"
+zh-Hans = "警告和错误"
+zh-Hant = "警告和錯誤"
+
+[vibe.v_error]
+en = "Errors"
+zh-Hans = "错误"
+zh-Hant = "錯誤"
+
+[vibe.v_critical]
+en = "Fatal errors only"
+zh-Hans = "仅严重错误"
+zh-Hant = "僅嚴重錯誤"
+
+[vibe.v_redact_values]
+en = "Sensitive values"
+zh-Hans = "敏感值"
+zh-Hant = "敏感值"
+
+[vibe.v_redact_all]
+en = "Every field that may hold them"
+zh-Hans = "可能包含敏感值的所有字段"
+zh-Hant = "可能包含敏感值的所有欄位"
+
+[vibe.v_redact_nothing]
+en = "Nothing"
+zh-Hans = "不移除"
+zh-Hant = "不移除"
+
+[vibe.v_prompt_own]
+en = "Vibe's own"
+zh-Hans = "Vibe 自带"
+zh-Hant = "Vibe 自帶"
+
+[vibe.unit_seconds]
+en = "seconds"
+zh-Hans = "秒"
+zh-Hant = "秒"
+
+[vibe.why_command_time]
+en = "A longest time limit is set in the file. Change the two together there."
+zh-Hans = "文件中设置了最长时限，请在文件中一并修改这两项。"
+zh-Hant = "檔案中設定了最長時限，請在檔案中一併修改這兩項。"
+
+[vibe.risk_tool]
+en = "Runs without asking you"
+zh-Hans = "直接执行，不再询问你"
+zh-Hant = "直接執行，不再詢問你"
+
+[vibe.risk_traces]
+en = "Prompts, answers and tool output leave your computer"
+zh-Hans = "提示词、回答和工具输出会离开你的电脑"
+zh-Hant = "提示詞、回答和工具輸出會離開你的電腦"
+
+[vibe.risk_unredacted]
+en = "Passwords and keys in the traces are sent along"
+zh-Hans = "跟踪数据中的密码和密钥也会一并发送"
+zh-Hant = "追蹤資料中的密碼和金鑰也會一併傳送"
+
+[vibe.risk_loopback]
+en = "Pages can reach services on your computer that others can't"
+zh-Hans = "智能体可以访问仅对本机开放的服务"
+zh-Hant = "智慧代理可以存取僅對本機開放的服務"
+
+[vibe.k_updates_about]
+en = "Off, Tern no longer updates Vibe by itself, and Vibe in a terminal doesn't look for a new version either."
+zh-Hans = "关闭后，Tern 不再自动更新 Vibe，终端中的 Vibe 也不会检查新版本。"
+zh-Hant = "關閉後，Tern 不再自動更新 Vibe，終端機中的 Vibe 也不會檢查新版本。"

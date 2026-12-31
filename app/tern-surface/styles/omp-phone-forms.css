@@ -205,6 +205,10 @@
 				padding-left: 4px;
 				font-size: 13px;
 			}
+			.pf-sec-h {
+				padding: 0 4px;
+				font-size: 13px;
+			}
 			.pf-row {
 				min-height: 56px;
 				gap: 10px 14px;

@@ -1,0 +1,974 @@
+[copilot.page_model]
+en = "Model"
+zh-Hans = "模型"
+zh-Hant = "模型"
+
+[copilot.page_behavior]
+en = "Behavior"
+zh-Hans = "行为"
+zh-Hant = "行為"
+
+[copilot.page_subagents]
+en = "Subagents & workflows"
+zh-Hans = "子智能体与工作流"
+zh-Hant = "子智慧代理與工作流程"
+
+[copilot.page_capabilities]
+en = "Capabilities"
+zh-Hans = "能力扩展"
+zh-Hant = "能力擴充"
+
+[copilot.page_sandbox]
+en = "Sandbox"
+zh-Hans = "沙盒"
+zh-Hant = "沙盒"
+
+[copilot.page_access]
+en = "Sandbox: files & network"
+zh-Hans = "沙盒：文件与网络"
+zh-Hant = "沙盒：檔案與網路"
+
+[copilot.page_system]
+en = "System"
+zh-Hans = "系统"
+zh-Hant = "系統"
+
+[copilot.page_maintenance]
+en = "Maintenance"
+zh-Hans = "维护"
+zh-Hant = "維護"
+
+[copilot.sec_plan]
+en = "Plan mode"
+zh-Hans = "计划模式"
+zh-Hant = "計畫模式"
+
+[copilot.sec_plan_about]
+en = "What Copilot plans with. It goes back to the chat's own model when it leaves plan mode."
+zh-Hans = "Copilot 制定计划时使用的模型。离开计划模式后，恢复使用对话自己的模型。"
+zh-Hant = "Copilot 制定計畫時使用的模型。離開計畫模式後，恢復使用對話自己的模型。"
+
+[copilot.sec_tools]
+en = "Tools"
+zh-Hans = "工具"
+zh-Hant = "工具"
+
+[copilot.sec_sessions]
+en = "Session management tools"
+zh-Hans = "会话管理工具"
+zh-Hant = "工作階段管理工具"
+
+[copilot.sec_workflows]
+en = "Dynamic workflows"
+zh-Hans = "动态工作流"
+zh-Hant = "動態工作流程"
+
+[copilot.sec_workflows_about]
+en = "Programs that put many subagents to work on one task. They need experimental features, on the Maintenance page."
+zh-Hans = "让多个子智能体协作完成一项任务的程序。需要先在“维护”页打开实验功能。"
+zh-Hant = "讓多個子智慧代理協作完成一項任務的程式。需要先在「維護」頁開啟實驗功能。"
+
+[copilot.sec_plugins]
+en = "Plugins"
+zh-Hans = "插件"
+zh-Hant = "外掛"
+
+[copilot.sec_servers]
+en = "GitHub and built-in MCP servers"
+zh-Hans = "GitHub 与内置 MCP 服务器"
+zh-Hant = "GitHub 與內建 MCP 伺服器"
+
+[copilot.sec_agents]
+en = "Custom agents"
+zh-Hans = "自定义智能体"
+zh-Hant = "自訂智慧代理"
+
+[copilot.sec_hooks]
+en = "Hooks"
+zh-Hans = "钩子"
+zh-Hant = "掛鉤"
+
+[copilot.sec_trust]
+en = "Trust & access"
+zh-Hans = "信任与访问"
+zh-Hant = "信任與存取"
+
+[copilot.sec_inside]
+en = "What else runs inside"
+zh-Hans = "同样在沙盒内运行的程序"
+zh-Hant = "同樣在沙盒內執行的程式"
+
+[copilot.sec_credentials]
+en = "Credentials"
+zh-Hans = "凭据"
+zh-Hant = "憑證"
+
+[copilot.sec_credentials_about]
+en = "Commands get a placeholder, and a local proxy puts the real sign-in into requests to the right host."
+zh-Hans = "命令只拿到占位符，由本地代理在发往对应主机的请求中填入真正的凭据。"
+zh-Hant = "指令只拿到預留位置，由本機代理在傳往對應主機的請求中填入真正的憑證。"
+
+[copilot.sec_files]
+en = "Files"
+zh-Hans = "文件"
+zh-Hant = "檔案"
+
+[copilot.sec_files_about]
+en = "Paths can be absolute, start with ~/ or be relative to the project."
+zh-Hans = "路径可以是绝对路径、以 ~/ 开头，或相对于项目。"
+zh-Hant = "路徑可以是絕對路徑、以 ~/ 開頭，或相對於專案。"
+
+[copilot.sec_network]
+en = "Network"
+zh-Hans = "网络"
+zh-Hant = "網路"
+
+[copilot.sec_git]
+en = "Git"
+zh-Hans = "Git"
+zh-Hant = "Git"
+
+[copilot.sec_shell]
+en = "Shell"
+zh-Hans = "Shell"
+zh-Hant = "Shell"
+
+[copilot.sec_sharing]
+en = "Session sharing"
+zh-Hans = "会话分享"
+zh-Hant = "工作階段分享"
+
+[copilot.sec_telemetry]
+en = "OpenTelemetry content"
+zh-Hans = "OpenTelemetry 内容"
+zh-Hant = "OpenTelemetry 內容"
+
+[copilot.sec_telemetry_about]
+en = "What goes into the data you have Copilot export to a monitoring system of your own. That export is off unless you set it up."
+zh-Hans = "你让 Copilot 导出到自有监控系统的数据中包含哪些内容。未自行配置时不会导出。"
+zh-Hant = "你讓 Copilot 匯出到自有監控系統的資料中包含哪些內容。未自行設定時不會匯出。"
+
+[copilot.k_model_about]
+en = "What new chats run on. Auto lets Copilot choose for each task. A project's choice counts once you trust the folder."
+zh-Hans = "新对话使用的模型。选 Auto 则由 Copilot 按任务选择。项目中的设置在你信任该文件夹后才生效。"
+zh-Hant = "新對話使用的模型。選 Auto 則由 Copilot 按任務選擇。專案中的設定在你信任該資料夾後才生效。"
+
+[copilot.k_effort_about]
+en = "How long the model thinks before it answers. A level the model doesn't have falls back to its own default."
+zh-Hans = "模型在回答前思考多久。模型不支持所选强度时，使用它自己的默认值。"
+zh-Hant = "模型在回答前思考多久。模型不支援所選強度時，使用它自己的預設值。"
+
+[copilot.k_auto_tier]
+en = "What Auto favors"
+zh-Hans = "Auto 的侧重"
+zh-Hant = "Auto 的側重"
+
+[copilot.k_auto_tier_about]
+en = "Which models Copilot picks while the model is Auto."
+zh-Hans = "模型设为 Auto 时，Copilot 倾向选择哪类模型。"
+zh-Hant = "模型設為 Auto 時，Copilot 傾向選擇哪類模型。"
+
+[copilot.k_summary_about]
+en = "How much of the model's thinking you get to read. Off hides it; the model still thinks."
+zh-Hans = "你能看到多少模型的思考内容。关闭只是不显示，模型仍会思考。"
+zh-Hant = "你能看到多少模型的思考內容。關閉只是不顯示，模型仍會思考。"
+
+[copilot.k_plan_model]
+en = "Model for plans"
+zh-Hans = "计划模式的模型"
+zh-Hant = "計畫模式的模型"
+
+[copilot.k_plan_model_about]
+en = "Unset, plans come from the chat's own model."
+zh-Hans = "未设置时，由对话自己的模型制定计划。"
+zh-Hant = "未設定時，由對話自己的模型制定計畫。"
+
+[copilot.k_plan_effort]
+en = "Effort for plans"
+zh-Hans = "计划模式的思考强度"
+zh-Hant = "計畫模式的思考強度"
+
+[copilot.k_plan_effort_about]
+en = "Unset, the model's own default counts, not the chat's effort."
+zh-Hans = "未设置时使用模型自己的默认值，不沿用对话的思考强度。"
+zh-Hant = "未設定時使用模型自己的預設值，不沿用對話的思考強度。"
+
+[copilot.k_questions_about]
+en = "Copilot stops to ask in a form when a choice is yours. Off, it can still ask in its replies."
+zh-Hans = "需要你做选择时，Copilot 会停下来用表单提问。关闭后，它仍可在回复中提问。"
+zh-Hant = "需要你做選擇時，Copilot 會停下來用表單提問。關閉後，它仍可在回覆中提問。"
+
+[copilot.k_memory]
+en = "Copilot Memory"
+zh-Hans = "Copilot Memory"
+zh-Hant = "Copilot Memory"
+
+[copilot.k_memory_about]
+en = "Copilot remembers facts from one chat to the next. What it learns about a repository is kept on GitHub and shared with everyone who uses Memory there."
+zh-Hans = "Copilot 会跨对话记住信息。它对代码仓库的了解保存在 GitHub 上，并与在该仓库使用 Memory 的所有人共享。"
+zh-Hant = "Copilot 會跨對話記住資訊。它對程式碼儲存庫的了解儲存在 GitHub 上，並與在該儲存庫使用 Memory 的所有人共用。"
+
+[copilot.k_auto_on_limit]
+en = "Switch to Auto at a rate limit"
+zh-Hans = "达到速率限制时改用 Auto"
+zh-Hant = "達到速率限制時改用 Auto"
+
+[copilot.k_auto_on_limit_about]
+en = "Copilot changes to the Auto model and tries again instead of stopping. Models from your own provider are left alone."
+zh-Hans = "Copilot 会改用 Auto 模型重试，而不是停下。不影响你自己接入的模型。"
+zh-Hant = "Copilot 會改用 Auto 模型重試，而不是停下。不影響你自己接入的模型。"
+
+[copilot.k_stay_autopilot]
+en = "Stay in autopilot"
+zh-Hans = "保持 Autopilot 模式"
+zh-Hant = "保持 Autopilot 模式"
+
+[copilot.k_stay_autopilot_about]
+en = "After a task is done, your next message runs in autopilot too. Off, the chat goes back to the normal mode."
+zh-Hans = "任务完成后，你的下一条消息仍以 Autopilot 执行。关闭后，对话会回到普通模式。"
+zh-Hant = "任務完成後，你的下一則訊息仍以 Autopilot 執行。關閉後，對話會回到一般模式。"
+
+[copilot.k_tool_search]
+en = "Load tools when needed"
+zh-Hans = "按需加载工具"
+zh-Hant = "按需載入工具"
+
+[copilot.k_tool_search_about]
+en = "Copilot looks tools up when it needs them, which leaves more room in the context. The default depends on the model."
+zh-Hans = "Copilot 在需要时才查找工具，为上下文留出更多空间。默认值取决于模型。"
+zh-Hant = "Copilot 在需要時才尋找工具，為上下文留出更多空間。預設值取決於模型。"
+
+[copilot.k_tool_programs]
+en = "Call tools from programs"
+zh-Hans = "用程序调用工具"
+zh-Hant = "用程式呼叫工具"
+
+[copilot.k_tool_programs_about]
+en = "Copilot can write a short program that calls several tools in one go."
+zh-Hans = "Copilot 可以编写一小段程序，一次调用多个工具。"
+zh-Hant = "Copilot 可以編寫一小段程式，一次呼叫多個工具。"
+
+[copilot.k_context_tools]
+en = "Let Copilot manage its context"
+zh-Hans = "让 Copilot 管理上下文"
+zh-Hant = "讓 Copilot 管理上下文"
+
+[copilot.k_context_tools_about]
+en = "It can see how much room is left and start over with a fresh context."
+zh-Hans = "它可以查看剩余空间，并以全新的上下文重新开始。"
+zh-Hant = "它可以檢視剩餘空間，並以全新的上下文重新開始。"
+
+[copilot.k_images]
+en = "Create images"
+zh-Hans = "生成图像"
+zh-Hant = "產生圖像"
+
+[copilot.k_images_about]
+en = "Copilot can create and edit images where your plan has it."
+zh-Hans = "在你的套餐支持时，Copilot 可以生成和编辑图像。"
+zh-Hant = "在你的方案支援時，Copilot 可以產生和編輯圖像。"
+
+[copilot.k_watermark]
+en = "Label images as made with AI"
+zh-Hans = "为图像添加 AI 标记"
+zh-Hant = "為圖像加上 AI 標記"
+
+[copilot.k_watermark_about]
+en = "Asks for a visible label on the images it creates."
+zh-Hans = "要求在生成的图像上加上可见标记。"
+zh-Hant = "要求在產生的圖像上加上可見標記。"
+
+[copilot.k_session_tools]
+en = "Work with your other sessions"
+zh-Hans = "使用你的其他会话"
+zh-Hant = "使用你的其他工作階段"
+
+[copilot.k_session_tools_about]
+en = "Copilot can list, start, message and close other Copilot sessions on this computer."
+zh-Hans = "Copilot 可以列出、启动、关闭这台电脑上的其他 Copilot 会话，并向它们发送消息。"
+zh-Hant = "Copilot 可以列出、啟動、關閉這台電腦上的其他 Copilot 工作階段，並向它們傳送訊息。"
+
+[copilot.k_directory_tool]
+en = "Change the working folder"
+zh-Hans = "切换工作文件夹"
+zh-Hant = "切換工作資料夾"
+
+[copilot.k_directory_tool_about]
+en = "Copilot can move its tools to another folder, such as a worktree, in the middle of a chat."
+zh-Hans = "Copilot 可以在对话中途把工具切换到另一个文件夹，例如某个工作树。"
+zh-Hant = "Copilot 可以在對話中途把工具切換到另一個資料夾，例如某個工作樹。"
+
+[copilot.k_agents_each]
+en = "Settings of each subagent"
+zh-Hans = "各子智能体的设置"
+zh-Hant = "各子智慧代理的設定"
+
+[copilot.k_agents_each_about]
+en = "A model, an effort and a context size for each one, by its name. They stand in the file."
+zh-Hans = "按名称为每个子智能体指定模型、思考强度和上下文大小，在文件中设置。"
+zh-Hant = "按名稱為每個子智慧代理指定模型、思考強度和上下文大小，在檔案中設定。"
+
+[copilot.k_concurrency]
+en = "Subagents at once"
+zh-Hans = "同时运行的子智能体"
+zh-Hant = "同時執行的子智慧代理"
+
+[copilot.k_concurrency_about]
+en = "At most 32. Your plan sets the default, and only plans billed by usage go by this."
+zh-Hans = "最多 32 个。默认值由套餐决定，仅按用量计费的套餐会采用此设置。"
+zh-Hant = "最多 32 個。預設值由方案決定，僅按用量計費的方案會採用此設定。"
+
+[copilot.k_depth]
+en = "Levels of subagents"
+zh-Hans = "子智能体层数"
+zh-Hant = "子智慧代理層數"
+
+[copilot.k_depth_about]
+en = "How deep subagents may start subagents of their own. Only plans billed by usage go by this."
+zh-Hans = "子智能体可以逐层启动多少层子智能体。仅按用量计费的套餐会采用此设置。"
+zh-Hant = "子智慧代理可以逐層啟動多少層子智慧代理。僅按用量計費的方案會採用此設定。"
+
+[copilot.k_agents_context]
+en = "Let subagents manage their context"
+zh-Hans = "让子智能体管理上下文"
+zh-Hant = "讓子智慧代理管理上下文"
+
+[copilot.k_agents_context_about]
+en = "They can see how much room is left and start over with a fresh context."
+zh-Hans = "它们可以查看剩余空间，并以全新的上下文重新开始。"
+zh-Hant = "它們可以檢視剩餘空間，並以全新的上下文重新開始。"
+
+[copilot.k_agents_off]
+en = "Subagents turned off"
+zh-Hans = "已停用的子智能体"
+zh-Hant = "已停用的子智慧代理"
+
+[copilot.k_agents_off_about]
+en = "Copilot hands them no work. The built-in ones include explore, task, research, code-review and rubber-duck."
+zh-Hans = "Copilot 不会把工作交给它们。内置的有 explore、task、research、code-review 和 rubber-duck 等。"
+zh-Hant = "Copilot 不會把工作交給它們。內建的有 explore、task、research、code-review 和 rubber-duck 等。"
+
+[copilot.k_runs]
+en = "Workflows at once"
+zh-Hans = "同时运行的工作流"
+zh-Hant = "同時執行的工作流程"
+
+[copilot.k_runs_about]
+en = "How many may run at the same time."
+zh-Hans = "最多可同时运行的工作流数量。"
+zh-Hant = "最多可同時執行的工作流程數量。"
+
+[copilot.k_run_at_once]
+en = "Subagents at once in a workflow"
+zh-Hans = "每个工作流同时运行的子智能体"
+zh-Hant = "每個工作流程同時執行的子智慧代理"
+
+[copilot.k_run_at_once_about]
+en = "For workflows that set no limit of their own."
+zh-Hans = "用于自身没有设定上限的工作流。"
+zh-Hant = "用於自身沒有設定上限的工作流程。"
+
+[copilot.k_run_total]
+en = "Subagents in all in a workflow"
+zh-Hans = "每个工作流的子智能体总数"
+zh-Hant = "每個工作流程的子智慧代理總數"
+
+[copilot.k_run_total_about]
+en = "For workflows that set no limit of their own. Unset, there is none."
+zh-Hans = "用于自身没有设定上限的工作流。未设置时不限。"
+zh-Hant = "用於自身沒有設定上限的工作流程。未設定時不限。"
+
+[copilot.k_run_time]
+en = "Time limit of a workflow"
+zh-Hans = "工作流时间上限"
+zh-Hant = "工作流程時間上限"
+
+[copilot.k_run_time_about]
+en = "Counts the time it is at work. Unset, there is no limit."
+zh-Hans = "按实际运行时间计算。未设置时不限。"
+zh-Hant = "按實際執行時間計算。未設定時不限。"
+
+[copilot.k_run_credits]
+en = "AI credits a workflow may use"
+zh-Hans = "工作流可用的 AI 点数"
+zh-Hant = "工作流程可用的 AI 點數"
+
+[copilot.k_run_credits_about]
+en = "A soft limit: a run can go a little over it. Unset, there is none."
+zh-Hans = "这是软上限，可能会略微超出。未设置时不限。"
+zh-Hant = "這是軟上限，可能會略微超出。未設定時不限。"
+
+[copilot.k_marketplaces]
+en = "Plugin marketplaces"
+zh-Hans = "插件市场"
+zh-Hant = "外掛市集"
+
+[copilot.k_marketplaces_about]
+en = "Where plugins come from, besides the built-in awesome-copilot."
+zh-Hans = "除内置的 awesome-copilot 之外的插件来源。"
+zh-Hant = "除內建的 awesome-copilot 之外的外掛來源。"
+
+[copilot.k_plugins]
+en = "Plugins on and off"
+zh-Hans = "插件开关"
+zh-Hant = "外掛開關"
+
+[copilot.k_plugins_about]
+en = "By name@marketplace. In a file the project shares, Copilot installs missing ones for everybody who trusts the folder."
+zh-Hans = "按 名称@市场 填写。写在项目共享文件中时，Copilot 会为信任该文件夹的每个人安装缺少的插件。"
+zh-Hant = "按 名稱@市集 填寫。寫在專案共用檔案中時，Copilot 會為信任該資料夾的每個人安裝缺少的外掛。"
+
+[copilot.k_github_all]
+en = "All GitHub tools"
+zh-Hans = "全部 GitHub 工具"
+zh-Hant = "全部 GitHub 工具"
+
+[copilot.k_github_all_about]
+en = "Copilot starts with a smaller set. More tools take more of the context."
+zh-Hans = "Copilot 默认只启用其中一部分。工具越多，占用的上下文越多。"
+zh-Hant = "Copilot 預設只啟用其中一部分。工具越多，佔用的上下文越多。"
+
+[copilot.k_github_sets]
+en = "More GitHub toolsets"
+zh-Hans = "更多 GitHub 工具集"
+zh-Hant = "更多 GitHub 工具集"
+
+[copilot.k_github_sets_about]
+en = "Added to the ones Copilot starts with. all turns every toolset on."
+zh-Hans = "在默认工具之外添加。填 all 会启用所有工具集。"
+zh-Hant = "在預設工具之外新增。填 all 會啟用所有工具集。"
+
+[copilot.k_servers_off]
+en = "MCP servers turned off"
+zh-Hans = "已停用的 MCP 服务器"
+zh-Hant = "已停用的 MCP 伺服器"
+
+[copilot.k_servers_off_about]
+en = "They stay set up but don't start. Copilot's own GitHub server is github-mcp-server."
+zh-Hans = "保留配置但不启动。Copilot 自带的 GitHub 服务器名为 github-mcp-server。"
+zh-Hant = "保留設定但不啟動。Copilot 自帶的 GitHub 伺服器名為 github-mcp-server。"
+
+[copilot.k_servers_on]
+en = "Built-in MCP servers turned on"
+zh-Hans = "已启用的内置 MCP 服务器"
+zh-Hant = "已啟用的內建 MCP 伺服器"
+
+[copilot.k_servers_on_about]
+en = "For those that come with Copilot and are off until you ask for them."
+zh-Hans = "用于 Copilot 自带、默认关闭的服务器。"
+zh-Hant = "用於 Copilot 自帶、預設關閉的伺服器。"
+
+[copilot.k_skills_off]
+en = "Skills turned off"
+zh-Hans = "已停用的技能"
+zh-Hant = "已停用的技能"
+
+[copilot.k_skills_off_about]
+en = "Copilot can't use them, and they have no command. A plugin's skill is plugin:skill."
+zh-Hans = "Copilot 无法使用它们，也没有对应的命令。插件中的技能写作 plugin:skill。"
+zh-Hant = "Copilot 無法使用它們，也沒有對應的指令。外掛中的技能寫作 plugin:skill。"
+
+[copilot.k_skill_folders]
+en = "More skill folders"
+zh-Hans = "更多技能文件夹"
+zh-Hant = "更多技能資料夾"
+
+[copilot.k_skill_folders_about]
+en = "Copilot looks for skills there too."
+zh-Hans = "Copilot 也会在其中查找技能。"
+zh-Hant = "Copilot 也會在其中尋找技能。"
+
+[copilot.k_skills_ignored]
+en = "Skill folders to ignore"
+zh-Hans = "忽略的技能文件夹"
+zh-Hant = "忽略的技能資料夾"
+
+[copilot.k_skills_ignored_about]
+en = "Nothing in them is loaded, wherever they are."
+zh-Hans = "无论位于何处，其中的技能都不会加载。"
+zh-Hant = "無論位於何處，其中的技能都不會載入。"
+
+[copilot.k_local_agents]
+en = "Only agents on this computer"
+zh-Hans = "仅使用本机的智能体"
+zh-Hant = "僅使用本機的智慧代理"
+
+[copilot.k_local_agents_about]
+en = "Leaves out the custom agents of your organization and enterprise."
+zh-Hans = "不使用你所在组织和企业提供的自定义智能体。"
+zh-Hant = "不使用你所在組織和企業提供的自訂智慧代理。"
+
+[copilot.k_hooks_on]
+en = "Run hooks"
+zh-Hans = "运行钩子"
+zh-Hant = "執行掛鉤"
+
+[copilot.k_hooks_on_about]
+en = "Off stops yours, the project's and those of plugins. A project's file can turn yours off too. Hooks your organization requires still run."
+zh-Hans = "关闭后，你自己的、项目的和插件的钩子都会停用。项目文件也能停用你自己的钩子。组织要求的钩子仍会运行。"
+zh-Hant = "關閉後，你自己的、專案的和外掛的掛鉤都會停用。專案檔案也能停用你自己的掛鉤。組織要求的掛鉤仍會執行。"
+
+[copilot.k_hooks]
+en = "Hooks"
+zh-Hans = "钩子"
+zh-Hant = "掛鉤"
+
+[copilot.k_hooks_about]
+en = "Commands that run at set moments, such as before a tool is used."
+zh-Hans = "在特定时刻运行的命令，例如使用工具之前。"
+zh-Hant = "在特定時刻執行的指令，例如使用工具之前。"
+
+[copilot.k_allow_all]
+en = "Allow All mode"
+zh-Hans = "“全部允许”模式"
+zh-Hant = "「全部允許」模式"
+
+[copilot.k_allow_all_about]
+en = "Block it so that no chat can be switched to run everything unasked."
+zh-Hans = "禁用后，任何对话都不能切换为免询问执行一切操作。"
+zh-Hant = "停用後，任何對話都不能切換為免詢問執行一切操作。"
+
+[copilot.k_assisted]
+en = "Advice for assisted permissions"
+zh-Hans = "辅助权限的审查说明"
+zh-Hant = "輔助權限的審查說明"
+
+[copilot.k_assisted_about]
+en = "Your own words to the model that decides what goes on without asking you. Only counts while a chat uses assisted permissions."
+zh-Hans = "写给负责判断哪些操作可免询问的模型。仅在对话使用辅助权限时有效。"
+zh-Hant = "寫給負責判斷哪些操作可免詢問的模型。僅在對話使用輔助權限時有效。"
+
+[copilot.k_token_plain]
+en = "Keep the sign-in in a plain file"
+zh-Hans = "以明文保存登录凭据"
+zh-Hant = "以明文儲存登入憑證"
+
+[copilot.k_token_plain_about]
+en = "For computers without a system keychain."
+zh-Hans = "用于没有系统钥匙串的电脑。"
+zh-Hant = "用於沒有系統鑰匙圈的電腦。"
+
+[copilot.k_urls_allowed]
+en = "Websites to open unasked"
+zh-Hans = "免询问访问的网站"
+zh-Hant = "免詢問存取的網站"
+
+[copilot.k_urls_allowed_about]
+en = "A domain, a full address, or *.github.com for its subdomains. Sites you allow for good in a chat land here."
+zh-Hans = "可填域名、完整网址，或用 *.github.com 表示其子域名。你在对话中永久允许的网站也会加到这里。"
+zh-Hant = "可填網域、完整網址，或用 *.github.com 表示其子網域。你在對話中永久允許的網站也會加到這裡。"
+
+[copilot.k_urls_denied]
+en = "Blocked websites"
+zh-Hans = "禁止访问的网站"
+zh-Hant = "禁止存取的網站"
+
+[copilot.k_urls_denied_about]
+en = "Blocked even where an allowed one would match."
+zh-Hans = "即使与允许的网站匹配，也会被禁止。"
+zh-Hant = "即使與允許的網站相符，也會被禁止。"
+
+[copilot.k_sandbox_on_about]
+en = "What Copilot runs reaches only the files and hosts you let it."
+zh-Hans = "Copilot 运行的程序只能访问你允许的文件和主机。"
+zh-Hant = "Copilot 執行的程式只能存取你允許的檔案和主機。"
+
+[copilot.k_sandbox_leave_about]
+en = "Copilot may ask you to let a blocked command run outside. Off, the command stays blocked."
+zh-Hans = "命令被拦下时，Copilot 可以请你允许它在沙盒外运行。关闭后，命令会一直被拦下。"
+zh-Hant = "指令被攔下時，Copilot 可以請你允許它在沙盒外執行。關閉後，指令會一直被攔下。"
+
+[copilot.k_inside_mcp]
+en = "MCP servers"
+zh-Hans = "MCP 服务器"
+zh-Hant = "MCP 伺服器"
+
+[copilot.k_inside_mcp_about]
+en = "They get the same file and network rules. Turn it off when a server can't work inside; it counts for all of them."
+zh-Hans = "采用相同的文件和网络规则。如果某个服务器在沙盒内无法工作可以关闭，此设置对所有服务器生效。"
+zh-Hant = "採用相同的檔案和網路規則。如果某個伺服器在沙盒內無法運作可以關閉，此設定對所有伺服器生效。"
+
+[copilot.k_inside_lsp]
+en = "Language servers"
+zh-Hans = "语言服务器"
+zh-Hant = "語言伺服器"
+
+[copilot.k_inside_lsp_about]
+en = "They get the same file and network rules, all of them or none."
+zh-Hans = "采用相同的文件和网络规则，对所有语言服务器统一生效。"
+zh-Hant = "採用相同的檔案和網路規則，對所有語言伺服器統一生效。"
+
+[copilot.k_inside_extensions]
+en = "Extensions"
+zh-Hans = "扩展"
+zh-Hant = "擴充功能"
+
+[copilot.k_inside_extensions_about]
+en = "Programs that extensions of Copilot start."
+zh-Hans = "Copilot 扩展启动的程序。"
+zh-Hant = "Copilot 擴充功能啟動的程式。"
+
+[copilot.k_computer_outside]
+en = "Computer Use outside the sandbox"
+zh-Hans = "在沙盒外运行 Computer Use"
+zh-Hant = "在沙盒外執行 Computer Use"
+
+[copilot.k_computer_outside_about]
+en = "Computer Use is off while MCP servers run in the sandbox, unless you turn this on."
+zh-Hans = "MCP 服务器在沙盒内运行时，Computer Use 不可用，除非打开此项。"
+zh-Hant = "MCP 伺服器在沙盒內執行時，Computer Use 無法使用，除非開啟此項。"
+
+[copilot.k_auth_git]
+en = "Sign in with Git"
+zh-Hans = "Git 登录"
+zh-Hant = "Git 登入"
+
+[copilot.k_auth_git_about]
+en = "Lets git push and pull over HTTPS."
+zh-Hans = "让 git 可以通过 HTTPS 推送和拉取。"
+zh-Hant = "讓 git 可以透過 HTTPS 推送和拉取。"
+
+[copilot.k_auth_gh]
+en = "Sign in with GitHub CLI"
+zh-Hans = "GitHub CLI 登录"
+zh-Hant = "GitHub CLI 登入"
+
+[copilot.k_auth_gh_about]
+en = "Lets the gh command use your GitHub account."
+zh-Hans = "让 gh 命令可以使用你的 GitHub 账户。"
+zh-Hant = "讓 gh 指令可以使用你的 GitHub 帳戶。"
+
+[copilot.k_keychain]
+en = "macOS keychain"
+zh-Hans = "macOS 钥匙串"
+zh-Hant = "macOS 鑰匙圈"
+
+[copilot.k_keychain_about]
+en = "Commands in the sandbox can use your keychain."
+zh-Hans = "沙盒内的命令可以使用你的钥匙串。"
+zh-Hant = "沙盒內的指令可以使用你的鑰匙圈。"
+
+[copilot.k_masked]
+en = "Hidden environment variables"
+zh-Hans = "隐藏的环境变量"
+zh-Hant = "隱藏的環境變數"
+
+[copilot.k_masked_about]
+en = "Tokens that commands see only as a placeholder, each with the hosts that get the real value."
+zh-Hans = "命令只能看到占位符的令牌，以及可收到真实值的主机。"
+zh-Hant = "指令只能看到預留位置的權杖，以及可收到真實值的主機。"
+
+[copilot.k_project_folder]
+en = "Write in the project"
+zh-Hans = "允许写入项目"
+zh-Hant = "允許寫入專案"
+
+[copilot.k_project_folder_about]
+en = "Commands can read and change the working folder and its Git data. Off, even git status fails until you add the paths yourself."
+zh-Hans = "命令可以读取和修改工作文件夹及其 Git 数据。关闭后，除非自行添加路径，否则连 git status 也会失败。"
+zh-Hant = "指令可以讀取和修改工作資料夾及其 Git 資料。關閉後，除非自行新增路徑，否則連 git status 也會失敗。"
+
+[copilot.k_dev_tools]
+en = "Use developer tools and caches"
+zh-Hans = "使用开发工具与缓存"
+zh-Hant = "使用開發工具與快取"
+
+[copilot.k_dev_tools_about]
+en = "Opens toolchains, package caches and registry settings, with the tokens stored in them. Off, builds may need paths of their own."
+zh-Hans = "开放工具链、软件包缓存和软件源配置，包括其中保存的令牌。关闭后，构建可能需要你自行添加路径。"
+zh-Hant = "開放工具鏈、套件快取和套件來源設定，包括其中儲存的權杖。關閉後，建置可能需要你自行新增路徑。"
+
+[copilot.k_paths_write]
+en = "More places to write"
+zh-Hans = "更多可写位置"
+zh-Hant = "更多可寫位置"
+
+[copilot.k_paths_write_about]
+en = "Commands can read and change these too."
+zh-Hans = "命令也可以读取和修改这些路径。"
+zh-Hant = "指令也可以讀取和修改這些路徑。"
+
+[copilot.k_paths_read]
+en = "More places to read"
+zh-Hans = "更多可读位置"
+zh-Hant = "更多可讀位置"
+
+[copilot.k_paths_read_about]
+en = "Commands can read these but not change them."
+zh-Hans = "命令可以读取这些路径，但不能修改。"
+zh-Hant = "指令可以讀取這些路徑，但不能修改。"
+
+[copilot.k_paths_denied]
+en = "Blocked paths"
+zh-Hans = "禁止访问的路径"
+zh-Hant = "禁止存取的路徑"
+
+[copilot.k_paths_denied_about]
+en = "Blocked even inside a folder that is open. Copilot creates a path that isn't there as an empty folder."
+zh-Hans = "即使位于已开放的文件夹中也禁止访问。路径不存在时，Copilot 会将其创建为空文件夹。"
+zh-Hant = "即使位於已開放的資料夾中也禁止存取。路徑不存在時，Copilot 會將其建立為空資料夾。"
+
+[copilot.k_sandbox_network_about]
+en = "Commands can reach other computers, on the internet and on private networks."
+zh-Hans = "命令可以访问互联网和专用网络中的其他计算机。"
+zh-Hant = "指令可以存取網際網路和私人網路中的其他電腦。"
+
+[copilot.k_localhost]
+en = "Servers on this computer"
+zh-Hans = "本机服务"
+zh-Hant = "本機服務"
+
+[copilot.k_localhost_about]
+en = "Commands can reach a development server at localhost. The default has changed between versions, so pick one if it matters."
+zh-Hans = "命令可以访问 localhost 上的开发服务器。不同版本的默认值不同，如有要求请明确选择。"
+zh-Hant = "指令可以存取 localhost 上的開發伺服器。不同版本的預設值不同，如有要求請明確選擇。"
+
+[copilot.k_sandbox_proxy]
+en = "Proxy in the sandbox"
+zh-Hans = "沙盒内的代理服务器"
+zh-Hant = "沙盒內的 Proxy 伺服器"
+
+[copilot.k_sandbox_proxy_about]
+en = "Where the sandbox sends its requests. Leave a user name and password out of the address."
+zh-Hans = "沙盒的请求发往此代理。地址中不要包含用户名和密码。"
+zh-Hant = "沙盒的請求傳往此 Proxy。位址中不要包含使用者名稱和密碼。"
+
+[copilot.k_hosts_allowed]
+en = "Only these hosts"
+zh-Hans = "仅允许的主机"
+zh-Hant = "僅允許的主機"
+
+[copilot.k_hosts_allowed_about]
+en = "With one entry here, all other hosts are blocked. Host names, IP addresses, ranges such as 10.0.0.0/8, or *.example.com for subdomains."
+zh-Hans = "只要添加一项，其他主机都会被禁止。可填主机名、IP 地址、10.0.0.0/8 这样的地址段，或用 *.example.com 表示子域名。"
+zh-Hant = "只要新增一項，其他主機都會被禁止。可填主機名稱、IP 位址、10.0.0.0/8 這樣的位址範圍，或用 *.example.com 表示子網域。"
+
+[copilot.k_hosts_blocked]
+en = "Blocked hosts"
+zh-Hans = "禁止访问的主机"
+zh-Hant = "禁止存取的主機"
+
+[copilot.k_hosts_blocked_about]
+en = "Blocked even where they are allowed above. A domain blocks its subdomains too."
+zh-Hans = "即使在上方被允许，也会被禁止。禁止某个域名时，其子域名也会被禁止。"
+zh-Hant = "即使在上方被允許，也會被禁止。禁止某個網域時，其子網域也會被禁止。"
+
+[copilot.k_certificates]
+en = "More certificates to trust"
+zh-Hans = "额外信任的证书"
+zh-Hant = "額外信任的憑證"
+
+[copilot.k_certificates_about]
+en = "PEM files, by their full path. For networks that inspect encrypted traffic."
+zh-Hans = "填写 PEM 文件的完整路径，适用于会检查加密流量的网络。"
+zh-Hant = "填寫 PEM 檔案的完整路徑，適用於會檢查加密流量的網路。"
+
+[copilot.k_credit_about]
+en = "Adds a Co-authored-by line to the commits Copilot makes."
+zh-Hans = "在 Copilot 创建的提交中添加 Co-authored-by 行。"
+zh-Hant = "在 Copilot 建立的提交中加入 Co-authored-by 行。"
+
+[copilot.k_bash_env]
+en = "Load the BASH_ENV file"
+zh-Hans = "加载 BASH_ENV 文件"
+zh-Hant = "載入 BASH_ENV 檔案"
+
+[copilot.k_bash_env_about]
+en = "Bash reads the startup file that this variable names when it runs a command."
+zh-Hans = "Bash 运行命令时，会先读取该变量指定的启动文件。"
+zh-Hant = "Bash 執行指令時，會先讀取該變數指定的啟動檔案。"
+
+[copilot.k_env]
+en = "Environment variables"
+zh-Hans = "环境变量"
+zh-Hant = "環境變數"
+
+[copilot.k_env_about]
+en = "For the commands, MCP servers and hooks Copilot starts. Values are taken as they are, without $NAME or ~."
+zh-Hans = "供 Copilot 启动的命令、MCP 服务器和钩子使用。值按原样传递，不会展开 $NAME 或 ~。"
+zh-Hant = "供 Copilot 啟動的指令、MCP 伺服器和掛鉤使用。值按原樣傳遞，不會展開 $NAME 或 ~。"
+
+[copilot.k_proxy]
+en = "Proxy"
+zh-Hans = "代理服务器"
+zh-Hant = "Proxy 伺服器"
+
+[copilot.k_proxy_about]
+en = "For Copilot's own requests. HTTPS_PROXY and HTTP_PROXY win over it."
+zh-Hans = "用于 Copilot 自身的网络请求。HTTPS_PROXY 和 HTTP_PROXY 优先于此设置。"
+zh-Hant = "用於 Copilot 自身的網路請求。HTTPS_PROXY 和 HTTP_PROXY 優先於此設定。"
+
+[copilot.k_sync_about]
+en = "A copy of each chat goes to your GitHub account, to read on the web and in GitHub Mobile. Your organization can forbid it."
+zh-Hans = "每个对话都会同步一份副本到你的 GitHub 账户，可在网页和 GitHub Mobile 中查看。组织可以禁止此功能。"
+zh-Hant = "每個對話都會同步一份副本到你的 GitHub 帳戶，可在網頁和 GitHub Mobile 中檢視。組織可以禁止此功能。"
+
+[copilot.k_experimental]
+en = "Experimental features"
+zh-Hans = "实验功能"
+zh-Hant = "實驗功能"
+
+[copilot.k_experimental_about]
+en = "Turns on features in preview, such as dynamic workflows. They may change or go away."
+zh-Hans = "启用仍在预览的功能，例如动态工作流。它们可能会变动或被移除。"
+zh-Hant = "啟用仍在預覽的功能，例如動態工作流程。它們可能會變動或被移除。"
+
+[copilot.k_log_level]
+en = "Log level"
+zh-Hans = "日志级别"
+zh-Hant = "記錄層級"
+
+[copilot.k_log_level_about]
+en = "How much Copilot writes to its log files in ~/.copilot/logs."
+zh-Hans = "Copilot 在 ~/.copilot/logs 中记录多少日志。"
+zh-Hant = "Copilot 在 ~/.copilot/logs 中記錄多少日誌。"
+
+[copilot.k_otel_prompts]
+en = "Prompts"
+zh-Hans = "提示词"
+zh-Hant = "提示詞"
+
+[copilot.k_otel_prompts_about]
+en = "Your messages and everything else the model is given."
+zh-Hans = "你的消息以及提供给模型的其他内容。"
+zh-Hant = "你的訊息以及提供給模型的其他內容。"
+
+[copilot.k_otel_responses]
+en = "Replies"
+zh-Hans = "回复"
+zh-Hant = "回覆"
+
+[copilot.k_otel_responses_about]
+en = "What the model answers and thinks."
+zh-Hans = "模型的回答和思考内容。"
+zh-Hant = "模型的回答和思考內容。"
+
+[copilot.k_otel_calls]
+en = "Tool calls"
+zh-Hans = "工具调用"
+zh-Hant = "工具呼叫"
+
+[copilot.k_otel_calls_about]
+en = "What Copilot calls each tool with, such as the commands it runs."
+zh-Hans = "Copilot 调用工具时的参数，例如它执行的命令。"
+zh-Hant = "Copilot 呼叫工具時的參數，例如它執行的指令。"
+
+[copilot.k_otel_results]
+en = "Tool results"
+zh-Hans = "工具结果"
+zh-Hant = "工具結果"
+
+[copilot.k_otel_results_about]
+en = "What tools print and return, file contents included."
+zh-Hans = "工具的输出和返回内容，包括文件内容。"
+zh-Hant = "工具的輸出和傳回內容，包括檔案內容。"
+
+[copilot.k_otel_identity]
+en = "Your account and computer"
+zh-Hans = "你的账户与电脑"
+zh-Hant = "你的帳戶與電腦"
+
+[copilot.k_otel_identity_about]
+en = "Your Copilot account, your user name and this computer's name."
+zh-Hans = "你的 Copilot 账户、用户名和这台电脑的名称。"
+zh-Hant = "你的 Copilot 帳戶、使用者名稱和這台電腦的名稱。"
+
+[copilot.k_auto_update_about]
+en = "Copilot downloads new versions by itself. A copy installed with npm only tells you about them."
+zh-Hans = "Copilot 会自动下载新版本。通过 npm 安装时只会提示有新版本。"
+zh-Hant = "Copilot 會自動下載新版本。透過 npm 安裝時只會提示有新版本。"
+
+[copilot.k_channel_about]
+en = "Unset, a prerelease goes on getting prereleases."
+zh-Hans = "未设置时，预发布版会继续更新到预发布版。"
+zh-Hant = "未設定時，預先發佈版會繼續更新到預先發佈版。"
+
+[copilot.v_efficiency]
+en = "Lower cost"
+zh-Hans = "更低成本"
+zh-Hant = "更低成本"
+
+[copilot.v_balance]
+en = "Balance"
+zh-Hans = "均衡"
+zh-Hant = "均衡"
+
+[copilot.v_intelligence]
+en = "Capability"
+zh-Hans = "更强能力"
+zh-Hant = "更強能力"
+
+[copilot.v_available]
+en = "Available"
+zh-Hans = "可用"
+zh-Hant = "可用"
+
+[copilot.v_blocked]
+en = "Blocked"
+zh-Hans = "禁用"
+zh-Hant = "停用"
+
+[copilot.v_log_none]
+en = "Nothing"
+zh-Hans = "不记录"
+zh-Hant = "不記錄"
+
+[copilot.v_log_error]
+en = "Errors"
+zh-Hans = "错误"
+zh-Hant = "錯誤"
+
+[copilot.v_log_warning]
+en = "Warnings"
+zh-Hans = "警告"
+zh-Hant = "警告"
+
+[copilot.v_log_info]
+en = "Information"
+zh-Hans = "信息"
+zh-Hant = "資訊"
+
+[copilot.v_log_debug]
+en = "Debug details"
+zh-Hans = "调试信息"
+zh-Hant = "偵錯資訊"
+
+[copilot.v_log_all]
+en = "Everything"
+zh-Hans = "全部"
+zh-Hant = "全部"
+
+[copilot.risk_hooks]
+en = "Hooks that check or block commands stop too"
+zh-Hans = "用于检查或拦截命令的钩子也会停用"
+zh-Hant = "用於檢查或攔截指令的掛鉤也會停用"
+
+[copilot.risk_outside]
+en = "They reach every file and the network"
+zh-Hans = "它们可访问所有文件和网络"
+zh-Hant = "它們可存取所有檔案和網路"
+
+[copilot.risk_computer]
+en = "Computer Use controls your apps without the sandbox's limits"
+zh-Hans = "Computer Use 操作应用时不受沙盒限制"
+zh-Hant = "Computer Use 操作應用程式時不受沙盒限制"
+
+[copilot.risk_keychain]
+en = "Commands can ask for the passwords in your keychain"
+zh-Hans = "命令可以请求读取钥匙串中的密码"
+zh-Hant = "指令可以請求讀取鑰匙圈中的密碼"
+
+[copilot.risk_token_plain]
+en = "Any program you run can read the token"
+zh-Hans = "你运行的任何程序都能读取该令牌"
+zh-Hant = "你執行的任何程式都能讀取該權杖"
+
+[copilot.unit_seconds]
+en = "seconds"
+zh-Hans = "秒"
+zh-Hant = "秒"
+
+[copilot.unit_credits]
+en = "credits"
+zh-Hans = "点"
+zh-Hant = "點"

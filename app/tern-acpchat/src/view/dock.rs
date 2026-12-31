@@ -25,7 +25,7 @@ use tern_sdk::{
 use crate::{
 	BarFact,
 	composer::{Attachment, Composer, Folded, Preview, image_label, media_kind},
-	config,
+	config::{self, Kind},
 	model::Try,
 	msg::Msg,
 	transcript::{Cost, Limits, Observed, Transcript},
@@ -1073,15 +1073,25 @@ fn attachment_chip(id: u64, index: usize, attachment: &Attachment) -> Node<Msg> 
 
 /// The model chip (its click opens the model switcher), the thought level
 /// folded in as omp's compact one: the level's ring stands in for the model
-/// icon, its own target (a click steps the level).
+/// icon, its own target (a click steps the level). After the name stands what
+/// else is on: a faster speed as its icon (omp's), a mode of the agent's
+/// (Claude Code's Ultracode) by name.
 fn model(cx: &Dock<'_>) -> Node<Msg> {
+	let mut on = config::toggles(&cx.transcript.session.config);
+	// The ring draws the level.
+	on.retain(|toggle| toggle.on && !toggle.plain && toggle.kind != Kind::Level);
+	let mut title = stencil_i18n::tr!("view_dock.model_title", model = cx.model);
+	for toggle in &on {
+		title.push_str(" · ");
+		title.push_str(&toggle.name);
+	}
 	let chip = ui::row()
 		.align("center")
 		.gap("xs")
 		.key("model")
 		.role("omp.composer.model")
 		.prop("composerPart", "model")
-		.title(stencil_i18n::tr!("view_dock.model_title", model = cx.model))
+		.title(title)
 		.on_click(msg(Action::Model));
 	let lead: Node<Msg> = match cx.effort {
 		Some(effort) => {
@@ -1115,9 +1125,21 @@ fn model(cx: &Dock<'_>) -> Node<Msg> {
 		},
 		None => ui::icon("model").key("icon").into(),
 	};
+	let marks = on.iter().flat_map(|toggle| -> Vec<Node<Msg>> {
+		let key = toggle.id();
+		match toggle.icon().filter(|_| toggle.kind == Kind::Speed) {
+			Some(icon) => vec![ui::icon(icon).key(key).tone("accent").into()],
+			// The row's gap on either side of the dot.
+			None => vec![
+				ui::text("·").key(format!("{key}-dot")).wrap("none").into(),
+				ui::text(toggle.name.as_str()).key(key).wrap("none").into(),
+			],
+		}
+	});
 	chip
 		.child(lead)
 		.child(ui::text(cx.model).key("name").wrap("none"))
+		.children(marks)
 		.child(ui::icon("chev").key("chev"))
 		.into()
 }

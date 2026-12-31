@@ -1,0 +1,1169 @@
+[claude.page_model]
+en = "Model & answers"
+zh-Hans = "模型与回答"
+zh-Hant = "模型與回答"
+
+[claude.page_sandbox]
+en = "Sandbox"
+zh-Hans = "沙盒"
+zh-Hant = "沙盒"
+
+[claude.page_agents]
+en = "Agents & workflows"
+zh-Hans = "智能体与工作流"
+zh-Hant = "智慧代理與工作流程"
+
+[claude.page_context]
+en = "Memory & context"
+zh-Hans = "记忆与上下文"
+zh-Hant = "記憶與上下文"
+
+[claude.page_extensions]
+en = "Extensions"
+zh-Hans = "扩展"
+zh-Hant = "擴充功能"
+
+[claude.page_privacy]
+en = "Privacy & network"
+zh-Hans = "隐私与网络"
+zh-Hant = "隱私與網路"
+
+[claude.sec_effort]
+en = "Thinking effort"
+zh-Hans = "思考强度"
+zh-Hant = "思考強度"
+
+[claude.sec_effort_about]
+en = "What new chats start with. The model menu changes the open chat alone, and Max is only chosen there."
+zh-Hans = "新对话的起始设置。模型菜单只改变当前对话，Max 只能在那里选择。"
+zh-Hant = "新對話的起始設定。模型選單只改變目前對話，Max 只能在那裡選擇。"
+
+[claude.sec_answers]
+en = "Answers"
+zh-Hans = "回答"
+zh-Hant = "回答"
+
+[claude.sec_outside]
+en = "Outside the project"
+zh-Hans = "项目之外"
+zh-Hant = "專案之外"
+
+[claude.sec_modes]
+en = "Auto and bypass modes"
+zh-Hans = "自动模式与跳过权限模式"
+zh-Hant = "自動模式與略過權限模式"
+
+[claude.sec_modes_about]
+en = "In auto mode a classifier decides which actions need you. It goes by descriptions in plain words, not by patterns."
+zh-Hans = "自动模式由分类器判断哪些操作需要你确认，它依据的是自然语言描述，而不是匹配规则。"
+zh-Hant = "自動模式由分類器判斷哪些操作需要你確認，它依據的是自然語言描述，而不是比對規則。"
+
+[claude.sec_network]
+en = "Network"
+zh-Hans = "网络"
+zh-Hant = "網路"
+
+[claude.sec_network_about]
+en = "What commands in the sandbox can reach. Rules such as WebFetch(domain:example.com) count too."
+zh-Hans = "沙盒内的命令可以访问的地址。WebFetch(domain:example.com) 这类规则同样有效。"
+zh-Hant = "沙盒內的指令可以存取的位址。WebFetch(domain:example.com) 這類規則同樣有效。"
+
+[claude.sec_paths]
+en = "Files"
+zh-Hans = "文件"
+zh-Hant = "檔案"
+
+[claude.sec_paths_about]
+en = "What commands in the sandbox can read and write. A relative path starts at the project, in your user file at ~/.claude."
+zh-Hans = "沙盒内的命令可以读写的路径。相对路径从项目根目录算起，在用户文件中从 ~/.claude 算起。"
+zh-Hant = "沙盒內的指令可以讀寫的路徑。相對路徑從專案根目錄算起，在使用者檔案中從 ~/.claude 算起。"
+
+[claude.sec_workflows]
+en = "Dynamic workflows"
+zh-Hans = "动态工作流"
+zh-Hant = "動態工作流程"
+
+[claude.sec_workflows_about]
+en = "Claude has many subagents work on one task in the background, which uses many more tokens than a normal turn."
+zh-Hans = "Claude 让多个子智能体在后台协作完成一项任务，消耗的 token 远多于普通回合。"
+zh-Hant = "Claude 讓多個子智慧代理在背景協作完成一項任務，消耗的 token 遠多於普通回合。"
+
+[claude.sec_subagents]
+en = "Subagents"
+zh-Hans = "子智能体"
+zh-Hant = "子智慧代理"
+
+[claude.sec_worktrees]
+en = "Worktrees"
+zh-Hans = "工作树"
+zh-Hant = "工作樹"
+
+[claude.sec_messages]
+en = "Messages from your other sessions"
+zh-Hans = "来自你其他会话的消息"
+zh-Hant = "來自你其他工作階段的訊息"
+
+[claude.sec_memory]
+en = "Memory"
+zh-Hans = "记忆"
+zh-Hant = "記憶"
+
+[claude.sec_compaction]
+en = "Compaction"
+zh-Hans = "压缩"
+zh-Hant = "壓縮"
+
+[claude.sec_cache]
+en = "Cache and output"
+zh-Hans = "缓存与输出"
+zh-Hant = "快取與輸出"
+
+[claude.sec_hooks]
+en = "Hooks"
+zh-Hans = "钩子"
+zh-Hant = "掛鉤"
+
+[claude.sec_skills]
+en = "Skills"
+zh-Hans = "技能"
+zh-Hant = "技能"
+
+[claude.sec_plugins]
+en = "Plugins"
+zh-Hans = "插件"
+zh-Hant = "外掛"
+
+[claude.sec_servers]
+en = "Connectors and project servers"
+zh-Hans = "连接器与项目服务器"
+zh-Hant = "連接器與專案伺服器"
+
+[claude.sec_connection]
+en = "Connection"
+zh-Hans = "连接"
+zh-Hant = "連線"
+
+[claude.k_model_about]
+en = "What new chats run on: an alias such as opus, or a model's id."
+zh-Hans = "新对话使用的模型：可以是 opus 这样的别名，也可以是模型 ID。"
+zh-Hant = "新對話使用的模型：可以是 opus 這樣的別名，也可以是模型 ID。"
+
+[claude.k_flagged]
+en = "When a safety check flags a message"
+zh-Hans = "消息被安全检查标记时"
+zh-Hant = "訊息被安全檢查標記時"
+
+[claude.k_flagged_about]
+en = "Go on with another model, or ask you first."
+zh-Hans = "换用其他模型继续，或先询问你。"
+zh-Hant = "換用其他模型繼續，或先詢問你。"
+
+[claude.k_fallback]
+en = "Fallback models"
+zh-Hans = "备用模型"
+zh-Hant = "備用模型"
+
+[claude.k_fallback_about]
+en = "Tried in order while the main model is overloaded or unavailable; the first three count."
+zh-Hans = "主模型过载或不可用时依次尝试，前三个有效。"
+zh-Hant = "主模型過載或無法使用時依次嘗試，前三個有效。"
+
+[claude.k_ultracode]
+en = "Ultracode"
+zh-Hans = "Ultracode"
+zh-Hant = "Ultracode"
+
+[claude.k_ultracode_about]
+en = "Start every chat with it: Claude plans a workflow of subagents for each substantial task, at any effort. For the open chat alone, use the switch in the model menu."
+zh-Hans = "每个对话都默认开启：对每项较大的任务，Claude 都会规划一个子智能体工作流，可搭配任意思考强度。只想用于当前对话时，请用模型菜单里的开关。"
+zh-Hant = "每個對話都預設開啟：對每項較大的任務，Claude 都會規劃一個子智慧代理工作流程，可搭配任意思考強度。只想用於目前對話時，請用模型選單裡的開關。"
+
+[claude.k_effort]
+en = "Effort in this project"
+zh-Hans = "此项目的思考强度"
+zh-Hant = "此專案的思考強度"
+
+[claude.k_effort_about]
+en = "For every model in this project."
+zh-Hans = "对此项目中的所有模型生效。"
+zh-Hant = "對此專案中的所有模型生效。"
+
+[claude.k_effort_cap]
+en = "Highest effort"
+zh-Hans = "思考强度上限"
+zh-Hant = "思考強度上限"
+
+[claude.k_effort_cap_about]
+en = "No model goes above it, whatever a chat picks. The lowest cap of all files counts."
+zh-Hans = "无论对话中如何选择，任何模型都不会超过它。以所有文件中最低的上限为准。"
+zh-Hant = "無論對話中如何選擇，任何模型都不會超過它。以所有檔案中最低的上限為準。"
+
+[claude.k_effort_each]
+en = "Effort by model"
+zh-Hans = "各模型的思考强度"
+zh-Hant = "各模型的思考強度"
+
+[claude.k_effort_each_about]
+en = "What each model starts new chats at. In one file it wins over the effort for all models, and a project's file wins over yours."
+zh-Hans = "每个模型在新对话中的起始强度。在同一文件中优先于对所有模型的设置；项目文件优先于你的文件。"
+zh-Hant = "每個模型在新對話中的起始強度。在同一檔案中優先於對所有模型的設定；專案檔案優先於你的檔案。"
+
+[claude.k_language_about]
+en = "Also the language of chat titles. Any language works: pick Other to type it."
+zh-Hans = "也用于对话标题。支持任何语言，选择“其他”可自行输入。"
+zh-Hant = "也用於對話標題。支援任何語言，選擇「其他」可自行輸入。"
+
+[claude.k_style_about]
+en = "How Claude works and writes. Styles of your own, from .claude/output-styles, go by their name."
+zh-Hans = "Claude 的工作与表达方式。你在 .claude/output-styles 中自定义的风格按名称填写。"
+zh-Hant = "Claude 的工作與表達方式。你在 .claude/output-styles 中自訂的風格按名稱填寫。"
+
+[claude.k_mode_about]
+en = "What new chats may do before asking you. The mode menu changes the open chat."
+zh-Hans = "新对话在询问你之前可以做什么。当前对话请用模式菜单切换。"
+zh-Hant = "新對話在詢問你之前可以做什麼。目前對話請用模式選單切換。"
+
+[claude.k_deny_unasked]
+en = "Deny instead of asking"
+zh-Hans = "直接拒绝而不询问"
+zh-Hant = "直接拒絕而不詢問"
+
+[claude.k_deny_unasked_about]
+en = "For chats nobody watches: whatever would wait for an answer is denied, questions and plans too."
+zh-Hans = "适合无人值守的对话：凡是需要等待答复的操作都会被拒绝，包括提问和计划。"
+zh-Hant = "適合無人看管的對話：凡是需要等待答覆的操作都會被拒絕，包括提問和計畫。"
+
+[claude.k_rules]
+en = "Rules"
+zh-Hans = "规则"
+zh-Hant = "規則"
+
+[claude.k_rules_about]
+en = "Rules of all files add up; deny is checked first, then ask, then allow. A new rule is allowed unless you begin it with ask or deny. In a file the project shares, allow counts once the folder is trusted in a terminal."
+zh-Hans = "所有文件中的规则会叠加，依次检查拒绝、询问、允许。新规则默认为允许，以 ask 或 deny 开头则归入对应类别。项目共享文件中的允许规则，要在终端中信任该文件夹后才生效。"
+zh-Hant = "所有檔案中的規則會疊加，依次檢查拒絕、詢問、允許。新規則預設為允許，以 ask 或 deny 開頭則歸入對應類別。專案共用檔案中的允許規則，要在終端機中信任該資料夾後才生效。"
+
+[claude.k_folders]
+en = "More folders"
+zh-Hans = "更多文件夹"
+zh-Hant = "更多資料夾"
+
+[claude.k_folders_about]
+en = "Claude reads and edits files there too."
+zh-Hans = "Claude 也可以读取和编辑其中的文件。"
+zh-Hant = "Claude 也可以讀取和編輯其中的檔案。"
+
+[claude.k_block_reads]
+en = "Block reads"
+zh-Hans = "禁止读取"
+zh-Hant = "禁止讀取"
+
+[claude.k_block_reads_about]
+en = "Claude's file tools read nothing outside the project, in any mode."
+zh-Hans = "在任何模式下，Claude 的文件工具都不读取项目之外的内容。"
+zh-Hant = "在任何模式下，Claude 的檔案工具都不讀取專案之外的內容。"
+
+[claude.k_block_writes]
+en = "Block writes"
+zh-Hans = "禁止写入"
+zh-Hant = "禁止寫入"
+
+[claude.k_block_writes_about]
+en = "Claude's file tools write nothing outside the project, in any mode. Commands are not held to it."
+zh-Hans = "在任何模式下，Claude 的文件工具都不写入项目之外的位置。命令不受此限制。"
+zh-Hant = "在任何模式下，Claude 的檔案工具都不寫入專案之外的位置。指令不受此限制。"
+
+[claude.k_auto_mode]
+en = "Offer auto mode"
+zh-Hans = "提供自动模式"
+zh-Hant = "提供自動模式"
+
+[claude.k_auto_mode_about]
+en = "Off takes Auto out of the mode menu."
+zh-Hans = "关闭后，模式菜单中不再有 Auto。"
+zh-Hant = "關閉後，模式選單中不再有 Auto。"
+
+[claude.k_auto_plan]
+en = "Use it while planning"
+zh-Hans = "计划时也使用"
+zh-Hant = "計畫時也使用"
+
+[claude.k_auto_plan_about]
+en = "The classifier lets safe commands run in plan mode; off, everything but reading asks."
+zh-Hans = "计划模式下由分类器放行安全的命令；关闭后，除读取外都会询问。"
+zh-Hant = "計畫模式下由分類器放行安全的指令；關閉後，除讀取外都會詢問。"
+
+[claude.k_auto_shell]
+en = "Check allowed commands too"
+zh-Hans = "已允许的命令也要检查"
+zh-Hant = "已允許的指令也要檢查"
+
+[claude.k_auto_shell_about]
+en = "The classifier looks at every command, even one a rule allows."
+zh-Hans = "分类器会检查每条命令，包括规则已允许的。"
+zh-Hant = "分類器會檢查每條指令，包括規則已允許的。"
+
+[claude.k_bypass_mode]
+en = "Offer bypass permissions"
+zh-Hans = "提供跳过权限模式"
+zh-Hant = "提供略過權限模式"
+
+[claude.k_bypass_mode_about]
+en = "Off, no chat can be switched to run everything unasked."
+zh-Hans = "关闭后，任何对话都不能切换为免询问执行一切操作。"
+zh-Hant = "關閉後，任何對話都不能切換為免詢問執行一切操作。"
+
+[claude.k_auto_environment]
+en = "Yours, for auto mode"
+zh-Hans = "自动模式视为你自己的环境"
+zh-Hant = "自動模式視為你自己的環境"
+
+[claude.k_auto_environment_about]
+en = "Repositories, buckets and domains it may treat as yours."
+zh-Hans = "可视为你自己的代码仓库、存储桶和域名。"
+zh-Hant = "可視為你自己的程式碼儲存庫、儲存貯體和網域。"
+
+[claude.k_auto_allow]
+en = "Let through"
+zh-Hans = "放行"
+zh-Hant = "放行"
+
+[claude.k_auto_allow_about]
+en = "Actions that go on although a rule of its own would stop them."
+zh-Hans = "即使会被其内置规则拦下，也继续执行的操作。"
+zh-Hant = "即使會被其內建規則攔下，也繼續執行的操作。"
+
+[claude.k_auto_soft]
+en = "Stop unless asked for"
+zh-Hans = "除非你明确要求，否则拦下"
+zh-Hant = "除非你明確要求，否則攔下"
+
+[claude.k_auto_soft_about]
+en = "Actions it stops until a message of yours clearly asks for them."
+zh-Hans = "除非你的消息明确要求，否则会被拦下的操作。"
+zh-Hant = "除非你的訊息明確要求，否則會被攔下的操作。"
+
+[claude.k_auto_hard]
+en = "Always stop"
+zh-Hans = "始终拦下"
+zh-Hant = "一律攔下"
+
+[claude.k_auto_hard_about]
+en = "Actions it stops even when you ask for them."
+zh-Hans = "即使你要求也会被拦下的操作。"
+zh-Hant = "即使你要求也會被攔下的操作。"
+
+[claude.k_sandbox_on_about]
+en = "Commands Claude runs write and connect only where you let them. They can still read most files, but for those you deny. On macOS, Linux and WSL2."
+zh-Hans = "Claude 执行的命令只能写入和连接你允许的地方；除了你拒绝读取的文件，大部分文件仍可读取。支持 macOS、Linux 和 WSL2。"
+zh-Hant = "Claude 執行的指令只能寫入和連線到你允許的地方；除了你拒絕讀取的檔案，大部分檔案仍可讀取。支援 macOS、Linux 和 WSL2。"
+
+[claude.k_sandbox_unasked]
+en = "Run them unasked"
+zh-Hans = "沙盒内的命令免询问"
+zh-Hant = "沙盒內的指令免詢問"
+
+[claude.k_sandbox_unasked_about]
+en = "What stays in the sandbox doesn't ask. Newer versions of Claude Code ask unless this is on."
+zh-Hans = "留在沙盒内的命令不再询问。较新版本的 Claude Code 默认仍会询问，除非打开此项。"
+zh-Hant = "留在沙盒內的指令不再詢問。較新版本的 Claude Code 預設仍會詢問，除非開啟此項。"
+
+[claude.k_sandbox_leave]
+en = "Let commands leave the sandbox"
+zh-Hans = "允许命令离开沙盒"
+zh-Hant = "允許指令離開沙盒"
+
+[claude.k_sandbox_leave_about]
+en = "Claude may try a blocked command again outside it. Whether it asks first goes by the permission mode and your rules. Off is Claude Code's strict sandbox mode."
+zh-Hans = "被拦下的命令可以到沙盒外重试，是否先询问取决于权限模式和规则。关闭即为 Claude Code 的严格沙盒模式。"
+zh-Hant = "被攔下的指令可以到沙盒外重試，是否先詢問取決於權限模式和規則。關閉即為 Claude Code 的嚴格沙盒模式。"
+
+[claude.k_sandbox_required]
+en = "Don't start without it"
+zh-Hans = "沙盒不可用时不启动"
+zh-Hant = "沙盒無法使用時不啟動"
+
+[claude.k_sandbox_required_about]
+en = "Otherwise commands run unconfined where the sandbox can't."
+zh-Hans = "否则在沙盒无法运行的环境中，命令会不受限制地执行。"
+zh-Hant = "否則在沙盒無法執行的環境中，指令會不受限制地執行。"
+
+[claude.k_sandbox_outside]
+en = "Commands outside the sandbox"
+zh-Hans = "在沙盒外运行的命令"
+zh-Hant = "在沙盒外執行的指令"
+
+[claude.k_sandbox_outside_about]
+en = "They have your full access. docker alone matches only docker without arguments."
+zh-Hans = "它们拥有你的全部权限。只写 docker 仅匹配不带参数的 docker。"
+zh-Hant = "它們擁有你的全部權限。只寫 docker 僅符合不帶參數的 docker。"
+
+[claude.k_hosts_strict]
+en = "Refuse other hosts"
+zh-Hans = "拒绝其他主机"
+zh-Hant = "拒絕其他主機"
+
+[claude.k_hosts_strict_about]
+en = "A host that isn't listed is refused instead of asked about, and only your own list counts."
+zh-Hans = "未列出的主机直接拒绝而不再询问，并且只有你自己的列表有效。"
+zh-Hant = "未列出的主機直接拒絕而不再詢問，並且只有你自己的清單有效。"
+
+[claude.k_localhost]
+en = "Localhost and local ports"
+zh-Hans = "本机地址与本地端口"
+zh-Hant = "本機位址與本機連接埠"
+
+[claude.k_localhost_about]
+en = "Commands can listen on ports and reach services on this Mac, for a development server. macOS only."
+zh-Hans = "命令可以监听端口并访问这台 Mac 上的服务，便于运行开发服务器。仅限 macOS。"
+zh-Hant = "指令可以監聽連接埠並存取這台 Mac 上的服務，便於執行開發伺服器。僅限 macOS。"
+
+[claude.k_hosts_allowed]
+en = "Hosts to reach unasked"
+zh-Hans = "免询问访问的主机"
+zh-Hant = "免詢問存取的主機"
+
+[claude.k_hosts_allowed_about]
+en = "*.example.com is its subdomains; :443 after a host limits the port."
+zh-Hans = "*.example.com 表示其子域名；主机后加 :443 可限定端口。"
+zh-Hant = "*.example.com 表示其子網域；主機後加 :443 可限定連接埠。"
+
+[claude.k_hosts_denied]
+en = "Blocked hosts"
+zh-Hans = "禁止访问的主机"
+zh-Hant = "禁止存取的主機"
+
+[claude.k_hosts_denied_about]
+en = "Blocked even where a wildcard allows them."
+zh-Hans = "即使被通配符允许，也会被禁止。"
+zh-Hant = "即使被萬用字元允許，也會被禁止。"
+
+[claude.k_sockets]
+en = "Unix sockets"
+zh-Hans = "Unix 套接字"
+zh-Hant = "Unix 通訊端"
+
+[claude.k_sockets_about]
+en = "Commands can use these. Docker's gives control of its daemon. macOS only."
+zh-Hans = "命令可以使用这些套接字。Docker 的套接字等于交出其守护进程的控制权。仅限 macOS。"
+zh-Hant = "指令可以使用這些通訊端。Docker 的通訊端等於交出其背景服務的控制權。僅限 macOS。"
+
+[claude.k_credentials]
+en = "Keys and sign-ins"
+zh-Hans = "密钥与登录凭据"
+zh-Hant = "金鑰與登入憑證"
+
+[claude.k_credentials_about]
+en = "Folders such as ~/.ssh and ~/.aws, for commands in the sandbox."
+zh-Hans = "~/.ssh、~/.aws 这类文件夹对沙盒内命令是否可见。"
+zh-Hant = "~/.ssh、~/.aws 這類資料夾對沙盒內指令是否可見。"
+
+[claude.k_write_allowed]
+en = "More places to write"
+zh-Hans = "更多可写位置"
+zh-Hant = "更多可寫位置"
+
+[claude.k_write_allowed_about]
+en = "Besides the project and the temporary folder."
+zh-Hans = "项目和临时文件夹之外的可写位置。"
+zh-Hant = "專案和暫存資料夾之外的可寫位置。"
+
+[claude.k_write_denied]
+en = "Write-protected"
+zh-Hans = "写保护"
+zh-Hant = "防寫保護"
+
+[claude.k_write_denied_about]
+en = "Commands can't change these."
+zh-Hans = "命令不能修改这些路径。"
+zh-Hant = "指令不能修改這些路徑。"
+
+[claude.k_read_denied]
+en = "Unreadable"
+zh-Hans = "不可读取"
+zh-Hant = "不可讀取"
+
+[claude.k_read_denied_about]
+en = "Commands can't read these."
+zh-Hans = "命令不能读取这些路径。"
+zh-Hant = "指令不能讀取這些路徑。"
+
+[claude.k_read_allowed]
+en = "Readable after all"
+zh-Hans = "例外可读"
+zh-Hant = "例外可讀"
+
+[claude.k_read_allowed_about]
+en = "Parts of an unreadable folder that open again."
+zh-Hans = "在不可读文件夹中重新开放的部分。"
+zh-Hant = "在不可讀資料夾中重新開放的部分。"
+
+[claude.k_workflows]
+en = "Allow workflows"
+zh-Hans = "允许工作流"
+zh-Hant = "允許工作流程"
+
+[claude.k_workflows_about]
+en = "Unset they are on, but on the Pro plan."
+zh-Hans = "未设置时默认开启，Pro 套餐除外。"
+zh-Hant = "未設定時預設開啟，Pro 方案除外。"
+
+[claude.k_workflow_size]
+en = "Size to aim for"
+zh-Hans = "目标规模"
+zh-Hant = "目標規模"
+
+[claude.k_workflow_size_about]
+en = "How many agents Claude goes for. Advice to it, not a limit."
+zh-Hans = "Claude 倾向使用的智能体数量。只是建议，不是上限。"
+zh-Hant = "Claude 傾向使用的智慧代理數量。只是建議，不是上限。"
+
+[claude.k_workflow_word]
+en = "Start one with the word ultracode"
+zh-Hans = "用 ultracode 一词启动"
+zh-Hant = "用 ultracode 一詞啟動"
+
+[claude.k_workflow_word_about]
+en = "A message that says ultracode runs as a workflow."
+zh-Hans = "包含 ultracode 的消息会作为工作流执行。"
+zh-Hant = "包含 ultracode 的訊息會作為工作流程執行。"
+
+[claude.k_subagent_model]
+en = "Subagent model"
+zh-Hans = "子智能体模型"
+zh-Hant = "子智慧代理模型"
+
+[claude.k_subagent_model_about]
+en = "For subagents and workflows that name none themselves."
+zh-Hans = "用于未自行指定模型的子智能体和工作流。"
+zh-Hant = "用於未自行指定模型的子智慧代理和工作流程。"
+
+[claude.k_subagent_effort]
+en = "Subagent effort"
+zh-Hans = "子智能体思考强度"
+zh-Hant = "子智慧代理思考強度"
+
+[claude.k_subagent_effort_about]
+en = "Unset, those on the chat's model think as hard as the chat does."
+zh-Hans = "未设置时，与对话使用同一模型的子智能体沿用对话的强度。"
+zh-Hant = "未設定時，與對話使用同一模型的子智慧代理沿用對話的強度。"
+
+[claude.k_agent]
+en = "Agent for new chats"
+zh-Hans = "新对话使用的智能体"
+zh-Hant = "新對話使用的智慧代理"
+
+[claude.k_agent_about]
+en = "A built-in agent, or one from .claude/agents, with its prompt, tools and model."
+zh-Hans = "内置智能体，或 .claude/agents 中的智能体，连同其提示词、工具和模型。"
+zh-Hant = "內建智慧代理，或 .claude/agents 中的智慧代理，連同其提示詞、工具和模型。"
+
+[claude.k_worktree_base_about]
+en = "The commit a new worktree is made from."
+zh-Hans = "创建新工作树所基于的提交。"
+zh-Hant = "建立新工作樹所基於的提交。"
+
+[claude.k_worktree_links]
+en = "Linked folders"
+zh-Hans = "链接的文件夹"
+zh-Hant = "連結的資料夾"
+
+[claude.k_worktree_links_about]
+en = "Large folders a new worktree links to instead of copying, from the repository's root."
+zh-Hans = "新工作树以链接代替复制的大文件夹，路径从仓库根目录算起。"
+zh-Hant = "新工作樹以連結代替複製的大資料夾，路徑從儲存庫根目錄算起。"
+
+[claude.k_worktree_sparse]
+en = "Only these folders"
+zh-Hans = "仅检出这些文件夹"
+zh-Hant = "僅簽出這些資料夾"
+
+[claude.k_worktree_sparse_about]
+en = "A new worktree checks out nothing else. Add .claude to keep the project's settings."
+zh-Hans = "新工作树只检出这些内容。加入 .claude 可保留项目设置。"
+zh-Hant = "新工作樹只簽出這些內容。加入 .claude 可保留專案設定。"
+
+[claude.k_inbound]
+en = "A message arrives"
+zh-Hans = "收到消息时"
+zh-Hant = "收到訊息時"
+
+[claude.k_inbound_about]
+en = "Unset, it depends on both sessions' permission modes. A project can only be stricter."
+zh-Hans = "未设置时取决于双方会话的权限模式。项目设置只能更严格。"
+zh-Hant = "未設定時取決於雙方工作階段的權限模式。專案設定只能更嚴格。"
+
+[claude.k_other_machines]
+en = "Ask before writing to other machines"
+zh-Hans = "向其他设备发消息前询问"
+zh-Hant = "向其他裝置傳訊息前詢問"
+
+[claude.k_other_machines_about]
+en = "Before Claude messages a session of yours elsewhere."
+zh-Hans = "Claude 向你在其他设备上的会话发消息之前先询问。"
+zh-Hant = "Claude 向你在其他裝置上的工作階段傳訊息之前先詢問。"
+
+[claude.k_instructions]
+en = "Project instructions"
+zh-Hans = "项目指令"
+zh-Hant = "專案指示"
+
+[claude.k_instructions_about]
+en = "The files Claude reads for them."
+zh-Hans = "Claude 读取哪些指令文件。"
+zh-Hant = "Claude 讀取哪些指示檔。"
+
+[claude.k_memory]
+en = "Keep notes between chats"
+zh-Hans = "在对话之间保留笔记"
+zh-Hant = "在對話之間保留筆記"
+
+[claude.k_memory_about]
+en = "Claude writes down what it learns about a project and reads it in the next chat."
+zh-Hans = "Claude 会记下对项目的了解，并在下次对话时读取。"
+zh-Hant = "Claude 會記下對專案的了解，並在下次對話時讀取。"
+
+[claude.k_memory_folder]
+en = "Notes folder"
+zh-Hans = "笔记文件夹"
+zh-Hant = "筆記資料夾"
+
+[claude.k_memory_folder_about]
+en = "An absolute path, or one from ~/."
+zh-Hans = "绝对路径，或以 ~/ 开头的路径。"
+zh-Hant = "絕對路徑，或以 ~/ 開頭的路徑。"
+
+[claude.k_skipped]
+en = "Skipped CLAUDE.md files"
+zh-Hans = "跳过的 CLAUDE.md"
+zh-Hant = "略過的 CLAUDE.md"
+
+[claude.k_skipped_about]
+en = "Patterns for whole paths."
+zh-Hans = "按完整路径匹配。"
+zh-Hant = "按完整路徑比對。"
+
+[claude.k_compact_about]
+en = "Claude sums up the conversation when the context is nearly full."
+zh-Hans = "上下文将满时，Claude 会总结此前的对话。"
+zh-Hant = "上下文將滿時，Claude 會總結先前的對話。"
+
+[claude.k_compact_at]
+en = "Compact at"
+zh-Hans = "压缩阈值"
+zh-Hant = "壓縮門檻"
+
+[claude.k_compact_at_about]
+en = "Unset, Claude Code picks a size for the model."
+zh-Hans = "未设置时由 Claude Code 按模型选择。"
+zh-Hant = "未設定時由 Claude Code 依模型選擇。"
+
+[claude.k_compact_idle]
+en = "Compact while idle"
+zh-Hans = "空闲时压缩"
+zh-Hant = "閒置時壓縮"
+
+[claude.k_compact_idle_about]
+en = "Sums up a long conversation after about an hour without a message, before its cache expires."
+zh-Hans = "约一小时没有新消息时，在缓存过期前总结较长的对话。"
+zh-Hant = "約一小時沒有新訊息時，在快取過期前總結較長的對話。"
+
+[claude.k_cache]
+en = "Prompt cache lasts"
+zh-Hans = "提示词缓存时长"
+zh-Hant = "提示詞快取時間"
+
+[claude.k_cache_about]
+en = "Longer survives a pause, but costs more to write."
+zh-Hans = "时长越长越能撑过停顿，但写入成本更高。"
+zh-Hant = "時間越長越能撐過停頓，但寫入成本更高。"
+
+[claude.k_cache_subagents]
+en = "Subagents' cache lasts"
+zh-Hans = "子智能体缓存时长"
+zh-Hant = "子智慧代理快取時間"
+
+[claude.k_cache_subagents_about]
+en = "Also for workflows and work in the background."
+zh-Hans = "也用于工作流和后台工作。"
+zh-Hant = "也用於工作流程和背景工作。"
+
+[claude.k_output]
+en = "Command output Claude reads"
+zh-Hans = "Claude 读取的命令输出"
+zh-Hant = "Claude 讀取的指令輸出"
+
+[claude.k_output_about]
+en = "Longer output goes to a file, and Claude sees its start."
+zh-Hans = "更长的输出会写入文件，Claude 只看到开头。"
+zh-Hant = "更長的輸出會寫入檔案，Claude 只看到開頭。"
+
+[claude.k_git_context_about]
+en = "Its own instructions for commits and pull requests, and a snapshot of git status."
+zh-Hans = "内置的提交与拉取请求指令，以及 git status 快照。"
+zh-Hant = "內建的提交與拉取請求指示，以及 git status 快照。"
+
+[claude.k_credit_commit]
+en = "Credit in commits"
+zh-Hans = "提交中的署名"
+zh-Hant = "提交中的署名"
+
+[claude.k_credit_commit_about]
+en = "Unset, a Co-Authored-By line names the model."
+zh-Hans = "未设置时，以 Co-Authored-By 一行写明模型。"
+zh-Hant = "未設定時，以 Co-Authored-By 一行寫明模型。"
+
+[claude.k_credit_pr]
+en = "Credit in pull requests"
+zh-Hans = "拉取请求中的署名"
+zh-Hant = "拉取請求中的署名"
+
+[claude.k_credit_pr_about]
+en = "Unset, the description says it was generated with Claude Code."
+zh-Hans = "未设置时，描述中会注明由 Claude Code 生成。"
+zh-Hant = "未設定時，描述中會註明由 Claude Code 產生。"
+
+[claude.k_hooks_on]
+en = "Run hooks"
+zh-Hans = "运行钩子"
+zh-Hant = "執行掛鉤"
+
+[claude.k_hooks_on_about]
+en = "Off keeps them in the file but runs none, nor your status line's command."
+zh-Hans = "关闭后仍保留在文件中，但一个也不运行，状态栏命令也不运行。"
+zh-Hant = "關閉後仍保留在檔案中，但一個也不執行，狀態列指令也不執行。"
+
+[claude.k_hooks]
+en = "Your hooks"
+zh-Hans = "你的钩子"
+zh-Hant = "你的掛鉤"
+
+[claude.k_hooks_about]
+en = "Commands of yours that run at set points, such as before a tool is used."
+zh-Hans = "在特定时机运行的自定义命令，例如使用工具之前。"
+zh-Hant = "在特定時機執行的自訂指令，例如使用工具之前。"
+
+[claude.k_skills_bundled]
+en = "Skills that come with Claude Code"
+zh-Hans = "Claude Code 自带的技能"
+zh-Hant = "Claude Code 內建的技能"
+
+[claude.k_skills_bundled_about]
+en = "Off removes its skills and workflows; yours stay."
+zh-Hans = "关闭会移除自带的技能和工作流，你自己的会保留。"
+zh-Hant = "關閉會移除內建的技能和工作流程，你自己的會保留。"
+
+[claude.k_skills_synced]
+en = "Skills from claude.ai"
+zh-Hans = "来自 claude.ai 的技能"
+zh-Hant = "來自 claude.ai 的技能"
+
+[claude.k_skills_synced_about]
+en = "Loads those turned on in your account."
+zh-Hans = "加载你账户中已启用的技能。"
+zh-Hant = "載入你帳戶中已啟用的技能。"
+
+[claude.k_skills_shell]
+en = "Skills run commands as they load"
+zh-Hans = "技能加载时可运行命令"
+zh-Hant = "技能載入時可執行指令"
+
+[claude.k_skills_shell_about]
+en = "For the command blocks in skills and custom commands."
+zh-Hans = "针对技能和自定义命令中的命令块。"
+zh-Hant = "針對技能和自訂指令中的指令區塊。"
+
+[claude.k_skills]
+en = "Single skills"
+zh-Hans = "单个技能"
+zh-Hant = "個別技能"
+
+[claude.k_skills_about]
+en = "Not for skills that come with a marketplace plugin: turn the plugin off instead."
+zh-Hans = "不适用于插件市场中插件自带的技能，请直接关闭对应插件。"
+zh-Hant = "不適用於外掛市集中外掛附帶的技能，請直接關閉對應外掛。"
+
+[claude.k_plugins_synced]
+en = "Plugins from claude.ai"
+zh-Hans = "来自 claude.ai 的插件"
+zh-Hant = "來自 claude.ai 的外掛"
+
+[claude.k_plugins_synced_about]
+en = "Loads those turned on in your account."
+zh-Hans = "加载你账户中已启用的插件。"
+zh-Hant = "載入你帳戶中已啟用的外掛。"
+
+[claude.k_marketplaces]
+en = "Marketplaces"
+zh-Hans = "插件市场"
+zh-Hant = "外掛市集"
+
+[claude.k_marketplaces_about]
+en = "Where plugins can be installed from."
+zh-Hans = "可以安装插件的来源。"
+zh-Hant = "可以安裝外掛的來源。"
+
+[claude.k_plugins]
+en = "Installed plugins"
+zh-Hans = "已安装的插件"
+zh-Hant = "已安裝的外掛"
+
+[claude.k_plugins_about]
+en = "A plugin can bring hooks and servers that run commands. One turned on here must be installed on this machine."
+zh-Hans = "插件可能带有会执行命令的钩子和服务器。在这里打开的插件必须已安装在本机。"
+zh-Hant = "外掛可能帶有會執行指令的掛鉤和伺服器。在這裡開啟的外掛必須已安裝在本機。"
+
+[claude.k_connectors_about]
+en = "The connectors of your claude.ai account, as MCP servers. A project that turns them off has the last word."
+zh-Hans = "将 claude.ai 账户的连接器作为 MCP 服务器加载。项目若关闭，则以项目为准。"
+zh-Hant = "將 claude.ai 帳戶的連接器作為 MCP 伺服器載入。專案若關閉，則以專案為準。"
+
+[claude.k_servers_refused]
+en = "Refused project servers"
+zh-Hans = "拒绝的项目服务器"
+zh-Hant = "拒絕的專案伺服器"
+
+[claude.k_servers_refused_about]
+en = "Servers of the project's .mcp.json that never start."
+zh-Hans = "项目 .mcp.json 中不允许启动的服务器。"
+zh-Hant = "專案 .mcp.json 中不允許啟動的伺服器。"
+
+[claude.k_telemetry_about]
+en = "Off also stops features that need feature flags, such as Remote Control."
+zh-Hans = "关闭后，依赖功能开关的特性（如远程控制）也会停用。"
+zh-Hant = "關閉後，依賴功能開關的特性（如遠端控制）也會停用。"
+
+[claude.k_errors]
+en = "Send error reports"
+zh-Hans = "发送错误报告"
+zh-Hant = "傳送錯誤報告"
+
+[claude.k_errors_about]
+en = "To Anthropic, when Claude Code fails."
+zh-Hans = "Claude Code 出错时发送给 Anthropic。"
+zh-Hant = "Claude Code 出錯時傳送給 Anthropic。"
+
+[claude.k_traffic]
+en = "Requests that answers don't need"
+zh-Hans = "与回答无关的请求"
+zh-Hant = "與回答無關的請求"
+
+[claude.k_traffic_about]
+en = "Updates, usage data, error reports and release notes, all at once."
+zh-Hans = "更新、使用数据、错误报告和更新说明，一并控制。"
+zh-Hant = "更新、使用資料、錯誤報告和更新說明，一併控制。"
+
+[claude.k_blocklist]
+en = "Check sites with Anthropic first"
+zh-Hans = "先向 Anthropic 核对网站"
+zh-Hant = "先向 Anthropic 核對網站"
+
+[claude.k_blocklist_about]
+en = "Before Claude fetches a page, its site is looked up in a blocklist."
+zh-Hans = "Claude 获取网页前，先在封锁名单中核对该网站。"
+zh-Hant = "Claude 擷取網頁前，先在封鎖名單中核對該網站。"
+
+[claude.k_retention_about]
+en = "Older chats are deleted from this computer."
+zh-Hans = "更早的对话会从这台电脑上删除。"
+zh-Hant = "更早的對話會從這台電腦上刪除。"
+
+[claude.k_remote]
+en = "Remote Control in every chat"
+zh-Hans = "每个对话都启用远程控制"
+zh-Hant = "每個對話都啟用遠端控制"
+
+[claude.k_remote_about]
+en = "You can read and drive new chats from claude.ai and the phone app. A project can only turn it off."
+zh-Hans = "可在 claude.ai 和手机应用中查看并操作新对话。项目设置只能将其关闭。"
+zh-Hant = "可在 claude.ai 和手機應用程式中檢視並操作新對話。專案設定只能將其關閉。"
+
+[claude.k_address]
+en = "API address"
+zh-Hans = "API 地址"
+zh-Hant = "API 位址"
+
+[claude.k_address_about]
+en = "A gateway that gets your conversations and sign-in in Anthropic's place."
+zh-Hans = "代替 Anthropic 接收你的对话和凭据的网关。"
+zh-Hant = "代替 Anthropic 接收你的對話和憑證的閘道。"
+
+[claude.k_proxy]
+en = "Proxy"
+zh-Hans = "代理服务器"
+zh-Hant = "Proxy 伺服器"
+
+[claude.k_proxy_about]
+en = "For all of Claude Code's requests."
+zh-Hans = "用于 Claude Code 的所有网络请求。"
+zh-Hant = "用於 Claude Code 的所有網路請求。"
+
+[claude.k_key_helper]
+en = "API key command"
+zh-Hans = "API 密钥命令"
+zh-Hant = "API 金鑰指令"
+
+[claude.k_key_helper_about]
+en = "Prints the key to send with each request."
+zh-Hans = "输出每次请求所用的密钥。"
+zh-Hant = "輸出每次請求所用的金鑰。"
+
+[claude.k_env]
+en = "Environment variables"
+zh-Hans = "环境变量"
+zh-Hant = "環境變數"
+
+[claude.k_env_about]
+en = "Set in every chat, for Claude Code and what it runs."
+zh-Hans = "在每个对话中设置，供 Claude Code 及其运行的程序使用。"
+zh-Hant = "在每個對話中設定，供 Claude Code 及其執行的程式使用。"
+
+[claude.k_auto_update_about]
+en = "In the background, by Claude Code itself."
+zh-Hans = "由 Claude Code 自己在后台更新。"
+zh-Hant = "由 Claude Code 自己在背景更新。"
+
+[claude.k_channel_about]
+en = "Homebrew installs don't go by it."
+zh-Hans = "通过 Homebrew 安装时不适用。"
+zh-Hant = "透過 Homebrew 安裝時不適用。"
+
+[claude.v_switch]
+en = "Switch models"
+zh-Hans = "切换模型"
+zh-Hant = "切換模型"
+
+[claude.v_ask_first]
+en = "Ask first"
+zh-Hans = "先询问"
+zh-Hant = "先詢問"
+
+[claude.v_chinese]
+en = "Chinese"
+zh-Hans = "中文"
+zh-Hant = "中文"
+
+[claude.v_english]
+en = "English"
+zh-Hans = "英语"
+zh-Hant = "英文"
+
+[claude.v_japanese]
+en = "Japanese"
+zh-Hans = "日语"
+zh-Hant = "日文"
+
+[claude.v_korean]
+en = "Korean"
+zh-Hans = "韩语"
+zh-Hant = "韓文"
+
+[claude.v_french]
+en = "French"
+zh-Hans = "法语"
+zh-Hant = "法文"
+
+[claude.v_german]
+en = "German"
+zh-Hans = "德语"
+zh-Hant = "德文"
+
+[claude.v_spanish]
+en = "Spanish"
+zh-Hans = "西班牙语"
+zh-Hant = "西班牙文"
+
+[claude.v_concise_about]
+en = "Short answers without preamble"
+zh-Hans = "简短作答，没有铺垫"
+zh-Hant = "簡短作答，沒有鋪陳"
+
+[claude.v_explanatory_about]
+en = "Explains its choices and the codebase as it works"
+zh-Hans = "边做边解释选择和代码"
+zh-Hant = "邊做邊解釋選擇和程式碼"
+
+[claude.v_learning_about]
+en = "Leaves small pieces for you to write"
+zh-Hans = "留出小段代码让你动手写"
+zh-Hant = "留出小段程式碼讓你動手寫"
+
+[claude.v_proactive_about]
+en = "Goes on with less asking back"
+zh-Hans = "少问多做，主动推进"
+zh-Hant = "少問多做，主動推進"
+
+[claude.v_manual]
+en = "Manual"
+zh-Hans = "手动确认"
+zh-Hant = "手動確認"
+
+[claude.v_manual_about]
+en = "Asks before edits and commands"
+zh-Hans = "编辑和执行命令前都会询问"
+zh-Hant = "編輯和執行指令前都會詢問"
+
+[claude.v_accept_edits_about]
+en = "Edits files in the project unasked"
+zh-Hans = "免询问编辑项目中的文件"
+zh-Hant = "免詢問編輯專案中的檔案"
+
+[claude.v_plan_about]
+en = "Only reads until you agree to a plan"
+zh-Hans = "在你同意计划之前只读取"
+zh-Hant = "在你同意計畫之前只讀取"
+
+[claude.v_auto]
+en = "Auto"
+zh-Hans = "自动"
+zh-Hant = "自動"
+
+[claude.v_auto_about]
+en = "A classifier stops what looks risky"
+zh-Hans = "由分类器拦下看起来有风险的操作"
+zh-Hant = "由分類器攔下看起來有風險的操作"
+
+[claude.v_bypass]
+en = "Bypass permissions"
+zh-Hans = "跳过权限"
+zh-Hant = "略過權限"
+
+[claude.v_bypass_about]
+en = "Runs everything unasked"
+zh-Hans = "免询问执行一切操作"
+zh-Hant = "免詢問執行一切操作"
+
+[claude.v_hidden]
+en = "Hidden"
+zh-Hans = "隐藏"
+zh-Hant = "隱藏"
+
+[claude.v_readable]
+en = "Readable"
+zh-Hans = "可读取"
+zh-Hant = "可讀取"
+
+[claude.v_small]
+en = "Small"
+zh-Hans = "小"
+zh-Hant = "小"
+
+[claude.v_medium_size]
+en = "Medium"
+zh-Hans = "中"
+zh-Hant = "中"
+
+[claude.v_large]
+en = "Large"
+zh-Hans = "大"
+zh-Hant = "大"
+
+[claude.v_unrestricted]
+en = "Any size"
+zh-Hans = "不限"
+zh-Hant = "不限"
+
+[claude.v_deliver]
+en = "Deliver it"
+zh-Hans = "送达"
+zh-Hant = "送達"
+
+[claude.v_hold]
+en = "Hold it for you"
+zh-Hans = "等你确认"
+zh-Hant = "等你確認"
+
+[claude.v_refuse]
+en = "Refuse it"
+zh-Hans = "拒收"
+zh-Hant = "拒收"
+
+[claude.v_claude_else_agents]
+en = "CLAUDE.md, else AGENTS.md"
+zh-Hans = "CLAUDE.md，没有则用 AGENTS.md"
+zh-Hant = "CLAUDE.md，沒有則用 AGENTS.md"
+
+[claude.v_claude_and_agents]
+en = "Both"
+zh-Hans = "两者都读"
+zh-Hant = "兩者都讀"
+
+[claude.v_claude_alone]
+en = "CLAUDE.md only"
+zh-Hans = "仅 CLAUDE.md"
+zh-Hant = "僅 CLAUDE.md"
+
+[claude.v_managed]
+en = "Your organization's only"
+zh-Hans = "仅组织提供的"
+zh-Hant = "僅組織提供的"
+
+[claude.v_minutes5]
+en = "5 minutes"
+zh-Hans = "5 分钟"
+zh-Hant = "5 分鐘"
+
+[claude.v_hour]
+en = "1 hour"
+zh-Hans = "1 小时"
+zh-Hant = "1 小時"
+
+[claude.v_no_credit]
+en = "None"
+zh-Hans = "不署名"
+zh-Hant = "不署名"
+
+[claude.v_skill_on]
+en = "On"
+zh-Hans = "开"
+zh-Hant = "開"
+
+[claude.v_skill_name]
+en = "Name only"
+zh-Hans = "仅名称"
+zh-Hant = "僅名稱"
+
+[claude.v_skill_name_about]
+en = "Claude sees its name without the description"
+zh-Hans = "Claude 只看到名称，看不到描述"
+zh-Hant = "Claude 只看到名稱，看不到描述"
+
+[claude.v_skill_typed]
+en = "Only when you type it"
+zh-Hans = "仅由你触发"
+zh-Hant = "僅由你觸發"
+
+[claude.v_skill_typed_about]
+en = "Claude doesn't start it by itself"
+zh-Hans = "Claude 不会自行使用"
+zh-Hant = "Claude 不會自行使用"
+
+[claude.v_skill_off]
+en = "Off"
+zh-Hans = "关"
+zh-Hant = "關"
+
+[claude.risk_ultracode]
+en = "Uses many more tokens: one message can start many agents"
+zh-Hans = "会消耗多得多的 token：一条消息可能启动许多智能体"
+zh-Hant = "會消耗多得多的 token：一則訊息可能啟動許多智慧代理"
+
+[claude.risk_credentials]
+en = "Commands can read SSH keys and cloud sign-ins"
+zh-Hans = "命令可以读取 SSH 密钥和云服务凭据"
+zh-Hant = "指令可以讀取 SSH 金鑰和雲端服務憑證"
+
+[claude.risk_inbound]
+en = "Another session can give this one instructions"
+zh-Hans = "其他会话可以向此会话下达指令"
+zh-Hant = "其他工作階段可以向此工作階段下達指示"
+
+[claude.risk_hooks]
+en = "Hooks that check or block commands stop too"
+zh-Hans = "用于检查或拦截命令的钩子也会停用"
+zh-Hant = "用於檢查或攔截指令的掛鉤也會停用"
+
+[claude.risk_blocklist]
+en = "Any site your rules allow is opened"
+zh-Hans = "会打开规则允许的任何网站"
+zh-Hant = "會開啟規則允許的任何網站"

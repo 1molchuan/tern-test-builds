@@ -4876,7 +4876,7 @@ uk = "Немає команд"
 ur = "کوئی کمانڈ نہیں"
 vi = "Không có lệnh"
 zh-Hans = "没有命令"
-zh-Hant = "沒有命令"
+zh-Hant = "沒有指令"
 
 [overlays_help.action]
 en = "Action"
@@ -4967,96 +4967,6 @@ ur = "کلید"
 vi = "Phím"
 zh-Hans = "按键"
 zh-Hant = "按鍵"
-
-[overlays_help.command]
-en = "Command"
-ar = "أمر"
-bg = "Команда"
-bn = "কমান্ড"
-cs = "Příkaz"
-da = "Kommando"
-de = "Befehl"
-el = "Εντολή"
-es = "Comando"
-et = "Käsk"
-fa = "فرمان"
-fi = "Komento"
-fil = "Command"
-fr = "Commande"
-he = "פקודה"
-hi = "कमांड"
-hr = "Naredba"
-hu = "Parancs"
-id = "Perintah"
-it = "Comando"
-ja = "コマンド"
-kk = "Пәрмен"
-ko = "명령"
-lt = "Komanda"
-ms = "Perintah"
-nb = "Kommando"
-nl = "Opdracht"
-pl = "Polecenie"
-pt-BR = "Comando"
-pt-PT = "Comando"
-ro = "Comandă"
-ru = "Команда"
-si = "විධානය"
-sk = "Príkaz"
-sr = "Наредба"
-sv = "Kommando"
-th = "คำสั่ง"
-tr = "Komut"
-uk = "Команда"
-ur = "کمانڈ"
-vi = "Lệnh"
-zh-Hans = "命令"
-zh-Hant = "命令"
-
-[overlays_help.commands_and_shortcuts]
-en = "Commands and shortcuts"
-ar = "الأوامر والاختصارات"
-bg = "Команди и клавишни комбинации"
-bn = "কমান্ড এবং শর্টকাট"
-cs = "Příkazy a klávesové zkratky"
-da = "Kommandoer og genveje"
-de = "Befehle und Tastenkürzel"
-el = "Εντολές και συντομεύσεις"
-es = "Comandos y atajos"
-et = "Käsud ja kiirklahvid"
-fa = "فرمان‌ها و میان‌برها"
-fi = "Komennot ja pikanäppäimet"
-fil = "Mga command at shortcut"
-fr = "Commandes et raccourcis"
-he = "פקודות וקיצורי דרך"
-hi = "कमांड और शॉर्टकट"
-hr = "Naredbe i prečaci"
-hu = "Parancsok és billentyűparancsok"
-id = "Perintah dan pintasan"
-it = "Comandi e scorciatoie"
-ja = "コマンドとショートカット"
-kk = "Пәрмендер мен пернелер тіркесімдері"
-ko = "명령 및 단축키"
-lt = "Komandos ir spartieji klavišai"
-ms = "Perintah dan pintasan"
-nb = "Kommandoer og hurtigtaster"
-nl = "Opdrachten en sneltoetsen"
-pl = "Polecenia i skróty"
-pt-BR = "Comandos e atalhos"
-pt-PT = "Comandos e atalhos"
-ro = "Comenzi și scurtături"
-ru = "Команды и сочетания клавиш"
-si = "විධාන සහ කෙටිමං"
-sk = "Príkazy a klávesové skratky"
-sr = "Наредбе и пречице"
-sv = "Kommandon och kortkommandon"
-th = "คำสั่งและแป้นลัด"
-tr = "Komutlar ve kısayollar"
-uk = "Команди та клавіатурні скорочення"
-ur = "کمانڈز اور شارٹ کٹس"
-vi = "Lệnh và phím tắt"
-zh-Hans = "命令和快捷键"
-zh-Hant = "命令和快速鍵"
 
 [overlays_help.close]
 en = "Close"
@@ -6230,7 +6140,7 @@ tr = "Düşünme düzeyini değiştir"
 uk = "Змінити рівень міркування"
 ur = "سوچ کی سطح بدلیں"
 vi = "Đổi mức suy nghĩ"
-zh-Hans = "更改思考级别"
+zh-Hans = "更改思考强度"
 zh-Hant = "變更思考層級"
 
 [overlays_help.show_every_tool_output]
@@ -8390,8 +8300,8 @@ tr = "Düşünme düzeyi"
 uk = "Рівень міркування"
 ur = "سوچ بچار کی سطح"
 vi = "Cấp độ suy nghĩ"
-zh-Hans = "思考级别"
-zh-Hant = "思考級別"
+zh-Hans = "思考强度"
+zh-Hant = "思考強度"
 
 [overlays_picker.title_agents]
 en = "Agents"
@@ -10993,11 +10903,6 @@ vi = "cô lập"
 zh-Hans = "隔离"
 zh-Hant = "隔離"
 
-[view_tools_agents.workflow]
-en = "Workflow"
-zh-Hans = "工作流"
-zh-Hant = "工作流程"
-
 [view_tools_agents.risk]
 en = "{risk} risk"
 ar = "مستوى المخاطر: {risk}"
@@ -11087,6 +10992,11 @@ ur = "کام"
 vi = "Nhiệm vụ"
 zh-Hans = "任务"
 zh-Hant = "任務"
+
+[view_tools_agents.workflow]
+en = "Workflow"
+zh-Hans = "工作流"
+zh-Hant = "工作流程"
 
 [view_tools_agents.task_failed]
 en = "Task failed"
@@ -16511,7 +16421,7 @@ uk = "Запитати агента {agent} — / команди · @ файли
 ur = "{agent} سے پوچھیں — / کمانڈز · @ فائلیں"
 vi = "Hỏi {agent} — / lệnh · @ tệp"
 zh-Hans = "向 {agent} 提问 — / 命令 · @ 文件"
-zh-Hant = "向 {agent} 提問 — / 命令 · @ 檔案"
+zh-Hant = "向 {agent} 提問 — / 指令 · @ 檔案"
 
 [app_render.stopping]
 en = "Stopping…"
@@ -17115,8 +17025,8 @@ zh-Hant = "在新窗格中建立此對話的分支"
 
 [commands.hub]
 en = "Show subagents and background jobs on the Work Tape"
-zh-Hans = "在工作磁带上查看子代理和后台任务"
-zh-Hant = "在工作磁帶上查看子代理和背景工作"
+zh-Hans = "在工作磁带上查看子智能体和后台任务"
+zh-Hant = "在工作磁帶上查看子智慧代理和背景工作"
 
 [commands.agents]
 en = "Show the subagents"
@@ -17344,49 +17254,9 @@ zh-Hans = "退出智能体登录"
 zh-Hant = "退出智慧代理登入"
 
 [commands.help]
-en = "Keys and commands"
-ar = "المفاتيح والأوامر"
-bg = "Клавиши и команди"
-bn = "কী এবং কমান্ড"
-cs = "Klávesy a příkazy"
-da = "Taster og kommandoer"
-de = "Tasten und Befehle"
-el = "Πλήκτρα και εντολές"
-es = "Teclas y comandos"
-et = "Klahvid ja käsud"
-fa = "کلیدها و فرمان‌ها"
-fi = "Näppäimet ja komennot"
-fil = "Mga key at command"
-fr = "Raccourcis et commandes"
-he = "מקשים ופקודות"
-hi = "कुंजियाँ और कमांड"
-hr = "Tipke i naredbe"
-hu = "Billentyűk és parancsok"
-id = "Tombol dan perintah"
-it = "Tasti e comandi"
-ja = "キー操作とコマンド"
-kk = "Пернелер мен пәрмендер"
-ko = "단축키 및 명령어"
-lt = "Klavišai ir komandos"
-ms = "Kekunci dan perintah"
-nb = "Taster og kommandoer"
-nl = "Toetsen en opdrachten"
-pl = "Klawisze i polecenia"
-pt-BR = "Teclas e comandos"
-pt-PT = "Teclas e comandos"
-ro = "Taste și comenzi"
-ru = "Клавиши и команды"
-si = "යතුරු සහ විධාන"
-sk = "Klávesy a príkazy"
-sr = "Тастери и наредбе"
-sv = "Tangenter och kommandon"
-th = "ปุ่มและคำสั่ง"
-tr = "Tuşlar ve komutlar"
-uk = "Клавіші й команди"
-ur = "کلیدیں اور کمانڈز"
-vi = "Phím và lệnh"
-zh-Hans = "按键和命令"
-zh-Hant = "按鍵和命令"
+en = "Look up commands and what they take"
+zh-Hans = "查阅命令及其用法"
+zh-Hant = "查閱指令及其用法"
 
 [commands.quit]
 en = "Leave the chat"
@@ -19307,12 +19177,12 @@ zh-Hant = "傳送訊息會跳過這些問題"
 [overlays_permission.run_this_command]
 en = "Run this command?"
 zh-Hans = "运行这条命令？"
-zh-Hant = "執行這條命令？"
+zh-Hant = "執行這條指令？"
 
 [overlays_permission.only_reads]
 en = "The agent says this command only reads."
 zh-Hans = "智能体称这条命令只读取，不做改动。"
-zh-Hant = "智慧代理稱這條命令只讀取，不做變更。"
+zh-Hant = "智慧代理稱這條指令只讀取，不做變更。"
 
 [overlays_permission.file]
 en = "file"
@@ -19337,7 +19207,7 @@ zh-Hant = "拒絕並說明理由…"
 [overlays_permission.change_command]
 en = "Change the command…"
 zh-Hans = "修改命令…"
-zh-Hant = "修改命令…"
+zh-Hant = "修改指令…"
 
 [overlays_permission.what_to_do_instead]
 en = "Say why, or what to do instead"
@@ -19347,7 +19217,7 @@ zh-Hant = "說明理由，或該怎麼做"
 [overlays_permission.change_is_a_new_request]
 en = "This rejects the request and sends the agent your command. The agent will ask again before it runs."
 zh-Hans = "这会拒绝当前请求，并把你的命令发给智能体。运行前智能体会再次询问。"
-zh-Hant = "這會拒絕目前的請求，並把你的命令傳給智慧代理。執行前智慧代理會再次詢問。"
+zh-Hant = "這會拒絕目前的請求，並把你的指令傳給智慧代理。執行前智慧代理會再次詢問。"
 
 [overlays_permission.back]
 en = "Back"
@@ -19362,12 +19232,12 @@ zh-Hant = "拒絕並傳送"
 [overlays_permission.send_changed_command]
 en = "Reject and send command"
 zh-Hans = "拒绝并发送命令"
-zh-Hant = "拒絕並傳送命令"
+zh-Hant = "拒絕並傳送指令"
 
 [overlays_permission.run_this_instead]
 en = "Run this command instead:\n\n{command}"
 zh-Hans = "改为运行这条命令：\n\n{command}"
-zh-Hant = "改為執行這條命令：\n\n{command}"
+zh-Hant = "改為執行這條指令：\n\n{command}"
 
 [overlays_plan_review.plan]
 en = "Plan"
@@ -19661,8 +19531,8 @@ zh-Hant = "重試失敗的一輪"
 
 [overlays_help.show_the_subagents]
 en = "Show the subagents"
-zh-Hans = "显示子代理"
-zh-Hant = "顯示子代理"
+zh-Hans = "显示子智能体"
+zh-Hant = "顯示子智慧代理"
 
 [app_input.nothing_to_retry]
 en = "No failed turn to retry"
@@ -19791,8 +19661,8 @@ zh-Hant = "旁問一句，不進入對話"
 
 [commands.jobs]
 en = "Show running commands and subagents"
-zh-Hans = "查看正在运行的命令和子代理"
-zh-Hant = "檢視正在執行的命令和子代理"
+zh-Hans = "查看正在运行的命令和子智能体"
+zh-Hant = "檢視正在執行的指令和子智慧代理"
 
 [commands.context]
 en = "Show what fills the context window"
@@ -20246,8 +20116,8 @@ zh-Hant = "沒有正在執行的工作"
 
 [overlays_jobs.empty_note]
 en = "Commands and subagents show up here while they run"
-zh-Hans = "运行中的命令和子代理会显示在这里"
-zh-Hant = "執行中的命令和子代理會顯示在這裡"
+zh-Hans = "运行中的命令和子智能体会显示在这里"
+zh-Hant = "執行中的指令和子智慧代理會顯示在這裡"
 
 [overlays_dirs.title]
 en = "Folders"
@@ -20512,12 +20382,12 @@ zh-Hant = "{agent} 沒有選項 {option}"
 [commands.guided_goal]
 en = "Have the agent interview you, then work on the goal"
 zh-Hans = "让智能体先向你问清目标，再按目标自主工作"
-zh-Hant = "讓智慧體先向你問清目標，再依目標自主工作"
+zh-Hant = "讓智慧代理先向你問清目標，再依目標自主工作"
 
 [commands.precise]
 en = "Check replies for work left undone and have the agent finish it"
 zh-Hans = "检查回复是否留下没做完的事，并让智能体接着做完"
-zh-Hant = "檢查回覆是否留下沒做完的事，並讓智慧體接著做完"
+zh-Hant = "檢查回覆是否留下沒做完的事，並讓智慧代理接著做完"
 
 [commands.git]
 en = "Open the Git view"
@@ -20527,14 +20397,14 @@ zh-Hant = "開啟 Git 介面"
 [commands.settings]
 en = "Change the agent's settings or update it"
 zh-Hans = "更改智能体设置或更新智能体"
-zh-Hant = "變更智慧體設定或更新智慧體"
+zh-Hant = "變更智慧代理設定或更新智慧代理"
 
 [settings.search]
 en = "Search settings"
 zh-Hans = "搜索设置"
 zh-Hant = "搜尋設定"
 
-[settings.files]
+[settings.page_files]
 en = "Configuration files"
 zh-Hans = "配置文件"
 zh-Hant = "設定檔"
@@ -20559,7 +20429,7 @@ en = "Custom configuration"
 zh-Hans = "自定义配置"
 zh-Hant = "自訂設定"
 
-[settings.session]
+[settings.page_session]
 en = "Current session"
 zh-Hans = "当前会话"
 zh-Hant = "目前的工作階段"
@@ -20572,7 +20442,7 @@ zh-Hant = "無法開啟設定檔：{error}"
 [commands.restart]
 en = "Restart the agent and reopen this session"
 zh-Hans = "重启智能体并恢复当前会话"
-zh-Hant = "重新啟動智慧體並恢復目前工作階段"
+zh-Hant = "重新啟動智慧代理並恢復目前工作階段"
 
 [app_goals.no_goal_mode]
 en = "{agent} has no goal mode"
@@ -20642,7 +20512,7 @@ zh-Hant = "最便宜的模型"
 [overlays_picker.cheapest_detail]
 en = "Tern picks the cheapest one the agent offers"
 zh-Hans = "由 Tern 在智能体提供的模型里挑最便宜的"
-zh-Hant = "由 Tern 在智慧體提供的模型裡挑最便宜的"
+zh-Hant = "由 Tern 在智慧代理提供的模型裡挑最便宜的"
 
 [view_transcript.started_by_tern]
 en = "Started by Tern"
@@ -20724,11 +20594,6 @@ en = "Custom"
 zh-Hans = "自定义"
 zh-Hant = "自訂"
 
-[settings.s_directory]
-en = "Folder"
-zh-Hans = "目录"
-zh-Hant = "目錄"
-
 [settings.restart]
 en = "New chats go by changes made here. Use /restart to apply them to this one."
 zh-Hans = "更改对新对话生效。要用于当前对话，请使用 /restart。"
@@ -20749,7 +20614,7 @@ en = "Commands reach every file and the network"
 zh-Hans = "命令可访问所有文件和网络"
 zh-Hant = "指令可存取所有檔案和網路"
 
-[settings.days]
+[settings.unit_days]
 en = "days"
 zh-Hans = "天"
 zh-Hant = "天"
@@ -20797,7 +20662,7 @@ zh-Hant = "新對話每天檢查一次更新"
 [settings.by_hand]
 en = "Updates only when you ask (Settings › Agents)"
 zh-Hans = "仅在你点击时更新（设置 › 智能体）"
-zh-Hant = "僅在你點擊時更新（設定 › 智慧體）"
+zh-Hant = "僅在你點擊時更新（設定 › 智慧代理）"
 
 [settings.k_model]
 en = "Default model"
@@ -20812,12 +20677,12 @@ zh-Hant = "小任務模型"
 [settings.k_agent]
 en = "Default agent"
 zh-Hans = "默认智能体"
-zh-Hant = "預設智慧體"
+zh-Hant = "預設智慧代理"
 
 [settings.k_effort]
 en = "Default effort"
-zh-Hans = "默认推理强度"
-zh-Hant = "預設推理強度"
+zh-Hans = "默认思考强度"
+zh-Hant = "預設思考強度"
 
 [settings.k_summary]
 en = "Reasoning summaries"
@@ -20837,7 +20702,7 @@ zh-Hant = "網頁搜尋"
 [settings.k_subagents]
 en = "Subagents"
 zh-Hans = "子智能体"
-zh-Hant = "子智慧體"
+zh-Hant = "子智慧代理"
 
 [settings.k_connectors]
 en = "Connectors"
@@ -20962,7 +20827,7 @@ zh-Hant = "新工作樹的起點"
 [settings.k_credit]
 en = "Credit the agent in commits"
 zh-Hans = "在提交中署名智能体"
-zh-Hant = "在提交中署名智慧體"
+zh-Hant = "在提交中署名智慧代理"
 
 [settings.k_merge]
 en = "Update pull requests by"
@@ -21127,7 +20992,7 @@ zh-Hant = "從不詢問"
 [settings.v_on_request]
 en = "When the agent asks"
 zh-Hans = "智能体请求时"
-zh-Hant = "智慧體請求時"
+zh-Hant = "智慧代理請求時"
 
 [settings.v_never]
 en = "Never ask"
@@ -21182,7 +21047,7 @@ zh-Hant = "等你審閱"
 [settings.v_agent_decides]
 en = "Agent decides"
 zh-Hans = "智能体决定"
-zh-Hant = "智慧體決定"
+zh-Hant = "智慧代理決定"
 
 [settings.v_go_on]
 en = "Go on"
@@ -21302,4 +21167,309 @@ zh-Hant = "從 {file} 中移除？"
 [settings.restart_mcp]
 en = "New chats go by changes made here; /restart applies them to this one. Servers in Tern's Settings › Agents go to every agent."
 zh-Hans = "更改对新对话生效，用 /restart 应用到当前对话。Tern“设置 › 智能体”中的服务器会提供给所有智能体。"
-zh-Hant = "變更對新對話生效，用 /restart 套用到目前對話。Tern「設定 › 智慧體」中的伺服器會提供給所有智慧體。"
+zh-Hant = "變更對新對話生效，用 /restart 套用到目前對話。Tern「設定 › 智慧代理」中的伺服器會提供給所有智慧代理。"
+
+[commands.fast]
+en = "Faster answers that use more of your allowance"
+zh-Hans = "回答更快，用量也更高"
+zh-Hant = "回答更快，用量也更高"
+
+[commands.ultrafast]
+en = "The fastest answers, at the highest usage"
+zh-Hans = "回答最快，用量最高"
+zh-Hant = "回答最快，用量最高"
+
+[commands.ultracode]
+en = "Plan every task of this session as a dynamic workflow"
+zh-Hans = "让本次会话的每项任务都以动态工作流执行"
+zh-Hant = "讓本次對話的每項任務都以動態工作流程執行"
+
+[commands.persistent]
+en = "Keep working until you stop it"
+zh-Hans = "持续工作，直到你让它停下"
+zh-Hant = "持續工作，直到你讓它停下"
+
+[app_commands.on_or_off]
+en = "{command} takes on or off"
+zh-Hans = "{command} 只接受 on 或 off"
+zh-Hant = "{command} 只接受 on 或 off"
+
+[overlays_picker.with_any_level]
+en = "With any level"
+zh-Hans = "可搭配任意强度"
+zh-Hant = "可搭配任意強度"
+
+[settings.entries]
+en = "{count, plural, one {{count} entry} other {{count} entries}}"
+zh-Hans = "{count, plural, other {{count} 项}}"
+zh-Hant = "{count, plural, other {{count} 項}}"
+
+[settings.in_file]
+en = "In the file"
+zh-Hans = "文件中的内容"
+zh-Hant = "檔案中的內容"
+
+[settings.older]
+en = "The file sets it under an older name, {key}: {value}"
+zh-Hans = "文件中用旧名称 {key} 设置：{value}"
+zh-Hant = "檔案中用舊名稱 {key} 設定：{value}"
+
+[settings.undefined]
+en = "Nothing has this name. Add it to the file under {key} first."
+zh-Hans = "没有这个名称。请先在文件的 {key} 中添加。"
+zh-Hant = "沒有這個名稱。請先在檔案的 {key} 中新增。"
+
+[settings.full_path]
+en = "Give the folder's full path"
+zh-Hans = "请填写文件夹的完整路径"
+zh-Hant = "請填寫資料夾的完整路徑"
+
+[settings.by_file]
+en = "Set in the file: {value}"
+zh-Hans = "已在文件中设置：{value}"
+zh-Hant = "已在檔案中設定：{value}"
+
+[settings.other]
+en = "Other…"
+zh-Hans = "其他…"
+zh-Hant = "其他…"
+
+[settings.between]
+en = "A whole number from {from} to {to}"
+zh-Hans = "请输入 {from} 到 {to} 之间的整数"
+zh-Hant = "請輸入 {from} 到 {to} 之間的整數"
+
+[settings.like]
+en = "Write it like {example}"
+zh-Hans = "请按此格式填写：{example}"
+zh-Hant = "請按此格式填寫：{example}"
+
+[settings.add_entry]
+en = "Add"
+zh-Hans = "添加"
+zh-Hant = "新增"
+
+[settings.changed]
+en = "Changes not in use yet"
+zh-Hans = "更改尚未生效"
+zh-Hant = "變更尚未生效"
+
+[settings.changed_about]
+en = "{agent} reads its settings as it starts. The conversation goes on after a restart."
+zh-Hans = "{agent} 在启动时读取设置。重启后对话会继续。"
+zh-Hant = "{agent} 在啟動時讀取設定。重新啟動後對話會繼續。"
+
+[settings.restart_now]
+en = "Restart {agent}"
+zh-Hans = "重启 {agent}"
+zh-Hant = "重新啟動 {agent}"
+
+[settings.docs]
+en = "{agent} documentation on this page's settings"
+zh-Hans = "{agent} 官方文档中的相关说明"
+zh-Hant = "{agent} 官方文件中的相關說明"
+
+[settings.v_allow]
+en = "Allow"
+zh-Hans = "允许"
+zh-Hant = "允許"
+
+[settings.unit_tokens]
+en = "tokens"
+zh-Hans = "token"
+zh-Hant = "token"
+
+[settings.unit_characters]
+en = "characters"
+zh-Hans = "字符"
+zh-Hant = "字元"
+
+[reference.group_typing]
+en = "While typing"
+zh-Hans = "输入时"
+zh-Hant = "輸入時"
+
+[reference.group_session]
+en = "Chats"
+zh-Hans = "对话"
+zh-Hant = "對話"
+
+[reference.group_model]
+en = "Model & speed"
+zh-Hans = "模型与速度"
+zh-Hant = "模型與速度"
+
+[reference.group_context]
+en = "Context & memory"
+zh-Hans = "上下文与记忆"
+zh-Hant = "上下文與記憶"
+
+[reference.group_permissions]
+en = "Permissions"
+zh-Hans = "权限"
+zh-Hant = "權限"
+
+[reference.group_agents]
+en = "Plans & subagents"
+zh-Hans = "计划与子智能体"
+zh-Hant = "計畫與子智慧代理"
+
+[reference.group_review]
+en = "Review & Git"
+zh-Hans = "审查与 Git"
+zh-Hant = "審查與 Git"
+
+[reference.group_extensions]
+en = "Skills & plugins"
+zh-Hans = "技能、插件与服务器"
+zh-Hant = "技能、外掛與伺服器"
+
+[reference.group_account]
+en = "Account & usage"
+zh-Hans = "账户与用量"
+zh-Hant = "帳戶與用量"
+
+[reference.group_interface]
+en = "Its own interface"
+zh-Hans = "自带界面"
+zh-Hant = "自帶介面"
+
+[reference.group_help]
+en = "Help & diagnostics"
+zh-Hans = "帮助与诊断"
+zh-Hant = "說明與診斷"
+
+[reference.title]
+en = "Commands"
+zh-Hans = "命令"
+zh-Hant = "指令"
+
+[reference.noun]
+en = "commands"
+zh-Hans = "命令"
+zh-Hant = "指令"
+
+[reference.insert]
+en = "Insert"
+zh-Hans = "填入"
+zh-Hant = "填入"
+
+[reference.usage]
+en = "Usage"
+zh-Hans = "用法"
+zh-Hant = "用法"
+
+[reference.aliases]
+en = "Also typed"
+zh-Hans = "别名"
+zh-Hant = "別名"
+
+[reference.here]
+en = "In Tern"
+zh-Hans = "在 Tern 中"
+zh-Hant = "在 Tern 中"
+
+[reference.only_there]
+en = "Only {agent}'s own interface has it"
+zh-Hans = "仅 {agent} 自带界面提供"
+zh-Hant = "僅 {agent} 自帶介面提供"
+
+[reference.group_own]
+en = "Your commands"
+zh-Hans = "技能与自定义命令"
+zh-Hant = "技能與自訂指令"
+
+[overlays_help.shortcuts]
+en = "Keyboard shortcuts"
+zh-Hans = "键盘快捷键"
+zh-Hant = "鍵盤快速鍵"
+
+[args.page]
+en = "[page or words]"
+zh-Hans = "[页面或搜索词]"
+zh-Hant = "[頁面或搜尋詞]"
+
+[args.words]
+en = "[words]"
+zh-Hans = "[搜索词]"
+zh-Hant = "[搜尋詞]"
+
+[args.question]
+en = "<question>"
+zh-Hans = "<问题>"
+zh-Hant = "<問題>"
+
+[args.goal]
+en = "[what to reach]"
+zh-Hans = "[要达成的目标]"
+zh-Hant = "[要達成的目標]"
+
+[args.name]
+en = "[name]"
+zh-Hans = "[名称]"
+zh-Hant = "[名稱]"
+
+[args.file]
+en = "[file]"
+zh-Hans = "[文件]"
+zh-Hant = "[檔案]"
+
+[args.folder]
+en = "<folder>"
+zh-Hans = "<文件夹>"
+zh-Hant = "<資料夾>"
+
+[args.any_folder]
+en = "[folder]"
+zh-Hans = "[文件夹]"
+zh-Hant = "[資料夾]"
+
+[args.model]
+en = "[name]"
+zh-Hans = "[模型名]"
+zh-Hant = "[模型名稱]"
+
+[reference.dropped]
+en = "{agent} no longer has it"
+zh-Hans = "{agent} 已移除"
+zh-Hant = "{agent} 已移除"
+
+[reference.no_more]
+en = "{agent} no longer has /{name}. //{name} sends it anyway."
+zh-Hans = "{agent} 已移除 /{name}。输入 //{name} 可照样发送。"
+zh-Hant = "{agent} 已移除 /{name}。輸入 //{name} 可照樣傳送。"
+
+[reference.terminal_only]
+en = "/{name} works only in {agent}'s own interface. //{name} sends it anyway."
+zh-Hans = "/{name} 只在 {agent} 自带界面里可用。输入 //{name} 可照样发送。"
+zh-Hant = "/{name} 只在 {agent} 自帶介面裡可用。輸入 //{name} 可照樣傳送。"
+
+[reference.not_now]
+en = "/{name} isn't available in this session"
+zh-Hans = "当前会话用不了 /{name}"
+zh-Hant = "目前的工作階段用不了 /{name}"
+
+[settings.k_updates]
+en = "Look for updates"
+zh-Hans = "检查更新"
+zh-Hant = "檢查更新"
+
+[reference.docs]
+en = "{agent} documentation"
+zh-Hans = "{agent} 官方文档"
+zh-Hant = "{agent} 官方文件"
+
+[reference.left_out]
+en = "{agent} doesn't offer it now: it may need another version, plan or sign-in"
+zh-Hans = "{agent} 当前没有提供，可能需要其他版本、套餐或登录"
+zh-Hant = "{agent} 目前沒有提供，可能需要其他版本、方案或登入"
+
+[reference.not_offered]
+en = "{agent} doesn't offer /{name} now: it may need another version, plan or sign-in. //{name} sends it anyway."
+zh-Hans = "{agent} 当前没有提供 /{name}，可能需要其他版本、套餐或登录。输入 //{name} 可照样发送。"
+zh-Hant = "{agent} 目前沒有提供 /{name}，可能需要其他版本、方案或登入。輸入 //{name} 可照樣傳送。"
+
+[settings.keep]
+en = "Keep"
+zh-Hans = "保留"
+zh-Hant = "保留"

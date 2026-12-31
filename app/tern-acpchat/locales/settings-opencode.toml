@@ -1,0 +1,664 @@
+[opencode.page_models]
+en = "Models"
+zh-Hans = "模型"
+zh-Hant = "模型"
+
+[opencode.page_roles]
+en = "Roles"
+zh-Hans = "角色"
+zh-Hant = "角色"
+
+[opencode.page_tools]
+en = "Tools"
+zh-Hans = "工具"
+zh-Hant = "工具"
+
+[opencode.page_changes]
+en = "Files & worktrees"
+zh-Hans = "文件与工作树"
+zh-Hant = "檔案與工作樹"
+
+[opencode.page_context]
+en = "Context"
+zh-Hans = "上下文"
+zh-Hant = "上下文"
+
+[opencode.page_extensions]
+en = "Extensions"
+zh-Hans = "扩展"
+zh-Hant = "擴充功能"
+
+[opencode.page_experimental]
+en = "Experimental"
+zh-Hans = "实验"
+zh-Hant = "實驗"
+
+[opencode.sec_cache]
+en = "Prompt cache"
+zh-Hans = "提示词缓存"
+zh-Hant = "提示詞快取"
+
+[opencode.sec_primary]
+en = "Primary agents"
+zh-Hans = "主智能体"
+zh-Hant = "主要智慧代理"
+
+[opencode.sec_primary_about]
+en = "The ones you talk to. To set an effort too, pick Other and add it after the model: openai/gpt-5.5#high."
+zh-Hans = "直接与你对话的智能体。要同时指定思考强度，请选择“其他”并写在模型之后：openai/gpt-5.5#high。"
+zh-Hant = "直接與你對話的智慧代理。要同時指定思考強度，請選擇「其他」並寫在模型之後：openai/gpt-5.5#high。"
+
+[opencode.sec_subagents]
+en = "Subagents"
+zh-Hans = "子智能体"
+zh-Hant = "子智慧代理"
+
+[opencode.sec_subagents_about]
+en = "Unset, they run on the chat's model."
+zh-Hans = "未设置时使用对话的模型。"
+zh-Hant = "未設定時使用對話的模型。"
+
+[opencode.sec_background]
+en = "Background"
+zh-Hans = "后台"
+zh-Hant = "背景"
+
+[opencode.sec_custom]
+en = "Agents of your own"
+zh-Hans = "自定义智能体"
+zh-Hant = "自訂智慧代理"
+
+[opencode.sec_web]
+en = "Web search"
+zh-Hans = "网页搜索"
+zh-Hant = "網頁搜尋"
+
+[opencode.sec_commands]
+en = "Commands"
+zh-Hans = "命令"
+zh-Hant = "指令"
+
+[opencode.sec_results]
+en = "Tool results"
+zh-Hans = "工具结果"
+zh-Hant = "工具結果"
+
+[opencode.sec_results_about]
+en = "How much of a result the model gets. The two limits come from one file: a project that sets one also needs the other."
+zh-Hans = "模型能看到多少工具结果。两项上限取自同一个文件：项目设置了其中一项，就需要把另一项也写上。"
+zh-Hant = "模型能看到多少工具結果。兩項上限取自同一個檔案：專案設定了其中一項，就需要把另一項也寫上。"
+
+[opencode.sec_schedules]
+en = "Automations"
+zh-Hans = "自动化"
+zh-Hant = "自動化"
+
+[opencode.sec_edits]
+en = "Edits"
+zh-Hans = "编辑"
+zh-Hant = "編輯"
+
+[opencode.sec_folders]
+en = "Folders"
+zh-Hans = "文件夹"
+zh-Hant = "資料夾"
+
+[opencode.sec_compaction]
+en = "Compaction"
+zh-Hans = "压缩"
+zh-Hant = "壓縮"
+
+[opencode.sec_skills]
+en = "Skills and commands"
+zh-Hans = "技能与命令"
+zh-Hant = "技能與指令"
+
+[opencode.sec_servers]
+en = "MCP servers"
+zh-Hans = "MCP 服务器"
+zh-Hant = "MCP 伺服器"
+
+[opencode.sec_features]
+en = "Early features"
+zh-Hans = "早期功能"
+zh-Hant = "早期功能"
+
+[opencode.sec_features_about]
+en = "They may change or go away with any version. A project that sets one of these can hide some of yours: in OpenCode 2.4 the to-do list, past chats and subagent depth, in 2.7 subagent depth."
+zh-Hans = "这些功能可能随任何版本改变或移除。项目只要设置了其中一项，就可能盖掉你的部分设置：在 OpenCode 2.4 中是待办列表、搜索过往对话和子智能体层数，在 2.7 中是子智能体层数。"
+zh-Hant = "這些功能可能隨任何版本改變或移除。專案只要設定了其中一項，就可能蓋掉你的部分設定：在 OpenCode 2.4 中是待辦清單、搜尋過往對話和子智慧代理層數，在 2.7 中是子智慧代理層數。"
+
+[opencode.k_model_about]
+en = "What new chats run on when their agent names no model. An effort can't be saved here; do that under Roles."
+zh-Hans = "智能体未指定模型时，新对话使用的模型。思考强度无法保存在这里，请在“角色”中设置。"
+zh-Hant = "智慧代理未指定模型時，新對話使用的模型。思考強度無法儲存在這裡，請在「角色」中設定。"
+
+[opencode.k_providers]
+en = "Providers"
+zh-Hans = "提供商"
+zh-Hant = "提供者"
+
+[opencode.k_providers_about]
+en = "Gateways and local models of your own, and changes to the built-in providers."
+zh-Hans = "自定义网关和本地模型，以及对内置提供商的调整。"
+zh-Hant = "自訂閘道和本機模型，以及對內建提供者的調整。"
+
+[opencode.k_warming]
+en = "Keep the cache warm"
+zh-Hans = "保持缓存有效"
+zh-Hant = "保持快取有效"
+
+[opencode.k_warming_about]
+en = "Sends small requests for up to 30 minutes after your last message, so that the provider's prompt cache doesn't expire."
+zh-Hans = "在你发出最后一条消息后的 30 分钟内发送少量请求，避免提供商的提示词缓存过期。"
+zh-Hant = "在你送出最後一則訊息後的 30 分鐘內傳送少量請求，避免提供者的提示詞快取過期。"
+
+[opencode.k_agent_about]
+en = "The one new chats start with: Build, Plan or a primary agent of your own."
+zh-Hans = "新对话开始时使用的智能体：Build、Plan 或你自己的主智能体。"
+zh-Hant = "新對話開始時使用的智慧代理：Build、Plan 或你自己的主要智慧代理。"
+
+[opencode.k_build]
+en = "Build model"
+zh-Hans = "Build 的模型"
+zh-Hant = "Build 的模型"
+
+[opencode.k_build_about]
+en = "Used with Build as long as you pick no model in the chat. OpenCode 2.4 runs on it although the model menu shows the default model."
+zh-Hans = "使用 Build 且未在对话中选择模型时生效。OpenCode 2.4 会使用它，但模型菜单仍显示默认模型。"
+zh-Hant = "使用 Build 且未在對話中選擇模型時生效。OpenCode 2.4 會使用它，但模型選單仍顯示預設模型。"
+
+[opencode.k_plan]
+en = "Plan model"
+zh-Hans = "Plan 的模型"
+zh-Hant = "Plan 的模型"
+
+[opencode.k_plan_about]
+en = "Used with Plan as long as you pick no model in the chat."
+zh-Hans = "使用 Plan 且未在对话中选择模型时生效。"
+zh-Hant = "使用 Plan 且未在對話中選擇模型時生效。"
+
+[opencode.k_general]
+en = "General model"
+zh-Hans = "General 的模型"
+zh-Hant = "General 的模型"
+
+[opencode.k_general_about]
+en = "The subagent for research and work in several steps."
+zh-Hans = "负责调研和多步骤工作的子智能体。"
+zh-Hant = "負責調研和多步驟工作的子智慧代理。"
+
+[opencode.k_explore]
+en = "Explore model"
+zh-Hans = "Explore 的模型"
+zh-Hant = "Explore 的模型"
+
+[opencode.k_explore_about]
+en = "The subagent that searches and reads code without editing. A fast, cheap model does well here."
+zh-Hans = "只搜索和阅读代码、不做修改的子智能体。适合使用快速、便宜的模型。"
+zh-Hant = "只搜尋和閱讀程式碼、不做修改的子智慧代理。適合使用快速、便宜的模型。"
+
+[opencode.k_title]
+en = "Title generation model"
+zh-Hans = "标题生成模型"
+zh-Hant = "標題產生模型"
+
+[opencode.k_title_about]
+en = "Names your chats. Unset, OpenCode takes a small model of the chat's provider."
+zh-Hans = "为对话命名。未设置时使用对话所用提供商的小模型。"
+zh-Hant = "為對話命名。未設定時使用對話所用提供者的小模型。"
+
+[opencode.k_compaction_model]
+en = "Compaction model"
+zh-Hans = "压缩模型"
+zh-Hant = "壓縮模型"
+
+[opencode.k_compaction_model_about]
+en = "Sums up long chats. Unset, the chat's own model does it."
+zh-Hans = "总结较长的对话。未设置时由对话自身的模型完成。"
+zh-Hant = "總結較長的對話。未設定時由對話自身的模型完成。"
+
+[opencode.k_offered]
+en = "Built-in agents in use"
+zh-Hans = "启用的内置智能体"
+zh-Hant = "啟用的內建智慧代理"
+
+[opencode.k_offered_about]
+en = "One turned off is gone from the mode menu, or can't be started as a subagent."
+zh-Hans = "关闭后，它不再出现在模式菜单中，或不能再作为子智能体启动。"
+zh-Hant = "關閉後，它不再出現在模式選單中，或不能再作為子智慧代理啟動。"
+
+[opencode.k_agents]
+en = "Agents"
+zh-Hans = "智能体"
+zh-Hant = "智慧代理"
+
+[opencode.k_agents_about]
+en = "Prompts, permissions and step limits, for built-in agents and your own. Files in .opencode/agents add more."
+zh-Hans = "内置和自定义智能体的提示词、权限与步数上限。也可以在 .opencode/agents 中用文件添加。"
+zh-Hant = "內建和自訂智慧代理的提示詞、權限與步數上限。也可以在 .opencode/agents 中用檔案新增。"
+
+[opencode.k_rules]
+en = "Permission rules"
+zh-Hans = "权限规则"
+zh-Hant = "權限規則"
+
+[opencode.k_rules_about]
+en = "The last rule that matches wins, so put exceptions after broad rules. Without rules OpenCode asks only before it reads .env files, even outside the project. Write an action (read, edit, shell, subagent, webfetch, external_directory), what it applies to, then allow, ask or deny."
+zh-Hans = "以最后一条匹配的规则为准，因此例外要写在宽泛规则之后。没有规则时，OpenCode 只在读取 .env 文件前询问，项目之外也是如此。依次填写操作（read、edit、shell、subagent、webfetch、external_directory）、适用对象，以及 allow、ask 或 deny。"
+zh-Hant = "以最後一條符合的規則為準，因此例外要寫在廣泛規則之後。沒有規則時，OpenCode 只在讀取 .env 檔案前詢問，專案之外也是如此。依次填寫操作（read、edit、shell、subagent、webfetch、external_directory）、適用對象，以及 allow、ask 或 deny。"
+
+[opencode.k_policies]
+en = "Policies"
+zh-Hans = "策略"
+zh-Hant = "原則"
+
+[opencode.k_policies_about]
+en = "Hard limits above the rules, such as a provider or a command nobody may use. Here your file wins over the project's."
+zh-Hans = "高于规则的硬性限制，例如禁用某个提供商或某条命令。在这里，你的文件优先于项目的文件。"
+zh-Hant = "高於規則的硬性限制，例如停用某個提供者或某條指令。在這裡，你的檔案優先於專案的檔案。"
+
+[opencode.k_search]
+en = "Search provider"
+zh-Hans = "搜索提供商"
+zh-Hant = "搜尋提供者"
+
+[opencode.k_search_about]
+en = "Unset, the first search asks you and remembers the answer. To turn search off, add the rule websearch * deny under Permissions."
+zh-Hans = "未设置时，首次搜索会询问你并记住选择。要关闭搜索，请在“权限”中添加规则 websearch * deny。"
+zh-Hant = "未設定時，首次搜尋會詢問你並記住選擇。要關閉搜尋，請在「權限」中新增規則 websearch * deny。"
+
+[opencode.k_shell]
+en = "Terminal shell"
+zh-Hans = "终端 Shell"
+zh-Hant = "終端機 Shell"
+
+[opencode.k_shell_about]
+en = "Runs the agent's commands. Unset, OpenCode finds one itself."
+zh-Hans = "用于执行智能体的命令。未设置时由 OpenCode 自动选择。"
+zh-Hant = "用於執行智慧代理的指令。未設定時由 OpenCode 自動選擇。"
+
+[opencode.k_lines]
+en = "Lines"
+zh-Hans = "行数"
+zh-Hant = "行數"
+
+[opencode.k_lines_about]
+en = "A longer result is cut."
+zh-Hans = "超出的结果会被截断。"
+zh-Hant = "超出的結果會被截斷。"
+
+[opencode.k_bytes]
+en = "Size"
+zh-Hans = "大小"
+zh-Hant = "大小"
+
+[opencode.k_bytes_about]
+en = "A larger result is cut, whichever limit it meets first."
+zh-Hans = "超出的结果会被截断，以先达到的上限为准。"
+zh-Hant = "超出的結果會被截斷，以先達到的上限為準。"
+
+[opencode.k_images]
+en = "Shrink large images"
+zh-Hans = "缩小大图片"
+zh-Hant = "縮小大型圖片"
+
+[opencode.k_images_about]
+en = "Off, an image the agent reads that is too large is refused."
+zh-Hans = "关闭后，智能体读取的过大图片会被拒绝。"
+zh-Hant = "關閉後，智慧代理讀取的過大圖片會被拒絕。"
+
+[opencode.k_automations]
+en = "Allow automations"
+zh-Hans = "允许自动化"
+zh-Hant = "允許自動化"
+
+[opencode.k_automations_about]
+en = "Prompts and commands that run later or again and again. In Tern they run only while the chat's agent does. Off also removes /automation."
+zh-Hans = "稍后或定期执行的提示词和命令。在 Tern 中，只有对话的智能体运行时才会执行。关闭后 /automation 也会移除。"
+zh-Hant = "稍後或定期執行的提示詞和指令。在 Tern 中，只有對話的智慧代理執行時才會執行。關閉後 /automation 也會移除。"
+
+[opencode.k_timezone]
+en = "Time zone"
+zh-Hans = "时区"
+zh-Hant = "時區"
+
+[opencode.k_timezone_about]
+en = "What schedules go by. Unset, this computer's."
+zh-Hans = "定时任务依据的时区。未设置时使用本机时区。"
+zh-Hant = "排程依據的時區。未設定時使用本機時區。"
+
+[opencode.k_formatter]
+en = "Format edited files"
+zh-Hans = "格式化编辑过的文件"
+zh-Hant = "格式化編輯過的檔案"
+
+[opencode.k_formatter_about]
+en = "Runs the formatters your project has, such as Prettier, gofmt or Ruff, after each edit. Formatters of your own go in the file."
+zh-Hans = "每次编辑后运行项目已有的格式化工具，例如 Prettier、gofmt 或 Ruff。自定义的格式化工具请写在文件中。"
+zh-Hant = "每次編輯後執行專案已有的格式化工具，例如 Prettier、gofmt 或 Ruff。自訂的格式化工具請寫在檔案中。"
+
+[opencode.k_snapshots]
+en = "File snapshots"
+zh-Hans = "文件快照"
+zh-Hant = "檔案快照"
+
+[opencode.k_snapshots_about]
+en = "Records files around each step so that OpenCode can undo its changes. Only in Git repositories."
+zh-Hans = "在每一步前后记录文件，以便 OpenCode 撤销更改。仅适用于 Git 仓库。"
+zh-Hant = "在每一步前後記錄檔案，以便 OpenCode 復原變更。僅適用於 Git 儲存庫。"
+
+[opencode.k_worktrees]
+en = "Worktree folder"
+zh-Hans = "工作树文件夹"
+zh-Hant = "工作樹資料夾"
+
+[opencode.k_worktrees_about]
+en = "Where OpenCode makes new worktrees. A relative path starts at the project's main checkout."
+zh-Hans = "OpenCode 创建新工作树的位置。相对路径从项目的主检出目录算起。"
+zh-Hant = "OpenCode 建立新工作樹的位置。相對路徑從專案的主要簽出目錄算起。"
+
+[opencode.k_unwatched]
+en = "Folders not to watch"
+zh-Hans = "不监视的文件夹"
+zh-Hant = "不監看的資料夾"
+
+[opencode.k_unwatched_about]
+en = "OpenCode doesn't follow changes there. Useful for build output."
+zh-Hans = "OpenCode 不跟踪其中的变化，适合用于构建产物。"
+zh-Hant = "OpenCode 不追蹤其中的變化，適合用於建置產物。"
+
+[opencode.k_compact_about]
+en = "OpenCode sums up the chat when the context is nearly full. /compact works either way."
+zh-Hans = "上下文将满时，OpenCode 会总结对话。无论是否开启，/compact 都可用。"
+zh-Hant = "上下文將滿時，OpenCode 會總結對話。無論是否開啟，/compact 都可使用。"
+
+[opencode.k_compact_ahead]
+en = "Sum up in the background"
+zh-Hans = "在后台提前总结"
+zh-Hant = "在背景提前總結"
+
+[opencode.k_compact_ahead_about]
+en = "The chat doesn't stop to wait for the summary. One that isn't needed in the end still costs tokens."
+zh-Hans = "对话无需停下来等待总结。最终没有用上的总结仍会消耗 token。"
+zh-Hant = "對話無需停下來等待總結。最終沒有用上的總結仍會消耗 token。"
+
+[opencode.k_room]
+en = "Room kept free"
+zh-Hans = "预留空间"
+zh-Hant = "預留空間"
+
+[opencode.k_room_about]
+en = "The share of the context that stays empty. With 20% the chat is summed up at 80%."
+zh-Hans = "上下文中保持空闲的比例。设为 20% 时，用到 80% 就会总结。"
+zh-Hant = "上下文中保持空閒的比例。設為 20% 時，用到 80% 就會總結。"
+
+[opencode.k_recent]
+en = "Recent conversation kept"
+zh-Hans = "保留的近期对话"
+zh-Hant = "保留的近期對話"
+
+[opencode.k_recent_about]
+en = "About this much stays word for word beside the summary."
+zh-Hans = "总结之外，约有这么多内容会原样保留。"
+zh-Hant = "總結之外，約有這麼多內容會原樣保留。"
+
+[opencode.k_instructions]
+en = "More instruction files"
+zh-Hans = "更多指令文件"
+zh-Hant = "更多指示檔"
+
+[opencode.k_instructions_about]
+en = "Files, patterns or web addresses the model gets along with AGENTS.md."
+zh-Hans = "与 AGENTS.md 一同提供给模型的文件、匹配模式或网址。"
+zh-Hant = "與 AGENTS.md 一同提供給模型的檔案、比對模式或網址。"
+
+[opencode.k_references]
+en = "References"
+zh-Hans = "参考资料"
+zh-Hant = "參考資料"
+
+[opencode.k_references_about]
+en = "Folders or Git repositories the agent can look things up in, each under a name. A folder starts with ./, ../, ~/ or /."
+zh-Hans = "智能体可以查阅的文件夹或 Git 仓库，每项一个名称。文件夹以 ./、../、~/ 或 / 开头。"
+zh-Hant = "智慧代理可以查閱的資料夾或 Git 儲存庫，每項一個名稱。資料夾以 ./、../、~/ 或 / 開頭。"
+
+[opencode.k_skills]
+en = "More skill folders"
+zh-Hans = "更多技能文件夹"
+zh-Hant = "更多技能資料夾"
+
+[opencode.k_skills_about]
+en = "Folders or web addresses to look for skills in. Those in .opencode/skills, .claude/skills and .agents/skills are found anyway."
+zh-Hans = "用于查找技能的文件夹或网址。.opencode/skills、.claude/skills 和 .agents/skills 中的技能会自动加载。"
+zh-Hant = "用於尋找技能的資料夾或網址。.opencode/skills、.claude/skills 和 .agents/skills 中的技能會自動載入。"
+
+[opencode.k_commands]
+en = "Your commands"
+zh-Hans = "自定义命令"
+zh-Hant = "自訂指令"
+
+[opencode.k_commands_about]
+en = "Prompts you run with a slash. Files in .opencode/commands add more."
+zh-Hans = "用斜杠运行的提示词。也可以在 .opencode/commands 中用文件添加。"
+zh-Hant = "用斜線執行的提示詞。也可以在 .opencode/commands 中用檔案新增。"
+
+[opencode.k_startup]
+en = "Time to connect"
+zh-Hans = "连接时限"
+zh-Hant = "連線時限"
+
+[opencode.k_startup_about]
+en = "How long OpenCode waits for a server from its own files to start. A server's own limit wins."
+zh-Hans = "OpenCode 等待其配置文件中的服务器启动的时间。服务器自身的时限优先。"
+zh-Hant = "OpenCode 等待其設定檔中的伺服器啟動的時間。伺服器自身的時限優先。"
+
+[opencode.k_plugins]
+en = "Plugins"
+zh-Hans = "插件"
+zh-Hant = "外掛"
+
+[opencode.k_plugins_about]
+en = "Packages or folders, applied in order. They run with your full rights. A minus before an id turns that plugin off: -opencode.fork-notice."
+zh-Hans = "软件包或文件夹，按顺序应用。它们拥有你的全部权限。在 ID 前加减号可关闭该插件：-opencode.fork-notice。"
+zh-Hant = "套件或資料夾，依序套用。它們擁有你的全部權限。在 ID 前加減號可關閉該外掛：-opencode.fork-notice。"
+
+[opencode.k_todo]
+en = "To-do list"
+zh-Hans = "待办列表"
+zh-Hant = "待辦清單"
+
+[opencode.k_todo_about]
+en = "Agents keep a list of steps for longer work."
+zh-Hans = "智能体在较长的工作中维护步骤列表。"
+zh-Hant = "智慧代理在較長的工作中維護步驟清單。"
+
+[opencode.k_depth]
+en = "Subagent depth"
+zh-Hans = "子智能体层数"
+zh-Hant = "子智慧代理層數"
+
+[opencode.k_depth_about]
+en = "How many levels deep subagents may start others. In OpenCode 2.4, General and Explore can't start any, whatever this says."
+zh-Hans = "子智能体最多可以逐级启动多少层。在 OpenCode 2.4 中，General 和 Explore 始终不能启动其他子智能体。"
+zh-Hant = "子智慧代理最多可以逐級啟動多少層。在 OpenCode 2.4 中，General 和 Explore 一律不能啟動其他子智慧代理。"
+
+[opencode.k_past]
+en = "Search past chats"
+zh-Hans = "搜索过往对话"
+zh-Hant = "搜尋過往對話"
+
+[opencode.k_past_about]
+en = "Indexes the chats of all your projects so that the agent can search and read them."
+zh-Hans = "为你所有项目的对话建立索引，供智能体搜索和阅读。"
+zh-Hant = "為你所有專案的對話建立索引，供智慧代理搜尋和閱讀。"
+
+[opencode.k_pictures]
+en = "Generate images"
+zh-Hans = "生成图片"
+zh-Hant = "產生圖片"
+
+[opencode.k_pictures_about]
+en = "Works once a connected provider has an image model. To choose the model, write it in the file."
+zh-Hans = "需要已连接的提供商带有图片模型。要指定模型，请写在文件中。"
+zh-Hant = "需要已連線的提供者帶有圖片模型。要指定模型，請寫在檔案中。"
+
+[opencode.k_videos]
+en = "Generate videos"
+zh-Hans = "生成视频"
+zh-Hant = "產生影片"
+
+[opencode.k_videos_about]
+en = "Works once a connected provider has a video model. To choose the model, write it in the file."
+zh-Hans = "需要已连接的提供商带有视频模型。要指定模型，请写在文件中。"
+zh-Hant = "需要已連線的提供者帶有影片模型。要指定模型，請寫在檔案中。"
+
+[opencode.k_idle]
+en = "Unload idle projects after"
+zh-Hans = "闲置项目卸载时间"
+zh-Hant = "閒置專案卸載時間"
+
+[opencode.k_idle_about]
+en = "In OpenCode 2.4 this may also drop the MCP servers Tern added to the chat."
+zh-Hans = "在 OpenCode 2.4 中，这可能会一并移除 Tern 为对话添加的 MCP 服务器。"
+zh-Hant = "在 OpenCode 2.4 中，這可能會一併移除 Tern 為對話新增的 MCP 伺服器。"
+
+[opencode.k_updates]
+en = "Updates"
+zh-Hans = "更新"
+zh-Hant = "更新"
+
+[opencode.k_updates_about]
+en = "Unset, OpenCode's own interface only tells you about a new version, and new chats in Tern look for one once a day. Off and Notify only leave updating to you in Tern too."
+zh-Hans = "未设置时，OpenCode 自带界面只提示新版本，Tern 中的新对话每天检查一次更新。选择“关”或“仅通知”后，在 Tern 中也由你手动更新。"
+zh-Hant = "未設定時，OpenCode 自帶介面只提示新版本，Tern 中的新對話每天檢查一次更新。選擇「關」或「僅通知」後，在 Tern 中也由你手動更新。"
+
+[opencode.v_build]
+en = "Build"
+zh-Hans = "Build"
+zh-Hant = "Build"
+
+[opencode.v_build_about]
+en = "Edits files and runs commands"
+zh-Hans = "编辑文件并执行命令"
+zh-Hant = "編輯檔案並執行指令"
+
+[opencode.v_plan]
+en = "Plan"
+zh-Hans = "Plan"
+zh-Hant = "Plan"
+
+[opencode.v_plan_about]
+en = "Reads and plans without editing your project"
+zh-Hans = "只阅读和规划，不修改项目"
+zh-Hant = "只閱讀和規劃，不修改專案"
+
+[opencode.v_random]
+en = "Any available"
+zh-Hans = "任一可用的"
+zh-Hant = "任一可用的"
+
+[opencode.v_random_about]
+en = "Changes to another when one fails or hits its limit"
+zh-Hans = "某个出错或达到限额时换用另一个"
+zh-Hant = "某個出錯或達到限額時換用另一個"
+
+[opencode.v_exa]
+en = "Exa"
+zh-Hans = "Exa"
+zh-Hant = "Exa"
+
+[opencode.v_firecrawl]
+en = "Firecrawl"
+zh-Hans = "Firecrawl"
+zh-Hant = "Firecrawl"
+
+[opencode.v_parallel]
+en = "Parallel"
+zh-Hans = "Parallel"
+zh-Hant = "Parallel"
+
+[opencode.v_tavily]
+en = "Tavily"
+zh-Hans = "Tavily"
+zh-Hant = "Tavily"
+
+[opencode.v_tinyfish]
+en = "TinyFish"
+zh-Hans = "TinyFish"
+zh-Hant = "TinyFish"
+
+[opencode.v_p10]
+en = "10%"
+zh-Hans = "10%"
+zh-Hant = "10%"
+
+[opencode.v_p15]
+en = "15%"
+zh-Hans = "15%"
+zh-Hant = "15%"
+
+[opencode.v_p20]
+en = "20%"
+zh-Hans = "20%"
+zh-Hant = "20%"
+
+[opencode.v_p30]
+en = "30%"
+zh-Hans = "30%"
+zh-Hant = "30%"
+
+[opencode.v_p40]
+en = "40%"
+zh-Hans = "40%"
+zh-Hant = "40%"
+
+[opencode.v_p50]
+en = "50%"
+zh-Hans = "50%"
+zh-Hant = "50%"
+
+[opencode.v_hour]
+en = "1 hour"
+zh-Hans = "1 小时"
+zh-Hant = "1 小時"
+
+[opencode.v_hours4]
+en = "4 hours"
+zh-Hans = "4 小时"
+zh-Hant = "4 小時"
+
+[opencode.v_hours24]
+en = "24 hours"
+zh-Hans = "24 小时"
+zh-Hant = "24 小時"
+
+[opencode.v_loaded]
+en = "Never"
+zh-Hans = "从不"
+zh-Hant = "永不"
+
+[opencode.risk_warming]
+en = "Each of these is a paid request to the model"
+zh-Hans = "每次都是一次付费的模型请求"
+zh-Hant = "每次都是一次付費的模型請求"
+
+[opencode.risk_snapshots]
+en = "OpenCode can't restore files it changed"
+zh-Hans = "OpenCode 将无法恢复它改动过的文件"
+zh-Hant = "OpenCode 將無法還原它改動過的檔案"
+
+[opencode.unit_lines]
+en = "lines"
+zh-Hans = "行"
+zh-Hant = "行"
+
+[opencode.unit_bytes]
+en = "bytes"
+zh-Hans = "字节"
+zh-Hant = "位元組"
+
+[opencode.unit_ms]
+en = "ms"
+zh-Hans = "毫秒"
+zh-Hant = "毫秒"

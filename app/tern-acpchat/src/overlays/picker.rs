@@ -1,23 +1,27 @@
 //! Picker sheets over ACP data (← Hermes `models.tsx` / `sessions.tsx`): the
 //! model switcher ([`models`]), stored sessions ([`sessions`]), the prompts
-//! sent before ([`prompts`], Ctrl+R), and a config option's
-//! values, the session modes, every config option (`/config`) and the agents
-//! ([`options`]). Typing searches; ↑/↓ move; Enter picks; Esc closes.
+//! sent before ([`prompts`], Ctrl+R), what can be typed ([`commands`],
+//! `/help`), and a config option's values, the session modes, every config
+//! option (`/config`) and the agents ([`options`]). Typing searches; ↑/↓ move;
+//! Enter picks; Esc closes.
 
 use std::borrow::Cow;
 
 use serde_json::{Map, Value, json};
 use stencil_acp::acp;
+use stencil_textbuf::fuzzy;
 use tern_sdk::{Key, Node, ui};
 
-use self::{models::Models, sessions::Sessions};
+use self::{commands::Commands, models::Models, sessions::Sessions};
 use crate::{
 	Target,
 	msg::Msg,
 	overlay::{Action, Effect, Feed, ModelChoice, Overlay, Step},
+	overlays::help::Help,
 	search,
 };
 
+mod commands;
 mod models;
 mod options;
 /// The prompts sent before.
@@ -32,12 +36,14 @@ pub use self::{models::Known, sessions::Removal};
 pub const SESSIONS: &str = "sessions";
 /// The key of the model switcher.
 pub const MODELS: &str = "models";
+/// The key of the sheet of every option (`/config`).
+pub const CONFIG: &str = "config";
 
 /// What picking a row does.
 #[derive(Clone, Debug)]
 enum Pick {
-	/// Sets select option `.0` to value `.1`.
-	Value(acp::SessionConfigId, acp::SessionConfigValueId),
+	/// Sets option `.0` to `.1`.
+	Value(acp::SessionConfigId, acp::SessionConfigOptionValue),
 	/// Flips boolean option `.0` (now `.1`).
 	Flip(acp::SessionConfigId, bool),
 	/// Opens the values of a select option.
@@ -52,8 +58,10 @@ enum Pick {
 	Session(Box<acp::SessionInfo>),
 	/// Leaves for another agent.
 	Agent(Target),
-	/// Puts a prompt sent before in the composer.
+	/// Puts this in the composer: a prompt sent before, or a command.
 	Prompt(String),
+	/// Nothing: the row only tells of something.
+	Told,
 	/// Has this model look at replies in precise mode; `None`: the agent's
 	/// cheapest.
 	Judge(Option<String>),
@@ -134,9 +142,9 @@ fn mark(maker: &str) -> Value {
 	json!({"text": text, "seed": maker, "icon": format!("provider:{maker}")})
 }
 
-/// The scope that lists provider `maker`'s models alone, named as omp's are.
-fn scope_of(maker: &str) -> String {
-	format!("provider:{maker}")
+/// The scope that lists part `part` alone, a provider's named as omp's are.
+fn scope_of(part: &str) -> String {
+	format!("provider:{part}")
 }
 
 /// What the rows are, for the parts only some pickers have.
@@ -147,6 +155,8 @@ enum Kind {
 	Sessions(Box<Sessions>),
 	/// The model switcher.
 	Models(Box<Models>),
+	/// The command reference.
+	Commands(Box<Commands>),
 }
 
 /// A picker sheet.
@@ -215,6 +225,13 @@ impl Picker {
 		self
 	}
 
+	/// Shows what `query` finds, the best of it highlighted; the row it opened
+	/// on once nothing is asked.
+	fn search(&mut self, query: String) {
+		self.selected = self.current.clone().filter(|_| query.is_empty());
+		self.query = query;
+	}
+
 	/// Marks row `id` current and highlights it.
 	fn mark_current(&mut self, id: String) {
 		self.selected = Some(id.clone());
@@ -229,6 +246,7 @@ impl Picker {
 		match &self.kind {
 			Kind::Models(_) => return Vec::new(),
 			Kind::Sessions(sessions) => actions.extend(sessions.actions(self.selected.as_deref())),
+			Kind::Commands(commands) => commands.actions(self.selected.as_deref(), &mut actions),
 			Kind::Plain => {},
 		}
 		let mut close = action("close", &["esc"], &stencil_i18n::tr!("overlays_picker.close"));
@@ -245,73 +263,128 @@ impl Picker {
 				Some(stencil_i18n::tr!("overlays_picker.matches"))
 			},
 			Kind::Models(_) if searching => None,
+			// The scope says it, and what a search finds is one list.
+			Kind::Commands(commands) if searching || commands.scope.is_some() => None,
 			_ => row.group.as_deref().map(Cow::Borrowed),
 		}
 	}
 
-	/// The providers whose models the switcher lists, as the list first comes
-	/// to each, and how many of each: its scopes, once there are two.
-	fn makers(&self) -> Vec<(&str, usize)> {
-		let mut makers: Vec<(&str, usize)> = Vec::new();
-		if !matches!(self.kind, Kind::Models(_)) {
-			return makers;
+	/// The part of the list `row` is in: the provider of a model, what a
+	/// command is for.
+	fn part<'r>(&self, row: &'r Row) -> Option<&'r str> {
+		match self.kind {
+			Kind::Models(_) => row.maker.as_deref(),
+			Kind::Commands(_) => row.group.as_deref(),
+			_ => None,
 		}
-		for maker in self.rows.iter().filter_map(|row| row.maker.as_deref()) {
-			match makers.iter_mut().find(|(known, _)| *known == maker) {
-				Some((_, count)) => *count += 1,
-				None => makers.push((maker, 1)),
-			}
-		}
-		if makers.len() < 2 {
-			makers.clear();
-		}
-		makers
 	}
 
-	/// The provider whose models show alone, while the list still has it.
+	/// The parts of the list, as it first comes to each, and how many rows
+	/// each has: its scopes, once there are two.
+	fn parts(&self) -> Vec<(&str, usize)> {
+		let mut parts: Vec<(&str, usize)> = Vec::new();
+		for part in self.rows.iter().filter_map(|row| self.part(row)) {
+			match parts.iter_mut().find(|(known, _)| *known == part) {
+				Some((_, count)) => *count += 1,
+				None => parts.push((part, 1)),
+			}
+		}
+		if parts.len() < 2 {
+			parts.clear();
+		}
+		parts
+	}
+
+	/// The part that shows alone, while the list still has it.
 	fn scope(&self) -> Option<&str> {
-		let Kind::Models(models) = &self.kind else {
-			return None;
-		};
-		let scope = models.scope.as_deref()?;
-		let listed = self.makers().iter().any(|(maker, _)| *maker == scope);
+		let scope = match &self.kind {
+			Kind::Models(models) => models.scope.as_deref(),
+			Kind::Commands(commands) => commands.scope.as_deref(),
+			_ => None,
+		}?;
+		let listed = self.parts().iter().any(|(part, _)| *part == scope);
 		listed.then_some(scope)
 	}
 
-	/// Shows the models of scope `id` alone; those of every provider when it
-	/// is the one showing or names none.
-	fn set_scope(&mut self, id: &str) {
-		let to = self
-			.makers()
-			.iter()
-			.find(|(maker, _)| scope_of(maker) == id)
-			.map(|(maker, _)| (*maker).to_owned())
-			.filter(|maker| self.scope() != Some(maker));
-		if let Kind::Models(models) = &mut self.kind {
-			models.scope = to;
+	/// Shows part `to` alone, or all of them.
+	fn narrow(&mut self, to: Option<String>) {
+		match &mut self.kind {
+			Kind::Models(models) => models.scope = to,
+			Kind::Commands(commands) => commands.scope = to,
+			_ => {},
 		}
 	}
 
-	/// Tab and ⇧Tab: the next provider's models alone, or the one before's,
-	/// every provider's between the last and the first.
-	fn step_scope(&mut self, back: bool) {
-		let makers = self.makers();
-		let Some(last) = makers.len().checked_sub(1) else {
-			return;
+	/// Shows the part of scope `id` alone; all of them when it is the one
+	/// showing or names none.
+	fn set_scope(&mut self, id: &str) {
+		let to = self
+			.parts()
+			.iter()
+			.find(|(part, _)| scope_of(part) == id)
+			.map(|(part, _)| (*part).to_owned())
+			.filter(|part| self.scope() != Some(part));
+		self.narrow(to);
+	}
+
+	/// Tab and ⇧Tab: the next part of the list alone, or the one before, then
+	/// each switch at the model switcher's foot; every part between the last
+	/// and the first.
+	fn step_part(&mut self, back: bool) {
+		let parts: Vec<String> = self
+			.parts()
+			.iter()
+			.map(|(part, _)| (*part).to_owned())
+			.collect();
+		let scope = self.scope().map(str::to_owned);
+		let (toggles, held) = match &self.kind {
+			Kind::Models(models) => (models.toggle_ids(), models.held.clone()),
+			_ => (Vec::new(), None),
 		};
-		let at = self
-			.scope()
-			.and_then(|scope| makers.iter().position(|(maker, _)| *maker == scope));
-		let to = match (at, back) {
-			(None, false) => Some(0),
-			(None, true) => Some(last),
-			(Some(at), false) => (at < last).then(|| at + 1),
-			(Some(at), true) => at.checked_sub(1),
+		// Every part, each one, each switch.
+		let stops = 1 + parts.len() + toggles.len();
+		let at = match held.and_then(|held| toggles.iter().position(|id| *id == held)) {
+			Some(at) => 1 + parts.len() + at,
+			None => scope
+				.and_then(|scope| parts.iter().position(|part| *part == scope))
+				.map_or(0, |at| at + 1),
 		};
-		let to = to.map(|at| makers[at].0.to_owned());
-		if let Kind::Models(models) = &mut self.kind {
-			models.scope = to;
+		let to = (at + if back { stops - 1 } else { 1 }) % stops;
+		let held = to.checked_sub(1 + parts.len());
+		if held.is_none() {
+			self.narrow(to.checked_sub(1).map(|at| parts[at].clone()));
 		}
+		if let Kind::Models(models) = &mut self.kind {
+			models.held = held.map(|at| toggles[at].clone());
+		}
+	}
+
+	/// A key while a switch of the model switcher has them: ←/→ go to the one
+	/// beside it, Space and Enter press it. Any other gives them back to the
+	/// list.
+	fn toggle_key(&mut self, key: &Key) -> Option<Step> {
+		let Kind::Models(models) = &mut self.kind else {
+			return None;
+		};
+		let held = models.held.clone()?;
+		if key.is("enter") || key.is("space") || key.typed() == Some(" ") {
+			return Some(models.press(&held));
+		}
+		if key.is("left") || key.is("right") {
+			let ids = models.toggle_ids();
+			let at = ids.iter().position(|id| *id == held)?;
+			let to = if key.is("left") {
+				at.checked_sub(1)
+			} else {
+				Some(at + 1)
+			};
+			models.held = to.and_then(|at| ids.get(at)).cloned().or(Some(held));
+			return Some(Step::Stay);
+		}
+		if !key.is("tab") && !key.is("shift+tab") {
+			models.held = None;
+		}
+		None
 	}
 
 	/// The ids shown, in order, the `order` prop (groups and ids) and the
@@ -321,20 +394,24 @@ impl Picker {
 		let rows = self
 			.rows
 			.iter()
-			.filter(|row| scope.is_none_or(|scope| row.maker.as_deref() == Some(scope)));
-		let haystacks = rows.map(|r| {
-			(r, format!("{} {} {}", r.label, r.detail.as_deref().unwrap_or_default(), r.search))
-		});
-		let ranked =
-			stencil_textbuf::fuzzy::rank(haystacks, &self.query, |(_, text): &(&Row, String)| {
-				text.as_str()
+			.filter(|row| scope.is_none_or(|scope| self.part(row) == Some(scope)));
+		let ranked = if matches!(self.kind, Kind::Commands(_)) {
+			commands::found(rows, &self.query)
+		} else {
+			let haystacks = rows.map(|r| {
+				(r, format!("{} {} {}", r.label, r.detail.as_deref().unwrap_or_default(), r.search))
 			});
+			let hits = fuzzy::rank(haystacks, &self.query, |(_, text)| text.as_str()).into_iter();
+			hits
+				.map(|hit| fuzzy::Ranked { item: hit.item.0, hits: hit.hits })
+				.collect()
+		};
 		let mut ids = Vec::new();
 		let mut order = Vec::new();
 		let mut hits = Map::new();
 		let mut groups: Vec<(Cow<'_, str>, bool, Vec<String>)> = Vec::new();
 		for hit in &ranked {
-			let row = hit.item.0;
+			let row = hit.item;
 			if !hit.hits.is_empty() {
 				hits.insert(row.id.clone(), json!(search::hit_runs(&row.label, &hit.hits)));
 			}
@@ -384,18 +461,11 @@ impl Picker {
 			return Step::Stay;
 		};
 		match row.pick.clone() {
-			Pick::Value(config, value) => Step::Finish(Effect::SetConfig {
-				id:    config,
-				value: acp::SessionConfigOptionValue::value_id(value),
-			}),
-			Pick::Flip(config, on) => {
-				row.pick = Pick::Flip(config.clone(), !on);
-				row.facts
-					.insert("value".into(), Value::String(options::toggle(!on)));
-				Step::Run(Effect::SetConfig {
-					id:    config,
-					value: acp::SessionConfigOptionValue::boolean(!on),
-				})
+			Pick::Value(id, value) => Step::Finish(Effect::SetConfig { id, value }),
+			// The row follows the option ([`Feed::Config`]).
+			Pick::Flip(id, on) => {
+				let value = acp::SessionConfigOptionValue::boolean(!on);
+				Step::Run(Effect::SetConfig { id, value })
 			},
 			Pick::Values(option) => match Self::values(&option) {
 				Some(values) => Step::Run(Effect::Open(Box::new(values))),
@@ -426,6 +496,7 @@ impl Picker {
 			Pick::Agent(target) => Step::Finish(Effect::Switch(target)),
 			Pick::Prompt(text) => Step::Finish(Effect::Draft(text)),
 			Pick::Judge(model) => Step::Finish(Effect::Judge(model)),
+			Pick::Told => Step::Stay,
 			Pick::Nothing => self.keep_level(),
 		}
 	}
@@ -508,12 +579,18 @@ impl Overlay for Picker {
 				if let Some(title) = &r.title {
 					item["title"] = json!(title);
 				}
-				if let Kind::Sessions(sessions) = &self.kind
-					&& sessions.leaving(&r.id)
-				{
-					let text = sessions.removing();
-					item["badges"] = json!([{"text": text, "tone": "warning"}]);
-					item["disabled"] = json!(text);
+				match &self.kind {
+					Kind::Sessions(sessions) if sessions.leaving(&r.id) => {
+						let text = sessions.removing();
+						item["badges"] = json!([{"text": text, "tone": "warning"}]);
+						item["disabled"] = json!(text);
+					},
+					Kind::Commands(commands) => {
+						if let Some(why) = commands.refusal(&r.id) {
+							item["disabled"] = json!(why);
+						}
+					},
+					_ => {},
 				}
 				item
 			})
@@ -547,10 +624,14 @@ impl Overlay for Picker {
 			.prop("actions", Value::Array(self.actions()))
 			.on_select(move |item| select(Action::Select(item.to_owned())))
 			.on_activate(move |item| activate(Action::Activate(item.to_owned())));
-		for act in ["use", "close", "clear", "retry"]
-			.iter()
-			.chain(sessions::ACTS)
-		{
+		// Only the kind's own: `scope` is an action of the sessions', and where
+		// the parts of the others' lists are pressed.
+		let own = match self.kind {
+			Kind::Sessions(_) => sessions::ACTS,
+			Kind::Commands(_) => &["shortcuts"],
+			_ => &[],
+		};
+		for act in ["use", "close", "clear", "retry"].iter().chain(own) {
 			let on = on.clone();
 			picker = picker.on_action_with(*act, move |a| on(Action::Act(a.act.clone())));
 		}
@@ -561,6 +642,7 @@ impl Overlay for Picker {
 					let row = self.row(selected.as_deref());
 					match models.level(row) {
 						Some(level) => {
+							let on = on.clone();
 							picker = picker
 								.prop("level", level)
 								.on_action_with("level", move |a| {
@@ -573,7 +655,19 @@ impl Overlay for Picker {
 						// here, in a models sheet without one.
 						None => picker = picker.prop("level", json!({"steps": []})),
 					}
-					let makers = self.makers();
+					let toggles = models.switches();
+					if !toggles.is_empty() {
+						picker = picker
+							.prop("toggles", toggles)
+							.on_action_with("toggle", move |a| {
+								let id = a.value.as_ref().and_then(Value::as_str).unwrap_or_default();
+								on(Action::Toggle(id.to_owned()))
+							});
+					}
+					if let Some(held) = &models.held {
+						picker = picker.prop("focus", "toggles").prop("toggle", held);
+					}
+					let makers = self.parts();
 					if !makers.is_empty() {
 						let scopes: Vec<Value> = makers
 							.iter()
@@ -604,6 +698,39 @@ impl Overlay for Picker {
 						.children(row.map_or_default(|row| {
 							models.about(row, self.current.as_ref() == Some(&row.id))
 						}))
+				},
+				Kind::Commands(commands) => {
+					let parts = self.parts();
+					if !parts.is_empty() {
+						let all = json!({
+							"id": "all",
+							"label": stencil_i18n::tr!("overlays_picker.all_models"),
+							"icon": "list",
+							"count": self.rows.len(),
+						});
+						let scopes = parts.iter().map(|(part, count)| {
+							json!({
+								"id": scope_of(part),
+								"label": part,
+								"icon": commands::icon(part),
+								"count": count,
+							})
+						});
+						let scopes: Vec<Value> = std::iter::once(all).chain(scopes).collect();
+						let active = self.scope().map_or_else(|| "all".to_owned(), scope_of);
+						picker = picker
+							.prop("scopes", scopes)
+							.prop("scope", active)
+							.on_action_with("scope", move |a| {
+								let id = a.value.as_ref().and_then(Value::as_str).unwrap_or_default();
+								scoped(Action::Scope(id.to_owned()))
+							});
+					}
+					picker.prop("title", &self.title).children(
+						self
+							.row(selected.as_deref())
+							.map_or_default(|row| commands.about(row)),
+					)
 				},
 				Kind::Sessions(sessions) => picker
 					.role("omp.picker.sessions")
@@ -638,7 +765,7 @@ impl Overlay for Picker {
 		let (shown, ..) = self.shown();
 		self.selected = self.selection(&shown);
 		self.notice = None;
-		if let Some(step) = self.session_key(key) {
+		if let Some(step) = self.session_key(key).or_else(|| self.toggle_key(key)) {
 			return step;
 		}
 		if key.is("escape") {
@@ -653,21 +780,35 @@ impl Overlay for Picker {
 			self.step_level(if key.is("left") { -1 } else { 1 });
 			return Step::Stay;
 		}
-		if matches!(self.kind, Kind::Models(_)) && key.is("tab") {
-			self.step_scope(key.shift);
+		if matches!(self.kind, Kind::Models(_) | Kind::Commands(_))
+			&& (key.is("tab") || key.is("shift+tab"))
+		{
+			self.step_part(key.shift);
 			return Step::Stay;
+		}
+		if matches!(self.kind, Kind::Commands(_)) && self.query.is_empty() && key.typed() == Some("?")
+		{
+			return Step::Finish(Effect::Open(Box::new(Help)));
 		}
 		if let Some(to) = search::move_selection(key, &shown, self.selected.as_deref()) {
 			self.selected = Some(to);
 			return self.more(&shown);
 		}
-		if let Some(query) = search::edit_query(key, &self.query) {
-			self.query = query;
+		if let Some(query) = search::edit_query(key, &self.query)
+			&& query != self.query
+		{
+			self.search(query);
 		}
 		Step::Stay
 	}
 
 	fn action(&mut self, action: Action) -> Step {
+		// A press elsewhere takes the keys from the switch that had them.
+		if let (Kind::Models(models), Action::Select(_) | Action::Level(_) | Action::Toggle(_)) =
+			(&mut self.kind, &action)
+		{
+			models.held = None;
+		}
 		match action {
 			Action::Select(item) => {
 				self.selected = Some(item);
@@ -682,9 +823,10 @@ impl Overlay for Picker {
 				},
 				"close" => self.dismiss(),
 				"clear" => {
-					self.query.clear();
+					self.search(String::new());
 					Step::Stay
 				},
+				"shortcuts" => Step::Finish(Effect::Open(Box::new(Help))),
 				act => self.session_act(act),
 			},
 			Action::Level(step) => {
@@ -692,6 +834,10 @@ impl Overlay for Picker {
 					models.set_level(step);
 				}
 				Step::Stay
+			},
+			Action::Toggle(id) => match &self.kind {
+				Kind::Models(models) => models.press(&id),
+				_ => Step::Stay,
 			},
 			Action::Scope(id) => {
 				self.set_scope(&id);
@@ -704,6 +850,10 @@ impl Overlay for Picker {
 	fn feed(&mut self, feed: Feed) {
 		match feed {
 			Feed::Models(known) => self.inform(&known),
+			Feed::Config(config) => match &mut self.kind {
+				Kind::Models(models) => models.refresh(&config),
+				_ => self.rows = Self::config(&config).rows,
+			},
 			feed => self.session_feed(feed),
 		}
 	}

@@ -2670,6 +2670,9 @@ impl<M> Prefs<M> {
 		page(String) = "page";
 		/// A paragraph under the page title.
 		lead(String) = "lead";
+		/// `"written"` draws the rows' labels as they are, not a Title Case one
+		/// in sentence case.
+		labels(String) = "labels";
 		/// The sections.
 		sections(Vec<PrefsSection>) = "sections";
 		/// Search text.

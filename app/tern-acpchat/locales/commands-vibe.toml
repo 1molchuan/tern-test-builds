@@ -1,0 +1,479 @@
+[vibe_commands.mention]
+en = "Attach a file or an image"
+zh-Hans = "附上文件或图片"
+zh-Hant = "附上檔案或圖片"
+
+[vibe_commands.mention_about]
+en = "Type @ and part of the path. A model that can't see images gets a description or the image's path instead."
+zh-Hans = "输入 @ 和路径的一部分。看不了图片的模型会收到图片描述或图片路径。"
+zh-Hant = "輸入 @ 和路徑的一部分。看不了圖片的模型會收到圖片描述或圖片路徑。"
+
+[vibe_commands.shell]
+en = "Run a shell command yourself"
+zh-Hans = "自行执行 shell 命令"
+zh-Hant = "自行執行 shell 指令"
+
+[vibe_commands.shell_about]
+en = "Tern runs it in the chat's folder, and the agent sees the output with your next message. Start with !! to keep it to yourself."
+zh-Hans = "由 Tern 在对话的文件夹中执行，智能体会在你的下一条消息中看到输出。以 !! 开头则不告诉智能体。"
+zh-Hant = "由 Tern 在對話的資料夾中執行，智慧代理會在你的下一則訊息中看到輸出。以 !! 開頭則不告訴智慧代理。"
+
+[vibe_commands.clear]
+en = "Start a new chat"
+zh-Hans = "开始新对话"
+zh-Hant = "開始新對話"
+
+[vibe_commands.clear_about]
+en = "In a terminal, text after the command is the first message. In Tern, it waits in the composer of the new chat, ready to send."
+zh-Hans = "在终端中，命令后的文字会作为第一条消息。在 Tern 中，它会留在新对话的输入框里，可直接发送。"
+zh-Hant = "在終端機中，指令後的文字會作為第一則訊息。在 Tern 中，它會留在新對話的輸入框裡，可直接傳送。"
+
+[vibe_commands.resume]
+en = "Open an earlier chat"
+zh-Hans = "打开之前的对话"
+zh-Hant = "開啟先前的對話"
+
+[vibe_commands.resume_about]
+en = "The chat goes on with the agent, approval policy and model it last had, even if your defaults changed."
+zh-Hans = "对话会沿用上次的智能体、审批策略和模型，即使你的默认设置已更改。"
+zh-Hant = "對話會沿用上次的智慧代理、核准策略和模型，即使你的預設設定已變更。"
+
+[vibe_commands.sessions]
+en = "List your chats"
+zh-Hans = "列出你的对话"
+zh-Hant = "列出你的對話"
+
+[vibe_commands.branch]
+en = "Copy this chat into a new one"
+zh-Hans = "将此对话复制为新对话"
+zh-Hant = "將此對話複製為新對話"
+
+[vibe_commands.branch_about]
+en = "This chat stays as it is, and the copy goes its own way."
+zh-Hans = "当前对话保持不变，副本独立继续。"
+zh-Hant = "目前對話保持不變，副本獨立繼續。"
+
+[vibe_commands.rewind]
+en = "Go back to an earlier message"
+zh-Hans = "回到较早的消息"
+zh-Hant = "回到較早的訊息"
+
+[vibe_commands.retry]
+en = "Run your last message again"
+zh-Hans = "重新发送上一条消息"
+zh-Hant = "重新傳送上一則訊息"
+
+[vibe_commands.retry_about]
+en = "Tern asks for the whole reply anew. Vibe's own version goes on only from a failed or interrupted reply and takes instructions: type //retry and what to change."
+zh-Hans = "Tern 会重新请求完整的回复。Vibe 自带的版本只用于失败或中断的回复，并可附加说明：输入 //retry 和要调整的内容。"
+zh-Hant = "Tern 會重新請求完整的回覆。Vibe 自帶的版本只用於失敗或中斷的回覆，並可附加說明：輸入 //retry 和要調整的內容。"
+
+[vibe_commands.rename]
+en = "Rename this chat"
+zh-Hans = "重命名此对话"
+zh-Hant = "重新命名此對話"
+
+[vibe_commands.cd]
+en = "Move this chat to another folder"
+zh-Hans = "将此对话移到另一个文件夹"
+zh-Hant = "將此對話移到另一個資料夾"
+
+[vibe_commands.cd_about]
+en = "The conversation goes along. Vibe reads a project's own settings and skills there once it trusts the folder."
+zh-Hans = "对话内容会一并保留。Vibe 信任该文件夹后，才会读取其中的项目设置和技能。"
+zh-Hant = "對話內容會一併保留。Vibe 信任該資料夾後，才會讀取其中的專案設定和技能。"
+
+[vibe_commands.btw]
+en = "Ask a side question"
+zh-Hans = "顺便提问"
+zh-Hant = "順便提問"
+
+[vibe_commands.btw_about]
+en = "It is answered from the conversation so far and leaves no trace in it."
+zh-Hans = "根据目前的对话内容回答，不会写入对话。"
+zh-Hant = "根據目前的對話內容回答，不會寫入對話。"
+
+[vibe_commands.storage]
+en = "See disk use and remove old chats"
+zh-Hans = "查看磁盘占用并清理旧对话"
+zh-Hant = "查看磁碟用量並清理舊對話"
+
+[vibe_commands.storage_about]
+en = "An experiment that is off unless you turn it on in the settings file. To delete the open chat, use /delete."
+zh-Hans = "实验功能，需要在设置文件中开启。要删除当前对话，请使用 /delete。"
+zh-Hant = "實驗功能，需要在設定檔中開啟。要刪除目前對話，請使用 /delete。"
+
+[vibe_commands.teleport]
+en = "Continue on Vibe Code Web, which doesn't work"
+zh-Hans = "转到 Vibe Code Web 继续，目前不可用"
+zh-Hant = "轉到 Vibe Code Web 繼續，目前無法使用"
+
+[vibe_commands.teleport_about]
+en = "Vibe still lists it, but only answers that it is not available. Its terminal dropped the command in 3.1.1."
+zh-Hans = "Vibe 仍会列出此命令，但只会回复不可用。终端界面已在 3.1.1 中移除它。"
+zh-Hant = "Vibe 仍會列出此指令，但只會回覆無法使用。終端機介面已在 3.1.1 中移除它。"
+
+[vibe_commands.exit]
+en = "Close the chat"
+zh-Hans = "关闭对话"
+zh-Hant = "關閉對話"
+
+[vibe_commands.exit_about]
+en = "In a terminal, exit, quit, :q and :quit do the same. Here they would be sent as a message."
+zh-Hans = "在终端中，exit、quit、:q 和 :quit 作用相同。在这里它们会作为消息发送。"
+zh-Hant = "在終端機中，exit、quit、:q 和 :quit 作用相同。在這裡它們會作為訊息傳送。"
+
+[vibe_commands.model]
+en = "Switch the model of this chat"
+zh-Hans = "切换此对话的模型"
+zh-Hant = "切換此對話的模型"
+
+[vibe_commands.model_about]
+en = "In Tern the choice holds for this chat. The model of new chats is in /settings models."
+zh-Hans = "在 Tern 中只对当前对话生效。新对话的模型在 /settings models 中设置。"
+zh-Hant = "在 Tern 中只對目前對話生效。新對話的模型在 /settings models 中設定。"
+
+[vibe_commands.thinking]
+en = "Set how hard the model thinks"
+zh-Hans = "设置模型的思考强度"
+zh-Hant = "設定模型的思考強度"
+
+[vibe_commands.thinking_about]
+en = "The levels depend on the model. In Tern the choice holds for this chat. An agent file that sets a level of its own wins over it."
+zh-Hans = "可选等级取决于模型。在 Tern 中只对当前对话生效。如果智能体文件设置了自己的等级，则以它为准。"
+zh-Hant = "可選等級取決於模型。在 Tern 中只對目前對話生效。如果智慧代理檔案設定了自己的等級，則以它為準。"
+
+[vibe_commands.compact]
+en = "Sum up the conversation to free context"
+zh-Hans = "总结对话以释放上下文"
+zh-Hant = "摘要對話以釋放上下文"
+
+[vibe_commands.compact_about]
+en = "Add what the summary should keep, such as /compact keep the API decisions. It costs one request to the model."
+zh-Hans = "可在后面写明摘要应保留的内容，例如 /compact 保留 API 相关的决定。会消耗一次模型请求。"
+zh-Hant = "可在後面寫明摘要應保留的內容，例如 /compact 保留 API 相關的決定。會消耗一次模型請求。"
+
+[vibe_commands.context]
+en = "Show how full the context is"
+zh-Hans = "查看上下文占用情况"
+zh-Hant = "查看上下文使用情況"
+
+[vibe_commands.context_about]
+en = "Vibe tells Tern only the totals. What fills it, part by part, is shown in a terminal."
+zh-Hans = "Vibe 只向 Tern 提供总量。各部分的占用明细要在终端中查看。"
+zh-Hant = "Vibe 只向 Tern 提供總量。各部分的使用明細要在終端機中查看。"
+
+[vibe_commands.scratchpad]
+en = "Show the notes the agent keeps for itself"
+zh-Hans = "查看智能体为自己保存的笔记"
+zh-Hant = "檢視智慧代理為自己儲存的筆記"
+
+[vibe_commands.trusted-folders]
+en = "See and change which folders Vibe trusts"
+zh-Hans = "查看和更改 Vibe 信任的文件夹"
+zh-Hant = "查看和變更 Vibe 信任的資料夾"
+
+[vibe_commands.trusted-folders_about]
+en = "A project's own settings, skills, hooks and agents count only in a trusted folder. Start vibe there in a terminal to be asked about it."
+zh-Hans = "项目自带的设置、技能、钩子和智能体只在受信任的文件夹中生效。在终端中进入该文件夹启动 vibe，即会询问是否信任。"
+zh-Hant = "專案自帶的設定、技能、掛鉤和智慧代理只在受信任的資料夾中生效。在終端機中進入該資料夾啟動 vibe，即會詢問是否信任。"
+
+[vibe_commands.agent]
+en = "Switch this chat to one of your own agents"
+zh-Hans = "将此对话切换到你自定义的智能体"
+zh-Hant = "將此對話切換到你自訂的智慧代理"
+
+[vibe_commands.agent_about]
+en = "The conversation and approval policy stay. The choice is there only once you have an agent file, for example in ~/.vibe/agents."
+zh-Hans = "对话和审批策略保持不变。只有存在智能体文件时才有此选项，例如放在 ~/.vibe/agents 中。"
+zh-Hant = "對話和核准策略保持不變。只有存在智慧代理檔案時才有此選項，例如放在 ~/.vibe/agents 中。"
+
+[vibe_commands.goal]
+en = "Keep working until a goal is met"
+zh-Hans = "持续工作直到达成目标"
+zh-Hant = "持續工作直到達成目標"
+
+[vibe_commands.goal_about]
+en = "Vibe starts turn after turn until the goal is done or a budget runs out, and every turn costs tokens. It isn't available in chats outside its terminal."
+zh-Hans = "Vibe 会一个回合接一个回合地工作，直到目标完成或预算用尽，每个回合都消耗 token。只能在它的终端界面中使用。"
+zh-Hant = "Vibe 會一個回合接一個回合地工作，直到目標完成或預算用盡，每個回合都消耗 token。只能在它的終端機介面中使用。"
+
+[vibe_commands.loop]
+en = "Repeat a prompt on a schedule"
+zh-Hans = "按计划重复执行提示词"
+zh-Hant = "依排程重複執行提示詞"
+
+[vibe_commands.loop_about]
+en = "For example /loop every two minutes check the build. Runs are at least 30 seconds apart, and only while the chat is open."
+zh-Hans = "例如 /loop every two minutes check the build。间隔至少 30 秒，且只在对话打开时运行。"
+zh-Hant = "例如 /loop every two minutes check the build。間隔至少 30 秒，且只在對話開啟時執行。"
+
+[vibe_commands.leanstall]
+en = "Install the Lean 4 agent, which no longer exists"
+zh-Hans = "安装 Lean 4 智能体，该智能体已不存在"
+zh-Hant = "安裝 Lean 4 智慧代理，該智慧代理已不存在"
+
+[vibe_commands.leanstall_about]
+en = "Vibe still lists it, but nothing handles it: it would go to the model as a message and cost a turn. Its terminal dropped the command in 3.2.1."
+zh-Hans = "Vibe 仍会列出此命令，但已没有对应功能：它会作为消息发给模型并消耗一个回合。终端界面已在 3.2.1 中移除它。"
+zh-Hant = "Vibe 仍會列出此指令，但已沒有對應功能：它會作為訊息傳給模型並消耗一個回合。終端機介面已在 3.2.1 中移除它。"
+
+[vibe_commands.unleanstall]
+en = "Remove the Lean 4 agent, which no longer exists"
+zh-Hans = "移除 Lean 4 智能体，该智能体已不存在"
+zh-Hant = "移除 Lean 4 智慧代理，該智慧代理已不存在"
+
+[vibe_commands.unleanstall_about]
+en = "Like /leanstall, it is listed but would only go to the model as a message."
+zh-Hans = "与 /leanstall 一样仍会列出，但只会作为消息发给模型。"
+zh-Hant = "與 /leanstall 一樣仍會列出，但只會作為訊息傳給模型。"
+
+[vibe_commands.pr]
+en = "Show the pull requests of this chat"
+zh-Hans = "查看此对话的拉取请求"
+zh-Hant = "查看此對話的拉取請求"
+
+[vibe_commands."vibe:worktree"]
+en = "Create, reuse or clean up Git worktrees"
+zh-Hans = "创建、复用或清理 Git 工作树"
+zh-Hant = "建立、重複使用或清理 Git 工作樹"
+
+[vibe_commands."vibe:worktree_about"]
+en = "Say what you need after it. The worktrees are in ~/.vibe/worktrees, apart from your own checkout."
+zh-Hans = "在后面写明需求。工作树位于 ~/.vibe/worktrees，与你自己的检出目录分开。"
+zh-Hant = "在後面寫明需求。工作樹位於 ~/.vibe/worktrees，與你自己的簽出目錄分開。"
+
+[vibe_commands.mcp]
+en = "See MCP servers' sign-in, sign in or sign out"
+zh-Hans = "查看 MCP 服务器登录状态、登录或退出"
+zh-Hant = "查看 MCP 伺服器登入狀態、登入或登出"
+
+[vibe_commands.mcp_about]
+en = "Without a word after it, it shows each server's state. login and logout take the server's name. To add, change or turn off servers, use /settings mcp."
+zh-Hans = "不带参数时显示各服务器的状态。login 和 logout 后面要写服务器名称。要添加、修改或停用服务器，请使用 /settings mcp。"
+zh-Hant = "不帶參數時顯示各伺服器的狀態。login 和 logout 後面要寫伺服器名稱。要新增、修改或停用伺服器，請使用 /settings mcp。"
+
+[vibe_commands.connectors]
+en = "Turn Mistral's connectors on or off"
+zh-Hans = "开启或关闭 Mistral 连接器"
+zh-Hant = "開啟或關閉 Mistral 連接器"
+
+[vibe_commands.connectors_about]
+en = "In a terminal it is another name for /mcp. Tern opens the settings that allow connectors and turn single ones off."
+zh-Hans = "在终端中它是 /mcp 的别名。Tern 会打开设置，可允许连接器或停用其中某个。"
+zh-Hant = "在終端機中它是 /mcp 的別名。Tern 會開啟設定，可允許連接器或停用其中某個。"
+
+[vibe_commands.skills]
+en = "Browse and manage skills"
+zh-Hans = "浏览和管理技能"
+zh-Hant = "瀏覽和管理技能"
+
+[vibe_commands.skills_about]
+en = "Here, skills are listed after you type /. To turn some off, use /settings extensions."
+zh-Hans = "在这里输入 / 即可看到技能列表。要停用某些技能，请使用 /settings extensions。"
+zh-Hant = "在這裡輸入 / 即可看到技能清單。要停用某些技能，請使用 /settings extensions。"
+
+[vibe_commands.plugins]
+en = "Show the plugins this chat runs"
+zh-Hans = "查看此对话使用的插件"
+zh-Hant = "查看此對話使用的外掛"
+
+[vibe_commands.plugins_about]
+en = "To turn plugins on or off for new chats, use /settings extensions."
+zh-Hans = "要为新对话启用或停用插件，请使用 /settings extensions。"
+zh-Hant = "要為新對話啟用或停用外掛，請使用 /settings extensions。"
+
+[vibe_commands.reload-plugins]
+en = "Load changed plugins into this chat"
+zh-Hans = "在此对话中重新加载已更改的插件"
+zh-Hant = "在此對話中重新載入已變更的外掛"
+
+[vibe_commands.reload-plugins_about]
+en = "A chat keeps the plugins it started with. A new chat has the current ones."
+zh-Hans = "对话会一直使用开始时的插件，新对话则使用当前的插件。"
+zh-Hant = "對話會一直使用開始時的外掛，新對話則使用目前的外掛。"
+
+[vibe_commands.hooks]
+en = "Browse, add, edit or delete hooks"
+zh-Hans = "浏览、添加、编辑或删除钩子"
+zh-Hant = "瀏覽、新增、編輯或刪除掛鉤"
+
+[vibe_commands.hooks_about]
+en = "Hooks run commands of yours at set points of a chat. They are in ~/.vibe/hooks.toml, or in a trusted project's .vibe/hooks.toml, and count for new chats."
+zh-Hans = "钩子会在对话的特定时刻运行你的命令，写在 ~/.vibe/hooks.toml 或受信任项目的 .vibe/hooks.toml 中，对新对话生效。"
+zh-Hant = "掛鉤會在對話的特定時刻執行你的指令，寫在 ~/.vibe/hooks.toml 或受信任專案的 .vibe/hooks.toml 中，對新對話生效。"
+
+[vibe_commands.reload]
+en = "Read settings, instructions and skills again"
+zh-Hans = "重新读取设置、指令和技能"
+zh-Hant = "重新讀取設定、指示和技能"
+
+[vibe_commands.reload_about]
+en = "Brings changes to the settings file into this chat while no turn is running. Hooks need a new chat."
+zh-Hans = "在没有回合运行时，把设置文件的更改应用到当前对话。钩子要在新对话中才生效。"
+zh-Hant = "在沒有回合執行時，把設定檔的變更套用到目前對話。掛鉤要在新對話中才生效。"
+
+[vibe_commands."vibe:import"]
+en = "Bring your setup from Claude Code, Codex or OpenCode to Vibe"
+zh-Hans = "将 Claude Code、Codex 或 OpenCode 的配置导入 Vibe"
+zh-Hant = "將 Claude Code、Codex 或 OpenCode 的設定匯入 Vibe"
+
+[vibe_commands."vibe:import_about"]
+en = "Covers instructions, skills, subagents, commands, hooks, MCP servers, permissions and plugins. It writes only what you approve."
+zh-Hans = "包括指令、技能、子智能体、命令、钩子、MCP 服务器、权限和插件。只写入你同意的内容。"
+zh-Hant = "包括指示、技能、子智慧代理、指令、掛鉤、MCP 伺服器、權限和外掛。只寫入你同意的內容。"
+
+[vibe_commands."vibe:skill-creator"]
+en = "Write or change a skill with Vibe's help"
+zh-Hans = "在 Vibe 的帮助下编写或修改技能"
+zh-Hant = "在 Vibe 的協助下編寫或修改技能"
+
+[vibe_commands."vibe:create-plugin"]
+en = "Write a Vibe plugin with Vibe's help"
+zh-Hans = "在 Vibe 的帮助下编写 Vibe 插件"
+zh-Hant = "在 Vibe 的協助下編寫 Vibe 外掛"
+
+[vibe_commands."vibe:create-plugin_about"]
+en = "A plugin bundles skills, MCP servers, hooks and agents. One in a project's folder needs the folder to be trusted."
+zh-Hans = "插件可以打包技能、MCP 服务器、钩子和智能体。放在项目文件夹中的插件要求该文件夹受信任。"
+zh-Hant = "外掛可以打包技能、MCP 伺服器、掛鉤和智慧代理。放在專案資料夾中的外掛要求該資料夾受信任。"
+
+[vibe_commands.usage]
+en = "Show your plan's usage and when it resets"
+zh-Hans = "查看套餐用量和重置时间"
+zh-Hant = "查看方案用量和重設時間"
+
+[vibe_commands.login]
+en = "Sign in with a Mistral account"
+zh-Hans = "使用 Mistral 账户登录"
+zh-Hant = "使用 Mistral 帳戶登入"
+
+[vibe_commands.logout]
+en = "Sign out and remove the stored sign-in"
+zh-Hans = "退出登录并清除已保存的凭据"
+zh-Hant = "登出並清除已儲存的憑證"
+
+[vibe_commands.logout_about]
+en = "It signs Vibe's terminal program out too."
+zh-Hans = "Vibe 的终端程序也会一并退出登录。"
+zh-Hant = "Vibe 的終端機程式也會一併登出。"
+
+[vibe_commands.whoami]
+en = "Show the account, workspace and plan in use"
+zh-Hans = "查看当前账户、工作区和套餐"
+zh-Hant = "查看目前帳戶、工作區和方案"
+
+[vibe_commands.org]
+en = "Switch the Mistral organization and workspace"
+zh-Hans = "切换 Mistral 组织和工作区"
+zh-Hant = "切換 Mistral 組織和工作區"
+
+[vibe_commands.data-retention]
+en = "See how Mistral may use your data, with a link to change it"
+zh-Hans = "查看 Mistral 如何使用你的数据，并附更改设置的链接"
+zh-Hant = "查看 Mistral 如何使用你的資料，並附變更設定的連結"
+
+[vibe_commands.config]
+en = "Change Vibe's settings"
+zh-Hans = "更改 Vibe 的设置"
+zh-Hant = "變更 Vibe 的設定"
+
+[vibe_commands.copy]
+en = "Copy the last answer"
+zh-Hans = "复制上一条回答"
+zh-Hant = "複製上一則回答"
+
+[vibe_commands.paste-image]
+en = "Paste an image from the clipboard"
+zh-Hans = "粘贴剪贴板中的图片"
+zh-Hant = "貼上剪貼簿中的圖片"
+
+[vibe_commands.paste-image_about]
+en = "Here, paste into the message field as usual."
+zh-Hans = "在这里直接粘贴到输入框即可。"
+zh-Hant = "在這裡直接貼到輸入框即可。"
+
+[vibe_commands.find]
+en = "Search the conversation"
+zh-Hans = "搜索对话内容"
+zh-Hant = "搜尋對話內容"
+
+[vibe_commands.raw]
+en = "Show answers as plain Markdown"
+zh-Hans = "以 Markdown 原文显示回答"
+zh-Hant = "以 Markdown 原文顯示回答"
+
+[vibe_commands.raw_about]
+en = "Useful for selecting text in a terminal. Here, /copy takes the last answer as Markdown."
+zh-Hans = "便于在终端中选取文字。在这里可用 /copy 复制上一条回答的 Markdown。"
+zh-Hant = "便於在終端機中選取文字。在這裡可用 /copy 複製上一則回答的 Markdown。"
+
+[vibe_commands.theme]
+en = "Pick the colors of Vibe's terminal"
+zh-Hans = "选择 Vibe 终端界面的配色"
+zh-Hant = "選擇 Vibe 終端機介面的配色"
+
+[vibe_commands.voice]
+en = "Set up dictation and spoken answers"
+zh-Hans = "设置语音输入和朗读"
+zh-Hant = "設定語音輸入和朗讀"
+
+[vibe_commands.help]
+en = "List what you can type"
+zh-Hans = "列出可以输入的内容"
+zh-Hant = "列出可以輸入的內容"
+
+[vibe_commands.status]
+en = "Show token counts, model and provider"
+zh-Hans = "查看 token 统计、模型和提供方"
+zh-Hant = "查看 token 統計、模型和供應商"
+
+[vibe_commands.release-notes]
+en = "Read what changed in each version"
+zh-Hans = "查看各版本的更新内容"
+zh-Hant = "查看各版本的更新內容"
+
+[vibe_commands.proxy-setup]
+en = "Set a proxy or certificates for Vibe"
+zh-Hans = "为 Vibe 设置代理或证书"
+zh-Hant = "為 Vibe 設定代理或憑證"
+
+[vibe_commands.proxy-setup_about]
+en = "Names: HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY, SSL_CERT_FILE and SSL_CERT_DIR. A name with a value sets it, a name alone removes it, and without a name you see what is set. Counts for new chats."
+zh-Hans = "可用名称：HTTP_PROXY、HTTPS_PROXY、ALL_PROXY、NO_PROXY、SSL_CERT_FILE、SSL_CERT_DIR。名称加值为设置，只写名称为移除，不带参数则显示当前设置。对新对话生效。"
+zh-Hant = "可用名稱：HTTP_PROXY、HTTPS_PROXY、ALL_PROXY、NO_PROXY、SSL_CERT_FILE、SSL_CERT_DIR。名稱加值為設定，只寫名稱為移除，不帶參數則顯示目前設定。對新對話生效。"
+
+[vibe_commands.log]
+en = "Show the folder this chat is saved in"
+zh-Hans = "显示此对话的保存位置"
+zh-Hant = "顯示此對話的儲存位置"
+
+[vibe_commands.log_about]
+en = "Sent as //log, since /log is Tern's own record of what it and the agent say to each other."
+zh-Hans = "以 //log 发送，因为 /log 是 Tern 自己的命令，用于查看它与智能体之间的通信记录。"
+zh-Hant = "以 //log 傳送，因為 /log 是 Tern 自己的指令，用於查看它與智慧代理之間的通訊記錄。"
+
+[vibe_commands.log-level]
+en = "Change how much Vibe writes to its log"
+zh-Hans = "更改 Vibe 日志的详细程度"
+zh-Hant = "變更 Vibe 日誌的詳細程度"
+
+[vibe_commands.debug]
+en = "Show or hide the debug console"
+zh-Hans = "显示或隐藏调试控制台"
+zh-Hant = "顯示或隱藏偵錯主控台"
+
+[vibe_commands.debug_about]
+en = "It is part of Vibe's terminal. In Tern, /log shows what passes between Tern and the agent."
+zh-Hans = "属于 Vibe 的终端界面。在 Tern 中，可用 /log 查看 Tern 与智能体之间的通信。"
+zh-Hant = "屬於 Vibe 的終端機介面。在 Tern 中，可用 /log 查看 Tern 與智慧代理之間的通訊。"
+
+[vibe_commands.stress]
+en = "Repeat the history to test drawing"
+zh-Hans = "重复历史内容以测试绘制"
+zh-Hant = "重複歷史內容以測試繪製"
+
+[vibe_commands.stress_about]
+en = "A tool for Vibe's developers."
+zh-Hans = "供 Vibe 开发者使用。"
+zh-Hant = "供 Vibe 開發者使用。"

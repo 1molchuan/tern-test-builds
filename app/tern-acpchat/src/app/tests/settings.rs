@@ -1,8 +1,13 @@
 //! Exercise the slash command, the surface's file action, the controls that
 //! write the agent's files and the session requests through a scripted chat.
 
+use stencil_acp::config::{File, Scope};
+
 use super::*;
-use crate::overlays::settings::{Update, Updater};
+use crate::overlays::settings::{Places, Settings, Update, Updater};
+
+/// What others write in the files.
+mod files;
 
 /// A chat with built-in agent `id` in a project of its own, its settings
 /// open on `page`.
@@ -32,6 +37,16 @@ impl Chat {
 			.flat_map(|section| section["rows"].as_array().unwrap())
 			.find(|row| row["id"] == id)
 			.cloned()
+	}
+
+	/// Opens the settings over `file` as the user's own, on `page`.
+	fn open_over(&mut self, file: &Path, page: &str) {
+		let file = File { scope: Scope::User, path: file.to_owned(), under: Vec::new() };
+		let places = Places { files: vec![file], ..Places::default() };
+		let launch = &self.app.launch;
+		let open = Settings::new(launch, places, Vec::new(), Vec::new(), Update::default());
+		self.app.overlays.open(open.unwrap());
+		self.act("layer.settings", "page", json!(page));
 	}
 
 	/// The user changes the control of row `id`.
@@ -146,49 +161,146 @@ fn controls_write_the_file_of_the_picked_scope_and_reset_takes_the_setting_out()
 	);
 }
 
+/// The values row `row` offers to choose from.
+fn values(row: &Value) -> Vec<&str> {
+	let options = row["control"]["options"].as_array().unwrap().iter();
+	options
+		.map(|option| option["value"].as_str().unwrap())
+		.collect()
+}
+
 #[test]
-fn only_settings_an_agent_goes_by_are_offered_in_a_projects_file() {
+fn a_file_offers_only_what_the_agent_goes_by_in_it() {
 	let mut chat = open("claude", "permissions");
-	chat.set("scope", json!("project"));
-	let values = |row: Value| -> Vec<String> {
-		let options = row["control"]["options"].as_array().unwrap();
-		options
-			.iter()
-			.map(|option| option["value"].as_str().unwrap().to_owned())
-			.collect()
+	let mut modes = |scope: &str| {
+		chat.set("scope", json!(scope));
+		let row = chat.setting("set:permissions.defaultMode").unwrap();
+		values(&row)
+			.into_iter()
+			.map(str::to_owned)
+			.collect::<Vec<_>>()
 	};
-	let modes = values(chat.setting("set:permissions.defaultMode").unwrap());
-	assert_eq!(modes, ["", "default", "acceptEdits", "plan", "dontAsk"]);
-	chat.act("layer.settings", "page", json!("general"));
+	assert_eq!(modes("user"), ["", "default", "acceptEdits", "plan", "auto", "bypassPermissions"]);
+	assert_eq!(modes("local"), ["", "default", "acceptEdits", "plan"]);
+	assert_eq!(modes("project"), ["", "default", "plan"]);
+	chat.act("layer.settings", "page", json!("model"));
 	assert!(chat.setting("set:effortLevel").is_some());
 	chat.set("scope", json!("user"));
 	assert!(chat.setting("set:effortLevel").is_none(), "the newer models ignore it there");
 }
 
 #[test]
-fn keys_edit_a_text_and_pick_from_a_menu() {
-	let mut chat = open("claude", "general");
+fn keys_type_a_model_and_pick_from_a_menu() {
+	let mut chat = open("claude", "model");
 	chat.set("scope", json!("local"));
-	chat.press(&["m", "o", "d", "e", "l", "enter", "o", "p", "u", "s"]);
+	// Without a list of the session's, a model is typed by its id.
+	chat.press(&["down", "down", "enter", "o", "p", "u", "s"]);
 	assert_eq!(chat.settings().props()["editing"]["draft"], "opus");
 	chat.press(&["enter"]);
 	let file = chat.app.launch.cwd.join(".claude/settings.local.json");
 	let read = || serde_json::from_slice::<Value>(&std::fs::read(&file).unwrap()).unwrap();
 	assert_eq!(read(), json!({"model": "opus"}));
-	// Escape leaves the text, then the search, then the page.
 	chat.press(&["enter", "x", "escape"]);
-	assert_eq!(read(), json!({"model": "opus"}));
-	chat.press(&["escape"]);
+	assert_eq!(read(), json!({"model": "opus"}), "Escape leaves the text as it was");
 	chat.act("layer.settings", "page", json!("permissions"));
-	chat.press(&["down", "down", "enter", "down", "down", "down", "enter"]);
+	let row = "set:permissions.defaultMode";
+	chat.act("layer.settings", "edit", json!(row));
+	chat.press(&["down", "down", "down", "enter"]);
 	assert_eq!(read()["permissions"]["defaultMode"], "plan");
-	chat.press(&["escape"]);
+	// What was changed waits for a restart, offered below the rest: what was
+	// pressed stays where it is, and Enter alone does not press it.
+	let page = chat.settings();
+	let last = page.props()["sections"]
+		.as_array()
+		.unwrap()
+		.last()
+		.unwrap()
+		.clone();
+	assert_eq!((&last["id"], &last["pin"]), (&json!("restart"), &json!(true)));
+	chat.act("layer.settings", "page", json!("git"));
+	chat.press(&["enter"]);
+	assert!(chat.app.overlays.contains("settings"));
+	chat.act("layer.settings", "edit", json!("restart"));
 	assert!(!chat.app.overlays.contains("settings"));
 }
 
 #[test]
+fn a_model_is_one_the_session_offers_or_typed() {
+	let mut chat = open("claude", "model");
+	chat.app.transcript.session.config = serde_json::from_value(json!([
+		{"id":"model", "name":"Model", "category":"model", "type":"select", "currentValue":"default",
+		 "options":[{"value":"default","name":"Default"},{"value":"opus[1m]","name":"Opus 1M"}]},
+	]))
+	.unwrap();
+	chat.set("scope", json!("project"));
+	let row = chat.setting("set:model").unwrap();
+	assert_eq!(values(&row)[..3], ["", "default", "opus[1m]"]);
+	// Each model's own level goes by its id without the wider window.
+	assert!(
+		chat
+			.setting("set:modelSettings.*.effortLevel/opus")
+			.is_some()
+	);
+	let other = values(&row).pop().unwrap().to_owned();
+	chat.set("set:model", json!(other));
+	chat.press(&["g", "l", "m", "enter"]);
+	let row = chat.setting("set:model").unwrap();
+	assert_eq!(row["control"]["value"], "glm");
+	assert!(values(&row).contains(&"glm"), "one from elsewhere shows as it is");
+}
+
+#[test]
+fn rules_go_from_list_to_list_and_out_after_asking() {
+	let mut chat = open("claude", "permissions");
+	chat.set("scope", json!("project"));
+	let file = chat.app.launch.cwd.join(".claude/settings.json");
+	let read = || serde_json::from_slice::<Value>(&std::fs::read(&file).unwrap()).unwrap();
+	let add = "set:rules/+";
+	chat.set(add, json!("Bash(npm run test *)"));
+	// The first word can name the list.
+	chat.set(add, json!("deny Read(./.env)"));
+	chat.set(add, json!("Bash(npm run test *)"));
+	let rules = json!({"allow": ["Bash(npm run test *)"], "deny": ["Read(./.env)"]});
+	assert_eq!(read(), json!({"permissions": rules}));
+	// A row's place is its list's and its own in that.
+	let row = chat.setting("set:rules/2.0").unwrap();
+	assert_eq!(row["label"], "Bash(npm run test *)");
+	assert_eq!(row["control"]["value"], "permissions.allow");
+	chat.set("set:rules/2.0", json!("permissions.ask"));
+	assert_eq!(read()["permissions"]["ask"], json!(["Bash(npm run test *)"]));
+	assert!(
+		read()["permissions"]
+			.get("allow")
+			.is_none_or(|list| list == &json!([]))
+	);
+	let remove = values(&chat.setting("set:rules/1.0").unwrap())
+		.pop()
+		.unwrap()
+		.to_owned();
+	chat.set("set:rules/1.0", json!(remove));
+	assert_eq!(read()["permissions"]["ask"], json!(["Bash(npm run test *)"]), "it asks first");
+	chat.set("set:rules/1.0", json!(remove));
+	assert!(chat.setting("set:rules/1.0").is_none());
+}
+
+#[test]
+fn a_new_list_starts_with_what_the_agents_own_would_be_lost_without() {
+	let mut chat = open("claude", "permissions");
+	let file = chat.app.launch.cwd.join("settings.json");
+	chat.open_over(&file, "permissions");
+	chat.set("set:autoMode.allow/+", json!("Pushing to my branches"));
+	let read = || serde_json::from_slice::<Value>(&std::fs::read(&file).unwrap()).unwrap();
+	let list = json!(["$defaults", "Pushing to my branches"]);
+	assert_eq!(read(), json!({"autoMode": {"allow": list}}));
+	chat.act("layer.settings", "edit", json!("set:autoMode.allow/1"));
+	assert_eq!(read()["autoMode"]["allow"], list, "it asks first");
+	chat.press(&["enter"]);
+	assert_eq!(read()["autoMode"]["allow"], json!(["$defaults"]));
+}
+
+#[test]
 fn a_file_that_does_not_parse_offers_the_editor_instead_of_controls() {
-	let mut chat = open("claude", "general");
+	let mut chat = open("claude", "model");
 	let file = chat.app.launch.cwd.join(".claude/settings.json");
 	std::fs::create_dir_all(file.parent().unwrap()).unwrap();
 	std::fs::write(&file, "{\"model\": ").unwrap();
@@ -292,12 +404,22 @@ fn mcp_servers_are_added_turned_off_and_removed_after_asking() {
 			.contains("enabled = false")
 	);
 	assert_eq!(chat.setting(&row).unwrap()["control"]["value"], "off");
-	chat.set(&row, json!("remove"));
+	let last = |chat: &mut Chat| -> Value {
+		let shown = chat.setting(&row).unwrap();
+		json!(values(&shown).pop().unwrap())
+	};
+	let remove = last(&mut chat);
+	chat.set(&row, remove.clone());
 	assert!(place(&mut chat, "docs").is_some(), "it asks first");
 	chat.press(&["escape"]);
-	assert_eq!(chat.setting(&row).unwrap()["control"]["k"], "choice");
-	chat.set(&row, json!("remove"));
-	chat.act("layer.settings", "edit", json!(row));
+	assert_eq!(chat.setting(&row).unwrap()["control"]["value"], "off");
+	// What is under the pointer now keeps it.
+	chat.set(&row, remove.clone());
+	let keep = last(&mut chat);
+	chat.set(&row, keep);
+	assert!(place(&mut chat, "docs").is_some());
+	chat.set(&row, remove.clone());
+	chat.set(&row, remove);
 	assert_eq!(place(&mut chat, "docs"), None);
 	assert!(!std::fs::read_to_string(&file).unwrap().contains("docs"));
 }

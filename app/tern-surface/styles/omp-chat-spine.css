@@ -3117,11 +3117,20 @@
 	:scope .sf-prefs .pf .pf-sec {
 		margin-top: 26px;
 	}
+	/* on the rows' text edge */
+	:scope .sf-prefs .pf :is(.pf-sec-t, .pf-sec-h) {
+		padding: 0 8px;
+	}
 	:scope .sf-prefs .pf .pf-sec-t {
 		margin: 0 0 4px;
 		font: 550 13px/1.3 var(--sans);
 		letter-spacing: -0.006em;
 		color: var(--t1);
+	}
+	:scope .sf-prefs .pf .pf-sec-h {
+		margin: 0 0 6px;
+		font-size: 13px;
+		line-height: 1.45;
 	}
 	/* rows: no card, hairlines between, the changed dot hangs in the margin like a rail node */
 	:scope .sf-prefs .pf .pf-rows {
@@ -3141,9 +3150,25 @@
 	:scope .sf-prefs .pf .pf-rows > *:not(:first-child) {
 		box-shadow: inset 0 1px 0 var(--l1);
 	}
+	/* the section pinned over the page: the menus' paper */
+	:scope .sf-prefs .pf .pf-sec.pin > .pf-rows {
+		border-radius: 8px;
+		background: var(--bg-3);
+		backdrop-filter: none;
+		box-shadow:
+			0 0 0 1px var(--l2),
+			0 4px 16px -5px rgba(0, 0, 0, 0.3);
+		> .pf-row {
+			padding-inline: 12px;
+			box-shadow: none;
+		}
+	}
 	:scope .sf-prefs .pf .pf-lbl .t {
 		font: 500 13px/1.4 var(--sans);
 		letter-spacing: -0.003em;
+	}
+	:scope .sf-prefs .pf .pf-lbl .t.mono {
+		font: 450 12.5px/1.4 var(--mono);
 	}
 	:scope .sf-prefs .pf .pf-lbl .h {
 		font-size: 13px;

@@ -8,6 +8,7 @@ use super::{sessions::folder_label, *};
 use crate::{
 	history::Sent,
 	overlay::Scope,
+	overlays::completion::Command,
 	sessions::marks::{Change, Mark, Pinned},
 };
 
@@ -240,7 +241,7 @@ fn a_list_of_several_makers_models_narrows_to_one_makers_and_back() {
 	let ids = ["opus", "gpt-5.5", "glm-5", "gpt-5.5-mini"];
 	let mut picker = switcher_of("claude", &ids);
 	let makers = |picker: &Picker| {
-		let makers = picker.makers();
+		let makers = picker.parts();
 		makers
 			.iter()
 			.map(|(maker, count)| format!("{maker} {count}"))
@@ -275,7 +276,7 @@ fn a_list_of_several_makers_models_narrows_to_one_makers_and_back() {
 	}
 	// One maker's list has no rail and ignores Tab.
 	let mut alone = switcher_of("claude", &["opus", "sonnet"]);
-	assert!(alone.makers().is_empty());
+	assert!(alone.parts().is_empty());
 	alone.key_press(&Key::named("tab"));
 	assert_eq!(listed(&alone), ["opus", "sonnet"]);
 }
@@ -537,31 +538,260 @@ fn leveled() -> Vec<acp::SessionConfigOption> {
 	config
 }
 
-#[test]
-fn persistent_is_a_separate_codex_step_and_falls_back_to_the_next_models_highest_level() {
-	let options: Vec<acp::SessionConfigOption> = serde_json::from_value(json!([
+/// The steps on `picker`'s slider and its value.
+fn slider(picker: &Picker) -> (Vec<String>, String) {
+	let Kind::Models(models) = &picker.kind else {
+		panic!("the model switcher");
+	};
+	let level = models
+		.level(picker.row(picker.selected.as_deref()))
+		.expect("a slider");
+	let steps = level["steps"].as_array().expect("steps");
+	let ids = steps
+		.iter()
+		.map(|step| step["id"].as_str().unwrap_or_default().to_owned());
+	(ids.collect(), level["value"].as_str().unwrap_or_default().to_owned())
+}
+
+/// Codex' model and level options, the session at `current`.
+fn codex_levels(current: &str) -> Vec<acp::SessionConfigOption> {
+	serde_json::from_value(json!([
 		{"id":"model","name":"Model","category":"model","type":"select","currentValue":"one",
 			"options":[{"value":"one","name":"One"},{"value":"two","name":"Two",
-				"_meta":{"jetbrains":{"air":{"reasoningEfforts":{"values":["low","high","ultra"]}}}}}]},
-		{"id":"effort","name":"Thinking","category":"thought_level","type":"select","currentValue":"high",
+				"_meta":{"jetbrains":{"air":{"reasoningEfforts":{"values":["low","high","persistent"]}}}}}]},
+		{"id":"effort","name":"Thinking","category":"thought_level","type":"select",
+			"currentValue":current,
 			"options":[{"value":"high","name":"High"},{"value":"ultra","name":"Ultra"},
 				{"value":"persistent","name":"Persistent"}]}
 	]))
-	.unwrap();
-	let open = || {
-		let mut picker = Picker::models(&options[0], Some(&options[1]))
-			.unwrap()
-			.informed(&Known { agent: "codex".into(), ..Known::default() });
-		picker.action(Action::Level("persistent".into()));
-		picker
-	};
-	assert_eq!(level_set(open().key_press(&Key::named("enter"))).as_deref(), Some("persistent"));
-	let mut picker = open();
+	.expect("options")
+}
+
+/// The switcher over `config` with its switches.
+fn toggled(config: &[acp::SessionConfigOption]) -> Picker {
+	Picker::models(&config[0], Some(&config[1]))
+		.expect("a select option")
+		.toggled(crate::config::toggles(config))
+		.informed(&Known { agent: "codex".into(), ..Known::default() })
+}
+
+/// The option and value `step` sets while the sheet stays open.
+fn pressed(step: Step) -> Option<(String, Value)> {
+	match step {
+		Step::Run(Effect::SetConfig { id, value }) => {
+			let value = match value {
+				acp::SessionConfigOptionValue::Boolean { value } => json!(value),
+				acp::SessionConfigOptionValue::ValueId { value } => json!(value),
+				_ => Value::Null,
+			};
+			Some((id.0.to_string(), value))
+		},
+		_ => None,
+	}
+}
+
+#[test]
+fn a_drag_to_the_sliders_end_never_comes_to_persistent() {
+	let mut picker = toggled(&codex_levels("high"));
+	assert_eq!(slider(&picker), (vec!["high".into(), "ultra".into()], "high".into()));
+	picker.action(Action::Level("persistent".into()));
+	assert_eq!(slider(&picker).1, "high");
+	// Nor on a model that names it among its levels.
 	picker.key_press(&Key::named("down"));
+	assert_eq!(slider(&picker).0, ["low", "high"]);
+	// It is a switch beside the slider.
 	assert_eq!(
-		switched(picker.key_press(&Key::named("enter"))),
-		Some(("two".into(), Some("ultra".into())))
+		pressed(picker.action(Action::Toggle("effort=persistent".into()))),
+		Some(("effort".into(), json!("persistent")))
 	);
+
+	// A session on it shows it, and a drag down leaves it.
+	let mut picker = toggled(&codex_levels("persistent"));
+	assert_eq!(slider(&picker).1, "persistent");
+	picker.action(Action::Level("ultra".into()));
+	assert_eq!(level_set(picker.key_press(&Key::named("enter"))).as_deref(), Some("ultra"));
+}
+
+#[test]
+fn the_slider_follows_the_persistent_switch() {
+	// A move made before the switch was pressed is off.
+	let mut picker = toggled(&codex_levels("high"));
+	picker.action(Action::Level("ultra".into()));
+	picker.action(Action::Toggle("effort=persistent".into()));
+	picker.feed(Feed::Config(codex_levels("persistent")));
+	assert_eq!(slider(&picker).1, "persistent");
+	assert!(matches!(picker.key_press(&Key::named("escape")), Step::Close));
+	// One made after it counts, back to where the sheet opened too.
+	picker.action(Action::Level("high".into()));
+	assert_eq!(level_set(picker.key_press(&Key::named("enter"))).as_deref(), Some("high"));
+	// Off, the slider has no such step any more, whatever the model names.
+	let mut picker = toggled(&codex_levels("persistent"));
+	picker.feed(Feed::Config(codex_levels("high")));
+	assert_eq!(slider(&picker), (vec!["high".into(), "ultra".into()], "high".into()));
+	picker.key_press(&Key::named("down"));
+	assert_eq!(slider(&picker).0, ["low", "high"]);
+}
+
+/// [`model_config`] of an agent with a speed and Ultracode, as Claude Code.
+fn claude_config() -> Vec<acp::SessionConfigOption> {
+	let mut config = model_config();
+	config.extend(
+		serde_json::from_value::<Vec<acp::SessionConfigOption>>(json!([
+			{"id": "fast", "name": "Fast mode", "category": "speed", "type": "boolean",
+				"currentValue": false, "description": "Faster responses"},
+			{"id": "ultracode", "name": "Ultracode", "category": "model_config", "type": "boolean",
+				"currentValue": true},
+		]))
+		.expect("options"),
+	);
+	config
+}
+
+#[test]
+fn a_switch_beside_the_slider_is_set_at_once_and_leaves_the_sheet_open() {
+	let mut picker = toggled(&claude_config());
+	picker.key_press(&Key::named("up"));
+	assert_eq!(
+		pressed(picker.action(Action::Toggle("fast".into()))),
+		Some(("fast".into(), json!(true)))
+	);
+	assert_eq!(
+		pressed(picker.action(Action::Toggle("ultracode".into()))),
+		Some(("ultracode".into(), json!(false)))
+	);
+	assert!(matches!(picker.action(Action::Toggle("gone".into())), Step::Stay));
+
+	// The sheet follows what the session has.
+	let mut config = claude_config();
+	config[2] = serde_json::from_value(json!({"id": "fast", "name": "Fast mode",
+		"category": "speed", "type": "boolean", "currentValue": true}))
+	.expect("an option");
+	picker.feed(Feed::Config(config));
+	assert_eq!(
+		pressed(picker.action(Action::Toggle("fast".into()))),
+		Some(("fast".into(), json!(false)))
+	);
+}
+
+#[test]
+fn a_press_on_a_model_or_the_slider_takes_the_keys_from_a_switch() {
+	let mut picker = toggled(&claude_config());
+	let held = |picker: &Picker| match &picker.kind {
+		Kind::Models(models) => models.held.clone(),
+		_ => None,
+	};
+	let hold = |picker: &mut Picker| {
+		while held(picker).as_deref() != Some("fast") {
+			picker.key_press(&Key::named("tab"));
+		}
+	};
+	hold(&mut picker);
+	picker.action(Action::Select("sonnet".into()));
+	assert_eq!(held(&picker), None);
+	assert!(matches!(
+		picker.key_press(&Key::named("enter")),
+		Step::Finish(Effect::SwitchModel { .. })
+	));
+	hold(&mut picker);
+	picker.action(Action::Level("low".into()));
+	assert_eq!(held(&picker), None);
+}
+
+#[test]
+fn every_option_shows_as_the_session_has_it() {
+	let mut config = claude_config();
+	let mut picker = Picker::config(&config);
+	let fast = |picker: &Picker| picker.row(Some("fast")).expect("a row").facts["value"].clone();
+	assert_eq!(fast(&picker), "off");
+	let press = pressed(picker.action(Action::Activate("fast".into())));
+	assert_eq!(press, Some(("fast".into(), json!(true))));
+	let acp::SessionConfigKind::Boolean(state) = &mut config[2].kind else {
+		unreachable!("a switch")
+	};
+	state.current_value = true;
+	picker.feed(Feed::Config(config));
+	assert_eq!(fast(&picker), "on");
+	// The agent refused: the same press asks for the same again.
+	picker.feed(Feed::Config(claude_config()));
+	assert_eq!(fast(&picker), "off");
+	let press = pressed(picker.action(Action::Activate("fast".into())));
+	assert_eq!(press, Some(("fast".into(), json!(true))));
+}
+
+#[test]
+fn the_speed_that_is_on_is_not_set_again() {
+	let speeds = |current: &str| {
+		let mut config = model_config();
+		config.push(
+			serde_json::from_value(json!({"id": "fast-mode", "name": "Speed", "category": "speed",
+				"type": "select", "currentValue": current, "options": [
+					{"value": "off", "name": "Standard"}, {"value": "fast", "name": "Fast"},
+					{"value": "ultrafast", "name": "Ultrafast"}]}))
+			.expect("an option"),
+		);
+		toggled(&config)
+	};
+	let press = |id: &str| pressed(speeds("fast").action(Action::Toggle(id.into())));
+	assert_eq!(press("fast-mode=fast"), None);
+	assert_eq!(press("fast-mode=ultrafast"), Some(("fast-mode".into(), json!("ultrafast"))));
+	assert_eq!(press("fast-mode=off"), Some(("fast-mode".into(), json!("off"))));
+}
+
+#[test]
+fn tab_comes_to_the_switches_after_the_providers_and_the_list_takes_the_keys_back() {
+	let held = |picker: &Picker| match &picker.kind {
+		Kind::Models(models) => models.held.clone(),
+		_ => None,
+	};
+	let mut picker = toggled(&claude_config());
+	picker.key_press(&Key::named("tab"));
+	assert_eq!(held(&picker).as_deref(), Some("fast"));
+	assert_eq!(pressed(picker.key_press(&Key::named("enter"))), Some(("fast".into(), json!(true))));
+	// ←/→ move among them, not the slider.
+	picker.key_press(&Key::named("right"));
+	assert_eq!(held(&picker).as_deref(), Some("ultracode"));
+	assert_eq!(slider(&picker).1, "medium");
+	// Past the last the list has the keys; so it does as soon as it is used.
+	picker.key_press(&Key::named("tab"));
+	assert_eq!(held(&picker), None);
+	picker.key_press(&Key { shift: true, ..Key::named("tab") });
+	assert_eq!(held(&picker).as_deref(), Some("ultracode"));
+	picker.key_press(&Key::named("up"));
+	assert_eq!(held(&picker), None);
+	picker.key_press(&Key::named("right"));
+	assert_eq!(slider(&picker).1, "high");
+
+	// With several providers it goes through theirs first.
+	let mut several = switcher_of("opencode", &["openai/gpt", "anthropic/opus"])
+		.toggled(crate::config::toggles(&claude_config()));
+	let mut stops = Vec::new();
+	for _ in 0..5 {
+		several.key_press(&Key::named("tab"));
+		stops.push(held(&several).or_else(|| several.scope().map(str::to_owned)));
+	}
+	let named = |stop: &str| Some(stop.to_owned());
+	assert_eq!(stops, [
+		named("openai"),
+		named("anthropic"),
+		named("fast"),
+		named("ultracode"),
+		None
+	]);
+}
+
+#[test]
+fn the_card_says_what_the_switches_do_beside_the_model_they_are_set_on() {
+	let picker = toggled(&claude_config());
+	let Kind::Models(models) = &picker.kind else {
+		panic!("the model switcher");
+	};
+	let card = |id: &str| {
+		models
+			.about(picker.row(Some(id)).expect("a row"), id == "opus")
+			.len()
+	};
+	assert_eq!(card("opus"), 2, "its name and what Fast mode does");
+	assert_eq!(card("sonnet"), 0);
 }
 
 #[test]
@@ -590,6 +820,21 @@ fn the_slider_offers_the_highlighted_models_own_levels() {
 }
 
 #[test]
+fn a_search_highlights_what_it_finds_best_not_the_current_model() {
+	let config = model_config();
+	let open = || Picker::models(&config[0], Some(&config[1])).expect("a select option");
+	let mut picker = open();
+	search_for(&mut picker, "s");
+	assert_eq!(listed(&picker), ["sonnet", "opus"], "both have the letter");
+	assert_eq!(switched(picker.key_press(&Key::named("enter"))), Some(("sonnet".into(), None)));
+	// Back where it opened once the search is empty again.
+	let mut picker = open();
+	search_for(&mut picker, "s");
+	picker.key_press(&Key::named("backspace"));
+	assert!(matches!(picker.key_press(&Key::named("enter")), Step::Close));
+}
+
+#[test]
 fn models_used_last_lead_the_list_until_a_search() {
 	let config = leveled();
 	let recent = ["mythos", "gone", "opus"].map(String::from);
@@ -603,4 +848,176 @@ fn models_used_last_lead_the_list_until_a_search() {
 		.expect("a select option")
 		.recent(&recent[2..]);
 	assert_eq!(listed(&alone), ["opus", "sonnet", "mythos"]);
+}
+
+/// The command reference of the built-in agent `id`, before a session is open.
+fn reference_of(id: &str, ours: &[Command], theirs: &[Command], query: &str) -> Picker {
+	reference_in(id, ours, theirs, false, query)
+}
+
+/// The command reference of the built-in agent `id`; `open`: in a session.
+fn reference_in(id: &str, ours: &[Command], theirs: &[Command], open: bool, query: &str) -> Picker {
+	let agent = stencil_acp::catalog::Agent {
+		id:        id.into(),
+		name:      "The Agent".into(),
+		cli:       None,
+		cli_path:  None,
+		launch:    stencil_acp::catalog::Launch::Native { args: Vec::new() },
+		source:    stencil_acp::catalog::Source::BuiltIn,
+		version:   None,
+		icon:      stencil_acp::catalog::AgentIcon::None,
+		installed: None,
+		available: true,
+		typed:     false,
+	};
+	Picker::commands(&agent, ours, theirs, open, query)
+}
+
+/// A command `name` of a chat, told in capitals.
+fn command(name: &str, value: Option<&str>) -> Command {
+	Command {
+		name: name.into(),
+		detail: name.to_uppercase(),
+		value: value.map(str::to_owned),
+		..Command::default()
+	}
+}
+
+/// The command reference of Claude Code, which told of `/goal` and a skill.
+fn reference(query: &str) -> Picker {
+	let ours = [
+		command("model", Some("Opus")),
+		command("ultracode", Some("off")),
+		command("hub", None),
+		Command { args: "<folder>".into(), ..command("move", None) },
+	];
+	let theirs = [command("goal", None), command("ck:cook", None)];
+	reference_of("claude", &ours, &theirs, query)
+}
+
+/// What there is to know of `row` in `picker`, by name.
+fn told(picker: &Picker, row: &str) -> Vec<(Value, Value)> {
+	let Kind::Commands(commands) = &picker.kind else {
+		unreachable!("the reference")
+	};
+	let about = commands.about(picker.row(Some(row)).unwrap());
+	let facts = about.iter().find(|node| node.kind() == "kv");
+	let items = facts.map_or(&[][..], |kv| kv.props()["items"].as_array().unwrap());
+	let first = |of: &Value| of[0]["t"].clone();
+	items
+		.iter()
+		.map(|item| (first(&item["k"]), first(&item["v"])))
+		.collect()
+}
+
+#[test]
+fn the_reference_has_each_command_once_and_the_skills_last() {
+	let picker = reference("");
+	let ids: Vec<&str> = picker.rows.iter().map(|row| row.id.as_str()).collect();
+	for name in ["/model", "/goal", "/hub", "/ck:cook"] {
+		assert_eq!(ids.iter().filter(|id| **id == name).count(), 1, "{name}");
+	}
+	assert_eq!(ids[ids.len() - 3..], ["/hub", "/move", "/ck:cook"]);
+	assert!(picker.row(Some("ultracode")).unwrap().facts.is_empty(), "a word, not its switch");
+	let model = picker.row(Some("/model")).unwrap();
+	assert_eq!(model.facts["value"], "Opus");
+	assert_ne!(model.detail.as_deref(), Some("MODEL"), "told as its table tells it");
+}
+
+#[test]
+fn enter_puts_a_command_in_the_composer_unless_only_the_agents_interface_has_it() {
+	let first = |query: &str| {
+		let mut picker = reference(query);
+		drafted(&mut picker, "enter")
+	};
+	assert_eq!(first("/goal").as_deref(), Some("/goal "));
+	assert_eq!(first("/cd").as_deref(), Some("/move "), "what does it here");
+	// What is typed after it is no argument of Tern's `/mode plan`.
+	assert_eq!(first("/plan").as_deref(), Some("/plan "));
+	assert_eq!(first("/mcp:").as_deref(), Some("/mcp:"));
+	let mut picker = reference("/statusline");
+	assert_eq!(picker.selection(&picker.shown().0).as_deref(), Some("/statusline"));
+	assert!(matches!(picker.key_press(&Key::named("enter")), Step::Stay));
+}
+
+#[test]
+fn a_command_tells_how_it_is_typed_here() {
+	let usage = |query: &str| told(&reference(query), query);
+	assert_eq!(usage("/goal")[0], (json!("Usage"), json!("/goal [<condition>|clear]")));
+	assert_eq!(usage("@")[0].1, "@<path>");
+	// Tern's in its place, with what that takes.
+	assert_eq!(usage("/cd")[0], (json!("In Tern"), json!("/move <folder>")));
+	assert_eq!(usage("/model"), [], "Tern's own takes nothing more here");
+	assert_eq!(usage("/move")[0], (json!("Usage"), json!("/move <folder>")));
+	assert_eq!(usage("/statusline").last().unwrap().0, "In Tern");
+}
+
+#[test]
+fn a_command_of_terns_that_covers_the_agents_is_told_as_terns() {
+	// Copilot's makes a worktree.
+	let ours = [Command { args: "[folder]".into(), ..command("move", None) }];
+	let picker = reference_of("copilot", &ours, &[], "");
+	let row = picker.row(Some("/move")).unwrap();
+	assert_eq!((row.detail.as_deref(), row.group.as_deref()), (Some("MOVE"), Some("Tern")));
+	assert_eq!(told(&picker, "/move"), [(json!("Usage"), json!("/move [folder]"))]);
+	assert_eq!(picker.rows.iter().filter(|row| row.id == "/move").count(), 1);
+	let without = reference_of("copilot", &[], &[], "");
+	assert!(matches!(without.row(Some("/move")).unwrap().pick, Pick::Told));
+}
+
+#[test]
+fn a_command_the_open_session_has_no_use_for_says_so() {
+	let ours = [command("fast", Some("off")), command("mode", None)];
+	let refusal = |open: bool, name: &str| {
+		let picker = reference_in("codex", &ours, &[], open, "");
+		let told = matches!(picker.row(Some(name)).unwrap().pick, Pick::Told);
+		let Kind::Commands(commands) = &picker.kind else {
+			unreachable!("the reference")
+		};
+		let why = commands.refusal(name).map(str::to_owned);
+		assert_eq!(told, why.is_some(), "{name}");
+		why
+	};
+	assert_eq!(refusal(true, "/fast"), None);
+	assert_eq!(refusal(true, "/plan"), None, "it is a mode, which there are");
+	let why = refusal(true, "/ultrafast").unwrap();
+	assert!(why.contains("/ultrafast isn't available"), "{why}");
+	assert_eq!(refusal(false, "/ultrafast"), None, "a session may have it yet");
+}
+
+#[test]
+fn a_skill_of_codexs_is_listed_once_as_it_is_typed() {
+	let skills = [command("$imagegen", None), command("$mine", None)];
+	let mut picker = reference_of("codex", &[], &skills, "$");
+	let ids: Vec<&str> = picker.rows.iter().map(|row| row.id.as_str()).collect();
+	assert_eq!(ids.iter().filter(|id| id.ends_with("imagegen")).count(), 1);
+	assert!(ids.contains(&"$mine") && !ids.contains(&"/$mine"));
+	picker.selected = Some("$mine".into());
+	assert_eq!(drafted(&mut picker, "enter").as_deref(), Some("$mine "));
+}
+
+#[test]
+fn a_search_finds_names_first_then_what_the_commands_tell() {
+	let found = reference("goal").shown().0;
+	assert_eq!(found[0], "/goal");
+	assert!(!found.contains(&"/setup-vertex".to_owned()), "scattered letters are no find");
+	let found = reference("plans & subagents").shown().0;
+	assert!(found.contains(&"/plan".to_owned()), "by the part they are in: {found:?}");
+	let found = reference("claude.md").shown().0;
+	assert!(found.contains(&"/init".to_owned()), "{found:?}");
+}
+
+#[test]
+fn tab_shows_the_reference_part_by_part_and_a_question_mark_the_shortcuts() {
+	let mut picker = reference("");
+	let all = picker.shown().0.len();
+	assert_eq!(all, picker.rows.len());
+	picker.key_press(&Key::named("tab"));
+	let typing = picker.shown().0;
+	assert!(typing.contains(&"ultracode".to_owned()) && typing.len() < all);
+	assert_eq!(listed(&picker), typing, "the scope says what they are");
+	picker.key_press(&Key { shift: true, ..Key::named("tab") });
+	assert_eq!(picker.shown().0.len(), all);
+	let ask = Key { text: Some("?".into()), ..Key::named("?") };
+	assert!(matches!(picker.key_press(&ask), Step::Finish(Effect::Open(_))), "in its place");
 }

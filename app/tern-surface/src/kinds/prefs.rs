@@ -81,6 +81,9 @@ const RAIL_BELOW: f32 = 760.0;
 /// Settings window width (px) below which its pages are an icon strip, not a
 /// labeled column (Tern's Settings: the column and a document of 500).
 const WIDE_BELOW: f32 = 712.0;
+/// What a pinned section keeps from the page's bottom edge (`.pf-sec.pin`),
+/// and what is scrolled to from it.
+const PIN_ROOM: f32 = 16.0 + 8.0;
 /// Most options a choice shows as segments (`style: "auto"`).
 const SEG_MAX_OPTIONS: usize = 4;
 /// Most columns the labels of a segmented choice take, all options together
@@ -144,15 +147,19 @@ struct Pf {
 	shown:     Option<String>,
 	/// The `editing` JSON drawn.
 	editing:   Value,
+	/// The labels are drawn as the program wrote them (`labels`).
+	written:   bool,
 	/// Whether the pointer handlers are attached.
 	bound:     bool,
 	/// The page height set (px).
 	height:    f32,
-	/// The `scroll-padding-top` set on `.pf-scroll` (CSS px): the wide
-	/// window's sticky heading.
-	pad:       f32,
+	/// The `scroll-padding-top` and `-bottom` set on `.pf-scroll` (CSS px):
+	/// the wide window's sticky heading, the section pinned below.
+	pads:      [f32; 2],
 	/// The open choice menu and the room (CSS px) set on it ([`fit_menu`]).
 	menu:      Option<(NodeId, f32)>,
+	/// The row whose open menu was scrolled into view.
+	opened:    Option<String>,
 	/// The phone sheet's parts, drawn on a phone ([`forms_phone::prefs`]).
 	phone:     Option<forms_phone::Sheet>,
 	/// Epoch-stamped props cache.
@@ -253,23 +260,25 @@ pub fn fit(cx: &mut Cx<'_>, _node: &Node, m: &mut Mounted) {
 	if cx.ui.has_class(root, "wide") != wide {
 		cx.ui.toggle_class(root, "wide", wide);
 	}
-	// The wide window's heading sticks over the document's top: the focus
-	// scrolls to just below it, not under it.
-	let pad = if wide {
-		pf.doc
-			.and_then(|doc| find_class(cx.ui, doc, "pf-head"))
-			.map_or_default(|head| cx.st.css(cx.ui.rect_now(head).raw().h))
-	} else {
-		0.0
-	};
-	if (pad - pf.pad).abs() > 0.5
-		&& let Some(scroll) = pf.scroll
-	{
-		pf.pad = pad;
-		if pad > 0.0 {
-			cx.ui.style(scroll).set(Property::ScrollPaddingTop, pad);
-		} else {
-			cx.ui.style(scroll).clear(Property::ScrollPaddingTop);
+	// The wide window's heading sticks over the document's top, a pinned
+	// section over its bottom: what is scrolled to stops short of both.
+	let head = pf.doc.filter(|_| wide);
+	let head = head.and_then(|doc| find_class(cx.ui, doc, "pf-head"));
+	let mut sections = pf.sections.values().copied();
+	let pinned = sections.find(|&section| cx.ui.has_class(section, "pin"));
+	let stuck =
+		[(head, 0.0, Property::ScrollPaddingTop), (pinned, PIN_ROOM, Property::ScrollPaddingBottom)];
+	for ((el, room, property), was) in stuck.into_iter().zip(&mut pf.pads) {
+		let pad = el.map_or(0.0, |el| cx.st.css(cx.ui.rect_now(el).raw().h) + room);
+		if (pad - *was).abs() > 0.5
+			&& let Some(scroll) = pf.scroll
+		{
+			*was = pad;
+			if pad > 0.0 {
+				cx.ui.style(scroll).set(property, pad);
+			} else {
+				cx.ui.style(scroll).clear(property);
+			}
 		}
 	}
 	fit_menu(cx, pf);
@@ -296,29 +305,33 @@ pub fn fit(cx: &mut Cx<'_>, _node: &Node, m: &mut Mounted) {
 
 /// Tells the open choice menu its room (`--pf-room`): from its row's label
 /// edge to its button's right edge, which it hangs from. A long option then
-/// wraps inside the row instead of spilling past the page's left edge.
+/// wraps inside the row instead of spilling past the page's left edge. A menu
+/// that opens past the page's bottom edge scrolls into view.
 fn fit_menu(cx: &mut Cx<'_>, pf: &mut Pf) {
 	let ui = &mut *cx.ui;
-	let open = editing_row(&pf.editing)
-		.and_then(|id| pf.rows.get(id))
-		.and_then(|&(row, _)| {
-			Some((find_class(ui, row, "pf-menu")?, find_class(ui, row, "pf-lbl")?))
-		});
+	let edited = editing_row(&pf.editing);
+	let open = edited.and_then(|id| pf.rows.get(id)).and_then(|&(row, _)| {
+		Some((find_class(ui, row, "pf-menu")?, find_class(ui, row, "pf-lbl")?))
+	});
 	let Some((menu, lbl)) = open else {
 		pf.menu = None;
+		pf.opened = None;
 		return;
 	};
 	let Some(pop) = ui.parent(menu) else { return };
 	let (pop, lbl) = (ui.rect_now(pop).raw(), ui.rect_now(lbl).raw());
 	let room = cx.st.css(pop.x + pop.w - lbl.x).floor();
-	if pf
+	let fits = pf
 		.menu
-		.is_some_and(|(m, r)| m == menu && (r - room).abs() < 0.5)
-	{
-		return;
+		.is_some_and(|(m, r)| m == menu && (r - room).abs() < 0.5);
+	if !fits {
+		pf.menu = Some((menu, room));
+		ui.style(menu).var("--pf-room", Length::Px(room));
 	}
-	pf.menu = Some((menu, room));
-	ui.style(menu).var("--pf-room", Length::Px(room));
+	if pf.opened.as_deref() != edited {
+		pf.opened = edited.map(str::to_owned);
+		ui.scroll_into_view(menu, ScrollBlock::Nearest);
+	}
 }
 
 // ------------------------------------------------------------------ build
@@ -534,7 +547,14 @@ fn patch(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, slotted: &[String]) {
 			}
 		}
 	}
+	let written = p.str("labels") == Some("written");
+	if std::mem::replace(&mut pf.written, written) != written {
+		for (_, drawn) in pf.rows.values_mut() {
+			*drawn = Value::Null;
+		}
+	}
 	let terms = terms(&query);
+	let look = Look { terms: &terms, phone: pf.phone.is_some(), written };
 	for sec in sections {
 		for row in obj(sec).arr("rows") {
 			let Some(id) = row.get("id").and_then(Value::as_str) else {
@@ -544,7 +564,7 @@ fn patch(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, slotted: &[String]) {
 				continue;
 			};
 			if drawn != *row {
-				draw_row(ui, el, row, &pf.editing, &terms, pf.phone.is_some(), &mut pf.row_seq);
+				draw_row(ui, el, row, &pf.editing, look, &mut pf.row_seq);
 				pf.rows.insert(id.to_owned(), (el, row.clone()));
 			}
 		}
@@ -874,21 +894,26 @@ fn block_key(block: &Block<'_>, p: Props<'_>, slotted: &[String]) -> (u8, String
 	}
 }
 
-/// What keys section `sec`: its id, title and parts (a rows card, a
+/// What keys section `sec`: its id, title, hint and parts (a rows card, a
 /// preview slot), the frame [`mount_section`] builds.
 fn section_key(sec: &Value, slotted: &[String]) -> String {
 	let p = obj(sec);
 	let id = p.str("id").unwrap_or_default();
 	let rows = !p.arr("rows").is_empty();
 	let slot = slotted.iter().any(|s| s == id);
-	format!("{id}\u{1}{}\u{1}{rows}\u{1}{slot}", p.str("title").unwrap_or_default())
+	let (title, hint) = (p.str("title").unwrap_or_default(), p.str("hint").unwrap_or_default());
+	format!("{id}\u{1}{title}\u{1}{hint}\u{1}{rows}\u{1}{slot}")
 }
 
-/// Builds section `sec`'s frame (detached): its title, then its rows card
-/// when it has rows, then its preview slot when children are placed there.
+/// Builds section `sec`'s frame (detached): its title and hint, then its rows
+/// card when it has rows, then its preview slot when children are placed there.
 fn mount_section(doc: &mut stencil_ui::Document, sec: &Value, slotted: &[String]) -> NodeId {
 	let p = obj(sec);
-	let el = prefs::section_frame(doc, p.str("title").unwrap_or_default());
+	let el = prefs::section_frame(
+		doc,
+		p.str("title").unwrap_or_default(),
+		p.str("hint").unwrap_or_default(),
+	);
 	if !p.arr("rows").is_empty() {
 		prefs::section_rows(doc, el);
 	}
@@ -912,6 +937,7 @@ fn fill_section(
 	let p = obj(sec);
 	let id = p.str("id").unwrap_or_default();
 	ui.set_attr(el, "data-sec", id.to_owned());
+	ui.toggle_class(el, "pin", p.flag("pin"));
 	if !id.is_empty() {
 		pf.sections.insert(id.to_owned(), el);
 	}
@@ -942,16 +968,27 @@ fn fill_section(
 
 // -------------------------------------------------------------------- rows
 
+/// How the page draws its rows.
+#[derive(Clone, Copy)]
+struct Look<'a> {
+	/// The words of the search, marked in labels and hints.
+	terms:   &'a [String],
+	/// In the phone's sheet.
+	phone:   bool,
+	/// The labels keep the case they are written in.
+	written: bool,
+}
+
 /// (Re)draws row `el` from `row`.
 fn draw_row(
 	ui: &mut UiDoc,
 	el: NodeId,
 	row: &Value,
 	editing: &Value,
-	terms: &[String],
-	phone: bool,
+	look: Look<'_>,
 	row_seq: &mut u64,
 ) {
+	let Look { terms, phone, written } = look;
 	let r = obj(row);
 	let id = r.str("id").unwrap_or_default();
 	let ctl = r.obj("control");
@@ -962,7 +999,7 @@ fn draw_row(
 	// A switch flipping in place keeps its knob's slide.
 	if let Some(sw) = find_class(ui, el, "pf-sw")
 		&& kind == "switch"
-		&& same_frame(ui, el, r, terms)
+		&& same_frame(ui, el, r, look)
 	{
 		let on = ctl.is_some_and(|c| c.flag("on"));
 		ui.toggle_class(sw, "on", on);
@@ -987,12 +1024,18 @@ fn draw_row(
 	ui.toggle_class(el, "editing", edit);
 	let summary = phone && kind == "multi" && ctl.is_some_and(forms_phone::summarizes);
 	ui.toggle_class(el, "stack", kind == "multi" && !summary);
-	ui.set_attr(el, "data-sig", frame_sig(r, terms));
+	ui.set_attr(el, "data-sig", frame_sig(r, look));
 	let (lbl, t, slot) = prefs::row_slots(ui, staging);
 	if warning.is_some() {
 		prefs::row_warning(ui, t, |ui, node| append_icon(ui, node, Icon::Warn));
 	}
-	marked(ui, t, &sentence_case(r.str("label").unwrap_or(id)), terms);
+	let label = r.str("label").unwrap_or(id);
+	ui.toggle_class(t, "mono", r.flag("mono"));
+	if written || r.flag("mono") {
+		marked(ui, t, label, terms);
+	} else {
+		marked(ui, t, &sentence_case(label), terms);
+	}
 	if let Some(w) = warning {
 		let h = prefs::row_hint(ui, lbl, prefs::RowHint::Warning);
 		ui.append_text(h, w);
@@ -1007,7 +1050,6 @@ fn draw_row(
 		ui.set_attr(el, "title", d.to_owned());
 	}
 	set_changed(ui, staging, r, resettable);
-	let label = r.str("label").unwrap_or(id);
 	if let Some(c) = ctl {
 		match kind {
 			"switch" => switch(ui, slot, c.flag("on"), label),
@@ -1061,17 +1103,17 @@ fn draw_row(
 	);
 }
 
-/// Everything a row draws, the search `terms` it marks included, but a
-/// switch's state and the changed flag (which flips with it): when only those
-/// changed the switch flips in place.
-fn frame_sig(r: Props<'_>, terms: &[String]) -> String {
+/// Everything a row draws with `look`, but a switch's state and the changed
+/// flag (which flips with it): when only those changed the switch flips in
+/// place.
+fn frame_sig(r: Props<'_>, look: Look<'_>) -> String {
 	let mut m = r.0.clone();
 	m.remove("changed");
 	m.remove("defaultLabel");
 	if let Some(Value::Object(c)) = m.get_mut("control") {
 		c.remove("on");
 	}
-	format!("{}\u{1}{}", terms.join(" "), Value::Object(m))
+	format!("{}\u{1}{}\u{1}{}", look.terms.join(" "), look.written, Value::Object(m))
 }
 
 /// Shows row `el`'s changed state: the class, the accent dot hung left of
@@ -1088,12 +1130,12 @@ fn set_changed(ui: &mut UiDoc, el: NodeId, r: Props<'_>, resettable: bool) {
 	);
 }
 
-/// Whether row `el` was drawn with the same frame as `r` marking `terms`
+/// Whether row `el` was drawn with the same frame as `r` has with `look`
 /// ([`frame_sig`]).
-fn same_frame(ui: &UiDoc, el: NodeId, r: Props<'_>, terms: &[String]) -> bool {
+fn same_frame(ui: &UiDoc, el: NodeId, r: Props<'_>, look: Look<'_>) -> bool {
 	ui.attr(el, "data-sig")
 		.and_then(|v| v.text())
-		.is_some_and(|s| *s == frame_sig(r, terms))
+		.is_some_and(|s| *s == frame_sig(r, look))
 }
 
 /// The first descendant of `el` with `class` (depth-first).
@@ -1247,6 +1289,8 @@ fn number_label(c: Props<'_>, value: f64) -> String {
 		return l.to_owned();
 	}
 	match c.str("unit").filter(|u| !u.is_empty()) {
+		// A sign goes right after it.
+		Some("%") => format!("{key}%"),
 		Some(unit) => format!("{key} {unit}"),
 		None => key,
 	}

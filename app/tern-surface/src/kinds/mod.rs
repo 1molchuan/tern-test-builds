@@ -72,6 +72,7 @@ pub mod phone_sheet;
 pub mod picker;
 pub mod picker_level;
 pub mod picker_phone;
+pub mod picker_toggles;
 pub mod prefs;
 pub mod questions;
 pub mod run;

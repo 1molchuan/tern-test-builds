@@ -1,0 +1,724 @@
+[codex_commands.skill]
+en = "Use a skill, for example $skill-creator"
+zh-Hans = "使用技能，例如 $skill-creator"
+zh-Hant = "使用技能，例如 $skill-creator"
+
+[codex_commands.skill_about]
+en = "It can stand anywhere in the message, with what you want around it. Codex finds skills in .agents/skills of the folder and those above it, and in ~/.agents/skills."
+zh-Hans = "可以放在消息的任意位置，前后写上你的要求。Codex 会在当前文件夹及其上级的 .agents/skills，以及 ~/.agents/skills 中查找技能。"
+zh-Hant = "可以放在訊息的任意位置，前後寫上你的要求。Codex 會在目前資料夾及其上層的 .agents/skills，以及 ~/.agents/skills 中尋找技能。"
+
+[codex_commands.file]
+en = "Add a file to the message"
+zh-Hans = "在消息中添加文件"
+zh-Hant = "在訊息中加入檔案"
+
+[codex_commands.file_about]
+en = "Type a part of its name and pick it. An installed plugin takes the form `[@Name](plugin://name@marketplace)`; its plain name doesn't select it here."
+zh-Hans = "输入文件名的一部分后选择。已安装的插件需写成 `[@Name](plugin://name@marketplace)`，在这里只写名称不会选中它。"
+zh-Hant = "輸入檔案名稱的一部分後選擇。已安裝的外掛需寫成 `[@Name](plugin://name@marketplace)`，在這裡只寫名稱不會選中它。"
+
+[codex_commands.shell]
+en = "Run a command yourself, for example !ls"
+zh-Hans = "自己运行命令，例如 !ls"
+zh-Hant = "自己執行指令，例如 !ls"
+
+[codex_commands.shell_about]
+en = "Tern runs it, not Codex, so Codex's sandbox doesn't apply. The output goes along with your next message; begin with !! to keep it to yourself."
+zh-Hans = "由 Tern 而不是 Codex 执行，因此不受 Codex 沙盒限制。输出会随你的下一条消息发送；以 !! 开头则不会发给 Codex。"
+zh-Hant = "由 Tern 而不是 Codex 執行，因此不受 Codex 沙盒限制。輸出會隨你的下一則訊息傳送；以 !! 開頭則不會傳給 Codex。"
+
+[codex_commands.imagegen]
+en = "Create or edit a picture for the project"
+zh-Hans = "为项目生成或编辑图片"
+zh-Hant = "為專案產生或編輯圖片"
+
+[codex_commands.imagegen_about]
+en = "Say what it should show and where the file goes. For photos, illustrations and mockups, not for icons drawn in code."
+zh-Hans = "说明图片内容和保存位置。适合照片、插图和效果图，不适合用代码绘制的图标。"
+zh-Hant = "說明圖片內容和儲存位置。適合照片、插圖和示意圖，不適合用程式碼繪製的圖示。"
+
+[codex_commands.openai_docs]
+en = "Ask about Codex itself, or get started with the OpenAI API"
+zh-Hans = "询问 Codex 自身的用法，或开始使用 OpenAI API"
+zh-Hant = "詢問 Codex 自身的用法，或開始使用 OpenAI API"
+
+[codex_commands.openai_docs_about]
+en = "It answers from OpenAI's current documentation."
+zh-Hans = "根据 OpenAI 的最新文档作答。"
+zh-Hant = "根據 OpenAI 的最新文件作答。"
+
+[codex_commands.skill_creator]
+en = "Have Codex write a skill or improve one"
+zh-Hans = "让 Codex 编写或改进技能"
+zh-Hant = "讓 Codex 撰寫或改進技能"
+
+[codex_commands.skill_creator_about]
+en = "Say what the skill should do and when it should be used."
+zh-Hans = "说明技能要做什么、何时使用。"
+zh-Hant = "說明技能要做什麼、何時使用。"
+
+[codex_commands.skill_installer]
+en = "List skills you can install, or install one"
+zh-Hans = "列出可安装的技能，或安装技能"
+zh-Hant = "列出可安裝的技能，或安裝技能"
+
+[codex_commands.skill_installer_about]
+en = "From OpenAI's list, or from a GitHub repository you name."
+zh-Hans = "来自 OpenAI 的列表，或你指定的 GitHub 仓库。"
+zh-Hant = "來自 OpenAI 的清單，或你指定的 GitHub 儲存庫。"
+
+[codex_commands.review_agent]
+en = "Have changes reviewed as part of a larger request"
+zh-Hans = "在更大的任务中顺带审查改动"
+zh-Hant = "在更大的任務中順帶審查變更"
+
+[codex_commands.review_agent_about]
+en = "Name the changes: uncommitted, a branch or a commit. It only reads. For a review by itself, use /review."
+zh-Hans = "指明要审查的改动：未提交的改动、分支或提交。它只读取，不修改。只需要审查时请用 /review。"
+zh-Hant = "指明要審查的變更：未提交的變更、分支或提交。它只讀取，不修改。只需要審查時請用 /review。"
+
+[codex_commands.create_statusline]
+en = "Build a status line for Codex in a terminal"
+zh-Hans = "为终端中的 Codex 制作状态栏"
+zh-Hant = "為終端機中的 Codex 製作狀態列"
+
+[codex_commands.create_statusline_about]
+en = "Tern has a status line of its own."
+zh-Hans = "Tern 有自己的状态栏。"
+zh-Hant = "Tern 有自己的狀態列。"
+
+[codex_commands.prompts]
+en = "Run a saved prompt from ~/.codex/prompts"
+zh-Hans = "运行 ~/.codex/prompts 中保存的提示词"
+zh-Hant = "執行 ~/.codex/prompts 中儲存的提示詞"
+
+[codex_commands.prompts_about]
+en = "Codex has retired these in favor of skills, and version 0.180.0 no longer loads them. Turn a prompt you still need into a skill with $skill-creator."
+zh-Hans = "Codex 已用技能取代它们，0.180.0 版不再加载。仍需要的提示词可以用 $skill-creator 改成技能。"
+zh-Hant = "Codex 已用技能取代它們，0.180.0 版不再載入。仍需要的提示詞可以用 $skill-creator 改成技能。"
+
+[codex_commands.new]
+en = "Start a new chat"
+zh-Hans = "开始新对话"
+zh-Hant = "開始新對話"
+
+[codex_commands.new_about]
+en = "A name after it doesn't count here; use /rename in the new chat."
+zh-Hans = "在这里，后面写的名称不起作用，请在新对话中使用 /rename。"
+zh-Hant = "在這裡，後面寫的名稱不起作用，請在新對話中使用 /rename。"
+
+[codex_commands.clear]
+en = "Start over in a new chat"
+zh-Hans = "清空并开始新对话"
+zh-Hant = "清空並開始新對話"
+
+[codex_commands.clear_about]
+en = "The old chat stays in /sessions. To go on in this one with a shorter context, use /compact."
+zh-Hans = "原对话仍保留在 /sessions 中。想在当前对话中继续并缩短上下文，请用 /compact。"
+zh-Hant = "原對話仍保留在 /sessions 中。想在目前對話中繼續並縮短上下文，請用 /compact。"
+
+[codex_commands.resume]
+en = "Open a saved chat"
+zh-Hans = "打开已保存的对话"
+zh-Hant = "開啟已儲存的對話"
+
+[codex_commands.agents]
+en = "Browse all your chats"
+zh-Hans = "浏览所有对话"
+zh-Hant = "瀏覽所有對話"
+
+[codex_commands.agents_about]
+en = "Tern's own /agents shows this chat's subagents, which Codex calls /subagents. All chats are under /sessions."
+zh-Hans = "Tern 自己的 /agents 显示当前对话的子智能体，即 Codex 的 /subagents。所有对话在 /sessions 中。"
+zh-Hant = "Tern 自己的 /agents 顯示目前對話的子智慧代理，即 Codex 的 /subagents。所有對話在 /sessions 中。"
+
+[codex_commands.fork]
+en = "Go on in a copy of this chat"
+zh-Hans = "在当前对话的副本中继续"
+zh-Hant = "在目前對話的副本中繼續"
+
+[codex_commands.fork_about]
+en = "This one stays as it is."
+zh-Hans = "当前对话保持不变。"
+zh-Hant = "目前對話保持不變。"
+
+[codex_commands.side]
+en = "Ask something on the side without disturbing this chat"
+zh-Hans = "在旁边提问，不影响当前对话"
+zh-Hant = "在旁邊提問，不影響目前對話"
+
+[codex_commands.side_about]
+en = "Codex answers with what this chat knows, and the question and answer stay out of it."
+zh-Hans = "Codex 会参考当前对话作答，但问题和回答不会写入其中。"
+zh-Hant = "Codex 會參考目前對話作答，但問題和回答不會寫入其中。"
+
+[codex_commands.rename]
+en = "Name this chat"
+zh-Hans = "为当前对话命名"
+zh-Hant = "為目前對話命名"
+
+[codex_commands.archive]
+en = "Put this chat away and keep its transcript"
+zh-Hans = "归档当前对话并保留记录"
+zh-Hant = "封存目前對話並保留記錄"
+
+[codex_commands.archive_about]
+en = "Tern's /delete does this for Codex, after asking. Bring a chat back with codex unarchive and its id in a terminal."
+zh-Hans = "对 Codex 来说，Tern 的 /delete 就是归档，执行前会询问。在终端中运行 codex unarchive 加对话 ID 可恢复。"
+zh-Hant = "對 Codex 來說，Tern 的 /delete 就是封存，執行前會詢問。在終端機中執行 codex unarchive 加對話 ID 可還原。"
+
+[codex_commands.delete]
+en = "Remove this chat"
+zh-Hans = "移除当前对话"
+zh-Hant = "移除目前對話"
+
+[codex_commands.delete_about]
+en = "In a terminal, Codex deletes it for good, with its subagents' chats. Tern's /delete only archives it, so you can get it back."
+zh-Hans = "在终端中，Codex 会永久删除它及其子智能体的对话。Tern 的 /delete 只是归档，之后可以恢复。"
+zh-Hant = "在終端機中，Codex 會永久刪除它及其子智慧代理的對話。Tern 的 /delete 只是封存，之後可以還原。"
+
+[codex_commands.copy]
+en = "Copy the last answer"
+zh-Hans = "复制上一条回答"
+zh-Hant = "複製上一則回答"
+
+[codex_commands.copy_about]
+en = "Type /copy pick to choose an answer or a code block."
+zh-Hans = "输入 /copy pick 可选择某条回答或代码块。"
+zh-Hant = "輸入 /copy pick 可選擇某則回答或程式碼區塊。"
+
+[codex_commands.export]
+en = "Save the conversation to a file"
+zh-Hans = "将对话保存为文件"
+zh-Hant = "將對話儲存為檔案"
+
+[codex_commands.cd]
+en = "Move this chat to another folder"
+zh-Hans = "将当前对话移到其他文件夹"
+zh-Hant = "將目前對話移到其他資料夾"
+
+[codex_commands.cd_about]
+en = "Name the folder. Without one, Codex would go to your home folder; Tern stays where it is."
+zh-Hans = "需要写明文件夹。不写时 Codex 会转到主目录，而 Tern 不会移动。"
+zh-Hant = "需要寫明資料夾。不寫時 Codex 會轉到家目錄，而 Tern 不會移動。"
+
+[codex_commands.pwd]
+en = "Show the folder this chat works in"
+zh-Hans = "显示当前对话的工作文件夹"
+zh-Hant = "顯示目前對話的工作資料夾"
+
+[codex_commands.worktree]
+en = "Go on in a new Git worktree"
+zh-Hans = "在新的 Git 工作树中继续"
+zh-Hant = "在新的 Git 工作樹中繼續"
+
+[codex_commands.app]
+en = "Continue this chat in the ChatGPT desktop app"
+zh-Hans = "在 ChatGPT 桌面应用中继续当前对话"
+zh-Hant = "在 ChatGPT 桌面應用程式中繼續目前對話"
+
+[codex_commands.quit]
+en = "Close this chat"
+zh-Hans = "关闭当前对话"
+zh-Hant = "關閉目前對話"
+
+[codex_commands.quit_about]
+en = "It stays saved under /sessions."
+zh-Hans = "对话仍保存在 /sessions 中。"
+zh-Hant = "對話仍儲存在 /sessions 中。"
+
+[codex_commands.model]
+en = "Choose the model"
+zh-Hans = "选择模型"
+zh-Hant = "選擇模型"
+
+[codex_commands.model_about]
+en = "For this chat. The terminal's --reasoning and --speed don't work here: use /effort and /fast. For new chats, set it under /settings general."
+zh-Hans = "仅用于当前对话。终端中的 --reasoning 和 --speed 在这里无效，请用 /effort 和 /fast。新对话的模型在 /settings general 中设置。"
+zh-Hant = "僅用於目前對話。終端機中的 --reasoning 和 --speed 在這裡無效，請用 /effort 和 /fast。新對話的模型在 /settings general 中設定。"
+
+[codex_commands.reasoning]
+en = "Choose how long the model thinks"
+zh-Hans = "选择思考强度"
+zh-Hant = "選擇思考強度"
+
+[codex_commands.reasoning_about]
+en = "From low to ultra, as far as the model has them. Ultra also hands work to subagents and uses the most."
+zh-Hans = "从 low 到 ultra，取决于模型支持哪些。Ultra 还会把工作交给子智能体，用量最高。"
+zh-Hant = "從 low 到 ultra，取決於模型支援哪些。Ultra 還會把工作交給子智慧代理，用量最高。"
+
+[codex_commands.persistent]
+en = "Keep Codex working on a long task"
+zh-Hans = "让 Codex 持续处理长任务"
+zh-Hant = "讓 Codex 持續處理長任務"
+
+[codex_commands.persistent_about]
+en = "Only for models that offer it. It takes the place of the effort and can use many more tokens. To stop, pick another level with /effort."
+zh-Hans = "仅限支持它的模型。它会取代思考强度，可能消耗多得多的 token。要停用，请用 /effort 选择其他强度。"
+zh-Hant = "僅限支援它的模型。它會取代思考強度，可能消耗多得多的 token。要停用，請用 /effort 選擇其他強度。"
+
+[codex_commands.fast]
+en = "Answer faster, for more of your allowance"
+zh-Hans = "更快回答，消耗更多额度"
+zh-Hant = "更快回答，消耗更多額度"
+
+[codex_commands.fast_about]
+en = "The same model, 1.5 or 2 times as fast, for 2 to 2.5 times the allowance. Without a word it switches back and forth. For every new chat, set the speed under /settings general."
+zh-Hans = "模型不变，速度为 1.5 或 2 倍，额度消耗为 2 至 2.5 倍。不带参数时来回切换。要用于所有新对话，请在 /settings general 中设置速度。"
+zh-Hant = "模型不變，速度為 1.5 或 2 倍，額度消耗為 2 至 2.5 倍。不帶參數時來回切換。要用於所有新對話，請在 /settings general 中設定速度。"
+
+[codex_commands.ultrafast]
+en = "Answer as fast as possible, at the highest usage"
+zh-Hans = "以最快速度回答，用量最高"
+zh-Hant = "以最快速度回答，用量最高"
+
+[codex_commands.ultrafast_about]
+en = "Up to 4.5 times as fast on GPT-6.2 Astra and Sol. Only there when your plan and the chosen model offer it."
+zh-Hans = "在 GPT-6.2 Astra 和 Sol 上最高可达 4.5 倍速度。仅当你的套餐和所选模型支持时才可用。"
+zh-Hant = "在 GPT-6.2 Astra 和 Sol 上最高可達 4.5 倍速度。僅當你的方案和所選模型支援時才可用。"
+
+[codex_commands.daybreak]
+en = "Turn Daybreak on or off, the program for approved security work"
+zh-Hans = "打开或关闭 Daybreak（获批的网络安全计划）"
+zh-Hant = "開啟或關閉 Daybreak（獲准的網路安全計畫）"
+
+[codex_commands.daybreak_about]
+en = "Needs an account with access to it. Changed in a terminal, it also counts for later chats."
+zh-Hans = "需要有访问权限的账户。在终端中更改后，对之后的对话同样有效。"
+zh-Hant = "需要有存取權限的帳戶。在終端機中變更後，對之後的對話同樣有效。"
+
+[codex_commands.compact]
+en = "Sum up the conversation to free context"
+zh-Hans = "总结对话以释放上下文"
+zh-Hant = "總結對話以釋放上下文"
+
+[codex_commands.compact_about]
+en = "Codex works from the summary afterwards. It takes no instructions: text after it is ignored."
+zh-Hans = "之后 Codex 依据总结继续工作。不接受说明，后面的文字会被忽略。"
+zh-Hant = "之後 Codex 依據總結繼續工作。不接受說明，後面的文字會被忽略。"
+
+[codex_commands.status]
+en = "Show the model, folder, permissions, tokens and limits"
+zh-Hans = "显示模型、文件夹、权限、token 与限额"
+zh-Hant = "顯示模型、資料夾、權限、token 與限額"
+
+[codex_commands.status_about]
+en = "Costs nothing. The reply names your account's email address, so mind it when you share the chat."
+zh-Hans = "不消耗额度。回复中包含你账户的邮箱地址，分享对话时请留意。"
+zh-Hant = "不消耗額度。回覆中包含你帳戶的電子郵件地址，分享對話時請留意。"
+
+[codex_commands.recap]
+en = "Sum up the chat for you, without shortening it"
+zh-Hans = "为你总结对话，不压缩内容"
+zh-Hant = "為你總結對話，不壓縮內容"
+
+[codex_commands.recap_about]
+en = "Here you can ask for the same in your own words, or with /btw to keep it out of the chat."
+zh-Hans = "在这里可以直接用自己的话提出，或用 /btw 提问，避免写入对话。"
+zh-Hant = "在這裡可以直接用自己的話提出，或用 /btw 提問，避免寫入對話。"
+
+[codex_commands.init]
+en = "Have Codex write an AGENTS.md for this folder"
+zh-Hans = "让 Codex 为此文件夹编写 AGENTS.md"
+zh-Hant = "讓 Codex 為此資料夾撰寫 AGENTS.md"
+
+[codex_commands.init_about]
+en = "Here, ask for it in your own words: say it should describe the project's layout, commands and conventions."
+zh-Hans = "在这里请直接用自己的话提出，例如让它写明项目的结构、命令和约定。"
+zh-Hant = "在這裡請直接用自己的話提出，例如讓它寫明專案的結構、指令和慣例。"
+
+[codex_commands.memories]
+en = "Choose whether Codex uses and makes memories"
+zh-Hans = "选择 Codex 是否使用和生成记忆"
+zh-Hant = "選擇 Codex 是否使用和產生記憶"
+
+[codex_commands.memories_about]
+en = "Memories are off until you turn them on. The terminal can also clear them all."
+zh-Hans = "记忆默认关闭，需要手动启用。在终端中还可以全部清除。"
+zh-Hant = "記憶預設關閉，需要手動啟用。在終端機中還可以全部清除。"
+
+[codex_commands.mention]
+en = "Look for a file and add it to the message"
+zh-Hans = "查找文件并添加到消息中"
+zh-Hant = "尋找檔案並加入訊息中"
+
+[codex_commands.mention_about]
+en = "Here, type @ and a part of its name."
+zh-Hans = "在这里请输入 @ 和文件名的一部分。"
+zh-Hant = "在這裡請輸入 @ 和檔案名稱的一部分。"
+
+[codex_commands.ide]
+en = "Send along the files and selection open in your editor"
+zh-Hans = "附带编辑器中打开的文件和选中内容"
+zh-Hant = "附帶編輯器中開啟的檔案和選取內容"
+
+[codex_commands.ide-context]
+en = "Turn the editor's context on or off"
+zh-Hans = "打开或关闭编辑器上下文"
+zh-Hant = "開啟或關閉編輯器上下文"
+
+[codex_commands.ide-context_about]
+en = "In the desktop app and the editor extension; the terminal calls it /ide."
+zh-Hans = "用于桌面应用和编辑器扩展，在终端中为 /ide。"
+zh-Hant = "用於桌面應用程式和編輯器擴充功能，在終端機中為 /ide。"
+
+[codex_commands.permissions]
+en = "Choose what Codex may do without asking"
+zh-Hans = "选择 Codex 可以免询问做什么"
+zh-Hant = "選擇 Codex 可以免詢問做什麼"
+
+[codex_commands.permissions_about]
+en = "For this chat, /mode offers Read-only, Workspace access, Auto review and Full access. For new chats, and for single settings, use /settings permissions."
+zh-Hans = "当前对话用 /mode 选择：Read-only、Workspace access、Auto review 或 Full access。新对话和单项设置请用 /settings permissions。"
+zh-Hant = "目前對話用 /mode 選擇：Read-only、Workspace access、Auto review 或 Full access。新對話和個別設定請用 /settings permissions。"
+
+[codex_commands.approve]
+en = "Let one action through that the automatic review turned down"
+zh-Hans = "放行一个被自动审查拒绝的操作"
+zh-Hant = "放行一個被自動審查拒絕的操作"
+
+[codex_commands.approve_about]
+en = "Here, switch to Workspace access with /mode and tell Codex to try again: it then asks you."
+zh-Hans = "在这里请用 /mode 切换到 Workspace access，再让 Codex 重试，它会向你询问。"
+zh-Hant = "在這裡請用 /mode 切換到 Workspace access，再讓 Codex 重試，它會向你詢問。"
+
+[codex_commands.setup-default-sandbox]
+en = "Set up the stronger sandbox on Windows"
+zh-Hans = "在 Windows 上设置更强的沙盒"
+zh-Hant = "在 Windows 上設定更強的沙盒"
+
+[codex_commands.setup-default-sandbox_about]
+en = "Needs administrator rights, and is only there while the weaker sandbox is in use."
+zh-Hans = "需要管理员权限，仅在使用较弱的沙盒时提供。"
+zh-Hant = "需要系統管理員權限，僅在使用較弱的沙盒時提供。"
+
+[codex_commands.plan]
+en = "Turn Plan mode on or off"
+zh-Hans = "打开或关闭计划模式"
+zh-Hant = "開啟或關閉計畫模式"
+
+[codex_commands.plan_about]
+en = "Codex asks and plans before it changes anything. Type it alone, then send your request: text after it is dropped here."
+zh-Hans = "Codex 会先提问和制定计划，再进行改动。请单独输入，然后再发送要求；在这里，后面的文字会被丢弃。"
+zh-Hant = "Codex 會先提問和擬定計畫，再進行變更。請單獨輸入，然後再傳送要求；在這裡，後面的文字會被捨棄。"
+
+[codex_commands.goal]
+en = "Set a goal Codex works towards until it is reached"
+zh-Hans = "设定目标，让 Codex 持续工作直到达成"
+zh-Hant = "設定目標，讓 Codex 持續工作直到達成"
+
+[codex_commands.goal_about]
+en = "Say what done means; at most 4,000 characters. Codex goes on over many turns and can use many tokens: pause, resume and clear control it. Don't type edit here, it would become the goal. Tern's /guided-goal asks you questions first."
+zh-Hans = "写明怎样算完成，最多 4000 个字符。Codex 会跨多个回合持续工作，可能消耗大量 token；可用 pause、resume 和 clear 控制。在这里不要输入 edit，它会被当作目标。Tern 的 /guided-goal 会先向你提问。"
+zh-Hant = "寫明怎樣算完成，最多 4000 個字元。Codex 會跨多個回合持續工作，可能消耗大量 token；可用 pause、resume 和 clear 控制。在這裡不要輸入 edit，它會被當作目標。Tern 的 /guided-goal 會先向你提問。"
+
+[codex_commands.subagents]
+en = "See what this chat's subagents are doing"
+zh-Hans = "查看当前对话的子智能体在做什么"
+zh-Hant = "檢視目前對話的子智慧代理在做什麼"
+
+[codex_commands.ps]
+en = "List commands running in the background"
+zh-Hans = "列出在后台运行的命令"
+zh-Hant = "列出在背景執行的指令"
+
+[codex_commands.stop]
+en = "Stop commands running in the background"
+zh-Hans = "停止在后台运行的命令"
+zh-Hant = "停止在背景執行的指令"
+
+[codex_commands.stop_about]
+en = "Codex stops them all at once. In Tern's list, pick one and press x."
+zh-Hans = "Codex 会一次全部停止。在 Tern 的列表中，请选中一项并按 x。"
+zh-Hant = "Codex 會一次全部停止。在 Tern 的清單中，請選取一項並按 x。"
+
+[codex_commands.review]
+en = "Have Codex look for problems in your changes"
+zh-Hans = "让 Codex 检查你的改动中的问题"
+zh-Hant = "讓 Codex 檢查你的變更中的問題"
+
+[codex_commands.review_about]
+en = "Alone, it takes all uncommitted changes. Text after it says what to review or look for instead. It costs a turn; the model for it is under /settings general."
+zh-Hans = "单独输入时审查所有未提交的改动，后面的文字可另行指定审查内容或重点。会消耗一个回合；所用模型在 /settings general 中设置。"
+zh-Hant = "單獨輸入時審查所有未提交的變更，後面的文字可另行指定審查內容或重點。會消耗一個回合；所用模型在 /settings general 中設定。"
+
+[codex_commands.review-branch]
+en = "Review what this branch changes against another"
+zh-Hans = "审查当前分支相对另一分支的改动"
+zh-Hant = "審查目前分支相對另一分支的變更"
+
+[codex_commands.review-branch_about]
+en = "Name the branch to compare with, such as main. In a terminal this is a choice of /review."
+zh-Hans = "写明要比较的分支，例如 main。在终端中它是 /review 的一个选项。"
+zh-Hant = "寫明要比較的分支，例如 main。在終端機中它是 /review 的一個選項。"
+
+[codex_commands.review-commit]
+en = "Review one commit"
+zh-Hans = "审查单个提交"
+zh-Hant = "審查單個提交"
+
+[codex_commands.review-commit_about]
+en = "Give its hash. In a terminal this is a choice of /review."
+zh-Hans = "写明提交的哈希值。在终端中它是 /review 的一个选项。"
+zh-Hant = "寫明提交的雜湊值。在終端機中它是 /review 的一個選項。"
+
+[codex_commands.diff]
+en = "Show your changes, new files too"
+zh-Hans = "显示你的改动，包括新文件"
+zh-Hant = "顯示你的變更，包括新檔案"
+
+[codex_commands.skills]
+en = "List the skills Codex can use"
+zh-Hans = "列出 Codex 可用的技能"
+zh-Hant = "列出 Codex 可用的技能"
+
+[codex_commands.skills_about]
+en = "To use one, type $ and its name. Turn them on and off under /settings skills."
+zh-Hans = "输入 $ 加名称即可使用。在 /settings skills 中打开或关闭。"
+zh-Hant = "輸入 $ 加名稱即可使用。在 /settings skills 中開啟或關閉。"
+
+[codex_commands.plugins]
+en = "Browse, install and turn plugins on or off"
+zh-Hans = "浏览、安装、打开或关闭插件"
+zh-Hant = "瀏覽、安裝、開啟或關閉外掛"
+
+[codex_commands.plugins_about]
+en = "Here you turn them on and off. Install one with codex plugin add in a terminal."
+zh-Hans = "在这里可以打开或关闭。安装请在终端中运行 codex plugin add。"
+zh-Hant = "在這裡可以開啟或關閉。安裝請在終端機中執行 codex plugin add。"
+
+[codex_commands.apps]
+en = "Browse the apps connected to your ChatGPT account"
+zh-Hans = "浏览连接到你 ChatGPT 账户的应用"
+zh-Hant = "瀏覽連接到你 ChatGPT 帳戶的應用程式"
+
+[codex_commands.apps_about]
+en = "What apps may do is under /settings plugins."
+zh-Hans = "应用的权限在 /settings plugins 中设置。"
+zh-Hant = "應用程式的權限在 /settings plugins 中設定。"
+
+[codex_commands.hooks]
+en = "Look at your hooks, trust them and turn them on or off"
+zh-Hans = "查看、信任、打开或关闭钩子"
+zh-Hant = "檢視、信任、開啟或關閉掛鉤"
+
+[codex_commands.hooks_about]
+en = "Here you turn them all on or off and open their file. A new or changed hook runs only after you trust it in a terminal."
+zh-Hans = "在这里可以整体打开或关闭，并打开所在文件。新增或改动的钩子要在终端中信任后才会运行。"
+zh-Hant = "在這裡可以整體開啟或關閉，並開啟所在檔案。新增或變更的掛鉤要在終端機中信任後才會執行。"
+
+[codex_commands.mcp]
+en = "List the MCP servers and their tools"
+zh-Hans = "列出 MCP 服务器及其工具"
+zh-Hant = "列出 MCP 伺服器及其工具"
+
+[codex_commands.mcp_about]
+en = "/mcp reconnect loads them again in all open chats and signs in where needed; it is there in Tern only. The terminal's verbose and login don't work here. Add and turn off servers under /settings mcp."
+zh-Hans = "/mcp reconnect 会为所有打开的对话重新加载服务器，并在需要时登录，仅在 Tern 中提供。终端中的 verbose 和 login 在这里无效。在 /settings mcp 中添加或关闭服务器。"
+zh-Hant = "/mcp reconnect 會為所有開啟的對話重新載入伺服器，並在需要時登入，僅在 Tern 中提供。終端機中的 verbose 和 login 在這裡無效。在 /settings mcp 中新增或關閉伺服器。"
+
+[codex_commands.import]
+en = "Bring over settings and chats from Claude Code or Cursor"
+zh-Hans = "从 Claude Code 或 Cursor 导入设置和对话"
+zh-Hant = "從 Claude Code 或 Cursor 匯入設定和對話"
+
+[codex_commands.import_about]
+en = "Up to 50 chats of the last 30 days. What it brings over also counts in Tern."
+zh-Hans = "最多导入最近 30 天的 50 个对话。导入的内容在 Tern 中同样有效。"
+zh-Hant = "最多匯入最近 30 天的 50 個對話。匯入的內容在 Tern 中同樣有效。"
+
+[codex_commands.usage]
+en = "Show how much of your limits is left"
+zh-Hans = "显示剩余额度"
+zh-Hant = "顯示剩餘額度"
+
+[codex_commands.usage_about]
+en = "In a terminal, Codex shows the tokens you used by day or week instead, and lets you use a limit reset you earned."
+zh-Hans = "在终端中，Codex 显示的是按日或按周的 token 用量，还可以使用获得的额度重置。"
+zh-Hant = "在終端機中，Codex 顯示的是按日或按週的 token 用量，還可以使用獲得的額度重設。"
+
+[codex_commands.logout]
+en = "Sign out of Codex"
+zh-Hans = "退出 Codex 登录"
+zh-Hant = "登出 Codex"
+
+[codex_commands.logout_about]
+en = "Codex in a terminal on this computer is signed out too."
+zh-Hans = "这台电脑终端中的 Codex 也会一并退出。"
+zh-Hant = "這台電腦終端機中的 Codex 也會一併登出。"
+
+[codex_commands.config]
+en = "Change how Codex looks and works in a terminal"
+zh-Hans = "更改 Codex 在终端中的外观和操作方式"
+zh-Hant = "變更 Codex 在終端機中的外觀和操作方式"
+
+[codex_commands.config_about]
+en = "Tern's own /config changes the options of this chat, and /settings what new chats start with."
+zh-Hans = "Tern 自己的 /config 更改当前对话的选项，/settings 更改新对话的起始设置。"
+zh-Hant = "Tern 自己的 /config 變更目前對話的選項，/settings 變更新對話的起始設定。"
+
+[codex_commands.theme]
+en = "Choose the colors of code"
+zh-Hans = "选择代码配色"
+zh-Hant = "選擇程式碼配色"
+
+[codex_commands.vim]
+en = "Turn Vim keys in the input field on or off"
+zh-Hans = "打开或关闭输入框的 Vim 按键"
+zh-Hant = "開啟或關閉輸入框的 Vim 按鍵"
+
+[codex_commands.keymap]
+en = "Change the terminal's keyboard shortcuts"
+zh-Hans = "更改终端界面的快捷键"
+zh-Hant = "變更終端機介面的快速鍵"
+
+[codex_commands.statusline]
+en = "Choose what the status line shows"
+zh-Hans = "选择状态栏显示的内容"
+zh-Hant = "選擇狀態列顯示的內容"
+
+[codex_commands.title]
+en = "Choose what the terminal's title shows"
+zh-Hans = "选择终端标题显示的内容"
+zh-Hant = "選擇終端機標題顯示的內容"
+
+[codex_commands.raw]
+en = "Show plain text that is easier to select"
+zh-Hans = "显示便于选择的纯文本"
+zh-Hant = "顯示便於選取的純文字"
+
+[codex_commands.tui]
+en = "Choose between scrolling and full screen for the next start"
+zh-Hans = "选择下次启动时使用滚动还是全屏界面"
+zh-Hant = "選擇下次啟動時使用捲動或全螢幕介面"
+
+[codex_commands.pets]
+en = "Choose the pet in the terminal, or hide it"
+zh-Hans = "选择或隐藏终端中的宠物"
+zh-Hant = "選擇或隱藏終端機中的寵物"
+
+[codex_commands.presets]
+en = "Save prompts and commands in numbered slots"
+zh-Hans = "将提示词和命令保存到编号位置"
+zh-Hant = "將提示詞和指令儲存到編號位置"
+
+[codex_commands.voice]
+en = "Talk with Codex"
+zh-Hans = "与 Codex 语音对话"
+zh-Hant = "與 Codex 語音對話"
+
+[codex_commands.rc]
+en = "Control Codex's background server from other devices"
+zh-Hans = "从其他设备控制 Codex 的后台服务器"
+zh-Hant = "從其他裝置控制 Codex 的背景伺服器"
+
+[codex_commands.daemon]
+en = "Manage Codex's background server"
+zh-Hans = "管理 Codex 的后台服务器"
+zh-Hant = "管理 Codex 的背景伺服器"
+
+[codex_commands.dot]
+en = "Open your Dot conversation"
+zh-Hans = "打开你的 Dot 对话"
+zh-Hant = "開啟你的 Dot 對話"
+
+[codex_commands.dot_about]
+en = "Still being developed and off unless Codex turns it on for you."
+zh-Hans = "仍在开发中，默认不提供。"
+zh-Hant = "仍在開發中，預設不提供。"
+
+[codex_commands.chat]
+en = "Pick a chat that belongs to no project"
+zh-Hans = "选择不属于任何项目的对话"
+zh-Hant = "選擇不屬於任何專案的對話"
+
+[codex_commands.chat_about]
+en = "In the ChatGPT desktop app only."
+zh-Hans = "仅限 ChatGPT 桌面应用。"
+zh-Hant = "僅限 ChatGPT 桌面應用程式。"
+
+[codex_commands.project]
+en = "Choose the project for new chats"
+zh-Hans = "为新对话选择项目"
+zh-Hant = "為新對話選擇專案"
+
+[codex_commands.project_about]
+en = "In the desktop app and the editor extension only."
+zh-Hans = "仅限桌面应用和编辑器扩展。"
+zh-Hant = "僅限桌面應用程式和編輯器擴充功能。"
+
+[codex_commands.pin]
+en = "Pin this chat, or unpin it"
+zh-Hans = "置顶或取消置顶当前对话"
+zh-Hant = "釘選或取消釘選目前對話"
+
+[codex_commands.pin_about]
+en = "In the ChatGPT desktop app only."
+zh-Hans = "仅限 ChatGPT 桌面应用。"
+zh-Hant = "僅限 ChatGPT 桌面應用程式。"
+
+[codex_commands.local]
+en = "Run the chat on this computer"
+zh-Hans = "在这台电脑上运行对话"
+zh-Hant = "在這台電腦上執行對話"
+
+[codex_commands.local_about]
+en = "In the desktop app and the editor extension only. A chat in Tern always runs on the computer it was opened on."
+zh-Hans = "仅限桌面应用和编辑器扩展。Tern 中的对话始终在打开它的电脑上运行。"
+zh-Hant = "僅限桌面應用程式和編輯器擴充功能。Tern 中的對話一律在開啟它的電腦上執行。"
+
+[codex_commands.cloud]
+en = "Run the chat in the cloud"
+zh-Hans = "在云端运行对话"
+zh-Hant = "在雲端執行對話"
+
+[codex_commands.cloud_about]
+en = "In the desktop app and the editor extension only. In a terminal, start Codex with codex --cloud."
+zh-Hans = "仅限桌面应用和编辑器扩展。在终端中请用 codex --cloud 启动。"
+zh-Hant = "僅限桌面應用程式和編輯器擴充功能。在終端機中請用 codex --cloud 啟動。"
+
+[codex_commands.cloud-environment]
+en = "Choose the cloud environment for the chat"
+zh-Hans = "为对话选择云环境"
+zh-Hant = "為對話選擇雲端環境"
+
+[codex_commands.cloud-environment_about]
+en = "In the desktop app and the editor extension only."
+zh-Hans = "仅限桌面应用和编辑器扩展。"
+zh-Hant = "僅限桌面應用程式和編輯器擴充功能。"
+
+[codex_commands.experimental]
+en = "Turn experimental features on or off"
+zh-Hans = "打开或关闭实验性功能"
+zh-Hant = "開啟或關閉實驗性功能"
+
+[codex_commands.experimental_about]
+en = "They are at the end of the page Configuration. Keeping the computer awake is missing there, as only Codex's terminal does it."
+zh-Hans = "位于“配置”页末尾。其中没有防止休眠一项，因为只有终端中的 Codex 支持。"
+zh-Hant = "位於「設定檔選項」頁末尾。其中沒有防止休眠一項，因為只有終端機中的 Codex 支援。"
+
+[codex_commands.debug-config]
+en = "Show which files and policies the settings come from"
+zh-Hans = "显示设置来自哪些文件和策略"
+zh-Hant = "顯示設定來自哪些檔案和原則"
+
+[codex_commands.debug-config_about]
+en = "/settings files lists the files that count here."
+zh-Hans = "/settings files 会列出在这里有效的文件。"
+zh-Hant = "/settings files 會列出在這裡有效的檔案。"
+
+[codex_commands.warnings]
+en = "Show this session's warnings again"
+zh-Hans = "重新显示此会话的警告"
+zh-Hant = "重新顯示此工作階段的警告"
+
+[codex_commands.feedback]
+en = "Report a problem to OpenAI, with logs if you like"
+zh-Hans = "向 OpenAI 反馈问题，可附带日志"
+zh-Hant = "向 OpenAI 回報問題，可附帶記錄"
+
+[codex_commands.feedback_about]
+en = "Tern's /log shows and saves the messages between Tern and Codex, and sends them nowhere."
+zh-Hans = "Tern 的 /log 可以查看并保存 Tern 与 Codex 之间的消息，不会发送到任何地方。"
+zh-Hant = "Tern 的 /log 可以檢視並儲存 Tern 與 Codex 之間的訊息，不會傳送到任何地方。"

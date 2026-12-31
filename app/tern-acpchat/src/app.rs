@@ -17,7 +17,7 @@
 //! ([`stencil_os::hangup`]): `session/close`, then the agent stopped.
 
 use std::{
-	collections::VecDeque,
+	collections::{BTreeMap, VecDeque},
 	path::PathBuf,
 	time::{Duration, Instant},
 };
@@ -133,6 +133,9 @@ const QUIT_WAIT: Duration = CLOSE_WAIT
 	.saturating_add(Duration::from_secs(1));
 /// How long a hint stays, as omp's do.
 const HINT_STAY: Duration = Duration::from_millis(2400);
+/// How long one stays that says what to type instead: as long as Tern's
+/// notices do.
+const ADVICE_STAY: Duration = Duration::from_millis(5200);
 /// The agent id whose sign-out and session deletion reach beyond the chat.
 const CLAUDE: &str = "claude";
 /// The agent id whose turns report the whole session's tokens.
@@ -534,6 +537,14 @@ struct SessionState {
 	/// What waits for a session the agent can't open any more, for the new one
 	/// opening in its place.
 	untold:        Option<crate::carry::Waiting>,
+	/// What the user chose in this chat of the options that go with its model
+	/// ([`Choice::with`](crate::ledger::Choice::with)), by id.
+	chosen:        BTreeMap<String, String>,
+	/// Those of a session opened again (id and value), to be set once its
+	/// model and level are: which it has may be the model's.
+	owed:          Vec<(String, String)>,
+	/// The launch's options that the session had not before its model is set.
+	launched:      Vec<(String, String)>,
 }
 
 /// The user's turns: the running one, the prompts waiting for it and the
@@ -611,6 +622,9 @@ struct Draft {
 	previews:   VecDeque<(PathBuf, Preview)>,
 	/// The draft goes to the user's editor, with the pane, next.
 	outside:    bool,
+	/// The window sent the draft and it came back: the edit that empties it
+	/// there is about to come.
+	returned:   bool,
 }
 
 /// What the view keeps between renders.
@@ -760,6 +774,9 @@ impl App {
 				started:       false,
 				leaving:       Leaving::default(),
 				untold:        None,
+				chosen:        BTreeMap::new(),
+				owed:          Vec::new(),
+				launched:      Vec::new(),
 				doomed:        None,
 			},
 			requests: Requests::default(),
@@ -778,6 +795,7 @@ impl App {
 				paste:      Paste::new(),
 				escaped:    None,
 				outside:    false,
+				returned:   false,
 				looked:     None,
 				named:      Named::default(),
 				typed:      Vec::new(),

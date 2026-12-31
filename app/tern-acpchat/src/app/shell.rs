@@ -117,12 +117,17 @@ impl App {
 		};
 		let input = input.unwrap_or_default();
 		let line = input["command"].as_str().unwrap_or_default().to_owned();
+		self.run_alone(line, input["private"] == true);
+		true
+	}
+
+	/// Runs `line` in the chat's folder, or says that one runs already.
+	pub(super) fn run_alone(&mut self, line: String, private: bool) {
 		if self.shell.running.is_some() {
 			self.hint(stencil_i18n::tr!("app_shell.one_at_a_time"));
 		} else {
-			self.run_shell(line, input["private"] == true);
+			self.run_shell(line, private);
 		}
-		true
 	}
 
 	/// Runs `line` in the chat's folder.

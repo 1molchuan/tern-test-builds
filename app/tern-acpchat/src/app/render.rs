@@ -10,7 +10,7 @@ use crate::{
 	msg::Msg,
 	osc,
 	overlay::Feed,
-	overlays::settings,
+	overlays::{picker, settings},
 	transcript::now_ms,
 	view::{self, Context, dock},
 };
@@ -116,12 +116,20 @@ impl App {
 		}
 		self.show_pictures(ui);
 		if self.overlays.contains(settings::KEY) {
+			let rows = self.setting_rows();
+			let models = settings::models(&self.transcript.session.config);
 			self
 				.overlays
-				.feed(settings::KEY, Feed::Settings(self.setting_rows()));
+				.feed(settings::KEY, Feed::Settings { rows, models });
 			self
 				.overlays
 				.feed(settings::KEY, Feed::Update(self.updates.state.clone()));
+		}
+		for sheet in [picker::MODELS, picker::CONFIG] {
+			if self.overlays.contains(sheet) {
+				let config = self.transcript.session.config.clone();
+				self.overlays.feed(sheet, Feed::Config(config));
+			}
 		}
 		let child = self
 			.screen
@@ -134,12 +142,11 @@ impl App {
 		let modal = self.overlays.modal() || child.is_some();
 		if modal {
 			self.draft.completion.dismiss();
-		} else {
-			let commands = self.all_commands();
+		} else if self.draft.completion.stale(&self.draft.composer) {
+			let commands = self.completions();
 			self.draft.completion.update(
 				&self.draft.composer,
 				&commands,
-				&self.transcript.session.commands,
 				&mut self.draft.files,
 				&self.launch.cwd,
 			);

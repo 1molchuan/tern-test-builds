@@ -9,6 +9,17 @@ use stencil_acp::{Client, RpcError, acp, ext::cursor};
 use super::{errand::What, params, session::Place};
 use crate::{osc, overlay::Stack};
 
+/// What an option was before a change the agent has not agreed to yet.
+#[derive(Clone, Debug)]
+pub(super) struct Was {
+	/// The option.
+	pub(super) id:     acp::SessionConfigId,
+	/// Its value.
+	pub(super) value:  acp::SessionConfigOptionValue,
+	/// What the user had chosen in the chat (`Session::chosen`).
+	pub(super) chosen: Option<String>,
+}
+
 /// What an outstanding request was for.
 #[derive(Clone, Debug)]
 pub(super) enum Pending {
@@ -46,6 +57,8 @@ pub(super) enum Pending {
 	SetConfig {
 		/// The thought level's value to set next.
 		effort: Option<acp::SessionConfigValueId>,
+		/// What the option goes back to when the agent refuses.
+		before: Option<Was>,
 	},
 	/// `_session/steering` of the steer out (`Prompts::steering`).
 	Steer,
@@ -380,6 +393,25 @@ impl Requests {
 			.filter(|(_, r)| picks(&r.what))
 			.map(|(id, _)| *id)
 			.collect()
+	}
+
+	/// The agent refused a change of `was`'s option: the next one that is still
+	/// out goes back there too, should it fail. `was` again when none is.
+	pub(super) fn hand_back(&mut self, was: Was) -> Option<Was> {
+		let changes = self.pending.iter_mut();
+		let later = changes.filter_map(|(id, request)| match &mut request.what {
+			Pending::SetConfig { before: Some(before), .. } if before.id == was.id => {
+				Some((*id, before))
+			},
+			_ => None,
+		});
+		match later.min_by_key(|(id, _)| *id) {
+			Some((_, before)) => {
+				*before = was;
+				None
+			},
+			None => Some(was),
+		}
 	}
 
 	/// Withdraws our requests in flight `picks` chooses that weren't already

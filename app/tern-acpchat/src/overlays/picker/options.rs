@@ -4,8 +4,11 @@
 use serde_json::{Value, json};
 use stencil_acp::acp;
 
-use super::{Pick, Picker, Row};
-use crate::{Launch, Target, config::current_name};
+use super::{CONFIG, Pick, Picker, Row};
+use crate::{
+	Launch, Target,
+	config::{Kind, Toggle, current_name},
+};
 
 /// The displayed state of a boolean setting.
 pub(super) fn toggle(on: bool) -> String {
@@ -62,10 +65,33 @@ impl Picker {
 			_ => ("values", "settings", "overlays_picker.noun_values"),
 		};
 		let id = &option.id;
-		Some(
-			Self::new(key, option.name.clone(), icon, noun)
-				.listing(select, |o| Pick::Value(id.clone(), o.value.clone())),
-		)
+		let mut picker = Self::new(key, option.name.clone(), icon, noun);
+		picker.size = "md";
+		Some(picker.listing(select, |o| {
+			Pick::Value(id.clone(), acp::SessionConfigOptionValue::value_id(o.value.clone()))
+		}))
+	}
+
+	/// The thinking levels of `option` and, under them, those of `toggles`
+	/// that go with any level (Claude Code's Ultracode).
+	pub fn levels(option: &acp::SessionConfigOption, toggles: &[Toggle]) -> Option<Self> {
+		let mut picker = Self::values(option)?;
+		let modes = toggles.iter().filter(|t| t.kind == Kind::Mode && !t.plain);
+		for switch in modes {
+			let pick = if switch.one_of && switch.on {
+				Pick::Nothing
+			} else {
+				Pick::Value(switch.option.clone(), switch.press.clone())
+			};
+			let mut row =
+				Row::new(switch.id(), switch.name.as_str(), pick).detail(switch.about.clone());
+			row.group = Some(stencil_i18n::tr!("overlays_picker.with_any_level").into_owned());
+			row.facts
+				.insert("value".into(), Value::String(toggle(switch.on)));
+			picker.rows.push(row);
+			picker.columns = vec![json!({"format": "dim", "id": "value"})];
+		}
+		Some(picker)
 	}
 
 	/// The session modes.
@@ -76,6 +102,7 @@ impl Picker {
 			"list",
 			"overlays_picker.noun_modes",
 		);
+		picker.size = "md";
 		picker.rows = modes
 			.available_modes
 			.iter()
@@ -91,11 +118,12 @@ impl Picker {
 	/// Every config option: a boolean flips, a select opens its values.
 	pub fn config(options: &[acp::SessionConfigOption]) -> Self {
 		let mut picker = Self::new(
-			"config",
+			CONFIG,
 			stencil_i18n::tr!("overlays_picker.title_config").into_owned(),
 			"settings",
 			"overlays_picker.noun_config",
 		);
+		picker.size = "md";
 		picker.verb = "overlays_picker.verb_change";
 		picker.columns = vec![json!({"format": "dim", "id": "value"})];
 		picker.rows = options

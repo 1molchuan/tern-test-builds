@@ -1,13 +1,13 @@
-//! `/help` (← Hermes `help.tsx`): the keyboard shortcuts and every slash
-//! command, local and the agent's, in omp's hotkeys sheet
-//! (`omp.overlay.hotkeys`).
+//! `?` (← Hermes `help.tsx`): the keyboard shortcuts in omp's hotkeys sheet
+//! (`omp.overlay.hotkeys`). The commands have a reference of their own
+//! ([`super::picker::Picker::commands`]), which `/` opens from here.
 
 use serde_json::json;
 use tern_sdk::{Key, Node, ui};
 
 use crate::{
 	msg::Msg,
-	overlay::{Action, Button, Overlay, Step, actions_row},
+	overlay::{Action, Button, Effect, Overlay, Step, actions_row},
 };
 
 /// The help sheet's key.
@@ -61,35 +61,22 @@ const HOTKEYS: &[Group] = &[
 	]),
 ];
 
-/// The help sheet.
-pub struct Help {
-	/// Local commands, then the agent's: `(name, description)`.
-	commands: Vec<(String, String)>,
-	/// The agent's name, heading its commands.
-	agent:    String,
-	/// How many of `commands` are local.
-	local:    usize,
-}
-
-impl Help {
-	/// The sheet listing `local` commands and `agent`'s.
-	pub fn new(local: Vec<(String, String)>, agent: &str, theirs: Vec<(String, String)>) -> Self {
-		let count = local.len();
-		let mut commands = local;
-		commands.extend(theirs);
-		Self { commands, agent: agent.to_owned(), local: count }
-	}
-}
+/// The shortcuts sheet.
+pub struct Help;
 
 /// A key/action table.
-fn table(head: &str, rows: Vec<serde_json::Value>) -> Node<Msg> {
+fn table(rows: Vec<serde_json::Value>) -> Node<Msg> {
+	let head = |key: &'static str| stencil_i18n::tr!(key).into_owned();
 	ui::node("table")
 		.key("table")
 		.role("omp.hotkeys.table")
 		.prop(
 			"cols",
 			// The sheet sizes the columns; a growing one never hides the other.
-			json!([{"grow": 1, "head": head, "id": "keys"}, {"grow": 1, "head": stencil_i18n::tr!("overlays_help.action").into_owned(), "id": "action"}]),
+			json!([
+				{"grow": 1, "head": head("overlays_help.key"), "id": "keys"},
+				{"grow": 1, "head": head("overlays_help.action"), "id": "action"},
+			]),
 		)
 		.prop("rows", rows)
 }
@@ -119,32 +106,11 @@ impl Overlay for Help {
 				.head(stencil_i18n::tr!(*title).into_owned())
 				.key(format!("keys-{id}"))
 				.role("omp.hotkeys.group")
-				.child(table(&stencil_i18n::tr!("overlays_help.key"), rows))
+				.child(table(rows))
 		});
-		let (local, theirs) = self.commands.split_at(self.local);
-		let commands = [("Tern", local), (self.agent.as_str(), theirs)]
-			.into_iter()
-			.filter(|(_, list)| !list.is_empty())
-			.map(|(group, list)| {
-				let rows = list
-					.iter()
-					.enumerate()
-					.map(|(i, (name, text))| {
-						json!({
-							"id": i.to_string(),
-							"cells": {"keys": [{"s": "", "t": format!("/{name}")}], "action": [{"t": text}]},
-						})
-					})
-					.collect();
-				ui::section()
-					.head(group)
-					.key(format!("cmd-{group}"))
-					.role("omp.hotkeys.group")
-					.child(table(&stencil_i18n::tr!("overlays_help.command"), rows))
-			});
 		ui::overlay()
 			.anchor(ui::Anchor::Center)
-			.head(stencil_i18n::tr!("overlays_help.commands_and_shortcuts").into_owned())
+			.head(stencil_i18n::tr!("overlays_help.shortcuts").into_owned())
 			.size("lg")
 			.modal(true)
 			.key(KEY)
@@ -154,14 +120,22 @@ impl Overlay for Help {
 					.gap("lg")
 					.key("body")
 					.children(keys)
-					.children(commands)
-					.child(actions_row(KEY, &[Button {
-						act:     "close",
-						label:   &stencil_i18n::tr!("overlays_help.close"),
-						keys:    &["escape"],
-						hint:    "escape",
-						primary: false,
-					}])),
+					.child(actions_row(KEY, &[
+						Button {
+							act:     "commands",
+							label:   &stencil_i18n::tr!("reference.title"),
+							keys:    &["/"],
+							hint:    "/",
+							primary: false,
+						},
+						Button {
+							act:     "close",
+							label:   &stencil_i18n::tr!("overlays_help.close"),
+							keys:    &["escape"],
+							hint:    "escape",
+							primary: false,
+						},
+					])),
 			)
 			.into()
 	}
@@ -169,6 +143,8 @@ impl Overlay for Help {
 	fn key_press(&mut self, key: &Key) -> Step {
 		if key.is("escape") || key.is("enter") || key.is("q") {
 			Step::Close
+		} else if key.typed() == Some("/") {
+			Step::Finish(Effect::Reference)
 		} else {
 			Step::Stay
 		}
@@ -177,6 +153,7 @@ impl Overlay for Help {
 	fn action(&mut self, action: Action) -> Step {
 		match action {
 			Action::Act(act) if act == "close" => Step::Close,
+			Action::Act(act) if act == "commands" => Step::Finish(Effect::Reference),
 			_ => Step::Stay,
 		}
 	}

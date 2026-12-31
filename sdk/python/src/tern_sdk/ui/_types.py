@@ -894,6 +894,7 @@ class PrefsRow(TypedDict, total=False):
 
     id: Required[str]
     label: str
+    mono: bool
     hint: str
     warning: str
     disabled: str
@@ -907,7 +908,9 @@ class PrefsSection(TypedDict, total=False):
 
     id: str
     title: str
+    hint: str
     page: str
+    pin: bool
     rows: Required[Sequence[PrefsRow]]
 
 

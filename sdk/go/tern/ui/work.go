@@ -264,6 +264,9 @@ type Prefs struct {
 	Page string `json:"page,omitzero"`
 	// Lead is a paragraph under the page title.
 	Lead string `json:"lead,omitzero"`
+	// Labels is "written" for rows' labels drawn as they are, not a Title
+	// Case one in sentence case.
+	Labels string `json:"labels,omitzero"`
 	// Sections are the document's sections.
 	Sections []PrefsSection `json:"sections,omitzero"`
 	// Query is the search text.
@@ -292,7 +295,9 @@ type PrefsPage struct {
 type PrefsSection struct {
 	ID    string     `json:"id,omitzero"`
 	Title string     `json:"title,omitzero"`
+	Hint  string     `json:"hint,omitzero"`
 	Page  string     `json:"page,omitzero"`
+	Pin   bool       `json:"pin,omitzero"`
 	Rows  []PrefsRow `json:"rows"`
 }
 
@@ -300,6 +305,7 @@ type PrefsSection struct {
 type PrefsRow struct {
 	ID           string       `json:"id"`
 	Label        string       `json:"label,omitzero"`
+	Mono         bool         `json:"mono,omitzero"`
 	Hint         string       `json:"hint,omitzero"`
 	Warning      string       `json:"warning,omitzero"`
 	Disabled     string       `json:"disabled,omitzero"`

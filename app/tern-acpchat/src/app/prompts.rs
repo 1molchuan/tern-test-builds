@@ -11,8 +11,10 @@ use stencil_acp::{
 };
 
 use super::{
-	App, Status, Turn, Ui,
+	ADVICE_STAY, App, Status, Turn, Ui,
+	commands::Ran,
 	requests::{Cancel, Pending},
+	shell,
 	sign_in::auth_need,
 };
 use crate::{
@@ -24,6 +26,7 @@ use crate::{
 	overlay::Effect,
 	overlays::auth,
 	prompt,
+	reference::{self, Here},
 	transcript::{End, now_ms},
 	view::{
 		self,
@@ -369,8 +372,10 @@ impl App {
 			}
 			return;
 		}
-		if self.command(ui, text) {
-			return;
+		match self.command(ui, text) {
+			Ran::Not if !self.stand_in(ui, text) => {},
+			Ran::Left(text) => return self.give_back(&text),
+			_ => return,
 		}
 		let prompt = Queued {
 			text: text.to_owned(),
@@ -430,16 +435,90 @@ impl App {
 		}
 	}
 
-	/// Runs `text` when it is a local slash command; false when it goes to
-	/// the agent.
-	pub(super) fn command(&mut self, ui: &mut Ui, text: &str) -> bool {
+	/// Runs `text` when it is a local slash command; any other goes to the
+	/// agent.
+	pub(super) fn command(&mut self, ui: &mut Ui, text: &str) -> Ran {
 		let Some(command) = text.strip_prefix('/') else {
-			return false;
+			return Ran::Not;
 		};
 		let (name, arg) = command
 			.split_once(char::is_whitespace)
 			.unwrap_or((command, ""));
 		self.local(ui, name, arg.trim())
+	}
+
+	/// Deals with a command of the agent's own interface that `text` is, but
+	/// that a chat can't hand to it: the agent would take it for a message, and
+	/// a turn would go on it. Tern's in its place runs, or a hint says where it
+	/// works; what was written after it and isn't used goes back to the
+	/// composer. False for what goes to the agent.
+	fn stand_in(&mut self, ui: &mut Ui, text: &str) -> bool {
+		let (name, arg) = text
+			.split_once(char::is_whitespace)
+			.map_or((text, ""), |(name, arg)| (name, arg.trim()));
+		let found = reference::find(self.table(), name);
+		let Some((bare, command)) = name.strip_prefix('/').zip(found) else {
+			return false;
+		};
+		// One it tells of goes to it, by another name of that too, unless the
+		// chat has it itself.
+		let main = command.name.trim_start_matches('/');
+		let theirs = self.agent_has(bare) || command.told(self.told()) && !self.covers(main);
+		if theirs && command.here != Here::Gone {
+			return false;
+		}
+		// Until its list comes, one that isn't typed as this may be the user's.
+		if self.told().next().is_none() && command.args.is_empty() && !arg.is_empty() {
+			return false;
+		}
+		let whole = if arg.is_empty() { "" } else { text };
+		let (line, mut unused) = match command.here {
+			Here::Works | Here::Untold if !command.left_out(self.told()) => return false,
+			Here::Works | Here::Untold | Here::Terminal | Here::Gone => {
+				let agent = self.name();
+				let why = match command.here {
+					Here::Gone => stencil_i18n::tr!("reference.no_more", agent = agent, name = bare),
+					Here::Terminal => {
+						stencil_i18n::tr!("reference.terminal_only", agent = agent, name = bare)
+					},
+					_ => stencil_i18n::tr!("reference.not_offered", agent = agent, name = bare),
+				};
+				self.hint_for(why, ADVICE_STAY);
+				self.give_back(whole);
+				return true;
+			},
+			Here::Tern(line) => match line.strip_suffix('…') {
+				Some(line) => (format!("{line}{arg}"), ""),
+				// `/plan do this`: the mode, then the message to send.
+				None => (line.to_owned(), arg),
+			},
+		};
+		if let Some((line, private)) = shell::command(&line) {
+			self.run_alone(line.to_owned(), private);
+		} else {
+			match self.command(ui, line.trim_end()) {
+				Ran::Done => {},
+				Ran::Not => {
+					if !self.no_session_yet() {
+						self.hint(stencil_i18n::tr!("reference.not_now", name = bare));
+					}
+					unused = whole;
+				},
+				// It said what is wrong with what was typed.
+				Ran::Left(_) => unused = whole,
+			}
+		}
+		self.give_back(unused);
+		true
+	}
+
+	/// Puts `text` of a draft that wasn't sent back in the composer, with its
+	/// pictures and files.
+	fn give_back(&mut self, text: &str) {
+		let files = self.draft.composer.take_attachments();
+		if !text.is_empty() || !files.is_empty() {
+			self.draft.composer.restore(text, files);
+		}
 	}
 
 	/// The state routing submissions and draining the queue.
@@ -815,7 +894,7 @@ impl App {
 	fn drain_after(&mut self, ui: &mut Ui, continued: bool) {
 		while self.gate().drains() && !self.prompts.queue.is_empty() {
 			let next = self.prompts.queue.remove(0);
-			if !self.command(ui, &next.text) {
+			if self.command(ui, &next.text) == Ran::Not {
 				let steer = continued && next.delivery == Delivery::Interrupt;
 				self.prompt(ui, next, steer);
 			}

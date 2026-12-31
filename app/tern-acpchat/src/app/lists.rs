@@ -18,7 +18,7 @@ use stencil_thread::{Builder, Qos};
 
 use super::{App, requests::Pending};
 use crate::{
-	config::{choices, select_of},
+	config::{choices, select_of, toggles},
 	overlay::{self, Feed, ModelChoice},
 	overlays::picker::{self, Known, Picker, Removal},
 	recents::Recents,
@@ -106,6 +106,7 @@ impl App {
 			return;
 		};
 		let picker = picker
+			.toggled(toggles(config))
 			.recent(self.lists.recents.ids())
 			.informed(&self.known_models());
 		self.overlays.open(picker);

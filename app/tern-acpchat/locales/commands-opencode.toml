@@ -1,0 +1,389 @@
+[opencode_commands.shell]
+en = "Run a shell command and show it to the agent"
+zh-Hans = "执行 Shell 命令，并让智能体看到结果"
+zh-Hant = "執行 Shell 指令，並讓智慧代理看到結果"
+
+[opencode_commands.shell_about]
+en = "Tern runs it in the chat's folder, and the output goes to the agent with your next message. Begin with !! to keep it to yourself."
+zh-Hans = "由 Tern 在对话的文件夹中执行，输出随你的下一条消息发给智能体。以 !! 开头则只有你能看到。"
+zh-Hant = "由 Tern 在對話的資料夾中執行，輸出隨你的下一則訊息傳給智慧代理。以 !! 開頭則只有你能看到。"
+
+[opencode_commands.file]
+en = "Attach a file to the message"
+zh-Hans = "在消息中附上文件"
+zh-Hant = "在訊息中附上檔案"
+
+[opencode_commands.file_about]
+en = "Type @ and part of the name, then pick the file. Line ranges such as #20-45 work only in OpenCode's own interface."
+zh-Hans = "输入 @ 和部分文件名，然后选择文件。#20-45 这样的行范围只在 OpenCode 自带界面中有效。"
+zh-Hant = "輸入 @ 和部分檔名，然後選擇檔案。#20-45 這樣的行範圍只在 OpenCode 自帶介面中有效。"
+
+[opencode_commands.new]
+en = "Start a new chat"
+zh-Hans = "开始新对话"
+zh-Hant = "開始新對話"
+
+[opencode_commands.clear]
+en = "Leave this chat and start an empty one"
+zh-Hans = "离开当前对话，开始一个空对话"
+zh-Hant = "離開目前對話，開始一個空對話"
+
+[opencode_commands.sessions]
+en = "Go back to an earlier chat"
+zh-Hans = "回到之前的对话"
+zh-Hant = "回到先前的對話"
+
+[opencode_commands.open]
+en = "Open a recent chat or project"
+zh-Hans = "打开最近的对话或项目"
+zh-Hant = "開啟最近的對話或專案"
+
+[opencode_commands.open_about]
+en = "Tern lists your chats. For another project, open a chat in its folder or use /move."
+zh-Hans = "Tern 会列出你的对话。要打开其他项目，请在其文件夹中新建对话，或使用 /move。"
+zh-Hant = "Tern 會列出你的對話。要開啟其他專案，請在其資料夾中新建對話，或使用 /move。"
+
+[opencode_commands.fork]
+en = "Go on in a copy of this chat"
+zh-Hans = "在当前对话的副本中继续"
+zh-Hant = "在目前對話的副本中繼續"
+
+[opencode_commands.fork_about]
+en = "The copy has the whole conversation. To go on from an earlier message, use /rewind."
+zh-Hans = "副本包含完整对话。要从较早的消息继续，请使用 /rewind。"
+zh-Hant = "副本包含完整對話。要從較早的訊息繼續，請使用 /rewind。"
+
+[opencode_commands.rename]
+en = "Give this chat another name"
+zh-Hans = "重命名当前对话"
+zh-Hant = "重新命名目前對話"
+
+[opencode_commands.undo]
+en = "Take back your last message and what followed"
+zh-Hans = "撤回最后一条消息及其后的内容"
+zh-Hant = "收回最後一則訊息及其後的內容"
+
+[opencode_commands.undo_about]
+en = "Tern lets you pick the message to go back to. In OpenCode's own interface this also restores the files; from a chat in Tern it can't be asked to."
+zh-Hans = "Tern 会让你选择要回到的消息。在 OpenCode 自带界面中还会恢复文件，在 Tern 的对话中无法做到。"
+zh-Hant = "Tern 會讓你選擇要回到的訊息。在 OpenCode 自帶介面中還會還原檔案，在 Tern 的對話中無法做到。"
+
+[opencode_commands.redo]
+en = "Bring back what /undo took away"
+zh-Hans = "恢复 /undo 撤回的内容"
+zh-Hant = "恢復 /undo 收回的內容"
+
+[opencode_commands.redo_about]
+en = "Only until you send the next message."
+zh-Hans = "仅在发送下一条消息之前有效。"
+zh-Hant = "僅在傳送下一則訊息之前有效。"
+
+[opencode_commands.timeline]
+en = "Jump to a message in this chat"
+zh-Hans = "跳转到对话中的某条消息"
+zh-Hant = "跳至對話中的某則訊息"
+
+[opencode_commands.find]
+en = "Find text in this chat"
+zh-Hans = "在当前对话中查找文字"
+zh-Hant = "在目前對話中尋找文字"
+
+[opencode_commands.find_about]
+en = "OpenCode versions after 2.4 have it."
+zh-Hans = "2.4 之后的 OpenCode 版本才有。"
+zh-Hant = "2.4 之後的 OpenCode 版本才有。"
+
+[opencode_commands.btw]
+en = "Ask a side question that stays out of the chat"
+zh-Hans = "提一个不进入对话的附带问题"
+zh-Hant = "提一個不進入對話的附帶問題"
+
+[opencode_commands.btw_about]
+en = "The answer knows the conversation so far, but the agent doesn't see it later."
+zh-Hans = "回答时了解此前的对话，但智能体之后不会看到这段问答。"
+zh-Hant = "回答時了解先前的對話，但智慧代理之後不會看到這段問答。"
+
+[opencode_commands.copy]
+en = "Copy the last answer"
+zh-Hans = "复制最后一条回答"
+zh-Hant = "複製最後一則回答"
+
+[opencode_commands.export]
+en = "Save the conversation to a file"
+zh-Hans = "将对话保存为文件"
+zh-Hant = "將對話儲存為檔案"
+
+[opencode_commands.cd]
+en = "Go on in another folder"
+zh-Hans = "换到另一个文件夹继续"
+zh-Hant = "換到另一個資料夾繼續"
+
+[opencode_commands.exit]
+en = "Close the chat"
+zh-Hans = "关闭对话"
+zh-Hant = "關閉對話"
+
+[opencode_commands.models]
+en = "Choose the model"
+zh-Hans = "选择模型"
+zh-Hant = "選擇模型"
+
+[opencode_commands.models_about]
+en = "Faster and cheaper tiers are models of their own, such as one that ends in -fast."
+zh-Hans = "更快或更便宜的档位是单独的模型，例如名称以 -fast 结尾的模型。"
+zh-Hant = "更快或更便宜的檔位是單獨的模型，例如名稱以 -fast 結尾的模型。"
+
+[opencode_commands.variants]
+en = "Choose how hard the model thinks"
+zh-Hans = "选择思考强度"
+zh-Hant = "選擇思考強度"
+
+[opencode_commands.variants_about]
+en = "Each model has levels of its own; some have none."
+zh-Hans = "各模型的等级不同，有些模型没有。"
+zh-Hant = "各模型的等級不同，有些模型沒有。"
+
+[opencode_commands.compact]
+en = "Sum up the conversation to free context"
+zh-Hans = "总结对话，释放上下文"
+zh-Hant = "總結對話，釋放上下文"
+
+[opencode_commands.compact_about]
+en = "Works with automatic compaction off too. Text after it is ignored."
+zh-Hans = "关闭自动压缩后仍可使用。命令后面的文字会被忽略。"
+zh-Hant = "關閉自動壓縮後仍可使用。指令後面的文字會被忽略。"
+
+[opencode_commands.init]
+en = "Write or improve the project's AGENTS.md"
+zh-Hans = "编写或改进项目的 AGENTS.md"
+zh-Hant = "編寫或改進專案的 AGENTS.md"
+
+[opencode_commands.init_about]
+en = "OpenCode looks through the project first. Add what it should pay attention to."
+zh-Hans = "OpenCode 会先浏览项目。可以在后面写上需要注意的内容。"
+zh-Hant = "OpenCode 會先瀏覽專案。可以在後面寫上需要注意的內容。"
+
+[opencode_commands.agents]
+en = "Switch between Build, Plan and your own agents"
+zh-Hans = "在 Build、Plan 和自定义智能体之间切换"
+zh-Hant = "在 Build、Plan 和自訂智慧代理之間切換"
+
+[opencode_commands.agents_about]
+en = "In Tern this is the mode menu; /agents shows the subagents at work."
+zh-Hans = "在 Tern 中对应模式菜单，/agents 显示的是正在工作的子智能体。"
+zh-Hant = "在 Tern 中對應模式選單，/agents 顯示的是正在工作的子智慧代理。"
+
+[opencode_commands.goal]
+en = "Keep working until an objective is met"
+zh-Hans = "持续工作，直到达成目标"
+zh-Hant = "持續工作，直到達成目標"
+
+[opencode_commands.goal_about]
+en = "After each round a reviewer checks the objective, for at most 50 rounds; every round and check uses tokens. It pauses after three rounds without progress, when you stop it or when the agent restarts. Use pause, resume or clear to control it."
+zh-Hans = "每轮结束后由审查者检查目标是否达成，最多 50 轮，每轮工作和检查都消耗 token。连续三轮没有进展、被你停止或智能体重启时会暂停。可用 pause、resume、clear 控制。"
+zh-Hant = "每輪結束後由審查者檢查目標是否達成，最多 50 輪，每輪工作和檢查都消耗 token。連續三輪沒有進展、被你停止或智慧代理重新啟動時會暫停。可用 pause、resume、clear 控制。"
+
+[opencode_commands.automation]
+en = "Schedule work, or manage what is scheduled"
+zh-Hans = "安排定时工作，或管理已有安排"
+zh-Hant = "安排定時工作，或管理已有排程"
+
+[opencode_commands.automation_about]
+en = "Say in your own words what to run and when, or ask to list, pause, resume or delete. Without text it lists them. From a chat in Tern they run only while its agent does."
+zh-Hans = "用自己的话说明要做什么、何时做，也可以要求列出、暂停、恢复或删除。不带文字时会列出全部。在 Tern 的对话中，只有智能体运行时才会执行。"
+zh-Hant = "用自己的話說明要做什麼、何時做，也可以要求列出、暫停、恢復或刪除。不帶文字時會列出全部。在 Tern 的對話中，只有智慧代理執行時才會執行。"
+
+[opencode_commands.review]
+en = "Review changes and point out problems"
+zh-Hans = "审查更改并指出问题"
+zh-Hant = "審查變更並指出問題"
+
+[opencode_commands.review_about]
+en = "Without text it takes the uncommitted changes; else a commit, a branch to compare with, or a pull request's number or address, which needs the gh command."
+zh-Hans = "不带文字时审查未提交的更改；也可以指定提交、要比较的分支，或拉取请求的编号或网址（需要 gh 命令）。"
+zh-Hant = "不帶文字時審查未提交的變更；也可以指定提交、要比較的分支，或拉取請求的編號或網址（需要 gh 指令）。"
+
+[opencode_commands.diff]
+en = "Look at the changed files"
+zh-Hans = "查看更改的文件"
+zh-Hant = "檢視變更的檔案"
+
+[opencode_commands.worktrees]
+en = "Manage worktrees"
+zh-Hans = "管理工作树"
+zh-Hant = "管理工作樹"
+
+[opencode_commands.custom]
+en = "Run a command of your own"
+zh-Hans = "运行自定义命令"
+zh-Hant = "執行自訂指令"
+
+[opencode_commands.custom_about]
+en = "Write one as a Markdown file in .opencode/commands, or in ~/.config/opencode/commands for every project. $ARGUMENTS or $1 stands for what you type after it. Shell commands inside it run without asking."
+zh-Hans = "在 .opencode/commands 中写成 Markdown 文件，对所有项目生效则放在 ~/.config/opencode/commands。$ARGUMENTS 或 $1 代表你在命令后输入的内容。其中的 Shell 命令会直接执行，不再询问。"
+zh-Hant = "在 .opencode/commands 中寫成 Markdown 檔案，對所有專案生效則放在 ~/.config/opencode/commands。$ARGUMENTS 或 $1 代表你在指令後輸入的內容。其中的 Shell 指令會直接執行，不再詢問。"
+
+[opencode_commands.skill]
+en = "Send a prompt along with a skill"
+zh-Hans = "附带某项技能发送提示词"
+zh-Hant = "附帶某項技能傳送提示詞"
+
+[opencode_commands.skill_about]
+en = "Needs OpenCode 2.4.3 or later; before that the text is sent as an ordinary message. Skills go by the name of their folder."
+zh-Hans = "需要 OpenCode 2.4.3 或更高版本，更早的版本会把它当作普通消息发送。技能以其文件夹名称调用。"
+zh-Hant = "需要 OpenCode 2.4.3 或更新版本，更早的版本會把它當作一般訊息傳送。技能以其資料夾名稱呼叫。"
+
+[opencode_commands.prompt]
+en = "Run a prompt from an MCP server"
+zh-Hans = "运行 MCP 服务器提供的提示词"
+zh-Hant = "執行 MCP 伺服器提供的提示詞"
+
+[opencode_commands.prompt_about]
+en = "It appears once the server is connected. Arguments go by their order; put quotes around one with spaces."
+zh-Hans = "服务器连接后才会出现。参数按顺序对应，含空格的参数请加引号。"
+zh-Hant = "伺服器連線後才會出現。參數依順序對應，含空格的參數請加引號。"
+
+[opencode_commands.skills]
+en = "Pick a skill for the next message"
+zh-Hans = "为下一条消息选择技能"
+zh-Hant = "為下一則訊息選擇技能"
+
+[opencode_commands.skills_about]
+en = "In Tern, type / and the skill's name instead, with OpenCode 2.4.3 or later."
+zh-Hans = "在 Tern 中请直接输入 / 和技能名称，需要 OpenCode 2.4.3 或更高版本。"
+zh-Hant = "在 Tern 中請直接輸入 / 和技能名稱，需要 OpenCode 2.4.3 或更新版本。"
+
+[opencode_commands.mcps]
+en = "See and change the MCP servers"
+zh-Hans = "查看和更改 MCP 服务器"
+zh-Hant = "檢視和變更 MCP 伺服器"
+
+[opencode_commands.mcps_about]
+en = "To sign in to one, run opencode mcp auth and its name in a terminal."
+zh-Hans = "要登录某个服务器，请在终端中运行 opencode mcp auth 加上它的名称。"
+zh-Hant = "要登入某個伺服器，請在終端機中執行 opencode mcp auth 加上它的名稱。"
+
+[opencode_commands.plugins]
+en = "See and change the plugins"
+zh-Hans = "查看和更改插件"
+zh-Hant = "檢視和變更外掛"
+
+[opencode_commands.plugins_about]
+en = "In a terminal, opencode plugin add, list, update and remove do the same."
+zh-Hans = "也可以在终端中使用 opencode plugin add、list、update 和 remove。"
+zh-Hant = "也可以在終端機中使用 opencode plugin add、list、update 和 remove。"
+
+[opencode_commands.connect]
+en = "Connect a provider or add an account"
+zh-Hans = "连接提供商或添加账户"
+zh-Hant = "連線提供者或新增帳戶"
+
+[opencode_commands.connect_about]
+en = "In a terminal, opencode auth login does the same."
+zh-Hans = "也可以在终端中运行 opencode auth login。"
+zh-Hant = "也可以在終端機中執行 opencode auth login。"
+
+[opencode_commands.usage]
+en = "See your usage"
+zh-Hans = "查看用量"
+zh-Hant = "檢視用量"
+
+[opencode_commands.stats]
+en = "See usage statistics over time"
+zh-Hans = "查看一段时间的用量统计"
+zh-Hant = "檢視一段時間的用量統計"
+
+[opencode_commands.stats_about]
+en = "In a terminal, run opencode stats; --days 7 limits it to a week and --cost adds what it cost."
+zh-Hans = "请在终端中运行 opencode stats；--days 7 只看一周，--cost 显示费用。"
+zh-Hant = "請在終端機中執行 opencode stats；--days 7 只看一週，--cost 顯示費用。"
+
+[opencode_commands.settings]
+en = "Open the settings"
+zh-Hans = "打开设置"
+zh-Hant = "開啟設定"
+
+[opencode_commands.settings_about]
+en = "OpenCode's own interface has settings of its own, for its looks and keys. Tern shows those that chats go by."
+zh-Hans = "OpenCode 自带界面有自己的设置，用于外观和按键。Tern 显示的是对话所遵循的设置。"
+zh-Hant = "OpenCode 自帶介面有自己的設定，用於外觀和按鍵。Tern 顯示的是對話所遵循的設定。"
+
+[opencode_commands.editor]
+en = "Write the message in your own editor"
+zh-Hans = "用你的编辑器撰写消息"
+zh-Hant = "用你的編輯器撰寫訊息"
+
+[opencode_commands.editor_about]
+en = "In Tern, press Ctrl+G."
+zh-Hans = "在 Tern 中请按 Ctrl+G。"
+zh-Hant = "在 Tern 中請按 Ctrl+G。"
+
+[opencode_commands.themes]
+en = "Change the colors of OpenCode's interface"
+zh-Hans = "更换 OpenCode 界面的配色"
+zh-Hant = "更換 OpenCode 介面的配色"
+
+[opencode_commands.terminal]
+en = "Open a terminal beside the chat"
+zh-Hans = "在对话旁打开终端"
+zh-Hant = "在對話旁開啟終端機"
+
+[opencode_commands.pair]
+en = "Use OpenCode from a phone or browser"
+zh-Hans = "在手机或浏览器中使用 OpenCode"
+zh-Hant = "在手機或瀏覽器中使用 OpenCode"
+
+[opencode_commands.help]
+en = "See what you can type and do"
+zh-Hans = "查看可以输入和使用的内容"
+zh-Hant = "檢視可以輸入和使用的內容"
+
+[opencode_commands.status]
+en = "See whether the MCP servers are connected"
+zh-Hans = "查看 MCP 服务器是否已连接"
+zh-Hant = "檢視 MCP 伺服器是否已連線"
+
+[opencode_commands.status_about]
+en = "In a terminal, run opencode mcp list."
+zh-Hans = "请在终端中运行 opencode mcp list。"
+zh-Hant = "請在終端機中執行 opencode mcp list。"
+
+[opencode_commands.debug]
+en = "See version, system and session details"
+zh-Hans = "查看版本、系统和会话详情"
+zh-Hant = "檢視版本、系統和工作階段詳情"
+
+[opencode_commands.highlights]
+en = "See what is new in OpenCode"
+zh-Hans = "查看 OpenCode 的新功能"
+zh-Hant = "檢視 OpenCode 的新功能"
+
+[opencode_commands.update]
+en = "Update OpenCode"
+zh-Hans = "更新 OpenCode"
+zh-Hant = "更新 OpenCode"
+
+[opencode_commands.update_about]
+en = "In a terminal, opencode upgrade does the same."
+zh-Hans = "也可以在终端中运行 opencode upgrade。"
+zh-Hant = "也可以在終端機中執行 opencode upgrade。"
+
+[opencode_commands.reload]
+en = "Read the configuration again"
+zh-Hans = "重新读取配置"
+zh-Hant = "重新讀取設定"
+
+[opencode_commands.reload_about]
+en = "Not needed in Tern: OpenCode notices when a configuration file changes."
+zh-Hans = "在 Tern 中无需使用：配置文件更改后，OpenCode 会自动读取。"
+zh-Hant = "在 Tern 中無需使用：設定檔變更後，OpenCode 會自動讀取。"
+
+[opencode_commands.restart]
+en = "Restart OpenCode"
+zh-Hans = "重启 OpenCode"
+zh-Hant = "重新啟動 OpenCode"
+
+[opencode_commands.restart_about]
+en = "Tern restarts this chat's agent and opens the conversation again."
+zh-Hans = "Tern 会重启当前对话的智能体，并重新打开对话。"
+zh-Hant = "Tern 會重新啟動目前對話的智慧代理，並重新開啟對話。"

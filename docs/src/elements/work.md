@@ -1762,13 +1762,18 @@ of rows. Each row has a `control` whose `k` is one of seven kinds.
 | `pages` | array of `{ id, label?, group?, icon?, disabled?, changed? }` | `[]` | Nav rows. Consecutive pages with the same `group` share a group with that heading. `icon` is an [icon name](data.md#icon) (default `sliders`). `disabled` (a reason string) dims the row and becomes its tooltip; it can't be opened, from its nav row or from its search result heading (marked `.off`, with the same tooltip). `changed` (a count above 0) shows a "N changed from default" count. |
 | `page` | string | `""` | Current page id: highlighted in the nav; the header shows `NN · Label` and the label. |
 | `lead` | string | none | A paragraph under the page title. |
+| `labels` | `"written"` | none | Draws the rows' labels as you write them. Without it a Title Case label (`Dark Theme`) is drawn in sentence case (`Dark theme`), which takes the capital off a name too (`Use Codex memories`). |
 | `sections` | array of sections | `[]` | The document's sections (see below). |
 | `query` | string | `""` | Search text. Non-empty (trimmed): the document shows results, grouped by each section's `page` under a page heading, with the matching words of labels and hints in `<mark>`. Tern does not filter: you send only the matching sections, each with its `page`. |
 | `cursor` | integer | none | UTF-16 caret position in the drawn search field; set while your search field has the keys. Without it the field shows the trimmed query, or "Search settings". A `search` child (see Children) replaces the drawn field. |
 | `focus` | string | none | A row id or section id with the focus ring (`.focus`); the page scrolls it into view (sections to the top, rows to the nearest edge). |
 | `editing` | `{ row, option?, draft?, cursor? }` | none | The row you are editing with the keyboard (see Editing). |
 
-A section is `{ id?, title?, page?, rows }`. A section without rows is skipped
+A section is `{ id?, title?, hint?, page?, pin?, rows }`; `hint` is a line about the
+whole section, under its title. `pin = true` on the last one keeps it in sight at the
+page's bottom edge while the page scrolls (`.pf-sec.pin`), for what a change still
+needs, such as a restart; the focus and an open menu scroll to above it. A section
+without rows is skipped
 unless a child is placed after it (see Children). A page with no rows at all shows "Nothing to
 set here"; a search with no hits shows "No settings match …".
 
@@ -1778,6 +1783,7 @@ A row:
 | --- | --- | --- |
 | `id` | string | Required; the row's `data-row` and the `item` of its events. |
 | `label` | string | The label (default the id). |
+| `mono` | boolean | The label is a name as code has it (a variable, a path, a rule): drawn in the code font, as it is written. |
 | `hint` | string | A line under the label. |
 | `warning` | string | A warning icon before the label and the text under it (`.warn`). |
 | `disabled` | string | A reason: shown under the label and as tooltip; the row dims (`.off`) and its controls do nothing. |
@@ -1856,11 +1862,11 @@ plugin block's `event`.
 		</nav>
 		<div class="pf-scroll"><div class="pf-doc [arrive]">
 			<header class="pf-head [pf-found]"><div class="pf-eyebrow mono">01 · Look</div><h1 class="pf-title">Look</h1><p class="pf-lead">…</p></header>
-			<section class="pf-sec" data-sec="theme"><h2 class="pf-sec-t">Theme</h2>
+			<section class="pf-sec" data-sec="theme"><h2 class="pf-sec-t">Theme</h2><p class="pf-sec-h">…</p>
 				<div class="pf-rows">
 					<div class="pf-row [changed] [warn] [off] [editing] [stack] [focus]" data-row="dark">
 						<span class="pf-dot"></span>
-						<div class="pf-lbl"><div class="t">Dark mode</div><div class="h">…</div></div>
+						<div class="pf-lbl"><div class="t [mono]">Dark mode</div><div class="h">…</div></div>
 						<div class="pf-ctl"><button class="pf-reset">Reset</button><button class="pf-sw on" role="switch"><i class="knob"></i></button></div>
 					</div>
 				</div>
@@ -1880,8 +1886,8 @@ plugin block's `event`.
 | Page, rail, sheet | `.pf`, `.pf.rail`, `.pf.sheet` (kit classes, inner, may change) |
 | Nav | `.pf-nav`, `.pf-brand`, `.pf-close`, `.pf-search .q` (`.ph`, `.pf-caret`), `.pf-search.has-field .pf-field`, `.pf-groups`, `.nav-group`, `.nav-head`, `.nav-row` (`.on`, `.off`), `.pf-changed` (inner, may change) |
 | Document | `.pf-scroll`, `.pf-doc` (`.arrive`), `.pf-head` (`.pf-found` for search), `.pf-eyebrow`, `.pf-title`, `.pf-lead`, `.pf-part`, `.pf-part-h` (`.off`), `.pf-part-b`, `.pf-none` (inner, may change) |
-| Sections | `.pf-sec[data-sec='<id>']` (`.focus`), `.pf-sec-t`, `.pf-rows`, `.pf-preview`, `.pf-extra`, `.pf-editor.on` (inner, may change) |
-| Rows | `.pf-row[data-row='<id>']` with `.changed`, `.warn`, `.off`, `.editing`, `.stack` (multi), `.focus`, `.pf-key` (keys); `.pf-dot`, `.pf-lbl .t`, `.pf-lbl .h`, `.pf-warn`, `.pf-why`, `.pf-ctl`, `.pf-reset`, `mark` (inner, may change) |
+| Sections | `.pf-sec[data-sec='<id>']` (`.focus`), `.pf-sec-t`, `.pf-sec-h`, `.pf-rows`, `.pf-preview`, `.pf-extra`, `.pf-editor.on` (inner, may change) |
+| Rows | `.pf-row[data-row='<id>']` with `.changed`, `.warn`, `.off`, `.editing`, `.stack` (multi), `.focus`, `.pf-key` (keys); `.pf-dot`, `.pf-lbl .t` (`.mono`), `.pf-lbl .h`, `.pf-warn`, `.pf-why`, `.pf-ctl`, `.pf-reset`, `mark` (inner, may change) |
 | Controls | `.pf-sw` (`.on`, `.sm`, `.knob`); `.pf-seg > button.on`; `.pf-pop`, `.pf-pick`, `.pf-menu` (`.still`), `.mi` (`.cur`, `.sel`, `.two`), `.pf-check`, `.pf-ml .t`, `.pf-ml .d`; `.pf-step`, `.pf-step .v`; `.pf-in` (`.mono`, `.editing`, `.v`, `.ph`, `.secret`); `.pf-chord .kbd`; `.pf-chips`, `.pf-chip` (`.on`, `.sel`); `.pf-order`, `.pf-oi` (`.on`, `.sel`, `.drag`), `.pf-grip`, `.pf-oi .n` (inner, may change) |
 
 Variables: `--tv-aside` (sheet width), `--sf-zoom`, `--pf-room` (set inline on an

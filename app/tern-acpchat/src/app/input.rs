@@ -12,6 +12,7 @@ use tern_sdk::{Input, Key, wire};
 
 use super::{
 	App, INPUT_ID, Ui,
+	commands::Ran,
 	guard::To,
 	params,
 	requests::{Pending, Request, Sheet, Shown, Waiting},
@@ -25,7 +26,7 @@ use crate::{
 	osc,
 	overlay::{Effect, Outcome, Overlay},
 	overlays::{
-		ask::Ask, auth::Method, completion, link::Link, permission::Permission, picker,
+		ask::Ask, auth::Method, completion, help::Help, link::Link, permission::Permission, picker,
 		plan::PlanSheet, plan_review::Proposal,
 	},
 	paste::PasteStep,
@@ -409,9 +410,7 @@ impl App {
 				let child = self.screen.child.as_ref().map(|(call, _)| call.as_str());
 				view::tools::todo::toggle(&mut self.transcript, child);
 			},
-			Shortcut::Help => {
-				self.local(ui, "help", "");
-			},
+			Shortcut::Help => self.overlays.open(Help),
 		}
 	}
 
@@ -577,7 +576,12 @@ impl App {
 				(dock::Action::Submit, Some(_)) => self.send_aside(),
 				_ => {},
 			},
-			dock::Action::Edit(edit) => self.draft.composer.edit_draft(&edit),
+			dock::Action::Edit(edit) => {
+				let empties = edit.from == 0 && edit.to == edit.len && edit.text.is_empty();
+				if !(std::mem::take(&mut self.draft.returned) && empties) {
+					self.draft.composer.edit_draft(&edit);
+				}
+			},
 			dock::Action::Undo => self.draft.composer.undo(),
 			dock::Action::Send(text)
 				if tern_mentions::wake(&text).is_some() || tern_mentions::is_message(&text) =>
@@ -653,7 +657,10 @@ impl App {
 			let mut whole = self.draft.composer.take();
 			whole.push_str(suffix);
 			self.submit(ui, &whole, delivery);
-		} else if !self.command(ui, &text) {
+			// The window sent the draft with a note of its own, and empties it
+			// there next: not one that came back.
+			self.draft.returned = !suffix.is_empty() && !self.draft.composer.text.is_empty();
+		} else if self.command(ui, &text) == Ran::Not {
 			self.dispatch(ui, Queued {
 				text,
 				attachments: Vec::new(),
@@ -790,6 +797,7 @@ impl App {
 				}
 			},
 			Effect::UpdateAgent => self.update_agent(),
+			Effect::Restart => self.restart_command(),
 			Effect::RenameSession { id, title } => self.rename_session(id, title),
 			Effect::MarkSession { id, change } => self.mark_session(&id, change),
 			Effect::DeleteSession(id) => {
@@ -871,6 +879,7 @@ impl App {
 			Effect::DismissSubagent(call) => self.transcript.dismiss_subagent(&call),
 			Effect::ExportLog => self.export_log(),
 			Effect::Draft(text) => self.draft.composer.set(text, None),
+			Effect::Reference => self.open_reference(""),
 			Effect::Secret(answer) => self.secret_answered(answer),
 			Effect::Copy(text) => {
 				ui.raw(&osc::copy(&text));

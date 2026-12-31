@@ -55,6 +55,7 @@ mod preview;
 mod prompt;
 pub mod quota;
 mod recents;
+mod reference;
 mod report;
 mod search;
 pub mod secrets;

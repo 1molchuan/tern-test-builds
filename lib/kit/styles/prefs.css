@@ -229,6 +229,30 @@
 		letter-spacing: 0;
 		color: var(--t1);
 	}
+	/* what a section is about, between its title and its card */
+	.pf-sec-h {
+		margin: 0 0 10px 2px;
+		padding: 0 16px;
+		max-width: 580px;
+		font-size: 12.5px;
+		line-height: 1.5;
+		color: var(--t3);
+	}
+	.pf-sec-t + .pf-sec-h {
+		margin-top: -4px;
+	}
+	/* a section kept in sight at the page's bottom edge: its card floats over what scrolls under it, under an open menu;
+	   frosted, its text being over the rows' */
+	.pf-sec.pin {
+		position: sticky;
+		bottom: 16px;
+		z-index: 1;
+		> .pf-rows {
+			background: var(--pop-fill);
+			backdrop-filter: glass(frosted);
+			box-shadow: var(--pop-shadow);
+		}
+	}
 	.pf-rows {
 		position: relative;
 		border-radius: 12px;
@@ -265,6 +289,10 @@
 			font-weight: 500;
 			color: var(--t1);
 			overflow-wrap: anywhere;
+			/* a name as code has it */
+			&.mono {
+				font: 450 12.5px/20px var(--mono);
+			}
 		}
 		/* help: the hint's first clause, wrapped (never cut); the rest is the section's footnote and the row's tooltip */
 		.h {
@@ -1440,6 +1468,9 @@
 		.pf-sec-t {
 			padding-left: 12px;
 		}
+		.pf-sec-h {
+			padding: 0 12px;
+		}
 		.pf-row {
 			flex-wrap: wrap;
 			gap: 10px 16px;
@@ -2035,6 +2066,11 @@
 			font-size: 13px;
 			font-weight: 500;
 			color: var(--t3);
+		}
+		.pf-sec-h {
+			margin-bottom: 8px;
+			padding: 0 4px;
+			font-size: 13px;
 		}
 		.pf-row {
 			min-height: 64px;

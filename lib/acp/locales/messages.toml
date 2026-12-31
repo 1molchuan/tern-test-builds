@@ -1058,6 +1058,11 @@ en = "{path} has no room for {key}: a setting above it is not a section"
 zh-Hans = "{path} 中放不下 {key}：它的上级不是一组设置"
 zh-Hant = "{path} 中放不下 {key}：它的上層不是一組設定"
 
+[config.no_list]
+en = "{key} in {path} is not a list"
+zh-Hans = "{path} 中的 {key} 不是列表"
+zh-Hant = "{path} 中的 {key} 不是清單"
+
 [update.unsupported]
 en = "Tern can't update this install of {name}"
 zh-Hans = "Tern 无法更新以这种方式安装的 {name}"
@@ -1077,6 +1082,11 @@ zh-Hant = "先寫名稱，再寫指令或網址，例如：github npx -y some-se
 en = "{name} can't be a name: use letters, digits, - and _"
 zh-Hans = "{name} 不能用作名称：只能用字母、数字、- 和 _"
 zh-Hant = "{name} 不能用作名稱：只能用字母、數字、- 和 _"
+
+[mcp.elsewhere]
+en = "{path} turns it off, not only for you here. Change it there."
+zh-Hans = "{path} 停用了它，影响范围不止当前项目中的你。请在该文件中修改。"
+zh-Hant = "{path} 停用了它，影響範圍不止目前專案中的你。請在該檔案中修改。"
 
 [mcp.taken]
 en = "There is a server named {name} already"

@@ -10,7 +10,7 @@ use stencil_acp::{
 
 use super::{
 	App, COPILOT, Ui, compacts,
-	requests::{Cancel, Pending, Request, withdrawn_error},
+	requests::{Cancel, Pending, Request, Was, withdrawn_error},
 	rewind::Origin,
 	session::is_child,
 	sign_in::{AuthNeed, auth_need, merge_methods},
@@ -278,7 +278,7 @@ impl App {
 			Pending::SetConfig { .. } if self.set_aside(&request.params) => self.option_set(),
 			// A prompt held for the model goes once its thinking level, sent
 			// now, is answered too.
-			Pending::SetConfig { effort } => {
+			Pending::SetConfig { effort, .. } => {
 				self.option_set();
 				if let Ok(r) = serde_json::from_value::<acp::SetSessionConfigOptionResponse>(result) {
 					self.transcript.session.config = r.config_options;
@@ -291,6 +291,7 @@ impl App {
 				if let Some(effort) = effort {
 					self.apply_effort(&effort.0);
 				}
+				self.pay_options();
 				self.keep_choice();
 				self.drain_queue(ui);
 			},
@@ -380,10 +381,27 @@ impl App {
 				if let Some(effort) = effort {
 					self.apply_effort(&effort.0);
 				}
+				self.pay_options();
 				self.keep_choice();
 				self.drain_queue(ui);
 			},
 		}
+	}
+
+	/// The agent did not take the change of an option, shown since it was asked
+	/// for with `params`: it stands where it was `before`, unless a later change
+	/// of it is still out.
+	fn unset(&mut self, before: Option<Was>, params: &Value) {
+		if let Some(was) = before.filter(|_| !self.set_aside(params))
+			&& let Some(Was { id, value, chosen }) = self.requests.hand_back(was)
+		{
+			crate::config::show(&mut self.transcript.session.config, &id, &value);
+			match chosen {
+				Some(chosen) => self.session.chosen.insert(id.to_string(), chosen),
+				None => self.session.chosen.remove(&*id.0),
+			};
+		}
+		self.pay_options();
 	}
 
 	/// Whether `params` are of a session whose conversation is set aside while
@@ -536,8 +554,14 @@ impl App {
 					vec![CardAction::Restart],
 				);
 			},
-			Pending::SetMode(_) | Pending::SetConfig { .. } | Pending::SetLegacyModel { .. } => {
+			Pending::SetConfig { before, .. } => {
 				self.transcript.notice(Tone::Error, err.message);
+				self.unset(before, &request.params);
+				self.drain_queue(ui);
+			},
+			Pending::SetMode(_) | Pending::SetLegacyModel { .. } => {
+				self.transcript.notice(Tone::Error, err.message);
+				self.pay_options();
 				self.drain_queue(ui);
 			},
 			Pending::Steer => {
@@ -643,9 +667,11 @@ impl App {
 			| Pending::ErrandPrompt(what) => {
 				self.errand_failed(what, &withdrawn_error().message);
 			},
-			Pending::SetMode(_) | Pending::SetConfig { .. } | Pending::SetLegacyModel { .. } => {
+			Pending::SetConfig { before, .. } => {
+				self.unset(before, &request.params);
 				self.drain_queue(ui);
 			},
+			Pending::SetMode(_) | Pending::SetLegacyModel { .. } => self.drain_queue(ui),
 			// The sign-in sheet's spinner stops; it stays for another try.
 			Pending::Authenticate => self.overlays.feed(
 				auth::KEY,

@@ -2,19 +2,24 @@
 //! open.
 
 use std::{
+	borrow::Cow,
 	fs, io,
 	path::{Path, PathBuf},
 };
 
 use jiff::Timestamp;
 use serde_json::{Value, json};
-use stencil_acp::{acp, traffic};
+use stencil_acp::{acp, catalog::Source, traffic};
 use tern_sdk::wire;
 
-use super::{App, CLAUDE, LogView, Ui, lists::CODEX, session::Place};
+use super::{
+	App, CLAUDE, LogView, Ui,
+	lists::CODEX,
+	session::{Place, config_pick},
+};
 use crate::{
 	Exit,
-	config::{choices, current_name, levels, select_of},
+	config::{Kind, PERSISTENT, Toggle, choices, current_name, levels, select_of, toggles},
 	export,
 	model::{Entry, Tone},
 	osc,
@@ -25,12 +30,12 @@ use crate::{
 		copy::Copy,
 		delete::Delete,
 		dirs::Dirs,
-		help::Help,
 		picker::Picker,
 		roster::{self, Roster},
 		settings,
 		traffic::Traffic,
 	},
+	reference::{self, Here},
 	view,
 };
 
@@ -77,11 +82,55 @@ const COMMANDS: &[(&str, &str)] = &[
 	("exit", "commands.quit"),
 ];
 
+/// What became of a slash command.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Ran {
+	/// It is none of the chat's.
+	Not,
+	/// The chat did it.
+	Done,
+	/// The chat has no use for this part of what was typed: the message after
+	/// `/new`, or all of a line it can't make out.
+	Left(String),
+}
+
 /// The chat's commands an agent's own of the same name replaces: Copilot adds
 /// and removes folders without reopening the session, and the agent's
 /// changelog is its own. The agent's other commands of the chat's names are
 /// typed `//name`.
 const THEIRS: &[&str] = &["changelog", "add-dir", "remove-dir"];
+
+/// What can follow the chat's own command `name`, as the composer shows it.
+fn args(name: &str) -> Cow<'static, str> {
+	match name {
+		"settings" => stencil_i18n::tr!("args.page"),
+		"help" => stencil_i18n::tr!("args.words"),
+		"btw" => stencil_i18n::tr!("args.question"),
+		"guided-goal" => stencil_i18n::tr!("args.goal"),
+		"rename" => stencil_i18n::tr!("args.name"),
+		"export" => stencil_i18n::tr!("args.file"),
+		"move" | "add-dir" | "remove-dir" => stencil_i18n::tr!("args.folder"),
+		"git" => stencil_i18n::tr!("args.any_folder"),
+		"model" => stencil_i18n::tr!("args.model"),
+		"copy" => "[pick]".into(),
+		"precise" => "[on|off|model]".into(),
+		"secrets" => "[forget $NAME]".into(),
+		_ => Cow::Borrowed(""),
+	}
+}
+
+/// What the command of `toggle` does, in Tern's words for those it knows,
+/// else in the agent's.
+fn about(toggle: &Toggle) -> String {
+	let known = match toggle.command().as_str() {
+		"fast" => stencil_i18n::tr!("commands.fast"),
+		"ultrafast" => stencil_i18n::tr!("commands.ultrafast"),
+		"ultracode" => stencil_i18n::tr!("commands.ultracode"),
+		PERSISTENT => stencil_i18n::tr!("commands.persistent"),
+		_ => return toggle.about.clone().unwrap_or_else(|| toggle.name.clone()),
+	};
+	known.into_owned()
+}
 
 /// The exported log's file name: `<agent>-<UTC yyyymmdd-hhmmss>.jsonl`.
 pub(super) fn log_name(agent: &str, now: Timestamp) -> String {
@@ -126,6 +175,21 @@ pub(super) fn log_text(
 	text
 }
 
+fn owned(words: &[&str]) -> Vec<String> {
+	words.iter().map(|&word| word.to_owned()).collect()
+}
+
+/// `command` of an agent's table as typed `name`, which does `detail`.
+fn documented(name: &str, command: &reference::Command, detail: String) -> Command {
+	Command {
+		name: name.to_owned(),
+		detail,
+		value: None,
+		args: command.args.to_owned(),
+		words: owned(&reference::words(command.args)),
+	}
+}
+
 /// Writes `text` to `path`, creating its directory.
 fn write_log(path: &Path, text: &str) -> io::Result<()> {
 	if let Some(dir) = path.parent() {
@@ -135,27 +199,65 @@ fn write_log(path: &Path, text: &str) -> io::Result<()> {
 }
 
 impl App {
-	/// A local slash command; false when `name` isn't one (it goes to the
-	/// agent as prompt text).
-	pub(super) fn local(&mut self, ui: &mut Ui, name: &str, arg: &str) -> bool {
+	/// A local slash command; what is none goes to the agent as prompt text.
+	pub(super) fn local(&mut self, ui: &mut Ui, name: &str, arg: &str) -> Ran {
 		if THEIRS.contains(&name) && self.agent_has(name) {
-			return false;
+			return Ran::Not;
+		}
+		let whole = || Ran::Left(format!("/{name} {arg}"));
+		// The message that can follow is the user's to send.
+		let message = || {
+			if arg.is_empty() {
+				Ran::Done
+			} else {
+				Ran::Left(arg.to_owned())
+			}
+		};
+		if matches!(name, "model" | "effort" | "mode" | "config") && self.no_session_yet() {
+			return if arg.is_empty() { Ran::Done } else { whole() };
 		}
 		match name {
 			"agent" => self.overlays.open(Picker::agents(&self.launch)),
 			"model" if arg.is_empty() => self.open_model(),
-			"model" => self.apply_model(arg),
+			"model" if self.apply_model(arg) => {},
+			"model" => return whole(),
 			"effort" if arg.is_empty() => self.open_effort(),
-			"effort" => self.apply_effort(arg),
+			"effort" => {
+				// As Claude Code takes it: `/effort ultracode`, `/effort ultracode
+				// off`.
+				let (mode, word) = arg.split_once(char::is_whitespace).unwrap_or((arg, "on"));
+				let config = &self.transcript.session.config;
+				let category = acp::SessionConfigOptionCategory::ThoughtLevel;
+				let level = config_pick(config, &category, arg).is_some();
+				let mut toggles = toggles(config).into_iter();
+				if !level && toggles.any(|t| t.kind == Kind::Mode && !t.plain && t.command() == mode) {
+					return match self.switch(mode, word) {
+						Ran::Left(_) => whole(),
+						ran => ran,
+					};
+				}
+				if !self.apply_effort(arg) {
+					return whole();
+				}
+			},
 			"mode" if arg.is_empty() => self.open_mode(),
-			"mode" => self.apply_mode(arg),
-			"setting" if self.agent_has(name) => return false,
+			"mode" if self.apply_mode(arg) => {},
+			"mode" => return whole(),
+			"setting" if self.agent_has(name) => return Ran::Not,
 			"settings" | "setting" => {
 				self.look_version();
 				let update = self.updates.state.clone();
-				if let Some(page) = settings::Settings::new(&self.launch, self.setting_rows(), update) {
+				let models = settings::models(&self.transcript.session.config);
+				let places = settings::Places::of(&self.launch);
+				let rows = self.setting_rows();
+				if let Some(mut page) =
+					settings::Settings::new(&self.launch, places, rows, models, update)
+				{
+					if !arg.is_empty() {
+						page.show(arg);
+					}
 					self.overlays.open(page);
-				} else {
+				} else if !self.no_session_yet() {
 					self.hint(stencil_i18n::tr!(
 						"app_commands.has_no_settings_to_change",
 						agent = self.name()
@@ -182,11 +284,15 @@ impl App {
 					self.cancel_turn(ui);
 				}
 				self.new_session();
+				return message();
 			},
 			"sessions" => {
 				self.hint(stencil_i18n::tr!("app_commands.can_t_list_sessions", agent = self.name()));
 			},
-			"fork" => self.fork(),
+			"fork" => {
+				self.fork();
+				return message();
+			},
 			"rewind" => self.open_rewind(None),
 			"retry" => {
 				let last = self
@@ -200,6 +306,7 @@ impl App {
 						self.hint(stencil_i18n::tr!("app_commands.nothing_to_retry"));
 					},
 				}
+				return message();
 			},
 			"plan-review" => self.review_plan(),
 			"btw" => self.ask_aside(arg),
@@ -280,16 +387,57 @@ impl App {
 			"logout" => {
 				self.hint(stencil_i18n::tr!("app_commands.can_t_sign_out", agent = self.name()));
 			},
-			"help" => {
-				let theirs = self.agent_commands();
-				self
-					.overlays
-					.open(Help::new(self.local_commands(), self.name(), theirs));
-			},
+			"help" => self.open_reference(arg),
 			"quit" | "exit" => self.leave.exit = Some(Exit::Quit(0)),
-			_ => return false,
+			_ => return self.switch(name, arg),
 		}
-		true
+		Ran::Done
+	}
+
+	/// Whether no session is open yet, which a hint says then: what there is
+	/// to choose comes with it.
+	pub(super) fn no_session_yet(&mut self) -> bool {
+		let none = self.session.id.is_none();
+		if none {
+			self.hint(stencil_i18n::tr!("app_commands.no_session"));
+		}
+		none
+	}
+
+	/// The command of one of the agent's switches (`/fast`, `/ultrafast`,
+	/// `/ultracode`): turns it `on` or `off`, or without a word the other way.
+	fn switch(&mut self, name: &str, arg: &str) -> Ran {
+		let toggles = toggles(&self.transcript.session.config);
+		let mut named = toggles.iter().filter(|toggle| !toggle.plain);
+		let Some(toggle) = named.find(|toggle| toggle.command().eq_ignore_ascii_case(name)) else {
+			return Ran::Not;
+		};
+		let on = match arg.trim().to_ascii_lowercase().as_str() {
+			"" => !toggle.on,
+			"on" => true,
+			"off" => false,
+			_ => {
+				self.hint(stencil_i18n::tr!("app_commands.on_or_off", command = format!("/{name}")));
+				return Ran::Left(format!("/{name} {arg}"));
+			},
+		};
+		if let Some(value) = toggle.turn(on, &toggles) {
+			self.set_config(toggle.option.clone(), value);
+		} else {
+			let state = super::picker_toggle(toggle.on);
+			self.hint(format!("{}: {state}", toggle.name));
+		}
+		Ran::Done
+	}
+
+	/// The commands of the agent's switches, with what they do and whether
+	/// they are on.
+	fn switch_commands(&self) -> Vec<(String, String, bool)> {
+		toggles(&self.transcript.session.config)
+			.iter()
+			.filter(|toggle| !toggle.plain)
+			.map(|toggle| (toggle.command(), about(toggle), toggle.on))
+			.collect()
 	}
 
 	/// The local commands this agent supports.
@@ -310,7 +458,9 @@ impl App {
 		let goals = self.has_goals();
 		let git = self.launch.open_git.is_some();
 		let files = settings::configures(&self.launch);
-		COMMANDS
+		let switches = self.switch_commands();
+		let switches = switches.into_iter().map(|(name, detail, _)| (name, detail));
+		let mut commands: Vec<(String, String)> = COMMANDS
 			.iter()
 			.filter(|(name, _)| match *name {
 				"settings" => {
@@ -342,7 +492,24 @@ impl App {
 				};
 				(name.to_owned(), stencil_i18n::tr!(detail).into_owned())
 			})
-			.collect()
+			.collect();
+		// Beside the model and the level.
+		let at = commands
+			.iter()
+			.position(|(name, _)| name == "mode")
+			.unwrap_or(commands.len());
+		commands.splice(at..at, switches);
+		commands
+	}
+
+	/// `/help [WORDS]`: what can be typed here, on what `words` find.
+	pub(super) fn open_reference(&mut self, words: &str) {
+		let (ours, theirs) = (self.our_commands(), self.their_commands());
+		let agent = &self.launch.agent;
+		let open = self.session.id.is_some();
+		self
+			.overlays
+			.open(Picker::commands(agent, &ours, &theirs, open, words));
 	}
 
 	/// Whether `/changelog` is the chat's: the agent publishes release notes
@@ -353,8 +520,20 @@ impl App {
 
 	/// Whether the agent has a command `name` of its own.
 	pub(super) fn agent_has(&self, name: &str) -> bool {
-		let commands = &self.transcript.session.commands;
-		commands.iter().any(|c| c.name == name)
+		self.told().any(|told| told == name)
+	}
+
+	/// The names of the commands the agent told the chat of.
+	pub(super) fn told(&self) -> impl Iterator<Item = &str> {
+		let commands = self.transcript.session.commands.iter();
+		commands.map(|command| command.name.as_str())
+	}
+
+	/// Whether `/name` is the chat's own, whatever the agent has of that name.
+	pub(super) fn covers(&self, name: &str) -> bool {
+		!THEIRS.contains(&name)
+			&& (COMMANDS.iter().any(|(ours, _)| *ours == name)
+				|| self.switch_commands().iter().any(|(ours, ..)| ours == name))
 	}
 
 	/// Whether sessions of this agent reach folders besides their own.
@@ -366,11 +545,12 @@ impl App {
 	}
 
 	/// The text the agent gets for `text`: `//name` is its own command
-	/// `/name`, which the chat's of that name hides.
+	/// `/name`, which the chat's of that name hides or its table says is no use
+	/// here ([`App::stand_in`]).
 	pub(super) fn to_agent<'a>(&self, text: &'a str) -> &'a str {
 		let own = text.strip_prefix("//").is_some_and(|rest| {
 			let name = rest.split(char::is_whitespace).next().unwrap_or(rest);
-			self.agent_has(name)
+			self.agent_has(name) || reference::find(self.table(), &format!("/{name}")).is_some()
 		});
 		if own { &text[1..] } else { text }
 	}
@@ -384,23 +564,153 @@ impl App {
 			.commands
 			.iter()
 			.map(|c| {
-				let name = c.name.as_str();
-				let hidden = COMMANDS.iter().any(|(ours, _)| *ours == name) && !THEIRS.contains(&name);
-				let name = if hidden {
-					format!("/{name}")
-				} else {
-					name.to_owned()
-				};
-				(name, c.description.clone())
+				let hides = if self.covers(&c.name) { "/" } else { "" };
+				(format!("{hides}{}", c.name), c.description.clone())
 			})
 			.collect()
 	}
 
-	/// Local and agent commands with their current values for completion.
+	/// What `/` completes to: the chat's commands, those the agent told of, and
+	/// those of its own interface that work here all the same.
 	pub(super) fn all_commands(&self) -> Vec<Command> {
+		let mut commands = self.our_commands();
+		commands.extend(self.their_commands());
+		let agent = self.table();
+		for command in reference::commands(agent) {
+			let Some(name) = command.name.strip_prefix('/') else {
+				continue;
+			};
+			if matches!(command.here, Here::Tern(_) | Here::Untold)
+				&& !command.told(commands.iter().map(|known| known.name.as_str()))
+			{
+				let detail = reference::summary(agent, command).into_owned();
+				commands.push(documented(name, command, detail));
+			}
+		}
+		commands
+	}
+
+	/// What the draft's `/` completes to: [`Self::all_commands`] and the one it
+	/// names besides, as Enter goes by what is typed, not by what is like it.
+	pub(super) fn completions(&self) -> Vec<Command> {
+		let Some(line) = self.draft.composer.text.strip_prefix('/') else {
+			return Vec::new();
+		};
+		let name = line.split(char::is_whitespace).next().unwrap_or(line);
+		let mut commands = self.all_commands();
+		if !commands.iter().any(|command| command.name == name) {
+			commands.extend(self.unlisted(name));
+		}
+		commands
+	}
+
+	/// The command `name` where [`Self::all_commands`] has it under another
+	/// name, or not, as it does nothing here: then with why.
+	fn unlisted(&self, name: &str) -> Option<Command> {
+		let agent = self.table();
+		if let Some(command) = reference::find(agent, &format!("/{name}")) {
+			let refusal = command.refusal(self.name(), self.told());
+			let detail = refusal.unwrap_or_else(|| reference::summary(agent, command).into_owned());
+			return Some(documented(name, command, detail));
+		}
+		let ours = if name == "setting" { "settings" } else { name };
+		let (_, detail) = COMMANDS.iter().find(|(known, _)| *known == ours)?;
+		let detail = stencil_i18n::tr!(*detail).into_owned();
+		Some(Command { name: name.to_owned(), detail, ..Command::default() })
+	}
+
+	/// The agent whose table of commands ([`reference`]) holds here: the
+	/// built-in one, not another under its id.
+	pub(super) fn table(&self) -> &str {
+		let agent = &self.launch.agent;
+		if agent.source == Source::BuiltIn {
+			&agent.id
+		} else {
+			""
+		}
+	}
+
+	/// The agent's commands, but those the chat's own of the name do as well.
+	/// What the ones Tern knows do is told in the user's language.
+	fn their_commands(&self) -> Vec<Command> {
+		let agent = self.table();
+		let english = stencil_i18n::active_locale() == stencil_i18n::Locale::EN;
+		let told = &self.transcript.session.commands;
+		let commands = self.agent_commands().into_iter().zip(told);
+		commands
+			.filter_map(|((name, detail), told)| {
+				let known = reference::find(agent, &format!("/{}", told.name));
+				let hidden = name.starts_with('/');
+				let ours = |line: &str| !line.starts_with("//");
+				if known.is_some_and(|command| match command.here {
+					Here::Tern(line) => hidden && ours(line),
+					here => here == Here::Gone,
+				}) {
+					return None;
+				}
+				let hint = match &told.input {
+					Some(acp::AvailableCommandInput::Unstructured(input)) => input.hint.trim(),
+					_ => "",
+				};
+				let documented = known.map_or("", |command| command.args);
+				let args = if hint.is_empty() { documented } else { hint };
+				let words = match reference::words(args) {
+					words if words.is_empty() => reference::words(documented),
+					words => words,
+				};
+				Some(Command {
+					name,
+					detail: known
+						.filter(|_| !english || detail.is_empty())
+						.map_or(detail, |command| reference::summary(agent, command).into_owned()),
+					value: None,
+					args: args.to_owned(),
+					words: owned(&words),
+				})
+			})
+			.collect()
+	}
+
+	/// The words that can follow the chat's own command `name`, the session's
+	/// among them.
+	fn words(&self, name: &str) -> Vec<String> {
+		let config = &self.transcript.session.config;
+		let values = |category| {
+			select_of(config, &category).map_or_default(|(_, select)| {
+				let values = choices(select).into_iter();
+				values.map(|choice| choice.value.0.to_string()).collect()
+			})
+		};
+		match name {
+			"effort" => {
+				let mut levels: Vec<String> = values(acp::SessionConfigOptionCategory::ThoughtLevel);
+				let modes = toggles(config).into_iter();
+				let modes = modes.filter(|toggle| toggle.kind == Kind::Mode && !toggle.plain);
+				for mode in modes.map(|toggle| toggle.command()) {
+					if !levels.contains(&mode) {
+						levels.push(mode);
+					}
+				}
+				levels
+			},
+			"mode" => match &self.session.modes {
+				Some(modes) => modes
+					.available_modes
+					.iter()
+					.map(|mode| mode.id.0.to_string())
+					.collect(),
+				None => values(acp::SessionConfigOptionCategory::Mode),
+			},
+			name => owned(&reference::words(&args(name))),
+		}
+	}
+
+	/// Local commands with their current values.
+	fn our_commands(&self) -> Vec<Command> {
 		let config = &self.transcript.session.config;
 		let set = |category| select_of(config, &category).and_then(|(_, s)| current_name(s));
 		let on_off = |on: bool| super::picker_toggle(on);
+		let switches = self.switch_commands();
 		let value = |name: &str| match name {
 			"model" => self.active_model().map(str::to_owned),
 			"mode" => self.active_mode().map(str::to_owned),
@@ -416,19 +726,25 @@ impl App {
 				.as_ref()
 				.filter(|usage| !self.transcript.session.outdated && usage.size > 0)
 				.map(|usage| format!("{} / {}", view::compact(usage.used), view::compact(usage.size))),
-			_ => None,
+			_ => switches
+				.iter()
+				.find(|(switch, ..)| switch == name)
+				.map(|(.., on)| on_off(*on)),
 		};
-		let mut commands = self.local_commands();
-		let ours = commands.len();
-		commands.extend(self.agent_commands());
+		let commands = self.local_commands().into_iter();
 		commands
-			.into_iter()
-			.enumerate()
-			.map(|(at, (name, detail))| Command {
-				// The agent's own of the same name says nothing of the chat's.
-				value: (at < ours).then(|| value(&name)).flatten(),
-				name,
-				detail,
+			.map(|(name, detail)| {
+				let switch = switches.iter().any(|(switch, ..)| *switch == name);
+				let words = if switch {
+					owned(&["on", "off"])
+				} else {
+					self.words(&name)
+				};
+				let args = match args(&name) {
+					args if args.is_empty() && !words.is_empty() => format!("[{}]", words.join("|")),
+					args => args.into_owned(),
+				};
+				Command { value: value(&name), name, detail, args, words }
 			})
 			.collect()
 	}
@@ -620,7 +936,7 @@ impl App {
 	/// `/restart`: the agent starts anew, reading its settings, skills and
 	/// tools again, and the session reopens. Not while a turn runs: it would
 	/// be lost.
-	fn restart_command(&mut self) {
+	pub(super) fn restart_command(&mut self) {
 		if self.prompts.turn.is_some() {
 			self.hint(stencil_i18n::tr!("app_rewind.stop_the_turn_first"));
 		} else if self.agent.install.is_some() {
@@ -742,7 +1058,7 @@ impl App {
 	fn open_effort(&mut self) {
 		let config = &self.transcript.session.config;
 		let picker = select_of(config, &acp::SessionConfigOptionCategory::ThoughtLevel)
-			.and_then(|(option, _)| Picker::values(option));
+			.and_then(|(option, _)| Picker::levels(option, &toggles(config)));
 		match picker {
 			Some(picker) => self.overlays.open(picker),
 			None => {
@@ -849,7 +1165,7 @@ pub(super) fn next_mode(
 }
 
 /// The select option of `category` in `config` and its value after the
-/// current one, wrapping; `None` without one.
+/// current one, wrapping, but never [`PERSISTENT`]; `None` without one.
 pub(super) fn next_value(
 	config: &[acp::SessionConfigOption],
 	category: &acp::SessionConfigOptionCategory,
@@ -859,6 +1175,7 @@ pub(super) fn next_value(
 	let at = values
 		.iter()
 		.position(|v| v.value == select.current_value)?;
-	let next = values.get((at + 1) % values.len())?;
+	let mut after = values.iter().cycle().skip(at + 1).take(values.len());
+	let next = after.find(|v| &*v.value.0 != PERSISTENT)?;
 	Some((option.id.clone(), next.value.clone()))
 }

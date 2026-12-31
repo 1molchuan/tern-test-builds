@@ -2890,14 +2890,16 @@ pub type Set<S, T> = fn(&mut S, T);
 pub type Footnote = fn(bool) -> Cow<'static, str>;
 
 /// Builds a titled section (detached), leaving its contents to the caller.
-pub fn section_frame(ui: &mut Document, title: &str) -> NodeId {
+pub fn section_frame(ui: &mut Document, title: &str, hint: &str) -> NodeId {
 	let section = ui.create(Tag::Section);
 	ui.add_class(section, "pf-sec");
-	if !title.is_empty() {
-		let heading = ui.create(Tag::H2);
-		ui.add_class(heading, "pf-sec-t");
-		ui.append_text(heading, title);
-		ui.append(section, heading);
+	for (tag, class, text) in [(Tag::H2, "pf-sec-t", title), (Tag::P, "pf-sec-h", hint)] {
+		if !text.is_empty() {
+			let part = ui.create(tag);
+			ui.add_class(part, class);
+			ui.append_text(part, text);
+			ui.append(section, part);
+		}
 	}
 	section
 }

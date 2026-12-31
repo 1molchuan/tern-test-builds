@@ -469,7 +469,10 @@ impl App {
 	fn open_judges(&mut self) {
 		let models = self.judges();
 		if models.is_empty() {
-			self.hint(stencil_i18n::tr!("app_commands.offers_no_model_choice", agent = self.name()));
+			if !self.no_session_yet() {
+				self
+					.hint(stencil_i18n::tr!("app_commands.offers_no_model_choice", agent = self.name()));
+			}
 			return;
 		}
 		let picked = self.precise.model().and_then(|judge| {

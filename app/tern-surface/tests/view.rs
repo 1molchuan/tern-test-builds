@@ -8062,6 +8062,52 @@ fn a_settings_window_reveals_a_focused_section_below_its_pinned_heading() {
 }
 
 #[test]
+fn a_menu_opens_in_sight_above_the_section_pinned_to_the_page() {
+	let mut pane = Pane::new();
+	pane.window_settings = true;
+	pane.app.ui.set_viewport(1200.0, 700.0, 1.0);
+	let options = json!([{"value": "a"}, {"value": "b"}, {"value": "c"}, {"value": "d"}]);
+	let rows: Vec<Value> = (0..30)
+		.map(|i| {
+			json!({"id": format!("r{i}"), "label": format!("Row {i}"),
+				"control": {"k": "choice", "style": "menu", "value": "a", "options": options}})
+		})
+		.collect();
+	pane.frame(json!([["add", "layer", "s1", null, {"id": "layer", "k": "col", "c": [
+		{"id": "pf", "k": "prefs", "p": {
+			"title": "Settings", "page": "a", "pages": [{"id": "a"}, {"id": "b"}],
+			"sections": [
+				{"id": "rows", "rows": rows},
+				{"id": "bar", "pin": true, "rows": [{"id": "restart", "label": "Restart"}]},
+			],
+		}},
+	]}]]));
+	for _ in 0..3 {
+		pane.sync();
+	}
+	pane.pass(1000.0);
+	let bar = classed_under(&pane, "pf", "pin");
+	let rect = |pane: &mut Pane, el| pane.app.ui.rect(el).raw();
+	let top = rect(&mut pane, bar).y;
+	// The last row in sight above the bar, whose menu would hang over it.
+	let row = (0..30)
+		.map(|i| format!("r{i}"))
+		.rfind(|id| {
+			let row = all(&pane, &format!("[data-row={id}]"))[0];
+			let row = rect(&mut pane, row);
+			row.y + row.h < top
+		})
+		.expect("a row in sight");
+	pane.frame(json!([["set", "pf", {"focus": row, "editing": {"row": row, "option": "a"}}]]));
+	pane.sync();
+	pane.pass(1000.0);
+	let menu = classed_under(&pane, "pf", "pf-menu");
+	let (menu, bar) = (rect(&mut pane, menu), rect(&mut pane, bar));
+	assert!(menu.h > 100.0, "{menu:?}");
+	assert!(menu.y + menu.h <= bar.y, "{menu:?} over the bar {bar:?}");
+}
+
+#[test]
 fn the_markdown_composer_hides_syntax_away_from_the_caret_and_keeps_every_byte() {
 	let mut pane = Pane::new();
 	pane.markdown = true;
@@ -21205,6 +21251,50 @@ fn prefs_draws_untitled_sections_and_no_navigation_for_a_single_page() {
 }
 
 #[test]
+fn prefs_draws_code_names_as_written_and_a_sections_hint_under_its_title() {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "pf", "k": "prefs", "p": {
+		"page": "rules", "pages": [{"id": "rules"}], "sections": [
+			{"id": "allow", "title": "Allowed", "hint": "Run unasked.", "rows": [
+				{"id": "a", "label": "Bash(git Push Origin)", "mono": true},
+				{"id": "b", "label": "Color Theme"},
+			]},
+			{"id": "bare", "rows": [{"id": "c", "label": "Plain"}]},
+		]
+	}})]);
+	let texts = |css: &str| -> Vec<String> {
+		let els = all(&pane, css);
+		els.into_iter()
+			.map(|el| pane.app.ui.text_content(el))
+			.collect()
+	};
+	assert_eq!(texts(".pf-lbl .t"), ["Bash(git Push Origin)", "Color theme", "Plain"]);
+	assert_eq!(texts(".pf-lbl .t.mono"), ["Bash(git Push Origin)"]);
+	assert_eq!(texts(".pf-sec-h"), ["Run unasked."]);
+}
+
+#[test]
+fn prefs_draws_labels_in_sentence_case_unless_the_page_wants_them_as_written() {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "pf", "k": "prefs", "p": {
+		"page": "look", "pages": [{"id": "look"}], "sections": [{"id": "s", "rows": [
+			{"id": "a", "label": "Dark Theme", "control": {"k": "switch", "on": true}},
+			{"id": "b", "label": "Use Codex memories"},
+		]}]
+	}})]);
+	let labels = |pane: &Pane| -> Vec<String> {
+		let els = all(pane, ".pf-lbl .t");
+		els.into_iter()
+			.map(|el| pane.app.ui.text_content(el))
+			.collect()
+	};
+	assert_eq!(labels(&pane), ["Dark theme", "Use codex memories"]);
+	pane.frame(json!([["set", "pf", {"labels": "written"}]]));
+	pane.sync();
+	assert_eq!(labels(&pane), ["Dark Theme", "Use Codex memories"]);
+}
+
+#[test]
 fn prefs_keeps_the_search_field_when_switching_between_window_and_phone() {
 	let mut pane = Pane::new();
 	pane.main(&[json!({"id":"pf", "k":"prefs", "p":{"page":"settings"}, "c":[
@@ -21653,6 +21743,104 @@ fn a_slider_drag_ends_when_its_steps_are_replaced() {
 		settle_model_sheet(&mut pane);
 		assert_eq!(only_text(&pane, ".pk-lv-name"), "low", "{next}");
 	}
+}
+
+/// Two speeds of one set, the first on, and a switch.
+fn speeds() -> Value {
+	json!([
+		{"id": "speed=off", "label": "Standard", "set": "speed", "on": true},
+		{"id": "speed=fast", "label": "Fast", "set": "speed", "icon": "bolt"},
+		{"id": "deep", "label": "Deep"},
+	])
+}
+
+#[test]
+fn a_pickers_toggles_end_its_slider_row_and_send_their_id() {
+	fn rect(pane: &mut Pane, css: &str) -> gfx::Rect {
+		let el = all(pane, css)[0];
+		pane.app.ui.rect(el).raw()
+	}
+	let labels = |pane: &Pane, css: &str| -> Vec<String> {
+		let els = all(pane, css);
+		els.into_iter()
+			.map(|el| pane.app.ui.text_content(el))
+			.collect()
+	};
+	let mut pane = model_sheet(3, &thinking(&["low", "high"]));
+	assert_eq!(rect(&mut pane, ".pk-toggles").h, 0.0);
+	pane.frame(json!([["set", "pk", {"toggles": speeds()}]]));
+	settle_model_sheet(&mut pane);
+	let slider = rect(&mut pane, ".pk-lv-track");
+	let row = rect(&mut pane, ".pk-toggles");
+	assert!((slider.center().y - row.center().y).abs() < 1.0, "{slider:?} {row:?}");
+	assert!(slider.right() < row.x, "{slider:?} {row:?}");
+	assert_eq!(labels(&pane, ".pk-tset"), ["StandardFast", "Deep"]);
+	assert_eq!(labels(&pane, ".pk-toggle.on"), ["Standard"]);
+
+	// A press sends the id; what is on stays the program's.
+	pane.events();
+	let buttons = all(&pane, ".pk-toggle");
+	for (at, id) in [(1, "speed=fast"), (2, "deep")] {
+		pane.click(buttons[at]);
+		pane.sync();
+		assert_eq!(pane.events(), [
+			json!({"ev": "action", "id": "pk", "act": "toggle", "value": id, "sf": "s1"})
+		]);
+	}
+	assert_eq!(labels(&pane, ".pk-toggle.on"), ["Standard"]);
+	let mut on = speeds();
+	on[0]["on"] = json!(false);
+	on[1]["on"] = json!(true);
+	on[2]["on"] = json!(true);
+	on[2]["disabled"] = json!("Not on this model");
+	pane.frame(json!([["set", "pk", {"toggles": on}]]));
+	settle_model_sheet(&mut pane);
+	assert_eq!(all(&pane, ".pk-toggle"), buttons, "the buttons stay");
+	assert_eq!(labels(&pane, ".pk-toggle.on"), ["Fast", "Deep"]);
+	pane.click(buttons[2]);
+	pane.sync();
+	assert!(pane.events().is_empty(), "a disabled toggle sends nothing");
+
+	// Without a slider they have the row to themselves, without either it goes.
+	pane.frame(json!([["set", "pk", {"level": {"steps": []}}]]));
+	settle_model_sheet(&mut pane);
+	assert!(rect(&mut pane, ".pk-toggles").h > 0.0);
+	assert_eq!(rect(&mut pane, ".pk-lv-track").h, 0.0);
+	pane.frame(json!([["set", "pk", {"toggles": null}]]));
+	settle_model_sheet(&mut pane);
+	assert_eq!(rect(&mut pane, ".pk-level").h, 0.0);
+}
+
+#[test]
+fn a_press_on_a_pickers_toggle_leaves_the_keys_where_they_are() {
+	let mut pane = model_sheet(3, &thinking(&["low", "high"]));
+	pane.frame(json!([["set", "pk", {"toggles": speeds()}]]));
+	settle_model_sheet(&mut pane);
+	// The host's field, which keeps a phone's keyboard open.
+	let ui = &mut pane.app.ui;
+	let field = ui.create(Tag::Textarea);
+	let body = ui.body();
+	ui.append(body, field);
+	ui.focus(field);
+	let fast = all(&pane, ".pk-toggle")[1];
+	pane.click(fast);
+	assert_eq!(pane.app.ui.focused(), Some(field));
+}
+
+#[test]
+fn a_pickers_toggles_go_under_a_slider_too_narrow_beside_them() {
+	let mut pane = model_sheet(3, &thinking(&["low", "high"]));
+	pane.app.ui.set_viewport(420.0, 700.0, 1.0);
+	pane.frame(json!([["set", "pk", {"toggles": speeds()}]]));
+	settle_model_sheet(&mut pane);
+	let mut rect = |css: &str| {
+		let el = all(&pane, css)[0];
+		pane.app.ui.rect(el).raw()
+	};
+	let (slider, toggles, row) = (rect(".pk-lv-track"), rect(".pk-toggles"), rect(".pk-level"));
+	assert!(toggles.y > slider.bottom(), "{slider:?} {toggles:?}");
+	assert!(toggles.right() <= row.right() && toggles.x >= row.x, "{toggles:?} {row:?}");
+	assert!(row.bottom() <= rect(".pk-sheet").bottom() + 0.5, "the sheet grew by them");
 }
 
 #[test]

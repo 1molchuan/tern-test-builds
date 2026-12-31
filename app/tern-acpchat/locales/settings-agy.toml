@@ -1,0 +1,184 @@
+[agy.page_models]
+en = "Models & usage"
+zh-Hans = "模型与用量"
+zh-Hant = "模型與用量"
+
+[agy.page_sandbox]
+en = "Sandbox & files"
+zh-Hans = "沙盒与文件访问"
+zh-Hant = "沙盒與檔案存取"
+
+[agy.page_account]
+en = "Account"
+zh-Hans = "账户"
+zh-Hant = "帳戶"
+
+[agy.k_model_about]
+en = "What new chats start with: the name in the CLI's own model menu, with the level in brackets (Low, Medium, High or XHigh). A name your account doesn't have is passed over."
+zh-Hans = "新对话使用的模型：填写 CLI 模型菜单中的名称，并在括号里注明强度（Low、Medium、High 或 XHigh）。账户没有的名称会被忽略。"
+zh-Hant = "新對話使用的模型：填寫 CLI 模型選單中的名稱，並在括號裡註明強度（Low、Medium、High 或 XHigh）。帳戶沒有的名稱會被忽略。"
+
+[agy.k_overage]
+en = "Use AI credits"
+zh-Hans = "使用 AI 点数"
+zh-Hant = "使用 AI 點數"
+
+[agy.k_overage_about]
+en = "Go on with your AI credits once the plan's quota is used up. For personal Google AI Pro and Ultra plans that are paid."
+zh-Hans = "套餐额度用完后继续使用你的 AI 点数。适用于付费的个人 Google AI Pro 和 Ultra 套餐。"
+zh-Hant = "方案額度用完後繼續使用你的 AI 點數。適用於付費的個人 Google AI Pro 和 Ultra 方案。"
+
+[agy.risk_overage]
+en = "Spends credits without asking you first"
+zh-Hans = "会直接消耗点数，不再询问你"
+zh-Hant = "會直接消耗點數，不再詢問你"
+
+[agy.page_permissions_about]
+en = "The mode menu of a chat decides on file edits. In Auto mode it decides on commands too, unless Tool permission is Strict or Always proceed."
+zh-Hans = "是否自动接受文件修改由对话的模式菜单决定。在自动模式下，命令也由它决定，除非“工具权限”设为“严格”或“始终执行”。"
+zh-Hant = "是否自動接受檔案修改由對話的模式選單決定。在自動模式下，指令也由它決定，除非「工具權限」設為「嚴格」或「一律執行」。"
+
+[agy.k_tool_permission]
+en = "Tool permission"
+zh-Hans = "工具权限"
+zh-Hant = "工具權限"
+
+[agy.k_tool_permission_about]
+en = "When the agent asks before it runs commands, reads web pages or calls MCP tools."
+zh-Hans = "智能体在运行命令、读取网页或调用 MCP 工具之前，何时需要询问你。"
+zh-Hant = "智慧代理在執行指令、讀取網頁或呼叫 MCP 工具之前，何時需要詢問你。"
+
+[agy.v_request_review]
+en = "Request review"
+zh-Hans = "请求审核"
+zh-Hant = "請求審核"
+
+[agy.v_request_review_about]
+en = "Asks, unless an allow rule covers it"
+zh-Hans = "每次询问，除非有允许规则"
+zh-Hant = "每次詢問，除非有允許規則"
+
+[agy.v_sandbox_proceed]
+en = "Proceed in sandbox"
+zh-Hans = "沙盒内执行"
+zh-Hant = "沙盒內執行"
+
+[agy.v_sandbox_proceed_about]
+en = "Commands in the sandbox don't ask. Needs Sandbox mode on"
+zh-Hans = "沙盒内的命令不询问，需要打开沙盒模式"
+zh-Hant = "沙盒內的指令不詢問，需要開啟沙盒模式"
+
+[agy.v_always_proceed]
+en = "Always proceed"
+zh-Hans = "始终执行"
+zh-Hant = "一律執行"
+
+[agy.v_always_proceed_about]
+en = "Asks only where an ask rule says so"
+zh-Hans = "只在询问规则要求时询问"
+zh-Hant = "只在詢問規則要求時詢問"
+
+[agy.v_strict]
+en = "Strict"
+zh-Hans = "严格"
+zh-Hant = "嚴格"
+
+[agy.v_strict_about]
+en = "Asks before everything, even reading a file, whatever is allowed"
+zh-Hans = "任何操作都询问，读取文件也不例外，允许规则无效"
+zh-Hant = "任何操作都詢問，讀取檔案也不例外，允許規則無效"
+
+[agy.risk_always_proceed]
+en = "Runs commands, web requests and MCP tools without asking you"
+zh-Hans = "会直接运行命令、访问网页和调用 MCP 工具，不再询问你"
+zh-Hant = "會直接執行指令、存取網頁和呼叫 MCP 工具，不再詢問你"
+
+[agy.k_rules]
+en = "Rules"
+zh-Hans = "规则"
+zh-Hant = "規則"
+
+[agy.k_rules_about]
+en = "A rule is an action with its target: command, read_file, write_file, read_url, execute_url or mcp, such as mcp(github/*). Deny wins over ask, and ask over allow. A new rule is allowed unless you begin it with ask or deny. The agent skips a rule it can't read."
+zh-Hans = "规则由操作和目标组成，操作可以是 command、read_file、write_file、read_url、execute_url 或 mcp，例如 mcp(github/*)。拒绝优先于询问，询问优先于允许。新规则默认为允许，以 ask 或 deny 开头则归入对应类别。写法有误的规则会被忽略。"
+zh-Hant = "規則由操作和目標組成，操作可以是 command、read_file、write_file、read_url、execute_url 或 mcp，例如 mcp(github/*)。拒絕優先於詢問，詢問優先於允許。新規則預設為允許，以 ask 或 deny 開頭則歸入對應類別。寫法有誤的規則會被忽略。"
+
+[agy.k_sandbox_mode]
+en = "Sandbox mode"
+zh-Hans = "沙盒模式"
+zh-Hant = "沙盒模式"
+
+[agy.k_sandbox_mode_about]
+en = "Commands reach only the project, temporary files and what your rules allow, and no network but hosts with a read_url rule. Auto mode uses the sandbox either way. On macOS, Linux and Windows 11 24H2 or later."
+zh-Hans = "命令只能访问项目、临时文件和规则允许的路径，联网仅限 read_url 规则允许的主机。自动模式始终使用沙盒。支持 macOS、Linux 和 Windows 11 24H2 及更新版本。"
+zh-Hant = "指令只能存取專案、暫存檔案和規則允許的路徑，連網僅限 read_url 規則允許的主機。自動模式一律使用沙盒。支援 macOS、Linux 和 Windows 11 24H2 及更新版本。"
+
+[agy.k_outside_access]
+en = "Non-workspace access"
+zh-Hans = "访问工作区之外的文件"
+zh-Hant = "存取工作區之外的檔案"
+
+[agy.k_outside_access_about]
+en = "The agent can read and edit files outside the chat's folders. The mode, Tool permission and your rules still apply."
+zh-Hans = "智能体可以读取和修改对话文件夹之外的文件，仍受模式、工具权限和规则约束。"
+zh-Hant = "智慧代理可以讀取和修改對話資料夾之外的檔案，仍受模式、工具權限和規則約束。"
+
+[agy.risk_outside_access]
+en = "Your other files are no longer out of reach"
+zh-Hans = "你的其他文件也会对它开放"
+zh-Hant = "你的其他檔案也會對它開放"
+
+[agy.k_provider]
+en = "Use a Gemini API key"
+zh-Hans = "使用 Gemini API 密钥"
+zh-Hant = "使用 Gemini API 金鑰"
+
+[agy.k_provider_about]
+en = "Requests go straight to the Gemini API with your own key instead of your plan. In the file, set modelProvider to gemini. Do so only if GEMINI_API_KEY is set where Tern starts, or the agent may not start."
+zh-Hans = "用你自己的密钥直接请求 Gemini API，而不使用套餐。在文件中把 modelProvider 设为 gemini。请先确认 Tern 的启动环境中有 GEMINI_API_KEY，否则智能体可能无法启动。"
+zh-Hant = "用你自己的金鑰直接請求 Gemini API，而不使用方案。在檔案中把 modelProvider 設為 gemini。請先確認 Tern 的啟動環境中有 GEMINI_API_KEY，否則智慧代理可能無法啟動。"
+
+[agy.sec_cloud]
+en = "Google Cloud"
+zh-Hans = "Google Cloud"
+zh-Hant = "Google Cloud"
+
+[agy.sec_cloud_about]
+en = "For signing in with Gemini Enterprise Agent Platform. A personal account needs neither."
+zh-Hans = "用于通过 Gemini Enterprise Agent Platform 登录，个人账户无需填写。"
+zh-Hant = "用於透過 Gemini Enterprise Agent Platform 登入，個人帳戶無需填寫。"
+
+[agy.k_project]
+en = "Project"
+zh-Hans = "项目"
+zh-Hant = "專案"
+
+[agy.k_project_about]
+en = "The id of the Google Cloud project."
+zh-Hans = "Google Cloud 项目的 ID。"
+zh-Hant = "Google Cloud 專案的 ID。"
+
+[agy.k_location]
+en = "Location"
+zh-Hans = "位置"
+zh-Hant = "位置"
+
+[agy.k_location_about]
+en = "Where the project's requests are handled."
+zh-Hans = "处理该项目请求的区域。"
+zh-Hant = "處理該專案請求的區域。"
+
+[agy.v_global]
+en = "Global"
+zh-Hans = "全球"
+zh-Hant = "全球"
+
+[agy.v_us]
+en = "United States"
+zh-Hans = "美国"
+zh-Hant = "美國"
+
+[agy.v_eu]
+en = "European Union"
+zh-Hans = "欧盟"
+zh-Hant = "歐盟"

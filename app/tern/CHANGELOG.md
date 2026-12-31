@@ -43,7 +43,9 @@ versions (`src/changelog.rs`).
 - **Guided goals in agent chats**: `/guided-goal` has Claude Code, Codex, OpenCode or Antigravity ask you what the goal is and how to check it, then work on it in its own goal mode.
 - **Precise mode in agent chats**: `/precise` has a small model check each reply for work left undone and the agent finish it, up to three times; `/precise model` picks the model.
 - Agent chats take `/restart` to start the agent anew in the same session and `/git` to open the Git view.
-- **Settings for every agent**: `/settings` in agent chats has pages for the agent's models, permissions, Git, MCP servers and privacy, saved for you or for the project.
+- **Settings for every agent**: `/settings` in agent chats has pages made for that agent, as its own apps and documentation have them, saved for you or for the project; `/settings WORDS` finds one.
+- **Speeds and Ultracode**: Codex's Fast and Ultrafast and Claude Code's fast mode and Ultracode are switches beside the thinking level in the model menu, and commands (`/fast`, `/ultrafast`, `/ultracode`).
+- **Command reference**: `/help` in agent chats explains every command of the agent, what it takes and which ones work in Tern, with a link to its documentation.
 - **Agents update themselves**: a new chat has its agent look for a newer version once a day, and `/settings` updates it on request (Settings › Agents › ACP chats › Update agents automatically).
 - Claude Code and Codex chats need neither Node.js nor Bun: a machine without them gets Tern's own copy of Bun with the first chat
 - **Fork and rewind anywhere**: right-click or long-press a message, in omp's chat too, to copy, edit, retry, rewind to or fork from it
@@ -81,6 +83,7 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - `cx.agents:list()` and `tern agents --json` give the session of every agent's chat (`acp_session`), also while its block sleeps
+- A `picker` can have switches beside its `level` slider (`toggles`), and a `prefs` page a line under a section's title (`hint`), code names (`mono`) and labels in the case you write (`labels`)
 
 ### Changed
 
@@ -90,7 +93,8 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
-- In Claude Code, Codex and other agent chats, `/` highlights matching command prefixes, searches descriptions and shows current settings beside commands.
+- In Claude Code, Codex and other agent chats, `/` highlights matching command prefixes, searches descriptions, shows current settings beside commands and completes what a command takes.
+- A command only the agent's own interface has, such as `/statusline`, no longer goes to the model as a message: Tern's in its place runs, or the chat says where it works. `//name` sends it anyway.
 - Enter and Send queue messages while an agent works. Ctrl+Enter steers the current turn. Task cards, `tern agents send` and MCP offer both options.
 - Needs-you cards, notifications and the Lock Screen offer Allow only when they show the whole request; open a longer one on its card to read it first.
 - Notifications and the Notification Center say what an agent is doing and how it finished, and count a sign-in as a sign-in, not a question
@@ -141,7 +145,12 @@ versions (`src/changelog.rs`).
 - Answering a second question in the same turn could freeze the chat with the question still open
 - Claude Code chats showed as working forever, holding back queued messages, after Claude compacted an idle chat's context
 - Agent chats kept pasted pictures at the start of the message even when you pasted them between words
-- Codex chats could leave Persistent out of the thinking menu on models that offer it
+- Codex chats could leave out Persistent on models that offer it
+- Typing in an agent chat's model menu kept the current model highlighted, so Enter didn't pick the one it found
+- What you typed after `/new`, `/fork` or `/retry` in an agent chat was lost; it now stays in the message box
+- A menu opened low on omp's settings page could end out of sight
+- Menus in omp and agent chats counted what a search found in English whatever Tern's language
+- In the Console chat style, the ❯ of a menu's highlighted row sat above its text
 - Codex, Claude Code and Antigravity chats showed inaccurate logos
 - Pasting a screenshot into an agent chat no longer froze the chat until the image finished uploading; the chip shows at once and its thumbnail follows
 - omp's questions rise out of the composer like approvals and secret prompts, instead of a tinted card at the end of the chat (needs the latest omp)

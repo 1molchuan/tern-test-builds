@@ -13,7 +13,8 @@
 //! - scope/tab/strip chip `action {act:"scope"|"tab"|"strip", value}` (a scope
 //!   bar's buttons too, and its pill's icon for the active scope), and the
 //!   `level` slider's step `action {act:"level", value}`
-//!   ([`super::picker_level`]);
+//!   ([`super::picker_level`]), and a press on one of the `toggles` beside it
+//!   `action {act:"toggle", value}` ([`super::picker_toggles`]);
 //! - action bar button, head `esc` and confirm buttons `action {act:id}` (the
 //!   backdrop and the head's esc send the action bound to `escape`, else
 //!   `close`; `Keep` in a confirm strip sends `cancel`; the empty state's
@@ -1033,7 +1034,8 @@ struct PickerState {
 	tap:          bool,
 	/// A phone row tap only selects, even on repeated taps.
 	select_only:  bool,
-	/// The level slider docked above the action bar, once mounted.
+	/// The level slider and the toggles docked above the action bar, once
+	/// mounted.
 	level:        Option<picker_level::Level>,
 	/// The sheet rises from the composer (`anchor: "composer"` or
 	/// `{ caret }`, off a phone sheet).
@@ -2425,7 +2427,7 @@ fn click(st: &mut State, ui: &mut Document, e: &mut Event, id: &str, root: NodeI
 			let ev = if again { "activate" } else { "select" };
 			st.event(json!({ "ev": ev, "id": id, "item": v }));
 		},
-		"scope" | "tab" | "strip" => {
+		"scope" | "tab" | "strip" | "toggle" => {
 			// A tap on a phone: the selection haptic.
 			if picker_state(st, id).is_some_and(|ps| ps.phone.is_some() || ps.tap) {
 				st.out.push(Output::Haptic(Haptic::Selection));

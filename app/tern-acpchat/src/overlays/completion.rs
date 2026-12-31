@@ -6,13 +6,12 @@
 //! the token (else the draft is sent), Esc closes. Tab accepts a command and
 //! switches the files' scope; outside a repository, without scopes, it accepts
 //! there too. An accepted folder lists what is in it. Once the draft reads
-//! `/command ` and the agent's command takes input, its `input.hint` shows as
-//! ghost text until an argument is typed.
+//! `/command `, what can follow it shows as ghost text; as an argument is
+//! typed, the words it can be are listed.
 
 use std::path::Path;
 
 use serde_json::{Value, json};
-use stencil_acp::acp;
 use stencil_textbuf::{
 	fuzzy,
 	trigger::{self, Start},
@@ -41,6 +40,10 @@ pub struct Command {
 	pub detail: String,
 	/// What it is set to now (the model, the mode).
 	pub value:  Option<String>,
+	/// What can follow it, as its documentation writes it (`[on|off]`).
+	pub args:   String,
+	/// The words its first argument can be.
+	pub words:  Vec<String>,
 }
 
 /// The icon of command `name`, for the names agents share.
@@ -55,6 +58,9 @@ fn icon(name: &str) -> &'static str {
 		"setup" => "gear",
 		"config" | "settings" | "statusline" => "settings",
 		"effort" | "cost" | "usage" | "status" => "gauge",
+		"fast" => "bolt",
+		"ultrafast" => "rocket",
+		"ultracode" | "workflows" => "workflow",
 		"thinking" | "memory" => "brain",
 		"rename" => "pencil",
 		"agent" => "user",
@@ -187,7 +193,7 @@ pub struct Completion {
 	changed:  Option<bool>,
 	/// The text before the caret last looked at; `None` before the first.
 	asked:    Option<String>,
-	/// The input hint of the command the draft names, while no argument is
+	/// What can follow the command the draft names, while no argument is
 	/// typed.
 	hint:     Option<String>,
 }
@@ -209,22 +215,34 @@ fn len16(text: &str) -> usize {
 	text.encode_utf16().count()
 }
 
-/// The `input.hint` of the agent command `before` reads as `/name ` (one
-/// space, no argument yet).
-fn input_hint(before: &str, agent: &[acp::AvailableCommand]) -> Option<String> {
-	let name = before.strip_circumfix('/', ' ')?;
-	// `//name` is the agent's own command of a name the chat uses.
-	let name = name.strip_prefix('/').unwrap_or(name);
-	if name.is_empty() || name.contains(char::is_whitespace) {
-		return None;
+/// The command `before` names and what is typed of its first argument, once a
+/// space follows the name and none the argument.
+fn argument<'a>(before: &'a str, commands: &'a [Command]) -> Option<(&'a Command, &'a str)> {
+	let (name, typed) = before.strip_prefix('/')?.split_once(' ')?;
+	let command = commands.iter().find(|command| command.name == name)?;
+	(!typed.contains(char::is_whitespace)).then_some((command, typed))
+}
+
+/// The rows of the words that `typed` starts, unless it is one of them.
+fn word_rows(words: &[String], typed: &str) -> Vec<Row> {
+	if typed.is_empty() || words.iter().any(|word| word == typed) {
+		return Vec::new();
 	}
-	let command = agent.iter().find(|c| c.name == name)?;
-	match command.input.as_ref()? {
-		acp::AvailableCommandInput::Unstructured(input) => Some(input.hint.trim())
-			.filter(|h| !h.is_empty())
-			.map(str::to_owned),
-		_ => None,
-	}
+	let starts = |word: &&String| {
+		let head = word.get(..typed.len());
+		head.is_some_and(|head| head.eq_ignore_ascii_case(typed))
+	};
+	let words = words.iter().filter(starts);
+	words
+		.map(|word| Row {
+			text:   word.clone(),
+			label:  word.clone(),
+			prefix: typed.len(),
+			detail: None,
+			value:  None,
+			icon:   "action",
+		})
+		.collect()
 }
 
 impl Completion {
@@ -234,27 +252,43 @@ impl Completion {
 		!self.rows.is_empty() || self.files && matches!(self.changed, Some(true))
 	}
 
-	/// Looks again when the text before `composer`'s caret changed:
-	/// `commands` for a leading `/`, the files of `cwd` for an `@token`. `agent`
-	/// is the agent's command list: a draft reading `/name ` for one with
-	/// `input.hint` ghosts the hint.
+	/// Whether the text before `composer`'s caret changed since it was looked
+	/// at.
+	pub fn stale(&self, composer: &Composer) -> bool {
+		let before = &composer.text[..byte_at(&composer.text, composer.cursor)];
+		self.asked.as_deref() != Some(before)
+	}
+
+	/// Looks at the text before `composer`'s caret, once it is
+	/// [`Self::stale`]: `commands` for a leading `/`, and what can follow the
+	/// one a draft names; the files of `cwd` for an `@token`.
 	pub fn update(
 		&mut self,
 		composer: &Composer,
 		commands: &[Command],
-		agent: &[acp::AvailableCommand],
 		files: &mut Files,
 		cwd: &Path,
 	) {
-		let before = &composer.text[..byte_at(&composer.text, composer.cursor)];
-		if self.asked.as_deref() == Some(before) {
+		if !self.stale(composer) {
 			return;
 		}
+		let before = &composer.text[..byte_at(&composer.text, composer.cursor)];
 		self.asked = Some(before.to_owned());
 		self.rows.clear();
 		self.selected = 0;
 		let listed = std::mem::take(&mut self.files);
-		self.hint = input_hint(before, agent);
+		self.hint = None;
+		if let Some((command, typed)) = argument(before, commands) {
+			if typed.is_empty() {
+				self.hint = Some(command.args.clone()).filter(|args| !args.is_empty());
+			}
+			self.rows = word_rows(&command.words, typed);
+			if !self.rows.is_empty() {
+				self.from = before.len() - typed.len();
+				before.clone_into(&mut self.before);
+				return;
+			}
+		}
 		if let Some(found) = trigger::find(before, before.len(), "/", Start::Line, None)
 			&& found.range.start == 0
 		{
@@ -353,12 +387,10 @@ impl Completion {
 		} else if key.is("tab") {
 			self.accept(self.selected, composer)
 		} else if key.is("enter") {
-			// Enter runs a complete command, including the /setting alias.
+			// Enter runs a complete command.
 			let typed = self.before[self.from..].trim_end();
-			let changes = self.rows.get(self.selected).is_some_and(|row| {
-				row.text.trim_end() != typed && !(typed == "/setting" && row.label == "settings")
-			});
-			if changes {
+			let row = self.rows.get(self.selected);
+			if row.is_some_and(|row| row.text.trim_end() != typed) {
 				self.accept(self.selected, composer)
 			} else {
 				self.dismiss();
@@ -589,37 +621,58 @@ mod tests {
 	}
 
 	fn command(name: &str, detail: &str) -> Command {
-		Command { name: name.to_owned(), detail: detail.to_owned(), value: None }
+		Command { name: name.to_owned(), detail: detail.to_owned(), ..Command::default() }
 	}
 
-	/// The agent's `/review <file>` and plain `/compact`.
-	fn agent() -> Vec<acp::AvailableCommand> {
-		vec![
-			acp::AvailableCommand::new("review", "Review a file").input(
-				acp::AvailableCommandInput::Unstructured(acp::UnstructuredCommandInput::new(
-					"file to review",
-				)),
-			),
-			acp::AvailableCommand::new("compact", "Compact the context"),
-		]
+	/// `/goal`, which takes some words and any others, and plain `/compact`.
+	fn commands() -> [Command; 2] {
+		let goal = Command {
+			args: "[<objective>|pause|resume|clear]".into(),
+			words: ["pause", "resume", "clear"].map(str::to_owned).to_vec(),
+			..command("goal", "Work towards an end")
+		};
+		[goal, command("compact", "Compact the context")]
 	}
 
-	/// The ghost text after `text` is looked at.
-	fn ghost(text: &str) -> String {
+	/// What is offered once `text` is typed.
+	fn typing(text: &str) -> (Completion, Composer) {
 		let mut completion = Completion::default();
 		let composer = composer(text);
-		let commands = [command("review", "Review a file")];
-		completion.update(&composer, &commands, &agent(), &mut Files::default(), Path::new("/"));
-		completion.ghost(&composer).to_owned()
+		completion.update(&composer, &commands(), &mut Files::default(), Path::new("/"));
+		(completion, composer)
 	}
 
 	#[test]
-	fn a_chosen_command_ghosts_its_input_hint_until_an_argument_is_typed() {
-		assert_eq!(ghost("/review "), "file to review");
-		assert_eq!(ghost("/review a"), "");
-		assert_eq!(ghost("/compact "), "", "no input, no hint");
-		assert_eq!(ghost("/rev"), "");
-		assert_eq!(ghost("/review"), "");
+	fn a_chosen_command_ghosts_what_can_follow_until_an_argument_is_typed() {
+		let ghost = |text: &str| {
+			let (completion, composer) = typing(text);
+			completion.ghost(&composer).to_owned()
+		};
+		assert_eq!(ghost("/goal "), "[<objective>|pause|resume|clear]");
+		assert_eq!(ghost("/goal a"), "");
+		assert_eq!(ghost("/compact "), "", "nothing follows it");
+		assert_eq!(ghost("/go"), "");
+		assert_eq!(ghost("/goal"), "");
+	}
+
+	#[test]
+	fn the_words_an_argument_can_be_are_listed_until_it_is_one() {
+		let words = |text: &str| -> Vec<String> {
+			let (completion, _) = typing(text);
+			completion
+				.rows
+				.iter()
+				.map(|row| row.label.clone())
+				.collect()
+		};
+		assert_eq!(words("/goal "), [""; 0], "Enter still sends the command alone");
+		assert_eq!(words("/goal cle"), ["clear"]);
+		assert_eq!(words("/goal RE"), ["resume"]);
+		assert_eq!(words("/goal clear"), [""; 0]);
+		assert_eq!(words("/goal re-run it"), [""; 0]);
+		let (mut completion, mut composer) = typing("/goal cle");
+		assert!(completion.key_press(&Key::named("enter"), &mut composer));
+		assert_eq!(composer.text, "/goal clear");
 	}
 
 	#[test]
@@ -633,7 +686,7 @@ mod tests {
 			command("config", "Settings"),
 		];
 		let mut files = Files::default();
-		completion.update(&composer, &commands, &[], &mut files, Path::new("/"));
+		completion.update(&composer, &commands, &mut files, Path::new("/"));
 		let overlay = completion.node("input").unwrap();
 		let list = &overlay.child_nodes()[0].child_nodes()[0];
 		let rows = list.child_nodes();
@@ -648,12 +701,12 @@ mod tests {
 		assert_eq!(composer.text, "/session ");
 
 		composer.set("/session", None);
-		completion.update(&composer, &commands, &[], &mut files, Path::new("/"));
+		completion.update(&composer, &commands, &mut files, Path::new("/"));
 		assert!(!completion.key_press(&Key::named("enter"), &mut composer));
 		assert_eq!(composer.text, "/session");
 
 		composer.set("/se", None);
-		completion.update(&composer, &commands, &[], &mut files, Path::new("/"));
+		completion.update(&composer, &commands, &mut files, Path::new("/"));
 		completion.action(&Action::Select("layer.complete.select.list.0".into()), &mut composer);
 		assert_eq!(composer.text, "/sessions ");
 	}
@@ -662,11 +715,11 @@ mod tests {
 	fn a_dashed_skill_name_finds_its_namespaced_command_and_late_commands_reopen_the_list() {
 		let mut completion = Completion::default();
 		let composer = composer("/ck-co");
-		completion.update(&composer, &[], &[], &mut Files::default(), Path::new("/"));
+		completion.update(&composer, &[], &mut Files::default(), Path::new("/"));
 		assert!(!completion.is_open(), "the agent listed nothing yet");
 		let commands = [command("ck:cook", "Cook"), command("cost", "")];
 		completion.commands_changed();
-		completion.update(&composer, &commands, &[], &mut Files::default(), Path::new("/"));
+		completion.update(&composer, &commands, &mut Files::default(), Path::new("/"));
 		assert_eq!(completion.rows.first().map(|r| r.label.as_str()), Some("ck:cook"));
 	}
 
@@ -678,23 +731,20 @@ mod tests {
 		std::fs::write(root.join("a.mp3 notes.pdf"), b"%PDF").unwrap();
 		let mut composer = composer("see @notes");
 		let mut completion = Completion::default();
-		completion.update(&composer, &[], &[], &mut Files::default(), root);
+		completion.update(&composer, &[], &mut Files::default(), root);
 		assert!(completion.key_press(&Key::named("tab"), &mut composer));
-		let prompt = crate::prompt::build(&composer.text, root, &[], &acp::PromptCapabilities::new());
+		let none = stencil_acp::acp::PromptCapabilities::new();
+		let prompt = crate::prompt::build(&composer.text, root, &[], &none);
 		assert!(matches!(prompt.media.as_slice(), [file] if file.name == "a.mp3 notes.pdf"));
 	}
 
 	#[test]
 	fn accepting_the_row_leads_to_the_hint() {
-		let mut completion = Completion::default();
-		let mut composer = composer("/rev");
-		let commands = [command("review", "Review a file")];
-		let agent = agent();
-		completion.update(&composer, &commands, &agent, &mut Files::default(), Path::new("/"));
+		let (mut completion, mut composer) = typing("/go");
 		assert!(completion.key_press(&Key::named("tab"), &mut composer));
-		assert_eq!(composer.text, "/review ");
-		completion.update(&composer, &commands, &agent, &mut Files::default(), Path::new("/"));
-		assert_eq!(completion.ghost(&composer), "file to review");
+		assert_eq!(composer.text, "/goal ");
+		completion.update(&composer, &commands(), &mut Files::default(), Path::new("/"));
+		assert_eq!(completion.ghost(&composer), "[<objective>|pause|resume|clear]");
 	}
 
 	#[test]
@@ -725,7 +775,7 @@ mod tests {
 		let mut completion = Completion::default();
 		let mut composer = composer("first line\nsee @");
 		let mut look = |completion: &mut Completion, composer: &Composer| {
-			completion.update(composer, &[], &[], &mut files, root);
+			completion.update(composer, &[], &mut files, root);
 			let rows = completion.rows.iter();
 			rows
 				.map(|r| (r.label.clone(), r.detail.clone().unwrap_or_default()))

@@ -1,0 +1,1159 @@
+[claude_commands.mention]
+en = "Mention a file or folder"
+zh-Hans = "引用文件或文件夹"
+zh-Hant = "引用檔案或資料夾"
+
+[claude_commands.mention_about]
+en = "It goes along with your message, so Claude needn't search for it."
+zh-Hans = "它会随你的消息一起发送，Claude 无需再去查找。"
+zh-Hant = "它會隨你的訊息一起傳送，Claude 無需再去尋找。"
+
+[claude_commands.mention_agent]
+en = "Have a named subagent do this task"
+zh-Hans = "指定由某个子智能体完成此任务"
+zh-Hant = "指定由某個子智慧代理完成此任務"
+
+[claude_commands.mention_agent_about]
+en = "Type its name right after the dash. A plugin's subagent goes by its full name, such as @agent-my-plugin:code-reviewer."
+zh-Hans = "在连字符后直接输入名称。插件提供的子智能体要写全名，例如 @agent-my-plugin:code-reviewer。"
+zh-Hant = "在連字號後直接輸入名稱。外掛提供的子智慧代理要寫全名，例如 @agent-my-plugin:code-reviewer。"
+
+[claude_commands.mention_resource]
+en = "Attach a resource from an MCP server"
+zh-Hans = "附上 MCP 服务器提供的资源"
+zh-Hant = "附上 MCP 伺服器提供的資源"
+
+[claude_commands.mention_resource_about]
+en = "Here it may stay plain text. Ask Claude to read the resource instead, with the server's name."
+zh-Hans = "在这里可能只会当作普通文字。请改为写明服务器名称，让 Claude 去读取该资源。"
+zh-Hant = "在這裡可能只會當作一般文字。請改為寫明伺服器名稱，讓 Claude 去讀取該資源。"
+
+[claude_commands.mcp_prompt]
+en = "Run a prompt that an MCP server offers"
+zh-Hans = "运行 MCP 服务器提供的提示词"
+zh-Hant = "執行 MCP 伺服器提供的提示詞"
+
+[claude_commands.mcp_prompt_about]
+en = "Type /mcp:server:prompt, then its arguments with spaces between them. In the terminal the same prompt is /server:prompt."
+zh-Hans = "输入 /mcp:服务器:提示词，后接以空格分隔的参数。在终端中，同一提示词写作 /服务器:提示词。"
+zh-Hant = "輸入 /mcp:伺服器:提示詞，後接以空格分隔的參數。在終端機中，同一提示詞寫作 /伺服器:提示詞。"
+
+[claude_commands.shell]
+en = "Run a shell command yourself"
+zh-Hans = "自己运行一条 shell 命令"
+zh-Hant = "自己執行一條 shell 指令"
+
+[claude_commands.shell_about]
+en = "Tern runs it, and Claude sees the output with your next message; Claude Code in a terminal answers it at once. Begin with !! to keep the output to yourself."
+zh-Hans = "命令由 Tern 运行，输出随你的下一条消息交给 Claude；终端中的 Claude Code 则会立即回应。以 !! 开头则输出只有你能看到。"
+zh-Hant = "指令由 Tern 執行，輸出隨你的下一則訊息交給 Claude；終端機中的 Claude Code 則會立即回應。以 !! 開頭則輸出只有你能看到。"
+
+[claude_commands.ultracode]
+en = "Anywhere in a message: have many subagents work on this one task"
+zh-Hans = "写在消息任意位置：让多个子智能体协作完成这项任务"
+zh-Hant = "寫在訊息任意位置：讓多個子智慧代理協作完成這項任務"
+
+[claude_commands.ultracode_about]
+en = "Example: ultracode: audit every endpoint for missing auth checks. It counts for that message only and uses many more tokens. For every task of the chat, turn on /ultracode. To write the word without starting a workflow, put it in backticks."
+zh-Hans = "例如：ultracode: 检查每个接口是否缺少鉴权。只对这条消息生效，消耗的 token 会多得多。想让此对话的每项任务都这样做，请开启 /ultracode。只想提到这个词时，用反引号括起来。"
+zh-Hant = "例如：ultracode: 檢查每個介面是否缺少驗證。只對這則訊息生效，消耗的 token 會多得多。想讓此對話的每項任務都這樣做，請開啟 /ultracode。只想提到這個詞時，用反引號括起來。"
+
+[claude_commands.ultrathink]
+en = "Anywhere in a message: ask for deeper thinking on this turn"
+zh-Hans = "写在消息任意位置：让 Claude 在这一回合更深入地思考"
+zh-Hant = "寫在訊息任意位置：讓 Claude 在這一回合更深入地思考"
+
+[claude_commands.ultrathink_about]
+en = "It adds a request to your message; the chat's effort stays as it is. Words such as think hard have no such effect. To be sure of a higher level, use /effort."
+zh-Hans = "它会在消息中附加一条要求，对话的思考强度不变。think hard 之类的说法没有这种作用。要确保使用更高强度，请用 /effort。"
+zh-Hant = "它會在訊息中附加一條要求，對話的思考強度不變。think hard 之類的說法沒有這種作用。要確保使用更高強度，請用 /effort。"
+
+[claude_commands.shortcuts]
+en = "Show the keyboard shortcuts"
+zh-Hans = "查看快捷键"
+zh-Hant = "檢視鍵盤快速鍵"
+
+[claude_commands.shortcuts_about]
+en = "Claude Code shows them when you type ? into an empty message. Here they are in /help."
+zh-Hans = "在 Claude Code 中，于空白输入框键入 ? 即可显示。这里请用 /help 查看。"
+zh-Hant = "在 Claude Code 中，於空白輸入框鍵入 ? 即可顯示。這裡請用 /help 檢視。"
+
+[claude_commands.emoji]
+en = "Insert an emoji by its name, such as :tada:"
+zh-Hans = "按名称插入表情，例如 :tada:"
+zh-Hant = "按名稱插入表情符號，例如 :tada:"
+
+[claude_commands.remember]
+en = "Formerly saved a note to memory; removed from Claude Code"
+zh-Hans = "曾用于快速写入记忆，Claude Code 已移除"
+zh-Hant = "曾用於快速寫入記憶，Claude Code 已移除"
+
+[claude_commands.remember_about]
+en = "A message that starts with # is now an ordinary one. Ask Claude to add the note to CLAUDE.md instead."
+zh-Hans = "以 # 开头的消息现在只是普通消息。请直接让 Claude 把内容写进 CLAUDE.md。"
+zh-Hant = "以 # 開頭的訊息現在只是一般訊息。請直接讓 Claude 把內容寫進 CLAUDE.md。"
+
+[claude_commands.clear]
+en = "Start a new chat with an empty context"
+zh-Hans = "开始新对话，上下文清空"
+zh-Hant = "開始新對話，上下文清空"
+
+[claude_commands.clear_about]
+en = "The old chat stays in /sessions. To go on in this one with more room, use /compact."
+zh-Hans = "原来的对话保留在 /sessions 中。想在当前对话中继续并腾出空间，请用 /compact。"
+zh-Hant = "原來的對話保留在 /sessions 中。想在目前對話中繼續並騰出空間，請用 /compact。"
+
+[claude_commands.resume]
+en = "Open an earlier chat"
+zh-Hans = "打开以前的对话"
+zh-Hant = "開啟以前的對話"
+
+[claude_commands.branch]
+en = "Try another direction in a copy of this chat"
+zh-Hans = "在此对话的副本中尝试另一个方向"
+zh-Hant = "在此對話的副本中嘗試另一個方向"
+
+[claude_commands.branch_about]
+en = "Tern opens the copy in a new pane, and this chat stays as it is. To branch from an earlier message, use that message's menu."
+zh-Hans = "Tern 会在新窗格中打开副本，此对话保持不变。想从更早的消息分出，请用那条消息的菜单。"
+zh-Hant = "Tern 會在新窗格中開啟副本，此對話保持不變。想從更早的訊息分出，請用那則訊息的選單。"
+
+[claude_commands.fork]
+en = "Copy this chat and work on in both"
+zh-Hans = "复制此对话，两边都能继续工作"
+zh-Hant = "複製此對話，兩邊都能繼續工作"
+
+[claude_commands.fork_about]
+en = "Tern opens the copy in a new pane; Claude Code in a terminal makes it a background session. Type the first message for the copy there."
+zh-Hans = "Tern 会在新窗格中打开副本；终端中的 Claude Code 则把它放到后台会话。给副本的第一条消息请在新窗格中输入。"
+zh-Hant = "Tern 會在新窗格中開啟副本；終端機中的 Claude Code 則把它放到背景工作階段。給副本的第一則訊息請在新窗格中輸入。"
+
+[claude_commands.rewind]
+en = "Go back to an earlier message"
+zh-Hans = "回到之前的某条消息"
+zh-Hant = "回到之前的某則訊息"
+
+[claude_commands.rewind_about]
+en = "Here only the conversation goes back; changed files stay as they are. In the terminal, Claude Code can also undo its own edits, but not what commands changed."
+zh-Hans = "这里只回退对话，已改动的文件保持原样。终端中的 Claude Code 还能撤销它自己的编辑，但不包括命令造成的改动。"
+zh-Hant = "這裡只回退對話，已變更的檔案保持原樣。終端機中的 Claude Code 還能復原它自己的編輯，但不包括指令造成的變更。"
+
+[claude_commands.btw]
+en = "Ask a side question that stays out of the conversation"
+zh-Hans = "顺便问一句，不计入对话"
+zh-Hant = "順便問一句，不計入對話"
+
+[claude_commands.rename]
+en = "Name this chat"
+zh-Hans = "为此对话命名"
+zh-Hant = "為此對話命名"
+
+[claude_commands.rename_about]
+en = "Without a name, one is made up from the conversation, which uses the model."
+zh-Hans = "不写名称时，会根据对话内容自动起名，这会用到模型。"
+zh-Hant = "不寫名稱時，會根據對話內容自動命名，這會用到模型。"
+
+[claude_commands.recap]
+en = "Sum up the chat so far in a line or two"
+zh-Hans = "用一两句话概括到目前为止的对话"
+zh-Hant = "用一兩句話概括到目前為止的對話"
+
+[claude_commands.recap_about]
+en = "For you to read: the context stays as full as it was. To free some, use /compact."
+zh-Hans = "只供你阅读，不会减少上下文占用。要腾出空间，请用 /compact。"
+zh-Hant = "只供你閱讀，不會減少上下文佔用。要騰出空間，請用 /compact。"
+
+[claude_commands.copy]
+en = "Copy Claude's last answer"
+zh-Hans = "复制 Claude 的上一条回答"
+zh-Hant = "複製 Claude 的上一則回答"
+
+[claude_commands.copy_about]
+en = "For an older answer or a single block of code, type /copy pick here."
+zh-Hans = "想复制更早的回答或单个代码块，在这里请输入 /copy pick。"
+zh-Hant = "想複製更早的回答或單個程式碼區塊，在這裡請輸入 /copy pick。"
+
+[claude_commands.export]
+en = "Save this chat to a file"
+zh-Hans = "将此对话保存为文件"
+zh-Hant = "將此對話儲存為檔案"
+
+[claude_commands.export_about]
+en = "Tern writes Markdown, Claude Code plain text."
+zh-Hans = "Tern 保存为 Markdown，Claude Code 保存为纯文本。"
+zh-Hant = "Tern 儲存為 Markdown，Claude Code 儲存為純文字。"
+
+[claude_commands.cd]
+en = "Move this chat to another folder"
+zh-Hans = "将此对话移到其他文件夹"
+zh-Hant = "將此對話移到其他資料夾"
+
+[claude_commands.cd_about]
+en = "To keep this folder and work in another one too, use /add-dir."
+zh-Hans = "想保留当前文件夹并同时使用另一个，请用 /add-dir。"
+zh-Hant = "想保留目前資料夾並同時使用另一個，請用 /add-dir。"
+
+[claude_commands.add-dir]
+en = "Let Claude work in another folder too"
+zh-Hans = "让 Claude 也能使用另一个文件夹"
+zh-Hant = "讓 Claude 也能使用另一個資料夾"
+
+[claude_commands.add-dir_about]
+en = "Claude can read and edit files there, but most of that folder's own .claude setup is not loaded."
+zh-Hans = "Claude 可以读取和编辑其中的文件，但该文件夹自己的 .claude 配置大多不会加载。"
+zh-Hant = "Claude 可以讀取和編輯其中的檔案，但該資料夾自己的 .claude 設定大多不會載入。"
+
+[claude_commands.remote-control]
+en = "Continue this chat on claude.ai/code or in the Claude app"
+zh-Hans = "在 claude.ai/code 或 Claude 应用中继续此对话"
+zh-Hant = "在 claude.ai/code 或 Claude 應用程式中繼續此對話"
+
+[claude_commands.remote-control_about]
+en = "It answers with a link; /remote-control off disconnects. Run it while Claude is idle. Needs a claude.ai subscription. The short form /rc doesn't work here."
+zh-Hans = "它会回复一个链接，用 /remote-control off 断开。请在 Claude 空闲时运行。需要 claude.ai 订阅。简写 /rc 在这里无效。"
+zh-Hant = "它會回覆一個連結，用 /remote-control off 中斷連線。請在 Claude 閒置時執行。需要 claude.ai 訂閱。簡寫 /rc 在這裡無效。"
+
+[claude_commands.background]
+en = "Let the session work on in the background and free the terminal"
+zh-Hans = "让会话在后台继续工作，腾出终端"
+zh-Hant = "讓工作階段在背景繼續工作，騰出終端機"
+
+[claude_commands.background_about]
+en = "You don't need it here: a chat in Tern works on when you switch away or close its window."
+zh-Hans = "在这里不需要它：切换到别处或关闭窗口后，Tern 中的对话仍会继续工作。"
+zh-Hant = "在這裡不需要它：切換到別處或關閉視窗後，Tern 中的對話仍會繼續工作。"
+
+[claude_commands.stop]
+en = "Stop the background session you are looking at"
+zh-Hans = "停止你正在查看的后台会话"
+zh-Hant = "停止你正在檢視的背景工作階段"
+
+[claude_commands.teleport]
+en = "Bring a cloud session into the terminal"
+zh-Hans = "将云端会话取回到终端"
+zh-Hant = "將雲端工作階段取回到終端機"
+
+[claude_commands.desktop]
+en = "Continue in the Claude desktop app"
+zh-Hans = "在 Claude 桌面应用中继续"
+zh-Hant = "在 Claude 桌面應用程式中繼續"
+
+[claude_commands.mobile]
+en = "Show a QR code for the Claude mobile app"
+zh-Hans = "显示 Claude 手机应用的二维码"
+zh-Hant = "顯示 Claude 行動應用程式的 QR 碼"
+
+[claude_commands.web-setup]
+en = "Connect GitHub for cloud sessions with your gh sign-in"
+zh-Hans = "用你的 gh 登录信息为云端会话连接 GitHub"
+zh-Hant = "用你的 gh 登入資訊為雲端工作階段連接 GitHub"
+
+[claude_commands.remote-env]
+en = "Choose the environment that cloud sessions start in"
+zh-Hans = "选择云端会话默认使用的环境"
+zh-Hant = "選擇雲端工作階段預設使用的環境"
+
+[claude_commands.restart]
+en = "Restart Claude Code and reopen this chat"
+zh-Hans = "重启 Claude Code 并重新打开此对话"
+zh-Hant = "重新啟動 Claude Code 並重新開啟此對話"
+
+[claude_commands.restart_about]
+en = "Use it after an update, or when settings don't seem to take effect."
+zh-Hans = "适合在更新之后，或设置似乎没有生效时使用。"
+zh-Hant = "適合在更新之後，或設定似乎沒有生效時使用。"
+
+[claude_commands.exit]
+en = "Leave the chat"
+zh-Hans = "离开对话"
+zh-Hant = "離開對話"
+
+[claude_commands.model]
+en = "Choose the model of this chat"
+zh-Hans = "选择此对话使用的模型"
+zh-Hant = "選擇此對話使用的模型"
+
+[claude_commands.model_about]
+en = "Takes a name such as opus, sonnet, haiku or fable, or a model's full ID. It counts for this chat; what new chats start with is in /settings model."
+zh-Hans = "可输入 opus、sonnet、haiku、fable 等名称，或完整的模型 ID。只对此对话生效，新对话的默认模型在 /settings model 中设置。"
+zh-Hant = "可輸入 opus、sonnet、haiku、fable 等名稱，或完整的模型 ID。只對此對話生效，新對話的預設模型在 /settings model 中設定。"
+
+[claude_commands.effort]
+en = "Set how much Claude thinks before it answers"
+zh-Hans = "设置 Claude 的思考强度"
+zh-Hant = "設定 Claude 的思考強度"
+
+[claude_commands.effort_about]
+en = "Higher levels are more thorough, slower and use more tokens. Which ones there are depends on the model; auto and status work only in the terminal. Ultracode is a switch of its own beside the level: /effort ultracode and /ultracode turn it on here."
+zh-Hans = "强度越高越细致，也更慢、更耗 token。可选的强度取决于模型；auto 和 status 仅在终端中可用。Ultracode 是独立于强度的开关，在这里用 /effort ultracode 或 /ultracode 开启。"
+zh-Hant = "強度越高越細緻，也更慢、更耗 token。可選的強度取決於模型；auto 和 status 僅在終端機中可用。Ultracode 是獨立於強度的開關，在這裡用 /effort ultracode 或 /ultracode 開啟。"
+
+[claude_commands.fast]
+en = "Turn fast mode on or off: quicker answers at a higher price"
+zh-Hans = "开启或关闭快速模式：回答更快，价格更高"
+zh-Hant = "開啟或關閉快速模式：回答更快，價格更高"
+
+[claude_commands.fast_about]
+en = "Up to 2.5 times as fast. On a subscription it is paid from usage credits only. Turn it on at the start of a chat: later, the whole conversation so far is billed once more at the fast price. Only some models have it."
+zh-Hans = "速度最高约为 2.5 倍。订阅用户只能用使用额度支付。最好在对话开始时开启：中途开启时，已有的全部对话会按快速模式的价格再计费一次。仅部分模型支持。"
+zh-Hant = "速度最高約為 2.5 倍。訂閱使用者只能用用量點數支付。最好在對話開始時開啟：中途開啟時，已有的全部對話會按快速模式的價格再計費一次。僅部分模型支援。"
+
+[claude_commands.output-style]
+en = "List the output styles, or switch to one"
+zh-Hans = "列出输出样式，或切换到其中一种"
+zh-Hant = "列出輸出風格，或切換到其中一種"
+
+[claude_commands.output-style_about]
+en = "Built in are default, concise, explanatory, learning and proactive; your own go by their name. It is saved for you in this project and counts from the next message. Needs Claude Code 2.1.269 or later."
+zh-Hans = "内置 default、concise、explanatory、learning 和 proactive，自定义样式按名称输入。选择会为你保存在此项目中，从下一条消息起生效。需要 Claude Code 2.1.269 或更高版本。"
+zh-Hant = "內建 default、concise、explanatory、learning 和 proactive，自訂風格按名稱輸入。選擇會為你儲存在此專案中，從下一則訊息起生效。需要 Claude Code 2.1.269 或更新版本。"
+
+[claude_commands.advisor]
+en = "Let Claude ask a second model for advice at key moments"
+zh-Hans = "让 Claude 在关键时刻向另一个模型征求意见"
+zh-Hant = "讓 Claude 在關鍵時刻向另一個模型徵求意見"
+
+[claude_commands.advisor_about]
+en = "It also takes a model's full ID. Not every account has it, and Anthropic turns it off from January 2027."
+zh-Hans = "也可以输入完整的模型 ID。并非所有账户都有此功能，Anthropic 将从 2027 年 1 月起将其关闭。"
+zh-Hant = "也可以輸入完整的模型 ID。並非所有帳戶都有此功能，Anthropic 將從 2027 年 1 月起將其關閉。"
+
+[claude_commands.context]
+en = "Show what fills the context window"
+zh-Hans = "查看上下文窗口的占用"
+zh-Hant = "檢視上下文視窗的佔用"
+
+[claude_commands.context_about]
+en = "For Claude Code's own list, item by item, type //context all."
+zh-Hans = "想看 Claude Code 自己的逐项清单，请输入 //context all。"
+zh-Hant = "想看 Claude Code 自己的逐項清單，請輸入 //context all。"
+
+[claude_commands.compact]
+en = "Sum up the conversation to free up context"
+zh-Hans = "压缩对话，腾出上下文空间"
+zh-Hant = "壓縮對話，騰出上下文空間"
+
+[claude_commands.compact_about]
+en = "You can say what to keep, for example /compact keep the API decisions. Details that are not in the summary are gone for Claude. It costs a request to the model."
+zh-Hans = "可以说明要保留什么，例如 /compact 保留 API 相关的决定。没写进摘要的细节，Claude 之后就不知道了。会消耗一次模型请求。"
+zh-Hant = "可以說明要保留什麼，例如 /compact 保留 API 相關的決定。沒寫進摘要的細節，Claude 之後就不知道了。會消耗一次模型請求。"
+
+[claude_commands.autocompact]
+en = "Set how full the context gets before it is compacted by itself"
+zh-Hans = "设置上下文用到多少时自动压缩"
+zh-Hant = "設定上下文用到多少時自動壓縮"
+
+[claude_commands.autocompact_about]
+en = "Takes a size from 100k to 1M, such as 500k; auto goes back to what suits the model. It is saved for the current model in your user settings. Without a size it shows the current one."
+zh-Hans = "可填 100k 到 1M 之间的大小，例如 500k；auto 恢复为适合该模型的值。它会针对当前模型保存到你的用户设置。不填则显示当前值。"
+zh-Hant = "可填 100k 到 1M 之間的大小，例如 500k；auto 恢復為適合該模型的值。它會針對目前模型儲存到你的使用者設定。不填則顯示目前的值。"
+
+[claude_commands.init]
+en = "Write a CLAUDE.md that tells Claude about this project"
+zh-Hans = "为此项目编写 CLAUDE.md，供 Claude 了解项目"
+zh-Hant = "為此專案編寫 CLAUDE.md，供 Claude 了解專案"
+
+[claude_commands.init_about]
+en = "Claude looks through the code first. Read the result and cut what is obvious: it goes into every new chat of the project."
+zh-Hans = "Claude 会先浏览代码。请检查结果并删去显而易见的内容，因为此项目的每个新对话都会带上它。"
+zh-Hant = "Claude 會先瀏覽程式碼。請檢查結果並刪去顯而易見的內容，因為此專案的每個新對話都會帶上它。"
+
+[claude_commands.memory]
+en = "Edit the CLAUDE.md files, yours and the project's"
+zh-Hans = "编辑你自己的和项目的 CLAUDE.md"
+zh-Hant = "編輯你自己的和專案的 CLAUDE.md"
+
+[claude_commands.memory_about]
+en = "Opens the list of files in Tern's settings. Whether Claude keeps notes by itself is set in /settings context."
+zh-Hans = "会打开 Tern 设置中的文件列表。Claude 是否自动记笔记，可在 /settings context 中设置。"
+zh-Hant = "會開啟 Tern 設定中的檔案清單。Claude 是否自動記筆記，可在 /settings context 中設定。"
+
+[claude_commands.permissions]
+en = "Manage what Claude may do unasked, must ask about or never do"
+zh-Hans = "管理哪些操作直接允许、需要询问或一律拒绝"
+zh-Hant = "管理哪些操作直接允許、需要詢問或一律拒絕"
+
+[claude_commands.permissions_about]
+en = "Opens the rules in Tern's settings. For this chat alone, change the mode with /mode."
+zh-Hans = "会打开 Tern 设置中的规则。只想改变此对话时，请用 /mode 切换模式。"
+zh-Hant = "會開啟 Tern 設定中的規則。只想改變此對話時，請用 /mode 切換模式。"
+
+[claude_commands.sandbox]
+en = "Limit which files and hosts Claude's commands can reach"
+zh-Hans = "限制 Claude 执行的命令能访问的文件和主机"
+zh-Hant = "限制 Claude 執行的指令能存取的檔案和主機"
+
+[claude_commands.sandbox_about]
+en = "Works on macOS, Linux and WSL2."
+zh-Hans = "支持 macOS、Linux 和 WSL2。"
+zh-Hant = "支援 macOS、Linux 和 WSL2。"
+
+[claude_commands.fewer-permission-prompts]
+en = "Allow the harmless commands Claude keeps asking about"
+zh-Hans = "放行 Claude 经常询问的只读命令"
+zh-Hant = "放行 Claude 經常詢問的唯讀指令"
+
+[claude_commands.fewer-permission-prompts_about]
+en = "Claude looks through your past chats for commands that only read, and adds rules for them to the project's .claude/settings.json. Check them before you share that file."
+zh-Hans = "Claude 会从你以往的对话中找出只读取内容的命令，并把相应规则加入项目的 .claude/settings.json。共享该文件前请先检查。"
+zh-Hant = "Claude 會從你以往的對話中找出只讀取內容的指令，並把相應規則加入專案的 .claude/settings.json。共用該檔案前請先檢查。"
+
+[claude_commands.auto-mode-setup]
+en = "Draft what auto mode should treat as yours, from your projects"
+zh-Hans = "根据你的项目起草自动模式视为你自己的环境"
+zh-Hant = "根據你的專案草擬自動模式視為你自己的環境"
+
+[claude_commands.auto-mode-setup_about]
+en = "You can write these entries yourself in /settings permissions."
+zh-Hans = "你可以在 /settings permissions 中自己填写这些条目。"
+zh-Hant = "你可以在 /settings permissions 中自己填寫這些項目。"
+
+[claude_commands.claude-approvals]
+en = "Edit or explain a Claude Approvals policy"
+zh-Hans = "编辑或解释 Claude Approvals 策略"
+zh-Hant = "編輯或解釋 Claude Approvals 政策"
+
+[claude_commands.claude-approvals_about]
+en = "Say what to change or explain. Needs Claude Code 2.1.331 or later, and not every account has it."
+zh-Hans = "写明要修改或解释的内容。需要 Claude Code 2.1.331 或更高版本，并非所有账户都有。"
+zh-Hant = "寫明要修改或解釋的內容。需要 Claude Code 2.1.331 或更新版本，並非所有帳戶都有。"
+
+[claude_commands.plan]
+en = "Have Claude write a plan before it changes anything"
+zh-Hans = "让 Claude 先写计划，再动手修改"
+zh-Hant = "讓 Claude 先寫計畫，再動手修改"
+
+[claude_commands.plan_about]
+en = "Tern switches the chat to plan mode; then send the task as a message. Claude only reads until you agree to its plan. /plan-review opens the last plan again."
+zh-Hans = "Tern 会将对话切换到计划模式，之后再把任务作为消息发送。在你同意计划之前，Claude 只读取内容。用 /plan-review 可重新打开最近的计划。"
+zh-Hant = "Tern 會將對話切換到計畫模式，之後再把任務作為訊息傳送。在你同意計畫之前，Claude 只讀取內容。用 /plan-review 可重新開啟最近的計畫。"
+
+[claude_commands.goal]
+en = "Keep Claude working until a condition is met"
+zh-Hans = "让 Claude 持续工作，直到满足条件"
+zh-Hant = "讓 Claude 持續工作，直到滿足條件"
+
+[claude_commands.goal_about]
+en = "Name something that can be checked and a limit, for example /goal all tests pass, or stop after 20 turns. Work starts at once, and a small model judges after each turn, which costs a little extra. Without a condition it shows the state; /goal clear ends it. /guided-goal asks you questions first and writes the goal for you."
+zh-Hans = "写一个可以检查的条件并加上限制，例如 /goal 所有测试通过，或 20 回合后停止。设定后立即开始，每回合结束时由一个小模型判断，会额外产生少量费用。不带条件则显示状态，/goal clear 可结束。/guided-goal 会先向你提问，再替你写好目标。"
+zh-Hant = "寫一個可以檢查的條件並加上限制，例如 /goal 所有測試通過，或 20 回合後停止。設定後立即開始，每回合結束時由一個小模型判斷，會額外產生少量費用。不帶條件則顯示狀態，/goal clear 可結束。/guided-goal 會先向你提問，再替你寫好目標。"
+
+[claude_commands.loop]
+en = "Run a prompt again and again while this chat is open"
+zh-Hans = "在此对话打开期间反复执行同一条提示词"
+zh-Hant = "在此對話開啟期間反覆執行同一條提示詞"
+
+[claude_commands.loop_about]
+en = "Example: /loop 5m check the deploy. Intervals are in s, m, h or d; without one Claude picks the pace itself. Every run costs a turn, and a loop ends after 30 days. To stop one with a fixed interval, ask Claude to cancel it."
+zh-Hans = "例如 /loop 5m 检查部署情况。间隔单位为 s、m、h 或 d，不写则由 Claude 自行决定。每次执行都消耗一个回合，循环在 30 天后结束。要停止固定间隔的循环，请让 Claude 取消它。"
+zh-Hant = "例如 /loop 5m 檢查部署情況。間隔單位為 s、m、h 或 d，不寫則由 Claude 自行決定。每次執行都消耗一個回合，循環在 30 天後結束。要停止固定間隔的循環，請讓 Claude 取消它。"
+
+[claude_commands.schedule]
+en = "Create, change, list or run scheduled tasks in the cloud"
+zh-Hans = "创建、修改、列出或运行云端定时任务"
+zh-Hant = "建立、修改、列出或執行雲端排程任務"
+
+[claude_commands.schedule_about]
+en = "Examples: /schedule daily PR review at 9am, /schedule list. They run on Anthropic's servers, even with your computer off. Needs a claude.ai subscription. For something that ends with this chat, use /loop."
+zh-Hans = "例如 /schedule 每天早上 9 点审查 PR、/schedule list。任务在 Anthropic 的服务器上运行，电脑关机也不受影响。需要 claude.ai 订阅。只在此对话期间重复的事，请用 /loop。"
+zh-Hant = "例如 /schedule 每天早上 9 點審查 PR、/schedule list。任務在 Anthropic 的伺服器上執行，電腦關機也不受影響。需要 claude.ai 訂閱。只在此對話期間重複的事，請用 /loop。"
+
+[claude_commands.batch]
+en = "Split a large change among subagents that work side by side"
+zh-Hans = "将大型改动拆分给多个子智能体并行完成"
+zh-Hant = "將大型變更拆分給多個子智慧代理並行完成"
+
+[claude_commands.batch_about]
+en = "Example: /batch migrate src/ from JavaScript to TypeScript. You see a plan of 5 to 30 parts first. Once you agree, each part gets a subagent in a worktree of its own that tests its work and opens a pull request. Uses a lot of tokens and needs a Git repository."
+zh-Hans = "例如 /batch 将 src/ 从 JavaScript 迁移到 TypeScript。会先给出分成 5 到 30 个部分的计划。你同意后，每个部分由一个子智能体在独立的工作树中完成、测试并创建 PR。会消耗大量 token，需要 Git 仓库。"
+zh-Hant = "例如 /batch 將 src/ 從 JavaScript 遷移到 TypeScript。會先給出分成 5 到 30 個部分的計畫。你同意後，每個部分由一個子智慧代理在獨立的工作樹中完成、測試並建立 PR。會消耗大量 token，需要 Git 儲存庫。"
+
+[claude_commands.deep-research]
+en = "Research a question on the web and get a report with sources"
+zh-Hans = "上网研究一个问题，给出附来源的报告"
+zh-Hant = "上網研究一個問題，給出附來源的報告"
+
+[claude_commands.deep-research_about]
+en = "Many subagents search and check one another in the background, so it uses far more tokens than a normal message. Needs workflows and web search to be allowed."
+zh-Hans = "多个子智能体在后台搜索并互相核对，因此消耗的 token 远多于普通消息。需要允许使用工作流和网页搜索。"
+zh-Hant = "多個子智慧代理在背景搜尋並互相核對，因此消耗的 token 遠多於一般訊息。需要允許使用工作流程和網頁搜尋。"
+
+[claude_commands.workflows]
+en = "Watch workflow runs"
+zh-Hans = "查看工作流的运行情况"
+zh-Hant = "檢視工作流程的執行情況"
+
+[claude_commands.workflows_about]
+en = "Tern lists what runs in this chat. Pausing, resuming and saving a run are only in Claude Code's own view, in a terminal."
+zh-Hans = "Tern 会列出此对话中正在运行的任务。暂停、恢复和保存运行，只能在终端里 Claude Code 自己的界面中进行。"
+zh-Hant = "Tern 會列出此對話中正在執行的工作。暫停、恢復和儲存執行，只能在終端機裡 Claude Code 自己的介面中進行。"
+
+[claude_commands.workflow-authoring]
+en = "Have Claude read up on writing workflow scripts"
+zh-Hans = "让 Claude 查阅工作流脚本的编写参考"
+zh-Hant = "讓 Claude 查閱工作流程指令碼的編寫參考"
+
+[claude_commands.workflow-authoring_about]
+en = "Claude does this by itself before it writes a script. Useful before you edit a saved one by hand. Needs Claude Code 2.1.248 or later."
+zh-Hans = "Claude 在编写脚本前会自动查阅。适合在你手动修改已保存的脚本之前使用。需要 Claude Code 2.1.248 或更高版本。"
+zh-Hant = "Claude 在編寫指令碼前會自動查閱。適合在你手動修改已儲存的指令碼之前使用。需要 Claude Code 2.1.248 或更新版本。"
+
+[claude_commands.agents]
+en = "Show the subagents of this chat"
+zh-Hans = "查看此对话的子智能体"
+zh-Hant = "檢視此對話的子智慧代理"
+
+[claude_commands.agents_about]
+en = "To make one of your own, ask Claude for it or add a file to .claude/agents. Claude Code's /agents only says so."
+zh-Hans = "想创建自己的子智能体，请让 Claude 来做，或在 .claude/agents 中添加文件。Claude Code 自己的 /agents 只会给出这一提示。"
+zh-Hant = "想建立自己的子智慧代理，請讓 Claude 來做，或在 .claude/agents 中新增檔案。Claude Code 自己的 /agents 只會給出這一提示。"
+
+[claude_commands.subtask]
+en = "Give a side task to a subagent that knows the whole conversation"
+zh-Hans = "把附带任务交给了解整个对话的子智能体"
+zh-Hant = "把附帶任務交給了解整個對話的子智慧代理"
+
+[claude_commands.subtask_about]
+en = "Here, ask Claude in your own words to have a subagent do it, and tell it what the subagent needs to know."
+zh-Hans = "在这里，请直接让 Claude 派一个子智能体去做，并说明它需要了解的内容。"
+zh-Hant = "在這裡，請直接讓 Claude 派一個子智慧代理去做，並說明它需要了解的內容。"
+
+[claude_commands.tasks]
+en = "Show running commands and subagents"
+zh-Hans = "查看正在运行的命令和子智能体"
+zh-Hant = "檢視正在執行的指令和子智慧代理"
+
+[claude_commands.list-agents]
+en = "List the subagents and other sessions Claude can send messages to"
+zh-Hans = "列出 Claude 可以发消息的子智能体和其他会话"
+zh-Hant = "列出 Claude 可以傳訊息的子智慧代理和其他工作階段"
+
+[claude_commands.list-agents_about]
+en = "Available only while messages between sessions are on."
+zh-Hans = "仅在会话间消息功能开启时可用。"
+zh-Hant = "僅在工作階段間訊息功能開啟時可用。"
+
+[claude_commands.big-bets]
+en = "Have a cloud session look for your most valuable work"
+zh-Hans = "让云端会话找出对你最有价值的工作"
+zh-Hant = "讓雲端工作階段找出對你最有價值的工作"
+
+[claude_commands.big-bets_about]
+en = "Needs Claude Code 2.1.354 or later and is reaching accounts step by step."
+zh-Hans = "需要 Claude Code 2.1.354 或更高版本，正在逐步向账户开放。"
+zh-Hant = "需要 Claude Code 2.1.354 或更新版本，正在逐步向帳戶開放。"
+
+[claude_commands.ultraplan]
+en = "Formerly planned in the cloud; removed in favor of plan mode"
+zh-Hans = "曾用于在云端制定计划，现已移除，由计划模式取代"
+zh-Hant = "曾用於在雲端制定計畫，現已移除，由計畫模式取代"
+
+[claude_commands.code-review]
+en = "Look for bugs in your changes, a pull request, a branch or a path"
+zh-Hans = "检查当前改动、PR、分支或路径中的错误"
+zh-Hant = "檢查目前變更、PR、分支或路徑中的錯誤"
+
+[claude_commands.code-review_about]
+en = "Without a target it reviews your current changes, and without a level it takes the last one you typed. --fix applies what it finds, --comment posts it on the pull request. Higher levels find more and cost more; ultra is a paid review in the cloud."
+zh-Hans = "不指定目标时审查当前改动，不指定级别时沿用你上次输入的级别。--fix 会修复发现的问题，--comment 会把问题发到 PR。级别越高，发现越多，花费也越高；ultra 是付费的云端审查。"
+zh-Hant = "不指定目標時審查目前變更，不指定級別時沿用你上次輸入的級別。--fix 會修復發現的問題，--comment 會把問題發到 PR。級別越高，發現越多，花費也越高；ultra 是付費的雲端審查。"
+
+[claude_commands.ultrareview]
+en = "Have many agents review a branch or pull request in the cloud"
+zh-Hans = "由云端的多个智能体深入审查分支或 PR"
+zh-Hant = "由雲端的多個智慧代理深入審查分支或 PR"
+
+[claude_commands.ultrareview_about]
+en = "The same as /code-review ultra. Pro, Max and Ultra get 3 free runs; after that a review typically costs $5 to $25 in usage credits. It takes about 5 to 15 minutes. If the price has to be confirmed first, run it in a terminal."
+zh-Hans = "与 /code-review ultra 相同。Pro、Max 和 Ultra 有 3 次免费机会，之后每次通常花费 5 到 25 美元的使用额度。约需 5 到 15 分钟。如果需要先确认费用，请在终端中运行。"
+zh-Hant = "與 /code-review ultra 相同。Pro、Max 和 Ultra 有 3 次免費機會，之後每次通常花費 5 到 25 美元的用量點數。約需 5 到 15 分鐘。如果需要先確認費用，請在終端機中執行。"
+
+[claude_commands.security-review]
+en = "Check the changes on this branch for security holes"
+zh-Hans = "检查此分支的改动是否有安全漏洞"
+zh-Hant = "檢查此分支的變更是否有安全漏洞"
+
+[claude_commands.security-review_about]
+en = "It compares the branch with the main branch on origin, so the repository needs that remote."
+zh-Hans = "它会将此分支与 origin 上的默认分支比较，因此仓库需要有 origin 远程。"
+zh-Hant = "它會將此分支與 origin 上的預設分支比較，因此儲存庫需要有 origin 遠端。"
+
+[claude_commands.simplify]
+en = "Tidy up the changed code"
+zh-Hans = "整理并简化改动过的代码"
+zh-Hant = "整理並簡化變更過的程式碼"
+
+[claude_commands.simplify_about]
+en = "Four subagents look for repeated, needless or slow code, and Claude applies the fixes. You can name a path or pull request. It doesn't look for bugs; /code-review does."
+zh-Hans = "四个子智能体会查找重复、多余或低效的代码，并由 Claude 直接修改。可以指定路径或 PR。它不查找错误，查错请用 /code-review。"
+zh-Hant = "四個子智慧代理會查找重複、多餘或低效的程式碼，並由 Claude 直接修改。可以指定路徑或 PR。它不查找錯誤，查錯請用 /code-review。"
+
+[claude_commands.verify]
+en = "Check that a change works by building and running the app"
+zh-Hans = "构建并运行应用，确认改动确实有效"
+zh-Hant = "建置並執行應用程式，確認變更確實有效"
+
+[claude_commands.verify_about]
+en = "Claude watches the app rather than trusting the tests. If it has trouble starting it, run /run-skill-generator once."
+zh-Hans = "Claude 会观察应用的实际表现，而不只依赖测试。如果启动应用有困难，请先运行一次 /run-skill-generator。"
+zh-Hant = "Claude 會觀察應用程式的實際表現，而不只依賴測試。如果啟動應用程式有困難，請先執行一次 /run-skill-generator。"
+
+[claude_commands.run]
+en = "Start the project's app and use it to see a change working"
+zh-Hans = "启动并操作项目的应用，查看改动效果"
+zh-Hant = "啟動並操作專案的應用程式，檢視變更效果"
+
+[claude_commands.run-skill-generator]
+en = "Write down how to build and start this project, for /run and /verify"
+zh-Hans = "记录此项目的构建和启动方法，供 /run 和 /verify 使用"
+zh-Hant = "記錄此專案的建置和啟動方法，供 /run 和 /verify 使用"
+
+[claude_commands.run-skill-generator_about]
+en = "Once per project is enough. It commits a skill to .claude/skills that your team can use too."
+zh-Hans = "每个项目运行一次即可。它会向 .claude/skills 提交一个技能，团队成员也能使用。"
+zh-Hant = "每個專案執行一次即可。它會向 .claude/skills 提交一個技能，團隊成員也能使用。"
+
+[claude_commands.diff]
+en = "Look through the uncommitted changes"
+zh-Hans = "查看未提交的改动"
+zh-Hant = "檢視未提交的變更"
+
+[claude_commands.ship]
+en = "Commit, push, open a pull request, review it and watch it"
+zh-Hans = "提交、推送、创建 PR，然后审查并持续关注"
+zh-Hant = "提交、推送、建立 PR，然後審查並持續關注"
+
+[claude_commands.ship_about]
+en = "It can commit everything that is uncommitted, new files too, so look at your changes first. Claude then fixes failing checks and review comments until you type /ship stop. The level is that of the review, high unless you say otherwise. Needs Claude Code 2.1.333, or 2.1.348 for hosts other than GitHub."
+zh-Hans = "它可能提交所有未提交的内容，包括新文件，请先检查改动。之后 Claude 会修复失败的检查并处理审查意见，直到你输入 /ship stop。级别指审查的级别，默认为 high。需要 Claude Code 2.1.333，GitHub 以外的平台需要 2.1.348。"
+zh-Hant = "它可能提交所有未提交的內容，包括新檔案，請先檢查變更。之後 Claude 會修復失敗的檢查並處理審查意見，直到你輸入 /ship stop。級別指審查的級別，預設為 high。需要 Claude Code 2.1.333，GitHub 以外的平台需要 2.1.348。"
+
+[claude_commands.steward]
+en = "Watch your open pull request and push fixes for it"
+zh-Hans = "持续关注你已创建的 PR 并推送修复"
+zh-Hant = "持續關注你已建立的 PR 並推送修復"
+
+[claude_commands.steward_about]
+en = "Like /ship without the review first. Add + and a bot's name to have Claude read its comments too; /steward stop ends it. Needs Claude Code 2.1.333, or 2.1.348 for hosts other than GitHub."
+zh-Hans = "与 /ship 类似，但不先做审查。加上 + 和机器人名称，Claude 也会读取它的评论；/steward stop 可结束。需要 Claude Code 2.1.333，GitHub 以外的平台需要 2.1.348。"
+zh-Hant = "與 /ship 類似，但不先做審查。加上 + 和機器人名稱，Claude 也會讀取它的留言；/steward stop 可結束。需要 Claude Code 2.1.333，GitHub 以外的平台需要 2.1.348。"
+
+[claude_commands.autofix-pr]
+en = "Have a cloud session fix failing checks and comments on the pull request"
+zh-Hans = "让云端会话修复 PR 上失败的检查和评论"
+zh-Hant = "讓雲端工作階段修復 PR 上失敗的檢查和留言"
+
+[claude_commands.autofix-pr_about]
+en = "To have it done in this chat instead, use /steward."
+zh-Hans = "想在此对话中完成，请用 /steward。"
+zh-Hant = "想在此對話中完成，請用 /steward。"
+
+[claude_commands.eval-builder]
+en = "Test /code-review on bugs this project once had"
+zh-Hans = "用项目过去的错误来检验 /code-review"
+zh-Hant = "用專案過去的錯誤來檢驗 /code-review"
+
+[claude_commands.eval-builder_about]
+en = "From the results Claude improves REVIEW.md, the project's rules for reviews. Needs Claude Code 2.1.346 or later and a Claude subscription, and not every account has it."
+zh-Hans = "Claude 会根据结果改进项目的审查规则文件 REVIEW.md。需要 Claude Code 2.1.346 或更高版本以及 Claude 订阅，并非所有账户都有。"
+zh-Hant = "Claude 會根據結果改進專案的審查規則檔案 REVIEW.md。需要 Claude Code 2.1.346 或更新版本以及 Claude 訂閱，並非所有帳戶都有。"
+
+[claude_commands.install-github-app]
+en = "Set up the Claude GitHub app for a repository"
+zh-Hans = "为仓库设置 Claude GitHub 应用"
+zh-Hant = "為儲存庫設定 Claude GitHub 應用程式"
+
+[claude_commands.pr-comments]
+en = "Formerly fetched the comments on a pull request; removed"
+zh-Hans = "曾用于获取 PR 的评论，现已移除"
+zh-Hant = "曾用於取得 PR 的留言，現已移除"
+
+[claude_commands.pr-comments_about]
+en = "Ask Claude to read the comments on the pull request instead."
+zh-Hans = "请直接让 Claude 读取 PR 上的评论。"
+zh-Hant = "請直接讓 Claude 讀取 PR 上的留言。"
+
+[claude_commands.mcp]
+en = "Show this chat's MCP servers, or reconnect or switch one"
+zh-Hans = "查看此对话的 MCP 服务器，或重新连接、启用、停用"
+zh-Hant = "檢視此對話的 MCP 伺服器，或重新連線、啟用、停用"
+
+[claude_commands.mcp_about]
+en = "/mcp reconnect without a name tries every server that isn't connected, and can start a sign-in. To add or edit servers, open /settings mcp."
+zh-Hans = "/mcp reconnect 不带名称时，会重试所有未连接的服务器，必要时会开始登录。要添加或编辑服务器，请打开 /settings mcp。"
+zh-Hant = "/mcp reconnect 不帶名稱時，會重試所有未連線的伺服器，必要時會開始登入。要新增或編輯伺服器，請開啟 /settings mcp。"
+
+[claude_commands.plugin]
+en = "Install, update, switch or remove plugins"
+zh-Hans = "安装、更新、启用、停用或移除插件"
+zh-Hant = "安裝、更新、啟用、停用或移除外掛"
+
+[claude_commands.plugin_about]
+en = "Example: /plugin install formatter@my-market. Add --scope project to share it with the project. /plugin marketplace add takes a repository or address. Run it while Claude is idle. A plugin can bring hooks and servers that run with your rights, so install only what you trust."
+zh-Hans = "例如 /plugin install formatter@my-market，加上 --scope project 可与项目共享。/plugin marketplace add 后接仓库或地址。请在 Claude 空闲时运行。插件可能带有以你的权限运行的钩子和服务器，请只安装信任的插件。"
+zh-Hant = "例如 /plugin install formatter@my-market，加上 --scope project 可與專案共用。/plugin marketplace add 後接儲存庫或位址。請在 Claude 閒置時執行。外掛可能帶有以你的權限執行的掛鉤和伺服器，請只安裝信任的外掛。"
+
+[claude_commands.skills]
+en = "Choose which skills Claude and the command list show"
+zh-Hans = "选择 Claude 和命令列表中可用的技能"
+zh-Hant = "選擇 Claude 和指令清單中可用的技能"
+
+[claude_commands.skills_about]
+en = "To run a skill, type / and its name."
+zh-Hans = "要运行技能，请输入 / 和它的名称。"
+zh-Hant = "要執行技能，請輸入 / 和它的名稱。"
+
+[claude_commands.hooks]
+en = "See the hooks that run at certain moments"
+zh-Hans = "查看在特定时机运行的钩子"
+zh-Hant = "檢視在特定時機執行的掛鉤"
+
+[claude_commands.hooks_about]
+en = "You edit them in the settings file. Claude can write one for you with /update-config."
+zh-Hans = "钩子在设置文件中编辑。也可以用 /update-config 让 Claude 替你编写。"
+zh-Hant = "掛鉤在設定檔中編輯。也可以用 /update-config 讓 Claude 替你編寫。"
+
+[claude_commands.reload-skills]
+en = "Pick up skills added or changed on disk"
+zh-Hans = "重新加载磁盘上新增或修改的技能"
+zh-Hant = "重新載入磁碟上新增或修改的技能"
+
+[claude_commands.reload-plugins]
+en = "Apply plugin changes without a restart"
+zh-Hans = "无需重启即可应用插件更改"
+zh-Hant = "無需重新啟動即可套用外掛變更"
+
+[claude_commands.reload-plugins_about]
+en = "It holds back when the reload would empty the prompt cache, which makes the next message cost more; --force reloads anyway. Changed servers of a plugin wait for /restart."
+zh-Hans = "如果重新加载会使提示词缓存失效、让下一条消息花费更多，它会先提醒而不执行；--force 可强制重新加载。插件中服务器的更改要等 /restart 后生效。"
+zh-Hant = "如果重新載入會使提示詞快取失效、讓下一則訊息花費更多，它會先提醒而不執行；--force 可強制重新載入。外掛中伺服器的變更要等 /restart 後生效。"
+
+[claude_commands.skill-doctor]
+en = "See what each skill costs in context and how often it is used"
+zh-Hans = "查看每个技能占用的上下文和使用频率"
+zh-Hant = "檢視每個技能佔用的上下文和使用頻率"
+
+[claude_commands.skill-doctor_about]
+en = "Helps to find skills you can turn off. Not every account has it."
+zh-Hans = "帮你找出可以关闭的技能。并非所有账户都有此命令。"
+zh-Hant = "幫你找出可以關閉的技能。並非所有帳戶都有此指令。"
+
+[claude_commands.import]
+en = "Bring over your setup from Codex, Gemini CLI or Cursor"
+zh-Hans = "导入 Codex、Gemini CLI 或 Cursor 的配置"
+zh-Hant = "匯入 Codex、Gemini CLI 或 Cursor 的設定"
+
+[claude_commands.import_about]
+en = "It lists what it found and gives you the exact command that imports it. What belongs to the project can only be imported in a terminal. Not every account has it."
+zh-Hans = "它会列出找到的内容，并给出确认导入的完整命令。属于项目的内容只能在终端中导入。并非所有账户都有此命令。"
+zh-Hant = "它會列出找到的內容，並給出確認匯入的完整指令。屬於專案的內容只能在終端機中匯入。並非所有帳戶都有此指令。"
+
+[claude_commands.claude-api]
+en = "Help with code that uses the Claude API"
+zh-Hans = "协助编写使用 Claude API 的代码"
+zh-Hant = "協助編寫使用 Claude API 的程式碼"
+
+[claude_commands.claude-api_about]
+en = "Alone it gives Claude the reference for your language. migrate moves code to a newer model, upgrade updates the SDK, cost-optimize and latency-optimize look for savings, build-eval and hillclimb work on evals."
+zh-Hans = "单独使用时，会让 Claude 查阅适合你所用语言的参考资料。migrate 将代码迁移到新模型，upgrade 更新 SDK，cost-optimize 和 latency-optimize 寻找节省费用和时间的办法，build-eval 和 hillclimb 用于评测。"
+zh-Hant = "單獨使用時，會讓 Claude 查閱適合你所用語言的參考資料。migrate 將程式碼遷移到新模型，upgrade 更新 SDK，cost-optimize 和 latency-optimize 尋找節省費用和時間的辦法，build-eval 和 hillclimb 用於評測。"
+
+[claude_commands.dataviz]
+en = "Have Claude design clear charts and dashboards"
+zh-Hans = "让 Claude 设计清晰的图表和仪表板"
+zh-Hant = "讓 Claude 設計清晰的圖表和儀表板"
+
+[claude_commands.plugin-authoring]
+en = "Have Claude read up on changing Claude Code's own interface"
+zh-Hans = "让 Claude 查阅如何改造 Claude Code 自身的界面"
+zh-Hant = "讓 Claude 查閱如何改造 Claude Code 自身的介面"
+
+[claude_commands.plugin-authoring_about]
+en = "For writing mods, which show in the terminal and not in Tern. Needs Claude Code 2.1.287 or later."
+zh-Hans = "用于编写 mod，其效果显示在终端中，而不是 Tern 中。需要 Claude Code 2.1.287 或更高版本。"
+zh-Hant = "用於編寫 mod，其效果顯示在終端機中，而不是 Tern 中。需要 Claude Code 2.1.287 或更新版本。"
+
+[claude_commands.artifacts]
+en = "List your artifacts and open or attach one"
+zh-Hans = "列出你的 Artifact，并打开或附加其中一个"
+zh-Hant = "列出你的 Artifact，並開啟或附加其中一個"
+
+[claude_commands.design]
+en = "Draft screens or pages side by side on one canvas"
+zh-Hans = "在一块画布上起草多个界面或页面"
+zh-Hant = "在一塊畫布上草擬多個介面或頁面"
+
+[claude_commands.design_about]
+en = "It publishes an artifact, which chats outside Claude's own apps normally can't."
+zh-Hans = "它会发布 Artifact，而 Claude 自家应用之外的对话通常不支持。"
+zh-Hant = "它會發佈 Artifact，而 Claude 自家應用程式之外的對話通常不支援。"
+
+[claude_commands.design-sync]
+en = "Publish the project's React design system to claude.ai"
+zh-Hans = "将项目的 React 设计系统发布到 claude.ai"
+zh-Hant = "將專案的 React 設計系統發佈到 claude.ai"
+
+[claude_commands.design-sync_about]
+en = "It stops where artifacts can't be published, which is normally the case here."
+zh-Hans = "在无法发布 Artifact 的环境中会中止，这里通常就是如此。"
+zh-Hant = "在無法發佈 Artifact 的環境中會中止，這裡通常就是如此。"
+
+[claude_commands.slides]
+en = "Make a presentation as an artifact"
+zh-Hans = "以 Artifact 形式制作演示文稿"
+zh-Hant = "以 Artifact 形式製作簡報"
+
+[claude_commands.whiteboard]
+en = "Make a whiteboard as an artifact"
+zh-Hans = "以 Artifact 形式制作白板"
+zh-Hant = "以 Artifact 形式製作白板"
+
+[claude_commands.motion]
+en = "Make an animation as an artifact"
+zh-Hans = "以 Artifact 形式制作动画"
+zh-Hant = "以 Artifact 形式製作動畫"
+
+[claude_commands.motion_about]
+en = "Only in the Claude desktop app and in cloud sessions, on Team and Enterprise plans."
+zh-Hans = "仅限 Claude 桌面应用和云端会话，需要 Team 或 Enterprise 套餐。"
+zh-Hant = "僅限 Claude 桌面應用程式和雲端工作階段，需要 Team 或 Enterprise 方案。"
+
+[claude_commands.artifact-capabilities]
+en = "Have Claude read up on what a published artifact can do"
+zh-Hans = "让 Claude 查阅已发布的 Artifact 能做什么"
+zh-Hant = "讓 Claude 查閱已發佈的 Artifact 能做什麼"
+
+[claude_commands.artifact-diagramming]
+en = "Have Claude read up on drawing diagrams in artifacts"
+zh-Hans = "让 Claude 查阅如何在 Artifact 中绘制图示"
+zh-Hant = "讓 Claude 查閱如何在 Artifact 中繪製圖示"
+
+[claude_commands.chrome]
+en = "Set up Claude in Chrome"
+zh-Hans = "设置 Claude in Chrome"
+zh-Hant = "設定 Claude in Chrome"
+
+[claude_commands.claude-in-chrome]
+en = "Have Claude carry out a task in your browser"
+zh-Hans = "让 Claude 在你的浏览器中完成任务"
+zh-Hant = "讓 Claude 在你的瀏覽器中完成任務"
+
+[claude_commands.claude-in-chrome_about]
+en = "Needs a session started with Chrome support, for example claude --chrome in a terminal."
+zh-Hans = "需要启用了 Chrome 支持的会话，例如在终端中运行 claude --chrome。"
+zh-Hant = "需要啟用了 Chrome 支援的工作階段，例如在終端機中執行 claude --chrome。"
+
+[claude_commands.install-slack-app]
+en = "Install the Claude app for Slack"
+zh-Hans = "安装 Claude 的 Slack 应用"
+zh-Hant = "安裝 Claude 的 Slack 應用程式"
+
+[claude_commands.design-login]
+en = "Formerly gave access to your design systems; removed in 2.1.349"
+zh-Hans = "曾用于授权访问设计系统，2.1.349 起移除"
+zh-Hant = "曾用於授權存取設計系統，2.1.349 起移除"
+
+[claude_commands.usage]
+en = "Show what is left of your plan's limits"
+zh-Hans = "查看套餐剩余用量"
+zh-Hant = "檢視方案剩餘用量"
+
+[claude_commands.usage_about]
+en = "For what this chat has cost, type //usage."
+zh-Hans = "想看此对话的花费，请输入 //usage。"
+zh-Hant = "想看此對話的花費，請輸入 //usage。"
+
+[claude_commands.login]
+en = "Sign in to your Anthropic account"
+zh-Hans = "登录 Anthropic 账户"
+zh-Hant = "登入 Anthropic 帳戶"
+
+[claude_commands.logout]
+en = "Sign out of your Anthropic account"
+zh-Hans = "退出 Anthropic 账户"
+zh-Hant = "登出 Anthropic 帳戶"
+
+[claude_commands.logout_about]
+en = "This signs out the claude command in your terminal too."
+zh-Hans = "终端中的 claude 命令也会一并退出登录。"
+zh-Hant = "終端機中的 claude 指令也會一併登出。"
+
+[claude_commands.usage-credits]
+en = "Buy or ask for usage credits, to work on past your limit"
+zh-Hans = "购买或申请使用额度，在达到上限后继续工作"
+zh-Hant = "購買或申請用量點數，在達到上限後繼續工作"
+
+[claude_commands.usage-credits_about]
+en = "Opens the billing page in your browser. A request to your admin has to be confirmed in a terminal. Needs a claude.ai subscription."
+zh-Hans = "会在浏览器中打开计费页面。向管理员提出的申请需要在终端中确认。需要 claude.ai 订阅。"
+zh-Hant = "會在瀏覽器中開啟計費頁面。向管理員提出的申請需要在終端機中確認。需要 claude.ai 訂閱。"
+
+[claude_commands.insights]
+en = "Write a report on how you use Claude Code"
+zh-Hans = "生成一份你使用 Claude Code 的分析报告"
+zh-Hant = "產生一份你使用 Claude Code 的分析報告"
+
+[claude_commands.insights_about]
+en = "Claude reads up to 200 new sessions on this computer and saves a web page at ~/.claude/usage-data/report.html. The tokens count against your plan or API usage."
+zh-Hans = "Claude 会读取此电脑上最多 200 个新会话，并把网页保存到 ~/.claude/usage-data/report.html。所用 token 计入你的套餐或 API 用量。"
+zh-Hant = "Claude 會讀取此電腦上最多 200 個新工作階段，並把網頁儲存到 ~/.claude/usage-data/report.html。所用 token 計入你的方案或 API 用量。"
+
+[claude_commands.rate-limit-options]
+en = "Show ways to go on after you hit a usage limit"
+zh-Hans = "查看达到用量上限后继续工作的方法"
+zh-Hant = "檢視達到用量上限後繼續工作的方法"
+
+[claude_commands.rate-limit-options_about]
+en = "Here, /usage shows when the limit resets and /usage-credits lets you pay to go on."
+zh-Hans = "在这里，/usage 会显示上限何时重置，/usage-credits 可付费继续使用。"
+zh-Hant = "在這裡，/usage 會顯示上限何時重設，/usage-credits 可付費繼續使用。"
+
+[claude_commands.upgrade]
+en = "Open the page for a higher plan"
+zh-Hans = "打开升级套餐的页面"
+zh-Hant = "開啟升級方案的頁面"
+
+[claude_commands.privacy-settings]
+en = "See and change your account's privacy settings"
+zh-Hans = "查看和更改账户的隐私设置"
+zh-Hant = "檢視和變更帳戶的隱私設定"
+
+[claude_commands.privacy-settings_about]
+en = "They are on claude.ai too. What Claude Code sends from this computer is set in /settings privacy."
+zh-Hans = "在 claude.ai 上也能更改。Claude Code 从此电脑发送哪些数据，在 /settings privacy 中设置。"
+zh-Hant = "在 claude.ai 上也能變更。Claude Code 從此電腦傳送哪些資料，在 /settings privacy 中設定。"
+
+[claude_commands.passes]
+en = "Give friends a free week of Claude Code"
+zh-Hans = "送朋友一周免费的 Claude Code"
+zh-Hant = "送朋友一週免費的 Claude Code"
+
+[claude_commands.access]
+en = "List the verification programs your account is in"
+zh-Hans = "列出你的账户参与的验证计划"
+zh-Hant = "列出你的帳戶參與的驗證計畫"
+
+[claude_commands.access_about]
+en = "Needs Claude Code 2.1.334 or later and a Claude subscription."
+zh-Hans = "需要 Claude Code 2.1.334 或更高版本以及 Claude 订阅。"
+zh-Hant = "需要 Claude Code 2.1.334 或更新版本以及 Claude 訂閱。"
+
+[claude_commands.project]
+en = "Choose the claude.ai project this chat's usage is reported under"
+zh-Hans = "选择此对话的用量计入哪个 claude.ai 项目"
+zh-Hant = "選擇此對話的用量計入哪個 claude.ai 專案"
+
+[claude_commands.project_about]
+en = "Enterprise plans only, with Claude Code 2.1.345 or later. --save works only in a terminal; clear undoes the choice."
+zh-Hans = "仅限 Enterprise 套餐，需要 Claude Code 2.1.345 或更高版本。--save 只能在终端中使用，clear 可取消选择。"
+zh-Hant = "僅限 Enterprise 方案，需要 Claude Code 2.1.345 或更新版本。--save 只能在終端機中使用，clear 可取消選擇。"
+
+[claude_commands.tags]
+en = "Choose the tags this chat's usage is reported under"
+zh-Hans = "选择此对话的用量报告所用的标签"
+zh-Hant = "選擇此對話的用量報告所用的標籤"
+
+[claude_commands.tags_about]
+en = "Up to five of those your admin made. Enterprise plans only, with Claude Code 2.1.345 or later."
+zh-Hans = "最多选择五个由管理员创建的标签。仅限 Enterprise 套餐，需要 Claude Code 2.1.345 或更高版本。"
+zh-Hant = "最多選擇五個由管理員建立的標籤。僅限 Enterprise 方案，需要 Claude Code 2.1.345 或更新版本。"
+
+[claude_commands.setup-bedrock]
+en = "Set up Claude through Amazon Bedrock"
+zh-Hans = "设置通过 Amazon Bedrock 使用 Claude"
+zh-Hant = "設定透過 Amazon Bedrock 使用 Claude"
+
+[claude_commands.setup-vertex]
+en = "Set up Claude through Google Cloud's Agent Platform"
+zh-Hans = "设置通过 Google Cloud 的 Agent Platform 使用 Claude"
+zh-Hant = "設定透過 Google Cloud 的 Agent Platform 使用 Claude"
+
+[claude_commands.config]
+en = "Change Claude Code's settings"
+zh-Hans = "更改 Claude Code 的设置"
+zh-Hant = "變更 Claude Code 的設定"
+
+[claude_commands.config_about]
+en = "Tern opens its own pages for them. To set one by its key the way Claude Code does, type two slashes, for example //config language=french; //config alone lists the keys."
+zh-Hans = "Tern 会打开自己的设置页。想像 Claude Code 那样按键名设置，请输入两个斜杠，例如 //config language=french；只输入 //config 会列出可用的键名。"
+zh-Hant = "Tern 會開啟自己的設定頁。想像 Claude Code 那樣按鍵名設定，請輸入兩個斜線，例如 //config language=french；只輸入 //config 會列出可用的鍵名。"
+
+[claude_commands.update-config]
+en = "Describe a change and have Claude edit the settings file"
+zh-Hans = "描述想要的更改，由 Claude 编辑设置文件"
+zh-Hant = "描述想要的變更，由 Claude 編輯設定檔"
+
+[claude_commands.update-config_about]
+en = "Good for rules, environment variables and hooks, for example /update-config run the formatter after every edit."
+zh-Hans = "适合设置规则、环境变量和钩子，例如 /update-config 每次编辑后运行格式化工具。"
+zh-Hant = "適合設定規則、環境變數和掛鉤，例如 /update-config 每次編輯後執行格式化工具。"
+
+[claude_commands.theme]
+en = "Change the colors of Claude Code in the terminal"
+zh-Hans = "更改 Claude Code 在终端中的配色"
+zh-Hant = "變更 Claude Code 在終端機中的配色"
+
+[claude_commands.theme_about]
+en = "Chats in Tern follow Tern's own theme."
+zh-Hans = "Tern 中的对话使用 Tern 自己的主题。"
+zh-Hant = "Tern 中的對話使用 Tern 自己的主題。"
+
+[claude_commands.color]
+en = "Color the message box of this session in the terminal"
+zh-Hans = "更改终端中此会话输入框的颜色"
+zh-Hant = "變更終端機中此工作階段輸入框的顏色"
+
+[claude_commands.statusline]
+en = "Set up the status line in the terminal"
+zh-Hans = "设置终端中的状态栏"
+zh-Hant = "設定終端機中的狀態列"
+
+[claude_commands.keybindings]
+en = "Open the file of Claude Code's keyboard shortcuts"
+zh-Hans = "打开 Claude Code 的快捷键文件"
+zh-Hant = "開啟 Claude Code 的鍵盤快速鍵檔案"
+
+[claude_commands.keybindings_about]
+en = "They work in the terminal only."
+zh-Hans = "这些快捷键只在终端中有效。"
+zh-Hant = "這些快速鍵只在終端機中有效。"
+
+[claude_commands.voice]
+en = "Dictate messages: hold a key, tap it, or turn it off"
+zh-Hans = "语音听写：按住说话、点按说话或关闭"
+zh-Hant = "語音聽寫：按住說話、點按說話或關閉"
+
+[claude_commands.focus]
+en = "Show only your last message, a line on the work and the answer"
+zh-Hans = "只显示你的上一条消息、一行工作摘要和回答"
+zh-Hant = "只顯示你的上一則訊息、一行工作摘要和回答"
+
+[claude_commands.tui]
+en = "Choose how Claude Code draws itself in the terminal"
+zh-Hans = "选择 Claude Code 在终端中的显示方式"
+zh-Hant = "選擇 Claude Code 在終端機中的顯示方式"
+
+[claude_commands.scroll-speed]
+en = "Set the mouse wheel speed in fullscreen mode"
+zh-Hans = "设置全屏模式下的滚轮速度"
+zh-Hant = "設定全螢幕模式下的滾輪速度"
+
+[claude_commands.terminal-setup]
+en = "Make Shift+Enter start a new line in your terminal"
+zh-Hans = "让终端支持用 Shift+Enter 换行"
+zh-Hant = "讓終端機支援用 Shift+Enter 換行"
+
+[claude_commands.ide]
+en = "Connect Claude Code to your editor"
+zh-Hans = "将 Claude Code 连接到你的编辑器"
+zh-Hant = "將 Claude Code 連接到你的編輯器"
+
+[claude_commands.vim]
+en = "Formerly switched to Vim keys; removed in 2.1.92"
+zh-Hans = "曾用于切换 Vim 键位，2.1.92 起移除"
+zh-Hant = "曾用於切換 Vim 鍵位，2.1.92 起移除"
+
+[claude_commands.vim_about]
+en = "In the terminal it is now Editor mode in /config."
+zh-Hans = "在终端中，现在改用 /config 里的编辑器模式（Editor mode）。"
+zh-Hant = "在終端機中，現在改用 /config 裡的編輯器模式（Editor mode）。"
+
+[claude_commands.buddy]
+en = "Hatch a virtual pet, from December 15 to January 3"
+zh-Hans = "孵化一只虚拟宠物，限 12 月 15 日至 1 月 3 日"
+zh-Hant = "孵化一隻虛擬寵物，限 12 月 15 日至 1 月 3 日"
+
+[claude_commands.radio]
+en = "Open Claude FM, a lo-fi radio, in your browser"
+zh-Hans = "在浏览器中打开 lo-fi 电台 Claude FM"
+zh-Hant = "在瀏覽器中開啟 lo-fi 電台 Claude FM"
+
+[claude_commands.stickers]
+en = "Check whether Claude Code stickers are available"
+zh-Hans = "查看 Claude Code 贴纸是否有货"
+zh-Hant = "檢視 Claude Code 貼紙是否有貨"
+
+[claude_commands.help]
+en = "Show keys and commands"
+zh-Hans = "查看快捷键和命令"
+zh-Hant = "檢視快速鍵和指令"
+
+[claude_commands.status]
+en = "Show version, model, account and connection"
+zh-Hans = "查看版本、模型、账户和连接状态"
+zh-Hant = "檢視版本、模型、帳戶和連線狀態"
+
+[claude_commands.status_about]
+en = "Tern shows the details of this chat in their place."
+zh-Hans = "Tern 会改为显示此对话的详细信息。"
+zh-Hant = "Tern 會改為顯示此對話的詳細資訊。"
+
+[claude_commands.doctor]
+en = "Check the setup and suggest fixes"
+zh-Hans = "检查配置并提出修复建议"
+zh-Hant = "檢查設定並提出修復建議"
+
+[claude_commands.doctor_about]
+en = "Covers the installation, extensions, permissions and CLAUDE.md files. Claude asks before it changes anything. /doctor prompt-audit checks your written instructions instead, with Claude Code 2.1.283 or later. Costs a turn."
+zh-Hans = "涵盖安装、扩展、权限和 CLAUDE.md。修改任何内容前 Claude 都会询问。/doctor prompt-audit 则检查你写的指令，需要 Claude Code 2.1.283 或更高版本。会消耗一个回合。"
+zh-Hant = "涵蓋安裝、擴充功能、權限和 CLAUDE.md。修改任何內容前 Claude 都會詢問。/doctor prompt-audit 則檢查你寫的指示，需要 Claude Code 2.1.283 或更新版本。會消耗一個回合。"
+
+[claude_commands.debug]
+en = "Turn on Claude Code's log and have Claude look into a problem"
+zh-Hans = "开启 Claude Code 的日志，让 Claude 排查问题"
+zh-Hant = "開啟 Claude Code 的記錄，讓 Claude 排查問題"
+
+[claude_commands.debug_about]
+en = "Logging starts when you type it, so do that, then make the problem happen again. For the messages between Tern and Claude Code, use /log."
+zh-Hans = "日志从输入此命令时开始记录，所以请先运行它，再重现问题。想看 Tern 与 Claude Code 之间的消息，请用 /log。"
+zh-Hant = "記錄從輸入此指令時開始，所以請先執行它，再重現問題。想看 Tern 與 Claude Code 之間的訊息，請用 /log。"
+
+[claude_commands.changelog]
+en = "Read what is new in Claude Code"
+zh-Hans = "查看 Claude Code 的更新内容"
+zh-Hant = "檢視 Claude Code 的更新內容"
+
+[claude_commands.team-onboarding]
+en = "Write a guide for new teammates from how you use Claude Code"
+zh-Hans = "根据你的使用情况为新同事编写入门指南"
+zh-Hant = "根據你的使用情況為新同事編寫入門指南"
+
+[claude_commands.team-onboarding_about]
+en = "It looks at your chats, commands and servers of the last 30 days. Read the guide before you pass it on."
+zh-Hans = "它会参考你最近 30 天的对话、命令和服务器。分享前请先通读一遍。"
+zh-Hant = "它會參考你最近 30 天的對話、指令和伺服器。分享前請先通讀一遍。"
+
+[claude_commands.powerup]
+en = "Learn Claude Code in short interactive lessons"
+zh-Hans = "通过简短的互动课程学习 Claude Code"
+zh-Hant = "透過簡短的互動課程學習 Claude Code"
+
+[claude_commands.notifications]
+en = "List this session's notifications"
+zh-Hans = "列出此会话的通知"
+zh-Hant = "列出此工作階段的通知"
+
+[claude_commands.notifications_about]
+en = "Needs Claude Code 2.1.348 or later and is reaching accounts step by step."
+zh-Hans = "需要 Claude Code 2.1.348 或更高版本，正在逐步向账户开放。"
+zh-Hant = "需要 Claude Code 2.1.348 或更新版本，正在逐步向帳戶開放。"
+
+[claude_commands.bug]
+en = "Report a bug in Claude Code or share the conversation"
+zh-Hans = "报告 Claude Code 的错误或分享对话"
+zh-Hant = "回報 Claude Code 的錯誤或分享對話"
+
+[claude_commands.feedback]
+en = "Tell Anthropic what you think of Claude Code"
+zh-Hans = "向 Anthropic 反馈你对 Claude Code 的意见"
+zh-Hant = "向 Anthropic 提供你對 Claude Code 的意見"
+
+[claude_commands.heapdump]
+en = "Save a snapshot of Claude Code's memory, to find out why it grows"
+zh-Hans = "保存 Claude Code 的内存快照，用于排查内存占用"
+zh-Hant = "儲存 Claude Code 的記憶體快照，用於排查記憶體佔用"
+
+[claude_commands.heapdump_about]
+en = "It writes two files to the Desktop. The .heapsnapshot holds your whole conversation and your keys: never share it. Only the file that ends in -diagnostics.json is safe to send."
+zh-Hans = "会在桌面写入两个文件。.heapsnapshot 包含完整对话和凭据，切勿分享。只有以 -diagnostics.json 结尾的文件可以安全发送。"
+zh-Hant = "會在桌面寫入兩個檔案。.heapsnapshot 包含完整對話和憑證，切勿分享。只有以 -diagnostics.json 結尾的檔案可以安全傳送。"

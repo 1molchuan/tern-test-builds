@@ -1,0 +1,1194 @@
+[codex.page_general]
+en = "General"
+zh-Hans = "常规"
+zh-Hant = "一般"
+
+[codex.page_configuration]
+en = "Configuration"
+zh-Hans = "配置"
+zh-Hant = "設定檔選項"
+
+[codex.page_environment]
+en = "Environment"
+zh-Hans = "环境"
+zh-Hant = "環境"
+
+[codex.page_agents]
+en = "Subagents & goals"
+zh-Hans = "子智能体与目标"
+zh-Hant = "子智慧代理與目標"
+
+[codex.page_plugins]
+en = "Plugins & apps"
+zh-Hans = "插件与应用"
+zh-Hant = "外掛與應用程式"
+
+[codex.page_skills]
+en = "Skills & hooks"
+zh-Hans = "技能与钩子"
+zh-Hant = "技能與掛鉤"
+
+[codex.page_providers]
+en = "Providers & privacy"
+zh-Hans = "提供商与隐私"
+zh-Hant = "供應商與隱私"
+
+[codex.sec_reasoning]
+en = "Reasoning and speed"
+zh-Hans = "推理与速度"
+zh-Hant = "推理與速度"
+
+[codex.sec_reasoning_about]
+en = "What new chats start with. The model menu changes the open chat alone."
+zh-Hans = "新对话的起始设置。模型菜单只改变当前对话。"
+zh-Hant = "新對話的起始設定。模型選單只改變目前對話。"
+
+[codex.sec_limits]
+en = "Long conversations"
+zh-Hans = "长对话"
+zh-Hant = "長對話"
+
+[codex.sec_workspace]
+en = "In the workspace sandbox"
+zh-Hans = "工作区沙盒"
+zh-Hant = "工作區沙盒"
+
+[codex.sec_workspace_about]
+en = "These count while the sandbox is Workspace."
+zh-Hans = "仅在沙盒为“工作区可写”时有效。"
+zh-Hant = "僅在沙盒為「工作區可寫」時有效。"
+
+[codex.sec_review]
+en = "Automatic review"
+zh-Hans = "自动审查"
+zh-Hant = "自動審查"
+
+[codex.sec_profiles]
+en = "Profiles and trust"
+zh-Hans = "权限配置与信任"
+zh-Hant = "權限設定檔與信任"
+
+[codex.sec_search]
+en = "Web search"
+zh-Hans = "网页搜索"
+zh-Hant = "網頁搜尋"
+
+[codex.sec_tools]
+en = "Tools"
+zh-Hans = "工具"
+zh-Hant = "工具"
+
+[codex.sec_experimental]
+en = "Experimental features"
+zh-Hans = "实验性功能"
+zh-Hant = "實驗性功能"
+
+[codex.sec_experimental_about]
+en = "The ones Codex lists under /experimental. They can change or go."
+zh-Hans = "Codex 在 /experimental 中列出的功能，可能会变动或移除。"
+zh-Hant = "Codex 在 /experimental 中列出的功能，可能會變動或移除。"
+
+[codex.sec_instructions]
+en = "Instructions"
+zh-Hans = "指令"
+zh-Hant = "指示"
+
+[codex.sec_memory]
+en = "Memories"
+zh-Hans = "记忆"
+zh-Hant = "記憶"
+
+[codex.sec_memory_about]
+en = "What Codex keeps from past chats, on this computer. All of it counts only while memories are on."
+zh-Hans = "Codex 从过往对话中保留的内容，存放在这台电脑上。仅在启用记忆后有效。"
+zh-Hant = "Codex 從過往對話中保留的內容，存放在這台電腦上。僅在啟用記憶後有效。"
+
+[codex.sec_subagents]
+en = "Subagents"
+zh-Hans = "子智能体"
+zh-Hant = "子智慧代理"
+
+[codex.sec_goals]
+en = "Goals"
+zh-Hans = "目标"
+zh-Hant = "目標"
+
+[codex.sec_plugins]
+en = "Plugins"
+zh-Hans = "插件"
+zh-Hant = "外掛"
+
+[codex.sec_apps]
+en = "Apps"
+zh-Hans = "应用"
+zh-Hant = "應用程式"
+
+[codex.sec_apps_about]
+en = "Services connected to your ChatGPT account. They need a ChatGPT sign-in."
+zh-Hans = "连接到你 ChatGPT 账户的服务，需要用 ChatGPT 登录。"
+zh-Hant = "連接到你 ChatGPT 帳戶的服務，需要用 ChatGPT 登入。"
+
+[codex.sec_skills]
+en = "Skills"
+zh-Hans = "技能"
+zh-Hant = "技能"
+
+[codex.sec_hooks]
+en = "Hooks"
+zh-Hans = "钩子"
+zh-Hant = "掛鉤"
+
+[codex.sec_providers]
+en = "Model providers"
+zh-Hans = "模型提供商"
+zh-Hant = "模型供應商"
+
+[codex.sec_privacy]
+en = "Privacy"
+zh-Hans = "隐私"
+zh-Hant = "隱私"
+
+[codex.k_model_about]
+en = "What new chats run on. Unset, Codex picks its recommended model."
+zh-Hans = "新对话使用的模型。未设置时使用 Codex 推荐的模型。"
+zh-Hant = "新對話使用的模型。未設定時使用 Codex 推薦的模型。"
+
+[codex.k_review_model]
+en = "Review model"
+zh-Hans = "审查模型"
+zh-Hant = "審查模型"
+
+[codex.k_review_model_about]
+en = "What /review runs on. Unset, it is the chat's model."
+zh-Hans = "/review 使用的模型。未设置时与对话相同。"
+zh-Hant = "/review 使用的模型。未設定時與對話相同。"
+
+[codex.k_effort_about]
+en = "How long the model thinks. Unset, each model has its own. A level the model lacks falls back to that."
+zh-Hans = "模型思考的程度。未设置时使用各模型自己的默认值；所选强度模型不支持时，也会退回该默认值。"
+zh-Hant = "模型思考的程度。未設定時使用各模型自己的預設值；所選強度模型不支援時，也會退回該預設值。"
+
+[codex.k_speed]
+en = "Speed"
+zh-Hans = "速度"
+zh-Hant = "速度"
+
+[codex.k_speed_about]
+en = "How fast answers come. The faster ones use more of your allowance. Unset, chats in Tern start at Standard."
+zh-Hans = "生成回答的速度，越快消耗的额度越多。未设置时，Tern 中的对话以标准速度开始。"
+zh-Hant = "產生回答的速度，越快消耗的額度越多。未設定時，Tern 中的對話以標準速度開始。"
+
+[codex.k_verbosity_about]
+en = "How much the model writes in its answers, not how much it thinks."
+zh-Hans = "只影响回答的篇幅，不影响思考的程度。"
+zh-Hant = "只影響回答的篇幅，不影響思考的程度。"
+
+[codex.k_compact_at]
+en = "Compact at"
+zh-Hans = "压缩阈值"
+zh-Hant = "壓縮門檻"
+
+[codex.k_compact_at_about]
+en = "Codex sums up the conversation once it is this long. Never later than at 90% of the model's context."
+zh-Hans = "对话达到此长度时，Codex 会进行总结。最晚不超过模型上下文的 90%。"
+zh-Hant = "對話達到此長度時，Codex 會進行總結。最晚不超過模型上下文的 90%。"
+
+[codex.k_compact_after]
+en = "Compact after an answer"
+zh-Hans = "回答结束后压缩"
+zh-Hant = "回答結束後壓縮"
+
+[codex.k_compact_after_about]
+en = "Sums up after a final answer when this much of the context is in use. 0 turns it off."
+zh-Hans = "给出最终回答后，若上下文占用达到此比例则进行总结。0 表示关闭。"
+zh-Hant = "給出最終回答後，若上下文佔用達到此比例則進行總結。0 表示關閉。"
+
+[codex.k_tool_output]
+en = "Tool output Codex keeps"
+zh-Hans = "保留的工具输出"
+zh-Hant = "保留的工具輸出"
+
+[codex.k_tool_output_about]
+en = "For each command or tool. Longer output is cut. Unset, the model decides."
+zh-Hans = "按每次命令或工具调用计算，超出部分会被截断。未设置时由模型决定。"
+zh-Hant = "按每次指令或工具呼叫計算，超出部分會被截斷。未設定時由模型決定。"
+
+[codex.k_preset]
+en = "Permissions"
+zh-Hans = "权限"
+zh-Hant = "權限"
+
+[codex.k_preset_about]
+en = "What new chats may do before asking. Sets the three settings below at once. Unset, chats start with Approve for me (Auto review in /mode)."
+zh-Hans = "新对话在询问之前可以做什么，会同时设置下面三项。未设置时，对话以“替我批准”开始（/mode 中显示为 Auto review）。"
+zh-Hant = "新對話在詢問之前可以做什麼，會同時設定下面三項。未設定時，對話以「替我核准」開始（/mode 中顯示為 Auto review）。"
+
+[codex.k_approvals_about]
+en = "When Codex stops to ask. Unset, it asks when it needs to, and before most commands in a project you don't trust."
+zh-Hans = "Codex 何时停下来询问。未设置时按需询问；在你不信任的项目中，执行大多数命令前都会询问。"
+zh-Hant = "Codex 何時停下來詢問。未設定時視需要詢問；在你不信任的專案中，執行大多數指令前都會詢問。"
+
+[codex.k_reviewer_about]
+en = "Who answers when Codex asks. Unset, it depends on the sandbox and the provider."
+zh-Hans = "Codex 请求批准时由谁答复。未设置时取决于沙盒和提供商。"
+zh-Hant = "Codex 請求核准時由誰答覆。未設定時取決於沙盒和供應商。"
+
+[codex.k_sandbox_about]
+en = "What commands can reach by themselves. Unset, they can write in the project."
+zh-Hans = "命令自身可以访问的范围。未设置时可以在项目内写入。"
+zh-Hant = "指令自身可以存取的範圍。未設定時可以在專案內寫入。"
+
+[codex.k_sandbox_network_about]
+en = "Lets commands use the network. Web search works without it."
+zh-Hans = "允许命令使用网络。网页搜索不需要打开此项。"
+zh-Hant = "允許指令使用網路。網頁搜尋不需要開啟此項。"
+
+[codex.k_tmpdir]
+en = "Write to your temporary folder"
+zh-Hans = "可写入你的临时文件夹"
+zh-Hant = "可寫入你的暫存資料夾"
+
+[codex.k_tmpdir_about]
+en = "The folder the TMPDIR variable names. Many build tools need it."
+zh-Hans = "即 TMPDIR 变量指向的文件夹，许多构建工具需要它。"
+zh-Hant = "即 TMPDIR 變數指向的資料夾，許多建置工具需要它。"
+
+[codex.k_tmp]
+en = "Write to /tmp"
+zh-Hans = "可写入 /tmp"
+zh-Hant = "可寫入 /tmp"
+
+[codex.k_tmp_about]
+en = "The folder every program on this computer shares."
+zh-Hans = "这台电脑上所有程序共用的文件夹。"
+zh-Hant = "這台電腦上所有程式共用的資料夾。"
+
+[codex.k_roots]
+en = "More folders to write in"
+zh-Hans = "更多可写文件夹"
+zh-Hant = "更多可寫資料夾"
+
+[codex.k_roots_about]
+en = "Besides the project. An absolute path, or one from ~/."
+zh-Hans = "项目之外的可写位置。填写绝对路径，或以 ~/ 开头的路径。"
+zh-Hant = "專案之外的可寫位置。填寫絕對路徑，或以 ~/ 開頭的路徑。"
+
+[codex.k_review_rules]
+en = "The reviewer's rules"
+zh-Hans = "审查规则"
+zh-Hant = "審查規則"
+
+[codex.k_review_rules_about]
+en = "A text of your own in place of the built-in rules. What it leaves out no longer applies."
+zh-Hans = "用你自己的文本代替内置规则，未写入的规则将不再生效。"
+zh-Hant = "用你自己的文字取代內建規則，未寫入的規則將不再生效。"
+
+[codex.k_review_time]
+en = "Time for a review"
+zh-Hans = "审查时限"
+zh-Hant = "審查時限"
+
+[codex.k_review_time_about]
+en = "How long the reviewer may take for one request. 0 waits without a limit."
+zh-Hans = "审查者处理一次请求的最长时间。0 表示不限时。"
+zh-Hant = "審查者處理一次請求的最長時間。0 表示不限時。"
+
+[codex.k_profile]
+en = "Permission profile"
+zh-Hans = "权限配置"
+zh-Hant = "權限設定檔"
+
+[codex.k_profile_about]
+en = "A named set of file and network rules, used in place of the sandbox settings. Codex has :read-only, :workspace and :danger-full-access; you can write your own."
+zh-Hans = "一组命名的文件与网络规则，代替沙盒设置。Codex 自带 :read-only、:workspace 和 :danger-full-access，你也可以自己编写。"
+zh-Hant = "一組具名的檔案與網路規則，取代沙盒設定。Codex 內建 :read-only、:workspace 和 :danger-full-access，你也可以自行撰寫。"
+
+[codex.k_trust]
+en = "Projects"
+zh-Hans = "项目"
+zh-Hant = "專案"
+
+[codex.k_trust_about]
+en = "In a project you don't trust, Codex skips its .codex folder and AGENTS.md files and asks before most commands. In Tern, a folder you never decided on counts as trusted."
+zh-Hans = "在你不信任的项目中，Codex 会忽略其 .codex 文件夹和 AGENTS.md，并在执行大多数命令前询问。在 Tern 中，未作决定的文件夹视为受信任。"
+zh-Hant = "在你不信任的專案中，Codex 會略過其 .codex 資料夾和 AGENTS.md，並在執行大多數指令前詢問。在 Tern 中，未作決定的資料夾視為受信任。"
+
+[codex.k_web_search_about]
+en = "Unset, Codex searches cached pages, or live ones while it has full access."
+zh-Hans = "未设置时搜索缓存网页；拥有完全访问权限时搜索实时网页。"
+zh-Hant = "未設定時搜尋快取網頁；擁有完整存取權限時搜尋即時網頁。"
+
+[codex.k_search_detail]
+en = "Detail of results"
+zh-Hans = "结果详细程度"
+zh-Hant = "結果詳細程度"
+
+[codex.k_search_detail_about]
+en = "How much of what it finds the model reads. More uses more context."
+zh-Hans = "模型读取多少搜索结果。越多占用的上下文越多。"
+zh-Hant = "模型讀取多少搜尋結果。越多佔用的上下文越多。"
+
+[codex.k_search_sites]
+en = "Search only these sites"
+zh-Hans = "仅搜索这些网站"
+zh-Hant = "僅搜尋這些網站"
+
+[codex.k_search_sites_about]
+en = "Without any, search covers every site. Doesn't limit what commands reach."
+zh-Hans = "留空则搜索所有网站。不影响命令可以访问的地址。"
+zh-Hant = "留空則搜尋所有網站。不影響指令可以存取的位址。"
+
+[codex.k_checklist]
+en = "Checklist"
+zh-Hans = "任务清单"
+zh-Hant = "任務清單"
+
+[codex.k_checklist_about]
+en = "Codex can keep a list of its steps, which the chat shows as it goes."
+zh-Hans = "Codex 可以列出步骤清单，并在对话中显示进度。"
+zh-Hant = "Codex 可以列出步驟清單，並在對話中顯示進度。"
+
+[codex.k_questions_about]
+en = "Codex can stop and put a question to you, with answers to pick from."
+zh-Hans = "Codex 可以停下来向你提问，并给出可选的答案。"
+zh-Hant = "Codex 可以停下來向你提問，並給出可選的答案。"
+
+[codex.k_images]
+en = "Create images"
+zh-Hans = "生成图像"
+zh-Hant = "產生圖片"
+
+[codex.k_images_about]
+en = "Codex can make and edit pictures."
+zh-Hans = "Codex 可以生成和编辑图片。"
+zh-Hant = "Codex 可以產生和編輯圖片。"
+
+[codex.k_view_images]
+en = "Open images"
+zh-Hans = "查看图像"
+zh-Hant = "檢視圖片"
+
+[codex.k_view_images_about]
+en = "Codex can look at image files on this computer."
+zh-Hans = "Codex 可以查看这台电脑上的图片文件。"
+zh-Hant = "Codex 可以檢視這台電腦上的圖片檔案。"
+
+[codex.k_shell_tools]
+en = "Bundled tools in login shells"
+zh-Hans = "登录 shell 中的自带工具"
+zh-Hant = "登入 shell 中的內建工具"
+
+[codex.k_shell_tools_about]
+en = "Keeps tools such as ripgrep available when your shell profile resets PATH."
+zh-Hans = "当 shell 配置重设 PATH 时，仍可使用 ripgrep 等工具。"
+zh-Hant = "當 shell 設定檔重設 PATH 時，仍可使用 ripgrep 等工具。"
+
+[codex.k_network_proxy]
+en = "Network proxy"
+zh-Hans = "网络代理"
+zh-Hant = "網路 Proxy"
+
+[codex.k_network_proxy_about]
+en = "Commands with network access go through a proxy of Codex's. It lets through only the sites your file's domain rules allow; with no rules, none."
+zh-Hans = "可以联网的命令会经过 Codex 的代理，只放行你文件中域名规则允许的网站；没有规则时全部拦截。"
+zh-Hant = "可以連網的指令會經過 Codex 的 Proxy，只放行你檔案中網域規則允許的網站；沒有規則時全部攔截。"
+
+[codex.k_system_proxy]
+en = "System proxy"
+zh-Hans = "系统代理"
+zh-Hant = "系統 Proxy"
+
+[codex.k_system_proxy_about]
+en = "Codex's own requests use the proxy set in macOS or Windows."
+zh-Hans = "Codex 自身的请求使用 macOS 或 Windows 中设置的代理。"
+zh-Hant = "Codex 自身的請求使用 macOS 或 Windows 中設定的 Proxy。"
+
+[codex.k_inherit]
+en = "Variables commands start with"
+zh-Hans = "命令继承的变量"
+zh-Hant = "指令繼承的變數"
+
+[codex.k_inherit_about]
+en = "How much of your environment the commands Codex runs get."
+zh-Hans = "Codex 执行的命令可以获得多少你的环境变量。"
+zh-Hant = "Codex 執行的指令可以取得多少你的環境變數。"
+
+[codex.k_hide_secrets]
+en = "Hide secrets"
+zh-Hans = "隐藏机密"
+zh-Hant = "隱藏機密"
+
+[codex.k_hide_secrets_about]
+en = "Leaves out variables with KEY, SECRET or TOKEN in their name. Off, commands can read them."
+zh-Hans = "不传递名称中含有 KEY、SECRET 或 TOKEN 的变量。关闭时命令可以读取它们。"
+zh-Hant = "不傳遞名稱中含有 KEY、SECRET 或 TOKEN 的變數。關閉時指令可以讀取它們。"
+
+[codex.k_login_shell]
+en = "Load your shell profile"
+zh-Hans = "加载你的 shell 配置"
+zh-Hant = "載入你的 shell 設定檔"
+
+[codex.k_login_shell_about]
+en = "Commands can run in a login shell. Off, none does, which can leave your PATH shorter."
+zh-Hans = "命令可以在登录 shell 中运行。关闭后一律不使用，PATH 可能因此缺少内容。"
+zh-Hant = "指令可以在登入 shell 中執行。關閉後一律不使用，PATH 可能因此缺少內容。"
+
+[codex.k_filters]
+en = "Variables to pass on or hold back"
+zh-Hans = "传递或保留的变量"
+zh-Hant = "傳遞或保留的變數"
+
+[codex.k_filters_about]
+en = "Patterns for names, each to include or to exclude."
+zh-Hans = "按名称匹配，每条规则指定传递或不传递。"
+zh-Hant = "按名稱比對，每條規則指定傳遞或不傳遞。"
+
+[codex.k_env]
+en = "Variables for commands"
+zh-Hans = "提供给命令的变量"
+zh-Hant = "提供給指令的變數"
+
+[codex.k_env_about]
+en = "Set for every command Codex runs. The file keeps them as plain text."
+zh-Hans = "为 Codex 执行的每条命令设置。在文件中以明文保存。"
+zh-Hant = "為 Codex 執行的每條指令設定。在檔案中以明文儲存。"
+
+[codex.k_instructions]
+en = "Custom instructions"
+zh-Hans = "自定义指令"
+zh-Hant = "自訂指示"
+
+[codex.k_instructions_about]
+en = "Given to every new chat, besides AGENTS.md."
+zh-Hans = "除 AGENTS.md 外，提供给每个新对话。"
+zh-Hant = "除 AGENTS.md 外，提供給每個新對話。"
+
+[codex.k_no_personality]
+en = "Leave out the built-in personality"
+zh-Hans = "去除内置个性"
+zh-Hant = "移除內建個性"
+
+[codex.k_no_personality_about]
+en = "Takes the part on tone out of Codex's own instructions. The former friendly and pragmatic styles are gone."
+zh-Hans = "从 Codex 自带的指令中去掉关于语气的部分。以前的友好和务实风格已不存在。"
+zh-Hant = "從 Codex 內建的指示中移除關於語氣的部分。以前的友善和務實風格已不存在。"
+
+[codex.k_doc_names]
+en = "Other instruction files"
+zh-Hans = "其他指令文件"
+zh-Hant = "其他指示檔"
+
+[codex.k_doc_names_about]
+en = "Read where a folder has no AGENTS.md. File names, tried in order."
+zh-Hans = "文件夹中没有 AGENTS.md 时读取。填写文件名，按顺序尝试。"
+zh-Hant = "資料夾中沒有 AGENTS.md 時讀取。填寫檔案名稱，按順序嘗試。"
+
+[codex.k_doc_size]
+en = "Instructions to read at most"
+zh-Hans = "指令文件读取上限"
+zh-Hant = "指示檔讀取上限"
+
+[codex.k_doc_size_about]
+en = "For a project's AGENTS.md files together; what goes over is left out. Your own in ~/.codex doesn't count."
+zh-Hans = "项目中所有 AGENTS.md 合计，超出部分不会读取。~/.codex 中你自己的文件不计入。"
+zh-Hant = "專案中所有 AGENTS.md 合計，超出部分不會讀取。~/.codex 中你自己的檔案不計入。"
+
+[codex.k_memories]
+en = "Enable Codex memories"
+zh-Hans = "启用 Codex 记忆"
+zh-Hant = "啟用 Codex 記憶"
+
+[codex.k_memories_about]
+en = "Codex keeps useful facts from your chats and goes by them later. It uses some of your allowance."
+zh-Hans = "Codex 会保留对话中有用的信息，供以后使用。这会消耗一些额度。"
+zh-Hant = "Codex 會保留對話中有用的資訊，供以後使用。這會消耗一些額度。"
+
+[codex.k_use_memories]
+en = "Use memories"
+zh-Hans = "使用记忆"
+zh-Hant = "使用記憶"
+
+[codex.k_use_memories_about]
+en = "New chats see what Codex remembers."
+zh-Hans = "新对话可以看到 Codex 记住的内容。"
+zh-Hant = "新對話可以看到 Codex 記住的內容。"
+
+[codex.k_make_memories]
+en = "Generate memories"
+zh-Hans = "生成记忆"
+zh-Hant = "產生記憶"
+
+[codex.k_make_memories_about]
+en = "New chats add to them."
+zh-Hans = "新对话的内容会加入记忆。"
+zh-Hant = "新對話的內容會加入記憶。"
+
+[codex.k_tool_memories]
+en = "Allow memories from tool-assisted chats"
+zh-Hans = "允许从使用工具的聊天中生成记忆"
+zh-Hant = "允許從使用工具的對話中產生記憶"
+
+[codex.k_tool_memories_about]
+en = "Off, chats that searched the web or used an MCP server are left out."
+zh-Hans = "关闭后，搜索过网页或使用过 MCP 服务器的对话不会计入。"
+zh-Hant = "關閉後，搜尋過網頁或使用過 MCP 伺服器的對話不會計入。"
+
+[codex.k_forget]
+en = "Forget unused memories after"
+zh-Hans = "未使用的记忆保留"
+zh-Hant = "未使用的記憶保留"
+
+[codex.k_forget_about]
+en = "A memory no chat has used for this long is dropped."
+zh-Hans = "超过此时间没有对话用到的记忆会被移除。"
+zh-Hant = "超過此時間沒有對話用到的記憶會被移除。"
+
+[codex.k_memory_pause]
+en = "Pause when little usage is left"
+zh-Hans = "剩余额度低于此值时暂停"
+zh-Hant = "剩餘額度低於此值時暫停"
+
+[codex.k_memory_pause_about]
+en = "Codex makes no memories while less than this share of your allowance remains."
+zh-Hans = "剩余额度低于此比例时，Codex 不会生成记忆。"
+zh-Hant = "剩餘額度低於此比例時，Codex 不會產生記憶。"
+
+[codex.k_memory_model]
+en = "Model that reads chats"
+zh-Hans = "读取对话的模型"
+zh-Hant = "讀取對話的模型"
+
+[codex.k_memory_model_about]
+en = "Draws the facts from each chat."
+zh-Hans = "从每个对话中提取信息。"
+zh-Hant = "從每個對話中擷取資訊。"
+
+[codex.k_memory_merge]
+en = "Model that sorts memories"
+zh-Hans = "整理记忆的模型"
+zh-Hant = "整理記憶的模型"
+
+[codex.k_memory_merge_about]
+en = "Puts the facts of all chats together."
+zh-Hans = "汇总所有对话中的信息。"
+zh-Hant = "彙整所有對話中的資訊。"
+
+[codex.k_subagents_about]
+en = "Codex can hand parts of a task to other agents, which use your allowance too."
+zh-Hans = "Codex 可以把任务的一部分交给其他智能体，它们同样消耗你的额度。"
+zh-Hant = "Codex 可以把任務的一部分交給其他智慧代理，它們同樣消耗你的額度。"
+
+[codex.k_threads]
+en = "At once"
+zh-Hans = "同时运行数量"
+zh-Hant = "同時執行數量"
+
+[codex.k_threads_about]
+en = "How many subagents a chat may have open together. Unset, it depends on the model. With 7 or more, Ultra uses up your allowance quickly."
+zh-Hans = "一个对话可以同时打开的子智能体数量。未设置时取决于模型。达到 7 个或更多时，Ultra 会很快用完额度。"
+zh-Hant = "一個對話可以同時開啟的子智慧代理數量。未設定時取決於模型。達到 7 個或更多時，Ultra 會很快用完額度。"
+
+[codex.k_subagent_model]
+en = "Subagent model"
+zh-Hans = "子智能体模型"
+zh-Hant = "子智慧代理模型"
+
+[codex.k_subagent_model_about]
+en = "Unless Codex asks for another. Unset, the chat's model."
+zh-Hans = "除非 Codex 另行指定。未设置时与对话相同。"
+zh-Hant = "除非 Codex 另行指定。未設定時與對話相同。"
+
+[codex.k_subagent_effort]
+en = "Subagent effort"
+zh-Hans = "子智能体思考强度"
+zh-Hant = "子智慧代理思考強度"
+
+[codex.k_subagent_effort_about]
+en = "Unless Codex asks for another. Unset, the chat's effort, or the default of the model chosen above. A level the subagent's model lacks keeps it from starting."
+zh-Hans = "除非 Codex 另行指定。未设置时与对话相同，或使用上面所选模型的默认值。如果子智能体的模型没有所选的强度，它将无法启动。"
+zh-Hant = "除非 Codex 另行指定。未設定時與對話相同，或使用上面所選模型的預設值。如果子智慧代理的模型沒有所選的強度，它將無法啟動。"
+
+[codex.k_goals]
+en = "Allow goals"
+zh-Hans = "允许设定目标"
+zh-Hant = "允許設定目標"
+
+[codex.k_goals_about]
+en = "With /goal, Codex goes on by itself until the objective is reached."
+zh-Hans = "使用 /goal 后，Codex 会自行持续工作，直到达成目标。"
+zh-Hant = "使用 /goal 後，Codex 會自行持續工作，直到達成目標。"
+
+[codex.k_goal_budget]
+en = "Most a goal may use"
+zh-Hans = "目标用量上限"
+zh-Hant = "目標用量上限"
+
+[codex.k_goal_budget_about]
+en = "New goals get this budget, and none can get more. Unset, there is no limit."
+zh-Hans = "新目标以此为预算，且不能超过。未设置时没有上限。"
+zh-Hant = "新目標以此為預算，且不能超過。未設定時沒有上限。"
+
+[codex.k_plugins_on]
+en = "Use plugins"
+zh-Hans = "使用插件"
+zh-Hant = "使用外掛"
+
+[codex.k_plugins_on_about]
+en = "Loads the plugins you installed for Codex."
+zh-Hans = "加载你为 Codex 安装的插件。"
+zh-Hant = "載入你為 Codex 安裝的外掛。"
+
+[codex.k_marketplaces]
+en = "Marketplaces"
+zh-Hans = "插件市场"
+zh-Hant = "外掛市集"
+
+[codex.k_marketplaces_about]
+en = "Where plugins can be installed from."
+zh-Hans = "可以安装插件的来源。"
+zh-Hant = "可以安裝外掛的來源。"
+
+[codex.k_plugins]
+en = "Installed plugins"
+zh-Hans = "已安装的插件"
+zh-Hant = "已安裝的外掛"
+
+[codex.k_plugins_about]
+en = "One turned on must be installed on this computer. Add a name here to turn that plugin off."
+zh-Hans = "打开的插件必须已安装在这台电脑上。在此添加名称可关闭对应插件。"
+zh-Hant = "開啟的外掛必須已安裝在這台電腦上。在此新增名稱可關閉對應外掛。"
+
+[codex.k_apps_on]
+en = "Use apps"
+zh-Hans = "使用应用"
+zh-Hant = "使用應用程式"
+
+[codex.k_apps_on_about]
+en = "Codex can use them in chats."
+zh-Hans = "Codex 可以在对话中使用它们。"
+zh-Hant = "Codex 可以在對話中使用它們。"
+
+[codex.k_app_tools]
+en = "Tool approvals"
+zh-Hans = "工具审批"
+zh-Hant = "工具核准"
+
+[codex.k_app_tools_about]
+en = "When a tool of an app needs an approval, unless the app has a rule of its own."
+zh-Hans = "应用的工具何时需要批准，应用另有规则时除外。"
+zh-Hant = "應用程式的工具何時需要核准，應用程式另有規則時除外。"
+
+[codex.k_app_destructive]
+en = "Tools that delete or overwrite"
+zh-Hans = "会删除或覆盖的工具"
+zh-Hant = "會刪除或覆寫的工具"
+
+[codex.k_app_destructive_about]
+en = "Off, Codex can't use them, nor tools that don't say whether they do."
+zh-Hans = "关闭后 Codex 无法使用这类工具，也无法使用未作说明的工具。"
+zh-Hant = "關閉後 Codex 無法使用這類工具，也無法使用未作說明的工具。"
+
+[codex.k_app_open]
+en = "Tools that reach beyond the app"
+zh-Hans = "会访问应用之外的工具"
+zh-Hant = "會存取應用程式之外的工具"
+
+[codex.k_app_open_about]
+en = "Such as the open web. Off, Codex can't use them, nor tools that don't say whether they do."
+zh-Hans = "例如开放网络。关闭后 Codex 无法使用这类工具，也无法使用未作说明的工具。"
+zh-Hant = "例如開放網路。關閉後 Codex 無法使用這類工具，也無法使用未作說明的工具。"
+
+[codex.k_apps]
+en = "Single apps"
+zh-Hans = "单个应用"
+zh-Hant = "個別應用程式"
+
+[codex.k_apps_about]
+en = "Turn one off, or give its tools rules of their own."
+zh-Hans = "关闭某个应用，或为它的工具单独设定规则。"
+zh-Hant = "關閉某個應用程式，或為它的工具單獨設定規則。"
+
+[codex.k_skills_told]
+en = "Tell Codex about your skills"
+zh-Hans = "告知 Codex 有哪些技能"
+zh-Hant = "告知 Codex 有哪些技能"
+
+[codex.k_skills_told_about]
+en = "It then picks fitting ones by itself. Off, you name them with $."
+zh-Hans = "Codex 会自行选用合适的技能。关闭后需要用 $ 指定。"
+zh-Hant = "Codex 會自行選用合適的技能。關閉後需要用 $ 指定。"
+
+[codex.k_skills_bundled]
+en = "Skills that come with Codex"
+zh-Hans = "Codex 自带的技能"
+zh-Hant = "Codex 內建的技能"
+
+[codex.k_skills_bundled_about]
+en = "Such as $imagegen and $skill-creator."
+zh-Hans = "例如 $imagegen 和 $skill-creator。"
+zh-Hant = "例如 $imagegen 和 $skill-creator。"
+
+[codex.k_skills]
+en = "Single skills"
+zh-Hans = "单个技能"
+zh-Hant = "個別技能"
+
+[codex.k_skills_about]
+en = "Turn one off by its name or its path."
+zh-Hans = "按名称或路径关闭某个技能。"
+zh-Hant = "按名稱或路徑關閉某個技能。"
+
+[codex.k_hooks_on]
+en = "Run hooks"
+zh-Hans = "运行钩子"
+zh-Hant = "執行掛鉤"
+
+[codex.k_hooks_on_about]
+en = "Off keeps them in the file but runs none."
+zh-Hans = "关闭后仍保留在文件中，但一个也不运行。"
+zh-Hant = "關閉後仍保留在檔案中，但一個也不執行。"
+
+[codex.k_hooks]
+en = "Your hooks"
+zh-Hans = "你的钩子"
+zh-Hant = "你的掛鉤"
+
+[codex.k_hooks_about]
+en = "Commands of yours that run at set points, such as before a tool is used. Codex runs a new or changed one after you trust it with /hooks in a terminal."
+zh-Hans = "在特定时机运行的自定义命令，例如使用工具之前。新增或改动的钩子，要在终端中用 /hooks 信任后才会运行。"
+zh-Hant = "在特定時機執行的自訂指令，例如使用工具之前。新增或變更的掛鉤，要在終端機中用 /hooks 信任後才會執行。"
+
+[codex.k_notify]
+en = "Command after a turn"
+zh-Hans = "回合结束后的命令"
+zh-Hant = "回合結束後的指令"
+
+[codex.k_notify_about]
+en = "A program Codex starts when it is done, with the details as JSON. Tern's own notifications don't need it."
+zh-Hans = "Codex 完成后启动的程序，会收到 JSON 格式的详情。Tern 自己的通知不需要它。"
+zh-Hant = "Codex 完成後啟動的程式，會收到 JSON 格式的詳情。Tern 自己的通知不需要它。"
+
+[codex.k_provider]
+en = "Provider for new chats"
+zh-Hans = "新对话的提供商"
+zh-Hant = "新對話的供應商"
+
+[codex.k_provider_about]
+en = "An open chat stays with the one it began with. Choose a model it has under General too."
+zh-Hans = "已打开的对话仍使用原来的提供商。还需在“常规”中选择它提供的模型。"
+zh-Hant = "已開啟的對話仍使用原來的供應商。還需在「一般」中選擇它提供的模型。"
+
+[codex.k_address]
+en = "OpenAI address"
+zh-Hans = "OpenAI 地址"
+zh-Hant = "OpenAI 位址"
+
+[codex.k_address_about]
+en = "A proxy or gateway that gets your conversations and sign-in in OpenAI's place."
+zh-Hans = "代替 OpenAI 接收你的对话和凭据的代理或网关。"
+zh-Hant = "取代 OpenAI 接收你的對話和憑證的 Proxy 或閘道。"
+
+[codex.k_window]
+en = "Context window"
+zh-Hans = "上下文窗口"
+zh-Hant = "上下文視窗"
+
+[codex.k_window_about]
+en = "How much the model can hold. With OpenAI's models it can go above the default, up to the model's maximum."
+zh-Hans = "模型可容纳的上下文。OpenAI 的模型可以调到高于默认值，最多到该模型的上限。"
+zh-Hant = "模型可容納的上下文。OpenAI 的模型可以調到高於預設值，最多到該模型的上限。"
+
+[codex.k_providers]
+en = "Your providers"
+zh-Hans = "你的提供商"
+zh-Hant = "你的供應商"
+
+[codex.k_providers_about]
+en = "Services you add, each with an address and a way to sign in."
+zh-Hans = "你添加的服务，各有地址和登录方式。"
+zh-Hant = "你新增的服務，各有位址和登入方式。"
+
+[codex.k_telemetry_about]
+en = "To OpenAI. Unset, chats in Tern send it too: choose Off to stop it."
+zh-Hans = "发送给 OpenAI。未设置时，Tern 中的对话同样会发送；选择“关”可停止。"
+zh-Hant = "傳送給 OpenAI。未設定時，Tern 中的對話同樣會傳送；選擇「關」可停止。"
+
+[codex.k_feedback]
+en = "Allow feedback uploads"
+zh-Hans = "允许上传反馈"
+zh-Hant = "允許上傳意見回饋"
+
+[codex.k_feedback_about]
+en = "Off, Codex uploads no feedback and keeps no record on this computer of approval reviews that failed or said no."
+zh-Hans = "关闭后，Codex 不上传反馈，也不在本机保留失败或被拒绝的审批审查记录。"
+zh-Hant = "關閉後，Codex 不上傳意見回饋，也不在本機保留失敗或遭拒的核准審查紀錄。"
+
+[codex.k_otel]
+en = "OpenTelemetry"
+zh-Hans = "OpenTelemetry"
+zh-Hant = "OpenTelemetry"
+
+[codex.k_otel_about]
+en = "Sends logs, metrics and traces of Codex to a collector of yours."
+zh-Hans = "将 Codex 的日志、指标和追踪发送到你自己的收集器。"
+zh-Hant = "將 Codex 的記錄、指標和追蹤傳送到你自己的收集器。"
+
+[codex.k_log_prompts]
+en = "Include your prompts in it"
+zh-Hans = "包含你的提示词"
+zh-Hant = "包含你的提示詞"
+
+[codex.k_log_prompts_about]
+en = "Off, the collector sees that there was a prompt, not what it said."
+zh-Hans = "关闭时，收集器只知道有提示词，看不到内容。"
+zh-Hant = "關閉時，收集器只知道有提示詞，看不到內容。"
+
+[codex.k_updates_about]
+en = "Off, Tern no longer updates Codex by itself, and Codex in a terminal doesn't look for a new version either."
+zh-Hans = "关闭后，Tern 不再自动更新 Codex，终端中的 Codex 也不会检查新版本。"
+zh-Hant = "關閉後，Tern 不再自動更新 Codex，終端機中的 Codex 也不會檢查新版本。"
+
+[codex.v_effort_low]
+en = "Low"
+zh-Hans = "低"
+zh-Hant = "低"
+
+[codex.v_effort_low_about]
+en = "Quick answers with lighter reasoning"
+zh-Hans = "快速回答，推理较少"
+zh-Hant = "快速回答，推理較少"
+
+[codex.v_effort_medium]
+en = "Medium"
+zh-Hans = "中"
+zh-Hant = "中"
+
+[codex.v_effort_medium_about]
+en = "For everyday tasks"
+zh-Hans = "适合日常任务"
+zh-Hant = "適合日常任務"
+
+[codex.v_effort_high]
+en = "High"
+zh-Hans = "高"
+zh-Hant = "高"
+
+[codex.v_effort_high_about]
+en = "For complex problems"
+zh-Hans = "适合复杂问题"
+zh-Hant = "適合複雜問題"
+
+[codex.v_effort_xhigh]
+en = "Extra high"
+zh-Hans = "超高"
+zh-Hant = "超高"
+
+[codex.v_effort_xhigh_about]
+en = "Deeper still, and slower"
+zh-Hans = "推理更深，也更慢"
+zh-Hant = "推理更深，也更慢"
+
+[codex.v_effort_max]
+en = "Max"
+zh-Hans = "Max"
+zh-Hant = "Max"
+
+[codex.v_effort_max_about]
+en = "For the hardest problems; uses your allowance faster"
+zh-Hans = "适合最难的问题，额度消耗更快"
+zh-Hant = "適合最難的問題，額度消耗更快"
+
+[codex.v_effort_ultra]
+en = "Ultra"
+zh-Hans = "Ultra"
+zh-Hant = "Ultra"
+
+[codex.v_effort_ultra_about]
+en = "Codex also hands work to subagents by itself; highest usage"
+zh-Hans = "Codex 还会自行把工作交给子智能体，用量最高"
+zh-Hant = "Codex 還會自行把工作交給子智慧代理，用量最高"
+
+[codex.v_effort_persistent]
+en = "Persistent"
+zh-Hans = "Persistent"
+zh-Hant = "Persistent"
+
+[codex.v_effort_persistent_about]
+en = "Keeps working on long tasks; only for models that offer it"
+zh-Hans = "持续处理长时间运行的任务，仅限支持它的模型"
+zh-Hant = "持續處理長時間執行的任務，僅限支援它的模型"
+
+[codex.v_standard]
+en = "Standard"
+zh-Hans = "标准"
+zh-Hant = "標準"
+
+[codex.v_standard_about]
+en = "Normal speed and usage"
+zh-Hans = "正常速度与用量"
+zh-Hant = "正常速度與用量"
+
+[codex.v_fast]
+en = "Fast"
+zh-Hans = "快速"
+zh-Hant = "快速"
+
+[codex.v_fast_about]
+en = "1.5 or 2 times as fast by model, for 2 to 2.5 times the allowance"
+zh-Hans = "速度为 1.5 或 2 倍（视模型而定），额度消耗为 2 至 2.5 倍"
+zh-Hant = "速度為 1.5 或 2 倍（視模型而定），額度消耗為 2 至 2.5 倍"
+
+[codex.v_ultrafast]
+en = "Ultrafast"
+zh-Hans = "超快"
+zh-Hant = "超快"
+
+[codex.v_ultrafast_about]
+en = "Only works for models and plans that offer it, else Standard; 6 to 8 times the allowance"
+zh-Hans = "仅对支持的模型和套餐有效，否则为标准速度；额度消耗为 6 至 8 倍"
+zh-Hant = "僅對支援的模型和方案有效，否則為標準速度；額度消耗為 6 至 8 倍"
+
+[codex.v_ask_approval]
+en = "Ask for approval"
+zh-Hans = "请求批准"
+zh-Hant = "請求核准"
+
+[codex.v_ask_approval_about]
+en = "Works in the project; asks you before using the network or editing elsewhere"
+zh-Hans = "在项目内工作；使用网络或编辑其他位置前询问你"
+zh-Hant = "在專案內工作；使用網路或編輯其他位置前詢問你"
+
+[codex.v_approve_for_me]
+en = "Approve for me"
+zh-Hans = "替我批准"
+zh-Hant = "替我核准"
+
+[codex.v_approve_for_me_about]
+en = "The same, but an automatic reviewer answers for you"
+zh-Hans = "范围相同，但由自动审查代你答复"
+zh-Hant = "範圍相同，但由自動審查代你答覆"
+
+[codex.v_full_access]
+en = "Full access"
+zh-Hans = "完全访问权限"
+zh-Hant = "完整存取權限"
+
+[codex.v_full_access_about]
+en = "Any file and the network, without asking"
+zh-Hans = "可访问任何文件和网络，不再询问"
+zh-Hant = "可存取任何檔案和網路，不再詢問"
+
+[codex.v_look_only]
+en = "Read only"
+zh-Hans = "只读"
+zh-Hant = "唯讀"
+
+[codex.v_look_only_about]
+en = "Reads files; asks before every edit and before using the network"
+zh-Hans = "读取文件；每次编辑和使用网络前都会询问"
+zh-Hant = "讀取檔案；每次編輯和使用網路前都會詢問"
+
+[codex.v_on_request]
+en = "When Codex needs it"
+zh-Hans = "Codex 需要时"
+zh-Hant = "Codex 需要時"
+
+[codex.v_on_request_about]
+en = "It asks to do what the sandbox blocks"
+zh-Hans = "要做沙盒禁止的操作时询问"
+zh-Hant = "要做沙盒禁止的操作時詢問"
+
+[codex.v_never_about]
+en = "What the sandbox blocks fails"
+zh-Hans = "被沙盒拦下的操作直接失败"
+zh-Hant = "被沙盒攔下的操作直接失敗"
+
+[codex.v_reviewer_about]
+en = "A second model checks each request and turns risky ones down"
+zh-Hans = "由另一个模型检查每个请求，并拒绝有风险的"
+zh-Hant = "由另一個模型檢查每個請求，並拒絕有風險的"
+
+[codex.v_you_about]
+en = "Every request comes to you"
+zh-Hans = "每个请求都由你答复"
+zh-Hant = "每個請求都由你答覆"
+
+[codex.v_read_only_about]
+en = "Commands change nothing"
+zh-Hans = "命令不能修改任何内容"
+zh-Hant = "指令不能修改任何內容"
+
+[codex.v_workspace_about]
+en = "Commands write in the project and temporary folders"
+zh-Hans = "命令可以写入项目和临时文件夹"
+zh-Hant = "指令可以寫入專案和暫存資料夾"
+
+[codex.v_full_about]
+en = "No sandbox"
+zh-Hans = "不使用沙盒"
+zh-Hant = "不使用沙盒"
+
+[codex.v_trusted]
+en = "Trusted"
+zh-Hans = "受信任"
+zh-Hant = "受信任"
+
+[codex.v_untrusted]
+en = "Not trusted"
+zh-Hans = "不受信任"
+zh-Hant = "不受信任"
+
+[codex.v_cached_about]
+en = "From OpenAI's index; live pages under full access"
+zh-Hans = "来自 OpenAI 的索引；拥有完全访问权限时改为实时网页"
+zh-Hant = "來自 OpenAI 的索引；擁有完整存取權限時改為即時網頁"
+
+[codex.v_indexed_about]
+en = "Opens a page only when the index allows it"
+zh-Hans = "仅在索引允许时打开网页"
+zh-Hant = "僅在索引允許時開啟網頁"
+
+[codex.v_live_about]
+en = "Opens any page as it is now"
+zh-Hans = "打开任何网页的最新内容"
+zh-Hant = "開啟任何網頁的最新內容"
+
+[codex.v_all_variables]
+en = "All of yours"
+zh-Hans = "全部"
+zh-Hant = "全部"
+
+[codex.v_core_variables]
+en = "Only basics such as HOME and PATH"
+zh-Hans = "仅 HOME、PATH 等基本变量"
+zh-Hant = "僅 HOME、PATH 等基本變數"
+
+[codex.v_no_variables]
+en = "None"
+zh-Hans = "不继承"
+zh-Hant = "不繼承"
+
+[codex.v_app_auto]
+en = "Automatic"
+zh-Hans = "自动"
+zh-Hant = "自動"
+
+[codex.v_app_auto_about]
+en = "Asks before tools that may change something or reach out"
+zh-Hans = "使用可能改动内容或访问外部的工具前询问"
+zh-Hant = "使用可能變更內容或存取外部的工具前詢問"
+
+[codex.v_app_writes]
+en = "Before any change"
+zh-Hans = "有改动时询问"
+zh-Hant = "有變更時詢問"
+
+[codex.v_app_writes_about]
+en = "Asks before every tool that isn't marked read-only"
+zh-Hans = "使用任何未标明只读的工具前询问"
+zh-Hant = "使用任何未標明唯讀的工具前詢問"
+
+[codex.v_app_prompt]
+en = "Always ask"
+zh-Hans = "始终询问"
+zh-Hant = "一律詢問"
+
+[codex.v_app_approve]
+en = "Never ask"
+zh-Hans = "从不询问"
+zh-Hant = "從不詢問"
+
+[codex.v_openai]
+en = "OpenAI"
+zh-Hans = "OpenAI"
+zh-Hant = "OpenAI"
+
+[codex.v_ollama]
+en = "Ollama"
+zh-Hans = "Ollama"
+zh-Hant = "Ollama"
+
+[codex.v_ollama_about]
+en = "Models on this computer"
+zh-Hans = "这台电脑上的模型"
+zh-Hant = "這台電腦上的模型"
+
+[codex.v_lmstudio]
+en = "LM Studio"
+zh-Hans = "LM Studio"
+zh-Hant = "LM Studio"
+
+[codex.v_lmstudio_about]
+en = "Models on this computer"
+zh-Hans = "这台电脑上的模型"
+zh-Hant = "這台電腦上的模型"
+
+[codex.v_bedrock]
+en = "Amazon Bedrock"
+zh-Hans = "Amazon Bedrock"
+zh-Hant = "Amazon Bedrock"
+
+[codex.v_bedrock_runtime]
+en = "Amazon Bedrock Runtime"
+zh-Hans = "Amazon Bedrock Runtime"
+zh-Hant = "Amazon Bedrock Runtime"
+
+[codex.v_vertex]
+en = "Google Cloud Vertex AI"
+zh-Hans = "Google Cloud Vertex AI"
+zh-Hant = "Google Cloud Vertex AI"
+
+[codex.risk_full]
+en = "Commands run unasked and reach every file and the network"
+zh-Hans = "命令无需询问即可执行，并可访问所有文件和网络"
+zh-Hant = "指令無需詢問即可執行，並可存取所有檔案和網路"
+
+[codex.risk_never]
+en = "You are never asked, whatever Codex does"
+zh-Hans = "无论 Codex 做什么都不会询问你"
+zh-Hant = "無論 Codex 做什麼都不會詢問你"
+
+[codex.risk_network]
+en = "Commands can send your files out without asking"
+zh-Hans = "命令可以不经询问把你的文件发送出去"
+zh-Hant = "指令可以不經詢問把你的檔案傳送出去"
+
+[codex.risk_live]
+en = "A page can hold text meant to mislead Codex"
+zh-Hans = "网页中可能含有误导 Codex 的内容"
+zh-Hant = "網頁中可能含有誤導 Codex 的內容"
+
+[codex.risk_apps]
+en = "Codex can change things in your accounts without asking"
+zh-Hans = "Codex 可以不经询问改动你账户中的内容"
+zh-Hant = "Codex 可以不經詢問變更你帳戶中的內容"
+
+[codex.risk_hooks]
+en = "Hooks that check or block commands stop too"
+zh-Hans = "用于检查或拦截命令的钩子也会停用"
+zh-Hant = "用於檢查或攔截指令的掛鉤也會停用"
+
+[codex.risk_prompts]
+en = "What you type leaves this computer in full"
+zh-Hans = "你输入的内容会完整地离开这台电脑"
+zh-Hant = "你輸入的內容會完整地離開這台電腦"
+
+[codex.why_profile]
+en = "A permission profile in your file takes its place"
+zh-Hans = "已由文件中的权限配置代替"
+zh-Hant = "已由檔案中的權限設定檔取代"
+
+[codex.unit_percent]
+en = "%"
+zh-Hans = "%"
+zh-Hant = "%"
+
+[codex.unit_bytes]
+en = "bytes"
+zh-Hans = "字节"
+zh-Hant = "位元組"
+
+[codex.unit_ms]
+en = "ms"
+zh-Hans = "毫秒"
+zh-Hant = "毫秒"

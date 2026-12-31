@@ -6,6 +6,11 @@
 //! alone. The slider offers the highlighted model's own levels when they are
 //! known.
 //!
+//! Beside the slider are the agent's switches that go with any model
+//! ([`Toggle`]): its speeds, Claude Code's Ultracode. A press sets one at
+//! once and leaves the sheet open, whatever model is highlighted. Tab comes
+//! to them after the providers.
+//!
 //! What the models cost and can do ([`Picker::inform`]) shows in columns and
 //! on a card beside the sheet, and each row leads with its maker's logo
 //! ([`maker`]). A list of several makers' models has them on a rail beside
@@ -24,7 +29,7 @@ use tern_sdk::{Node, ui};
 
 use super::{Kind, MODELS, Pick, Picker, Row, fact};
 use crate::{
-	config::choices,
+	config::{PERSISTENT, Toggle, choices, select_of, toggles},
 	msg::Msg,
 	overlay::{Effect, ModelChoice, Step},
 	view::grouped,
@@ -68,6 +73,10 @@ pub(super) struct Models {
 	per_model:        Vec<(String, Vec<Level>)>,
 	/// The provider whose models show alone, when the list has several's.
 	pub(super) scope: Option<String>,
+	/// The agent's switches beside the slider.
+	toggles:          Vec<Toggle>,
+	/// The one of them (its id) that holds the keys.
+	pub(super) held:  Option<String>,
 }
 
 /// What is known of a model.
@@ -83,22 +92,115 @@ impl Models {
 	/// The switcher's state with `effort`'s values on its slider.
 	fn new(effort: Option<&acp::SessionConfigOption>) -> Self {
 		let mut models = Self::default();
+		models.set_effort(effort);
+		models
+	}
+
+	/// The session's options are `config` now.
+	pub(super) fn refresh(&mut self, config: &[acp::SessionConfigOption]) {
+		let effort = select_of(config, &acp::SessionConfigOptionCategory::ThoughtLevel);
+		self.set_effort(effort.map(|(option, _)| option));
+		self.set_toggles(toggles(config));
+	}
+
+	/// Puts `effort`'s values on the slider. A move of it is off once the
+	/// session is at another level than it was made from.
+	fn set_effort(&mut self, effort: Option<&acp::SessionConfigOption>) {
+		let before = self.current.take();
+		self.option = None;
+		self.levels.clear();
 		if let Some(option) = effort
 			&& let acp::SessionConfigKind::Select(select) = &option.kind
 		{
-			let levels: Vec<Level> = choices(select)
-				.into_iter()
+			let current = select.current_value.0.to_string();
+			let levels = choices(select).into_iter();
+			self.levels = levels
 				.map(|v| (v.value.0.to_string(), v.name.clone()))
 				.collect();
-			let current = select.current_value.0.to_string();
-			if levels.len() > 1 && levels.iter().any(|(id, _)| *id == current) {
-				models.option = Some(option.id.clone());
-				models.label.clone_from(&option.name);
-				models.levels = levels;
-				models.current = Some(current);
+			let known = self.levels.iter().any(|(id, _)| *id == current);
+			self.current = Some(current);
+			if self.sliding(&self.levels).len() > 1 && known {
+				self.option = Some(option.id.clone());
+				self.label.clone_from(&option.name);
+			} else {
+				self.levels.clear();
+				self.current = None;
 			}
 		}
-		models
+		if self.current != before {
+			self.moved = None;
+		}
+	}
+
+	/// Those of `levels` the slider has: [`PERSISTENT`] only while the session
+	/// is at it.
+	fn sliding<'l>(&self, levels: &'l [Level]) -> Vec<&'l Level> {
+		let on = self.current.as_deref() == Some(PERSISTENT);
+		let slides = |level: &&Level| on || level.0 != PERSISTENT;
+		levels.iter().filter(slides).collect()
+	}
+
+	/// The switches are `toggles` now; the one with the keys keeps them.
+	pub(super) fn set_toggles(&mut self, toggles: Vec<Toggle>) {
+		self.toggles = toggles;
+		let held = self.held.take();
+		self.held = held.filter(|id| self.toggles.iter().any(|toggle| toggle.id() == *id));
+	}
+
+	/// The ids of the switches.
+	pub(super) fn toggle_ids(&self) -> Vec<String> {
+		self.toggles.iter().map(Toggle::id).collect()
+	}
+
+	/// Presses switch `id`; the one of several that is on stays so.
+	pub(super) fn press(&self, id: &str) -> Step {
+		let toggle = self.toggles.iter().find(|toggle| toggle.id() == id);
+		match toggle.filter(|toggle| !(toggle.one_of && toggle.on)) {
+			Some(toggle) => Step::Run(Effect::SetConfig {
+				id:    toggle.option.clone(),
+				value: toggle.press.clone(),
+			}),
+			None => Step::Stay,
+		}
+	}
+
+	/// The picker's `toggles` prop.
+	pub(super) fn switches(&self) -> Vec<Value> {
+		self
+			.toggles
+			.iter()
+			.map(|toggle| {
+				let mut item = json!({
+					"id": toggle.id(),
+					"label": toggle.name,
+					"on": toggle.on,
+				});
+				if let Some(icon) = toggle.icon() {
+					item["icon"] = json!(icon);
+				}
+				if toggle.one_of {
+					item["set"] = json!(toggle.option);
+				}
+				item
+			})
+			.collect()
+	}
+
+	/// What the agent says of its switches, for the card of the model they are
+	/// set on: a line each, the plain ones left out.
+	fn notes(&self) -> Vec<Value> {
+		self
+			.toggles
+			.iter()
+			.filter(|toggle| !toggle.plain)
+			.filter_map(|toggle| {
+				let about = toggle
+					.about
+					.as_deref()
+					.filter(|about| !about.trim().is_empty())?;
+				Some(json!({"k": [{"t": toggle.name, "s": "muted"}], "v": about}))
+			})
+			.collect()
 	}
 
 	/// What is known of the model in `row`.
@@ -173,23 +275,20 @@ impl Models {
 	}
 
 	/// The levels of the model in `row`.
-	fn steps(&self, row: Option<&Row>) -> &[Level] {
-		if let Some(levels) = self.known(row).and_then(|about| about.levels.as_deref()) {
-			return levels;
-		}
-		if let Some((_, levels)) = self
-			.per_model
-			.iter()
-			.find(|(id, _)| Some(id.as_str()) == row.map(|row| row.id.as_str()))
-		{
-			return levels;
-		}
-		&self.levels
+	fn steps(&self, row: Option<&Row>) -> Vec<&Level> {
+		let known = self.known(row).and_then(|about| about.levels.as_deref());
+		let listed = || {
+			let id = row.map(|row| row.id.as_str());
+			let mut models = self.per_model.iter();
+			let (_, levels) = models.find(|(model, _)| Some(model.as_str()) == id)?;
+			Some(levels.as_slice())
+		};
+		self.sliding(known.or_else(listed).unwrap_or(&self.levels))
 	}
 
 	/// The slider's step among `steps`: the level it was moved to, else the
 	/// session's, else the closest one below.
-	fn at(&self, steps: &[Level]) -> usize {
+	fn at(&self, steps: &[&Level]) -> usize {
 		let wanted = self
 			.moved
 			.as_deref()
@@ -213,13 +312,13 @@ impl Models {
 	pub(super) fn moved(&self, row: Option<&Row>) -> Option<acp::SessionConfigValueId> {
 		self.moved.as_ref()?;
 		let steps = self.steps(row);
-		let (id, _) = steps.get(self.at(steps))?;
+		let (id, _) = steps.get(self.at(&steps))?;
 		(self.current.as_ref() != Some(id)).then(|| acp::SessionConfigValueId::new(id.as_str()))
 	}
 
 	/// The slider released on step `id`.
 	pub(super) fn set_level(&mut self, id: String) {
-		let known = |levels: &[Level]| levels.iter().any(|(step, _)| *step == id);
+		let known = |levels: &[Level]| self.sliding(levels).iter().any(|(step, _)| *step == id);
 		if known(&self.levels)
 			|| self
 				.about
@@ -236,12 +335,13 @@ impl Models {
 	/// without levels. `None` when no model has any.
 	pub(super) fn level(&self, row: Option<&Row>) -> Option<Value> {
 		let own = self.steps(row);
-		let steps = if own.len() > 1 {
+		let has = own.len() > 1;
+		let steps = if has {
 			own
 		} else if self.listed(row) {
 			return None;
 		} else {
-			&self.levels
+			self.sliding(&self.levels)
 		};
 		if steps.len() < 2 {
 			return None;
@@ -259,16 +359,31 @@ impl Models {
 				.iter()
 				.map(|(id, name)| json!({"id": id, "label": name}))
 				.collect::<Vec<_>>(),
-			"value": steps[self.at(steps)].0,
+			"value": steps[self.at(&steps)].0,
 		});
-		if own.len() < 2 {
+		if !has {
 			level["disabled"] = json!(true);
 		}
 		Some(level)
 	}
 
-	/// The card beside the sheet: what is known of the model in `row`.
+	/// The card beside the sheet: what is known of the model in `row`, and on
+	/// the `current` one what the switches do.
 	pub(super) fn about(&self, row: &Row, current: bool) -> Vec<Node<Msg>> {
+		let notes = if current { self.notes() } else { Vec::new() };
+		let mut nodes = self.facts(row, current);
+		if notes.is_empty() {
+			return nodes;
+		}
+		if nodes.is_empty() {
+			nodes.push(name(row));
+		}
+		nodes.push(ui::kv().key("switches").prop("items", notes).into());
+		nodes
+	}
+
+	/// What is known of the model in `row`, for its card.
+	fn facts(&self, row: &Row, current: bool) -> Vec<Node<Msg>> {
 		let Some(About { info, levels, price }) = self.known(Some(row)) else {
 			return Vec::new();
 		};
@@ -315,12 +430,7 @@ impl Models {
 		if facts.is_empty() && badges.iter().len() == usize::from(current) {
 			return Vec::new();
 		}
-		let mut nodes: Vec<Node<Msg>> = vec![
-			ui::text(row.label.as_str())
-				.key("name")
-				.role("omp.picker.title")
-				.into(),
-		];
+		let mut nodes = vec![name(row)];
 		if !badges.is_empty() {
 			nodes.push(
 				ui::row()
@@ -336,6 +446,14 @@ impl Models {
 		}
 		nodes
 	}
+}
+
+/// The heading of the card of the model in `row`.
+fn name(row: &Row) -> Node<Msg> {
+	ui::text(row.label.as_str())
+		.key("name")
+		.role("omp.picker.title")
+		.into()
 }
 
 /// Whether `price` is none at all.
@@ -464,6 +582,14 @@ impl Picker {
 			.collect();
 		picker.mark_current(models.current.clone());
 		picker
+	}
+
+	/// Puts the agent's switches `toggles` beside the slider.
+	pub fn toggled(mut self, toggles: Vec<Toggle>) -> Self {
+		if let Kind::Models(models) = &mut self.kind {
+			models.set_toggles(toggles);
+		}
+		self
 	}
 
 	/// Leads the list with the models used last, `recent` (newest first), the
@@ -604,7 +730,7 @@ impl Picker {
 		let Some(last) = steps.len().checked_sub(1) else {
 			return;
 		};
-		let to = models.at(steps).saturating_add_signed(delta).min(last);
+		let to = models.at(&steps).saturating_add_signed(delta).min(last);
 		let id = steps[to].0.clone();
 		models.moved = Some(id).filter(|id| models.current.as_deref() != Some(id.as_str()));
 	}

@@ -1471,7 +1471,7 @@ builder.
 | `anchor` | `"composer"` \| `{ caret = string, query = { number, number } }` | none | `"composer"` raises an `md` sheet out of your composer; `{ caret = id }` sits it by that editor's caret line (above). `query` (optional) is the part of that editor's `text`, as UTF-16 offsets `{ from, to }`, the picker's `query` is typed as: a scope bar shows it in the editor's place (above) |
 | `density` | `"regular"` \| `"snug"` | `"regular"` | `"snug"` (`.snug`): `rows` 30px and `cards` 48px, group headers 26px, and the head, search row, rail and `level` row tightened to match, the sheet's contents then scaled to 0.92 (CSS `zoom`, text included). Ignored on a phone |
 | `search` | `"head"` \| `"list"` \| `"bar"` | `"head"` | `"list"` (`.sq-list`) drops the head row: a search glyph and the query lead the column heads' row at the list's top, the count and `esc` go (the backdrop still sends the escape action), and `head` actions sit atop a `rail`. `"bar"` (`.sq-bar`) puts the search and the scopes in a bar beside an anchored sheet (above). Ignored on a phone, but for an inline picker's `"bar"` |
-| `focus` | `"list"` \| `"scopes"` \| `"tabs"` \| `"strip"` \| `"preview"` | `"list"` | Which part your keys drive; sets `.f-<focus>` on `.pk-sheet`. The caret shows only for `list`; the others ring the active scope, the active tab, the `selected` strip chip or the preview pane |
+| `focus` | `"list"` \| `"scopes"` \| `"tabs"` \| `"strip"` \| `"toggles"` \| `"preview"` | `"list"` | Which part your keys drive; sets `.f-<focus>` on `.pk-sheet`. The caret shows only for `list`; the others ring the active scope, the active tab, the `selected` strip chip, the `toggle` or the preview pane |
 | `state` | `"ready"` \| `"loading"` \| `"error"` | `"ready"` | `loading` shows 8 skeleton rows and `…` as the count; `error` shows `message` in an alert card. Sets `.st-loading` / `.st-error` |
 | `message` | Spans | none | Error card text for `state = "error"` |
 | `empty` | Spans | `"No <noun> yet"` | Text when there are no rows and `query` is empty |
@@ -1537,6 +1537,8 @@ builder.
 | `tab` | `string` | Active tab id |
 | `strip` | `{label?, items = { {id, label, on?, dot?} }, selected?}` | A row of switch chips above the action bar; `on` checks a chip, `selected` outlines one |
 | `level` | `{label, steps = { {id, label} }, value, detail?, icon?, keys?, disabled?}` | A stepped slider on one 44px row above the action bar (the model switcher's thinking effort): `label` (or `icon` in its place, the label then its tooltip), then a pill track whose fill runs to the `value` step (low to high, a dot per step), the step named in a glass chip in the middle (with `detail` as a dim note after it): the `effort` glyph's ring (a step named on its ladder, `off` … `max` or a dashed `auto`, draws itself; any other the rung of its heat) and the label in lowercase, morphing from the last one. The fill is a `flux()` shader heating up the ladder (`data-heat` 0–5 by the value's place): gray and still, then sky, blue, violet and magenta with energy streaming faster, filaments and a breathing glow from the middle up, and fire with sparks on the top step. Reduced motion keeps the colors and glow. A press shows the step under the pointer while dragging. `keys` names the keys you bind to step it, in the track's tooltip. `disabled` (true or a reason) freezes it, the reason as tooltip |
+| `toggles` | `{ {id, label, on?, icon?, set?, disabled?} }` | What holds whatever row is picked, at the end of the `level` row (under the slider when they don't fit beside it, on a row of their own without one). Consecutive toggles of one `set` share a track and are drawn as radio buttons: keep exactly one of them `on`. A toggle without a `set` is a switch. `disabled` (true or a reason) dims it (the reason as tooltip) and its clicks send nothing. Older windows leave them out: offer the same another way (a command, a key) |
+| `toggle` | `string` | The toggle your keys are on, ringed while `focus` is `"toggles"` |
 | `actions` | `{ {id, label?, keys?, primary?, end?, danger?, on?, disabled?, head?, icon?} }` | The action bar; `label` defaults to `id`. With no bar actions the bar hides. A `head` action is instead a 26px icon-only button in the head before its `esc` (`icon`, else the label's initial), label and keys as its tooltip; it is never the escape action. Secondary actions sit left, `end` ones right, the `primary` one last in the corner. `keys` names its keys in the button's tooltip (`Label  keys`); an action with `"escape"`/`"esc"` in `keys` is what the backdrop and head `esc` send. `on` makes a pressed toggle. `disabled` (true or a reason) dims it (`.off`, reason as tooltip) and its clicks send nothing |
 
 In the empty state with no query, the first action whose `keys` include
@@ -1570,6 +1572,7 @@ explicit action if accidental activation would matter.
 | Click a tab | `{ev = "action", id, act = "tab", value = <tab id>}` |
 | Click a strip chip | `{ev = "action", id, act = "strip", value = <chip id>}` |
 | Release the `level` slider on another step | `{ev = "action", id, act = "level", value = <step id>}` |
+| Click a toggle | `{ev = "action", id, act = "toggle", value = <toggle id>}`, also for the one of a set that is on. Set `on` yourself |
 | Click an action bar or head action button | `{ev = "action", id, act = <action id>}` |
 | Click the backdrop or the head `esc` | `{ev = "action", id, act = <escape action id or "close">}` |
 | Confirm strip buttons | `act = <confirm.act or "confirm">`, or `act = "cancel"` |
@@ -1633,6 +1636,13 @@ Scrolling back to those missing rows requests them again.
 			</div>
 		</div>
 		<div class="pk-strip" role="toolbar"></div>
+		<div class="pk-level" data-heat="3">
+			<span class="pk-lv-l">Effort</span>
+			<div class="pk-lv-track" role="slider">…</div>
+			<div class="pk-toggles">
+				<div class="pk-tset" role="radiogroup"><button class="pk-toggle on" role="radio" data-pk="toggle" data-v="…"><span class="ic">…</span><span class="lbl">Fast</span></button></div>
+			</div>
+		</div>
 		<div class="pk-bar" role="toolbar"><button class="pk-btn" data-pk="act" data-v="…"></button><span class="pk-bar-fill"></span><button class="pk-btn primary">…</button></div>
 	</div>
 </div>

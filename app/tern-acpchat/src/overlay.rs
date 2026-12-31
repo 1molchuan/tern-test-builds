@@ -42,6 +42,8 @@ pub enum Action {
 	Act(String),
 	/// The picker's level slider was released on a step (its id).
 	Level(String),
+	/// One of the switches beside it was pressed (its id).
+	Toggle(String),
 	/// One of the picker's scopes was pressed (its id).
 	Scope(String),
 	/// Native editing in the overlay's field.
@@ -127,6 +129,8 @@ pub enum Effect {
 	Switch(Target),
 	/// Open another overlay on top.
 	Open(Box<dyn Overlay>),
+	/// Open the command reference.
+	Reference,
 	/// Open the model switcher.
 	PickModel,
 	/// Open the picker for a session setting.
@@ -135,6 +139,8 @@ pub enum Effect {
 	EditSettings(PathBuf),
 	/// Update the agent's CLI.
 	UpdateAgent,
+	/// Start the agent anew, reading its files again.
+	Restart,
 	/// Have this model look at replies in precise mode; `None`: the agent's
 	/// cheapest.
 	Judge(Option<String>),
@@ -266,8 +272,13 @@ pub enum Step {
 
 /// Data an overlay waits for, from the app.
 pub enum Feed {
-	/// The agent's current session options.
-	Settings(Vec<ui::PrefsRow>),
+	/// What the session offers now.
+	Settings {
+		/// Its options.
+		rows:   Vec<ui::PrefsRow>,
+		/// Its models, by id and name.
+		models: Vec<(String, String)>,
+	},
 	/// The agent's version, and how its update goes.
 	Update(crate::overlays::settings::Update),
 	/// A page of `session/list`.
@@ -296,6 +307,9 @@ pub enum Feed {
 	Open(HashMap<String, bool>),
 	/// More is known about the agent's models.
 	Models(Known),
+	/// The session's options as they stand now, for the sheets that stay open
+	/// over a change of one.
+	Config(Vec<acp::SessionConfigOption>),
 	/// The subagent roster changed.
 	Agents(Vec<crate::overlays::roster::Row>),
 	/// ACP traffic recorded since the last feed, oldest first.

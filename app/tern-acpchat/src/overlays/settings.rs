@@ -2,11 +2,14 @@
 //! pages of controls, its version, and the files behind them, on the same
 //! prefs page as omp uses.
 //!
-//! The controls write the agent's files ([`stencil_acp::config`]), one
-//! setting at a time, in the scope the user picked; an agent reads them as it
-//! starts, so a change waits for the next chat or `/restart`.
+//! What is on the pages is the agent's: each has a table of its own
+//! ([`schema`]), and the pages the others have too, its MCP servers
+//! ([`servers`]), its version and its files, follow. The controls write the
+//! agent's files ([`stencil_acp::config`]), one setting at a time, in the scope
+//! the user picked ([`rows`]); an agent reads them as it starts, so a change
+//! waits for the next chat or a restart, which the page offers.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use stencil_acp::{
@@ -22,36 +25,85 @@ use tern_sdk::{
 	ui::{self, Control, Editing, PrefsPage, PrefsRow, PrefsSection},
 };
 
-use self::table::{Kind, Page, Setting};
+use self::{
+	rows::{Group, REMOVE, SET},
+	schema::{Page, Table, Words},
+	servers::{ADD, BROKEN, SERVER, SERVERS},
+};
 use super::panel::short;
 use crate::{
 	Launch,
 	composer::Composer,
-	config::{current_name, select_of},
+	config::{choices, current_name, select_of},
 	history::History,
 	msg::Msg,
 	overlay::{Action, Effect, Feed, Overlay, Step, msg},
 	search,
 };
 
-mod table;
+mod agy;
+mod claude;
+mod codex;
+mod copilot;
+mod opencode;
+mod rows;
+mod schema;
+mod servers;
+mod vibe;
 
 pub const KEY: &str = "settings";
 /// The row that picks the file the controls write.
 const SCOPE: &str = "scope";
 /// The row that updates the agent.
 const UPDATE: &str = "update";
-/// What the row of a setting in the agent's file is called before its key.
-const SET: &str = "set:";
-/// The row that adds an MCP server.
-const ADD: &str = "mcp-add";
-/// What the row of an MCP server is called before the place of its file in
-/// [`Settings::servers`] and its name.
-const SERVER: &str = "mcp:";
-/// What the row of a file of MCP servers is called before its place.
-const SERVERS: &str = "mcp-file:";
+/// The row that restarts the agent for what was changed.
+const RESTART: &str = "restart";
 /// What the row of an instructions file is called before its scope.
 const INSTRUCTIONS: &str = "instructions:";
+
+/// A page of the navigation.
+#[derive(Clone, Copy, Debug)]
+enum Tab {
+	/// The open session's options.
+	Session,
+	/// One of the agent's own.
+	Own(&'static Page),
+	/// Its MCP servers.
+	Mcp,
+	/// Its version, and how it updates.
+	Updates,
+	/// The files behind the pages.
+	Files,
+}
+
+impl Tab {
+	/// Its id.
+	const fn id(self) -> &'static str {
+		match self {
+			Self::Session => "session",
+			Self::Own(page) => page.id,
+			Self::Mcp => "mcp",
+			Self::Updates => "updates",
+			Self::Files => "files",
+		}
+	}
+
+	/// Its name, in `words`.
+	fn label(self, words: Words) -> String {
+		words.name("page", self.id())
+	}
+
+	/// Its icon in the navigation.
+	const fn icon(self) -> &'static str {
+		match self {
+			Self::Session => "message",
+			Self::Own(page) => page.icon,
+			Self::Mcp => "plug",
+			Self::Updates => "download",
+			Self::Files => "file",
+		}
+	}
+}
 
 /// Whether the agent's files are known. A custom command can reuse a
 /// built-in id without sharing its files.
@@ -92,17 +144,11 @@ fn option(value: &str, label: impl Into<String>) -> ui::ChoiceOption {
 	ui::ChoiceOption { value: value.to_owned(), label: Some(label.into()), detail: None }
 }
 
-/// The words for `key` after `prefix` in the locale's `settings` table.
-fn words(prefix: &str, key: &str) -> String {
-	let key = format!("settings.{prefix}_{key}");
-	tr!(key.as_str()).into_owned()
-}
-
 fn scope_name(scope: Scope) -> String {
 	tr!(match scope {
 		Scope::User => "settings.user",
 		Scope::Local => "settings.local",
-		Scope::Custom | Scope::Directory => "settings.custom",
+		Scope::Custom => "settings.custom",
 		Scope::Project => "settings.project",
 	})
 	.into_owned()
@@ -114,7 +160,7 @@ const fn rank(scope: Scope) -> u8 {
 		Scope::User => 0,
 		Scope::Custom => 1,
 		Scope::Project => 2,
-		Scope::Local | Scope::Directory => 3,
+		Scope::Local => 3,
 	}
 }
 
@@ -187,8 +233,47 @@ struct Held {
 struct Listed {
 	source: mcp::Source,
 	found:  Vec<mcp::Server>,
-	/// Why it couldn't be read.
+	/// Why they couldn't be read.
 	error:  Option<String>,
+	/// The file to blame for it.
+	broken: PathBuf,
+}
+
+/// Where an agent's settings are.
+#[derive(Default)]
+pub struct Places {
+	/// Its files.
+	pub files:        Vec<File>,
+	/// The files of its instructions.
+	pub instructions: Vec<File>,
+	/// Where its MCP servers are listed.
+	pub servers:      Vec<mcp::Source>,
+}
+
+impl Places {
+	/// Those of `launch`'s agent, for this user; none of one whose files
+	/// aren't known.
+	pub fn of(launch: &Launch) -> Self {
+		if !configures(launch) {
+			return Self::default();
+		}
+		let (id, cwd, env) = (&launch.agent.id, &launch.cwd, Env::current());
+		Self {
+			files:        config::files(id, cwd, env),
+			instructions: config::instructions(id, cwd, env),
+			servers:      mcp::sources(id, cwd, env),
+		}
+	}
+}
+
+/// The models `config` offers a session, by the id a file names them with.
+pub fn models(config: &[acp::SessionConfigOption]) -> Vec<(String, String)> {
+	select_of(config, &acp::SessionConfigOptionCategory::Model).map_or_default(|(_, select)| {
+		let models = choices(select).into_iter();
+		models
+			.map(|model| (model.value.to_string(), model.name.clone()))
+			.collect()
+	})
 }
 
 /// A row the user edits: the option its open menu is on, or its text.
@@ -207,11 +292,17 @@ pub struct Settings {
 	files:        Vec<Held>,
 	instructions: Vec<File>,
 	servers:      Vec<Listed>,
-	/// The server row that asks whether to remove it.
+	/// The agent's own pages and its words, when its files are known.
+	table:        Option<(&'static Table, Words)>,
+	/// The row of a server or an entry that asks whether to remove it.
 	removing:     Option<String>,
 	session:      Vec<PrefsRow>,
+	/// The models the session offers, by id and name.
+	models:       Vec<(String, String)>,
 	update:       Update,
-	page:         Page,
+	page:         Tab,
+	/// A file was changed since the agent started.
+	written:      bool,
 	/// The file the controls write.
 	scope:        Scope,
 	/// The setting that couldn't be written, and why.
@@ -222,21 +313,20 @@ pub struct Settings {
 }
 
 impl Settings {
-	pub fn new(launch: &Launch, session: Vec<PrefsRow>, update: Update) -> Option<Self> {
+	pub fn new(
+		launch: &Launch,
+		places: Places,
+		session: Vec<PrefsRow>,
+		models: Vec<(String, String)>,
+		update: Update,
+	) -> Option<Self> {
 		let agent = &launch.agent;
-		let (files, instructions, servers) = if configures(launch) {
-			let env = Env::current();
-			(
-				config::files(&agent.id, &launch.cwd, env),
-				config::instructions(&agent.id, &launch.cwd, env),
-				mcp::sources(&agent.id, &launch.cwd, env),
-			)
-		} else {
-			(Vec::new(), Vec::new(), Vec::new())
-		};
+		let Places { files, instructions, servers } = places;
 		if files.is_empty() && session.is_empty() {
 			return None;
 		}
+		let table = schema::table(&agent.id).filter(|_| !files.is_empty());
+		let own = table.and_then(|(table, _)| table.pages.first());
 		let mut settings = Self {
 			id: agent.id.clone(),
 			agent: agent.name.clone(),
@@ -249,16 +339,23 @@ impl Settings {
 			instructions,
 			servers: servers
 				.into_iter()
-				.map(|source| Listed { source, found: Vec::new(), error: None })
+				.map(|source| Listed {
+					broken: source.path.clone(),
+					source,
+					found: Vec::new(),
+					error: None,
+				})
 				.collect(),
+			table,
 			removing: None,
-			page: if session.is_empty() {
-				Page::General
-			} else {
-				Page::Session
+			page: match own {
+				Some(own) if session.is_empty() => Tab::Own(own),
+				_ => Tab::Session,
 			},
 			session,
+			models,
 			update,
+			written: false,
 			scope: Scope::User,
 			failed: None,
 			editing: None,
@@ -269,6 +366,20 @@ impl Settings {
 		Some(settings)
 	}
 
+	/// Opens on what `/settings` was asked for: a page by its id or name, else
+	/// what these words find.
+	pub fn show(&mut self, what: &str) {
+		let words = self.words();
+		let named = self.pages().into_iter().find(|page| {
+			page.id().eq_ignore_ascii_case(what)
+				|| page.label(words).to_lowercase() == what.to_lowercase()
+		});
+		match named {
+			Some(page) => self.open_page(page),
+			None => self.query.set(what, None),
+		}
+	}
+
 	/// Reads the files again: the agent and the user write them too.
 	fn reload(&mut self) {
 		for held in &mut self.files {
@@ -277,163 +388,43 @@ impl Settings {
 			held.error = error.map(|error| error.to_string());
 		}
 		for listed in &mut self.servers {
-			(listed.found, listed.error) = match listed.source.servers() {
-				Ok(found) => (found, None),
-				Err(error) => (Vec::new(), Some(error.to_string())),
-			};
+			match listed.source.servers() {
+				Ok(found) => (listed.found, listed.error) = (found, None),
+				Err(error) => {
+					let path = error.path().unwrap_or(&listed.source.path);
+					listed.broken = path.to_owned();
+					(listed.found, listed.error) = (Vec::new(), Some(error.to_string()));
+				},
+			}
 		}
 	}
 
-	fn table(&self) -> &'static [Setting] {
-		if self.files.is_empty() {
-			&[]
-		} else {
-			table::settings(&self.id)
-		}
-	}
-
-	fn setting(&self, row: &str) -> Option<&'static Setting> {
-		let key = row.strip_prefix(SET)?;
-		self.table().iter().find(|setting| setting.key == key)
+	fn words(&self) -> Words {
+		self.table.map_or(Words("settings"), |(_, words)| words)
 	}
 
 	fn held(&self, scope: Scope) -> Option<&Held> {
 		self.files.iter().find(|held| held.file.scope == scope)
 	}
 
-	/// The scope whose file `setting`'s control writes: the one picked, the
-	/// user's for what only that has.
-	fn target(&self, setting: &Setting) -> Option<Scope> {
-		[self.scope, Scope::User]
-			.into_iter()
-			.find(|scope| setting.applies(*scope) && self.held(*scope).is_some())
-			.filter(|scope| *scope == self.scope || setting.page == Page::Updates)
-	}
-
 	/// The pages there is something on.
-	fn pages(&self) -> Vec<Page> {
-		Page::ALL
-			.into_iter()
-			.filter(|page| match page {
-				Page::Session => !self.session.is_empty(),
-				Page::Updates | Page::Files => !self.files.is_empty(),
-				Page::Mcp => !self.servers.is_empty(),
-				page => self.table().iter().any(|setting| setting.page == *page),
-			})
-			.collect()
+	fn pages(&self) -> Vec<Tab> {
+		let own = self.table.map_or(&[][..], |(table, _)| table.pages);
+		let mut pages = Vec::new();
+		pages.extend((!self.session.is_empty()).then_some(Tab::Session));
+		pages.extend(own.iter().map(Tab::Own));
+		pages.extend((!self.servers.is_empty()).then_some(Tab::Mcp));
+		if !self.files.is_empty() {
+			pages.extend([Tab::Updates, Tab::Files]);
+		}
+		pages
 	}
 
-	/// The value `setting`'s control shows from `held`.
-	fn shown(setting: &Setting, value: Option<&Value>) -> String {
-		match value {
-			Some(Value::String(text)) => text.clone(),
-			Some(value) => value.to_string(),
-			None => match setting.kind {
-				Kind::Choice(default, _) => default.unwrap_or_default().to_owned(),
-				_ => String::new(),
-			},
-		}
-	}
-
-	fn options(setting: &Setting, scope: Scope, value: &str) -> Vec<ui::ChoiceOption> {
-		let mut options: Vec<_> = setting
-			.options(scope)
-			.into_iter()
-			.map(|(value, name)| option(value, words("v", name)))
-			.collect();
-		if matches!(setting.kind, Kind::Choice(None, _)) {
-			options.insert(0, option("", tr!("settings.v_default")));
-		}
-		// One written by hand, or a newer agent's.
-		if !options.iter().any(|option| option.value == value) {
-			let name = if value.starts_with(['{', '[']) {
-				tr!("settings.v_custom").into_owned()
-			} else {
-				value.to_owned()
-			};
-			options.push(option(value, name));
-		}
-		options
-	}
-
-	/// `setting`'s row, when the picked file can hold it.
-	fn setting_row(&self, setting: &Setting) -> Option<PrefsRow> {
-		let scope = self.target(setting)?;
-		let held = self.held(scope)?;
-		let path = setting.path();
-		let value = config::get(&held.values, &path);
-		let id = format!("{SET}{}", setting.key);
-		if setting.kind == Kind::Text && value.is_some_and(|value| !value.is_string()) {
-			// More than a field holds: the file is the place for it.
-			return Some(PrefsRow {
-				id,
-				label: Some(words("k", setting.label)),
-				hint: Some(tr!("settings.v_custom").into_owned()),
-				..PrefsRow::default()
-			});
-		}
-		let shown = Self::shown(setting, value);
-		let (control, default) = match setting.kind {
-			Kind::Switch(default) => {
-				let on = value.and_then(Value::as_bool).unwrap_or(default);
-				(Control::Switch { on }, on_off(default))
-			},
-			Kind::Off => (Control::Switch { on: !value.is_some_and(table::truthy) }, on_off(true)),
-			Kind::Choice(default, _) => (
-				choice(&shown, Self::options(setting, scope, &shown)),
-				default
-					.and_then(|default| {
-						let options = setting.options(scope);
-						let (_, name) = options.into_iter().find(|(value, _)| *value == default)?;
-						Some(words("v", name))
-					})
-					.unwrap_or_else(|| tr!("settings.v_default").into_owned()),
-			),
-			Kind::Days(default) => (
-				Control::Number {
-					value:  value
-						.and_then(Value::as_f64)
-						.unwrap_or_else(|| f64::from(default)),
-					min:    Some(1.0),
-					max:    None,
-					step:   Some(1.0),
-					unit:   Some(tr!("settings.days").into_owned()),
-					labels: std::collections::BTreeMap::new(),
-				},
-				format!("{default} {}", tr!("settings.days")),
-			),
-			Kind::Text => (
-				Control::Text {
-					value:       shown.clone(),
-					placeholder: Some(tr!("settings.v_default").into_owned()),
-					secret:      None,
-					mono:        None,
-				},
-				tr!("settings.v_default").into_owned(),
-			),
-		};
-		// Another file has the last word.
-		let over = self
-			.files
-			.iter()
-			.filter(|other| rank(other.file.scope) > rank(scope) && setting.applies(other.file.scope))
-			.filter(|other| config::get(&other.values, &path).is_some())
-			.max_by_key(|other| rank(other.file.scope))
-			.map(|other| tr!("settings.overridden", file = short(&other.file.path)));
-		let warning = match &self.failed {
-			Some((row, error)) if *row == id => Some(error.clone()),
-			_ => setting.risk(&shown).map(|risk| tr!(risk).into_owned()),
-		};
-		Some(PrefsRow {
-			id,
-			label: Some(words("k", setting.label)),
-			hint: over,
-			warning,
-			changed: Some(value.is_some()),
-			default_label: Some(default),
-			control: Some(control),
-			..PrefsRow::default()
-		})
+	/// Opens a field in row `row` holding `text`.
+	fn type_in(&mut self, row: &str, text: &str) {
+		let mut draft = Composer::new(History::default());
+		draft.set(text, None);
+		self.editing = Some((row.to_owned(), Draft::Text(Box::new(draft))));
 	}
 
 	fn edit_file(&self) -> Option<Control> {
@@ -443,190 +434,58 @@ impl Settings {
 		})
 	}
 
-	fn file_row(&self, id: String, label: String, file: &File, error: Option<&str>) -> PrefsRow {
+	fn file_row(&self, id: String, label: String, path: &Path, error: Option<&str>) -> PrefsRow {
 		PrefsRow {
 			id,
 			label: Some(label),
-			hint: Some(short(&file.path)),
+			hint: Some(short(path)),
 			warning: error.map(str::to_owned),
 			control: self.edit_file(),
 			..PrefsRow::default()
 		}
 	}
 
-	/// Which file the controls of `page` write, where there are several.
-	fn scope_row(&self, page: Page) -> Option<PrefsRow> {
-		let scopes: Vec<_> = self
+	/// The files the agent goes by some setting of `page` in.
+	fn scopes(&self, page: &Page) -> Vec<Scope> {
+		let settings = || page.sections.iter().flat_map(|section| section.settings);
+		self
 			.files
 			.iter()
-			.filter(|held| {
-				self
-					.table()
-					.iter()
-					.any(|setting| setting.page == page && setting.applies(held.file.scope))
-			})
 			.map(|held| held.file.scope)
-			.collect();
+			.filter(|scope| settings().any(|setting| setting.applies(*scope)))
+			.collect()
+	}
+
+	/// Which file the controls of `page` write, where there are several.
+	fn scope_row(&self, page: &Page) -> Option<PrefsRow> {
+		let scopes = self.scopes(page);
 		if scopes.len() < 2 {
 			return None;
 		}
 		let options = scopes
 			.iter()
-			.map(|scope| option(scope.id(), words("s", scope.id())))
+			.map(|scope| option(scope.id(), self.words().name("s", scope.id())))
 			.collect();
 		let held = self.held(self.scope)?;
 		Some(scope_choice(self.scope, &held.file.path, options))
 	}
 
-	/// The file a new server goes to: the picked scope's, else the first.
-	fn adds_to(&self) -> Option<&Listed> {
-		self
-			.servers
-			.iter()
-			.find(|listed| listed.source.scope == self.scope)
-			.or_else(|| self.servers.first())
-	}
-
-	/// The server of row `row` and its file.
-	fn server(&self, row: &str) -> Option<(&mcp::Source, &mcp::Server)> {
-		let (place, name) = row.strip_prefix(SERVER)?.split_once(':')?;
-		let listed = self.servers.get(place.parse::<usize>().ok()?)?;
-		let server = listed.found.iter().find(|server| server.name == name)?;
-		Some((&listed.source, server))
-	}
-
-	fn server_row(&self, place: usize, source: &mcp::Source, server: &mcp::Server) -> PrefsRow {
-		let id = format!("{SERVER}{place}:{}", server.name);
-		let removing = self.removing.as_deref() == Some(&id);
-		let state = |on: bool| if on { "on" } else { "off" };
-		let mut options = vec![option(state(server.on), on_off(server.on))];
-		if source.turns() {
-			let other = option(state(!server.on), on_off(!server.on));
-			options.insert(usize::from(server.on), other);
-		}
-		options.push(option("remove", tr!("settings.remove")));
-		let failed = self.failed.as_ref().filter(|(row, _)| *row == id);
-		PrefsRow {
-			id,
-			label: Some(server.name.clone()),
-			hint: Some(server.summary()),
-			warning: if removing {
-				Some(tr!("settings.remove_from", file = short(&source.path)))
-			} else {
-				failed.map(|(_, error)| error.clone())
-			},
-			control: Some(if removing {
-				Control::Action { act: None, label: Some(tr!("settings.remove").into_owned()) }
-			} else {
-				Control::Choice {
-					value: state(server.on).to_owned(),
-					options,
-					style: Some(ui::ChoiceStyle::Menu),
-					mono: None,
-				}
-			}),
-			..PrefsRow::default()
-		}
-	}
-
-	/// The servers of each file under its scope, and the row that adds one.
-	fn server_sections(&self) -> Vec<(&'static str, Option<String>, Vec<PrefsRow>)> {
-		let mut sections: Vec<(&'static str, Option<String>, Vec<PrefsRow>)> = Vec::new();
-		for (place, listed) in self.servers.iter().enumerate() {
-			let source = &listed.source;
-			let mut rows: Vec<_> = listed
-				.found
-				.iter()
-				.map(|server| self.server_row(place, source, server))
-				.collect();
-			if let Some(error) = &listed.error {
-				rows.push(self.servers_file_row(place, listed, Some(error)));
-			}
-			let id = source.scope.id();
-			match sections.iter_mut().find(|section| section.0 == id) {
-				Some(section) => section.2.extend(rows),
-				None => sections.push((id, Some(words("s", id)), rows)),
-			}
-		}
-		let mut scopes: Vec<_> = self
-			.servers
-			.iter()
-			.map(|listed| listed.source.scope)
-			.collect();
-		scopes.dedup();
-		let to = self.adds_to();
-		let mut rows = Vec::new();
-		if scopes.len() > 1 {
-			let options = scopes
-				.iter()
-				.map(|scope| option(scope.id(), words("s", scope.id())))
-				.collect();
-			rows.extend(to.map(|to| scope_choice(to.source.scope, &to.source.path, options)));
-		}
-		rows.push(PrefsRow {
-			id: ADD.to_owned(),
-			label: Some(tr!("settings.add_server").into_owned()),
-			warning: self
-				.failed
-				.as_ref()
-				.filter(|(row, _)| row == ADD)
-				.map(|(_, error)| error.clone()),
-			control: Some(Control::Text {
-				value:       String::new(),
-				placeholder: Some(tr!("settings.add_server_like").into_owned()),
-				secret:      None,
-				mono:        None,
-			}),
-			..PrefsRow::default()
-		});
-		sections.push(("mcp-new", Some(tr!("settings.new_server").into_owned()), rows));
-		sections
-	}
-
-	fn servers_file_row(&self, place: usize, listed: &Listed, error: Option<&str>) -> PrefsRow {
-		let Listed { source, .. } = listed;
-		PrefsRow {
-			id: format!("{SERVERS}{place}"),
-			label: Some(scope_name(source.scope)),
-			hint: Some(short(&source.path)),
-			warning: error.map(str::to_owned),
-			control: self.edit_file().filter(|_| source.plain),
-			..PrefsRow::default()
-		}
-	}
-
-	/// Adds the server `text` describes; what is wrong with it otherwise,
-	/// the text still there to correct.
-	fn add_server(&mut self, text: &str) {
-		if text.trim().is_empty() {
-			return;
-		}
-		let Some(to) = self.adds_to() else {
-			return;
-		};
-		let added = mcp::New::parse(text).and_then(|new| to.source.add(&new));
-		self.failed = added.err().map(|error| {
-			let mut draft = Composer::new(History::default());
-			draft.set(text, None);
-			self.editing = Some((ADD.to_owned(), Draft::Text(Box::new(draft))));
-			(ADD.to_owned(), error.to_string())
-		});
-		self.reload();
-	}
-
-	/// Runs `change` on the server of row `row` and shows what came of it.
-	fn change_server(
-		&mut self,
-		row: &str,
-		change: impl FnOnce(&mcp::Source, &mcp::Server) -> Result<(), mcp::McpError>,
-	) {
-		let Some((source, server)) = self.server(row) else {
-			return;
-		};
-		self.failed = change(source, server)
-			.err()
-			.map(|error| (row.to_owned(), error.to_string()));
-		self.reload();
+	/// Restarting the agent, once one of its files was changed.
+	fn restart_group(&self) -> Option<Group> {
+		self.written.then(|| Group {
+			id: RESTART.to_owned(),
+			rows: vec![PrefsRow {
+				id: RESTART.to_owned(),
+				label: Some(tr!("settings.changed").into_owned()),
+				hint: Some(tr!("settings.changed_about", agent = self.agent.as_str())),
+				control: Some(Control::Action {
+					act:   None,
+					label: Some(tr!("settings.restart_now", agent = self.agent.as_str())),
+				}),
+				..PrefsRow::default()
+			}],
+			..Group::default()
+		})
 	}
 
 	/// The agent's version and the button that updates it.
@@ -671,25 +530,23 @@ impl Settings {
 		}
 	}
 
-	/// The sections of `page`, titled where the page's own heading doesn't
-	/// say it already.
-	fn page_sections(&self, page: Page) -> Vec<(&'static str, Option<String>, Vec<PrefsRow>)> {
-		let settings = || {
-			self
-				.table()
-				.iter()
-				.filter(|setting| setting.page == page)
-				.filter_map(|setting| self.setting_row(setting))
-				.collect::<Vec<_>>()
+	/// The groups of `page`, titled where the page's own heading doesn't say it
+	/// already.
+	fn groups(&self, page: Tab) -> Vec<Group> {
+		let group = |id: &str, title: Option<String>, rows: Vec<PrefsRow>| Group {
+			id: id.to_owned(),
+			title,
+			hint: None,
+			rows,
 		};
 		match page {
-			Page::Session => vec![("session", None, self.session.clone())],
-			Page::Mcp => self.server_sections(),
-			Page::Files => {
+			Tab::Session => vec![group("session", None, self.session.clone())],
+			Tab::Mcp => self.server_groups(),
+			Tab::Files => {
 				let files = self.files.iter().map(|held| {
 					let scope = held.file.scope;
 					let error = held.error.as_deref();
-					self.file_row(scope.id().to_owned(), scope_name(scope), &held.file, error)
+					self.file_row(scope.id().to_owned(), scope_name(scope), &held.file.path, error)
 				});
 				// Those in the files above, and in the agent's state, aren't said
 				// twice.
@@ -702,43 +559,51 @@ impl Settings {
 						let known = self
 							.files
 							.iter()
-							.any(|held| held.file.path == *path || held.file.under.as_ref() == Some(path));
+							.any(|held| held.file.path == *path || held.file.under.contains(path));
+						let error = listed.error.as_deref().filter(|_| listed.broken == *path);
+						let id = format!("{SERVERS}{place}");
 						(listed.source.plain && !known)
-							.then(|| self.servers_file_row(place, listed, listed.error.as_deref()))
+							.then(|| self.file_row(id, scope_name(listed.source.scope), path, error))
 					});
 				let instructions = self.instructions.iter().map(|file| {
 					let id = format!("{INSTRUCTIONS}{}", file.scope.id());
-					self.file_row(id, words("i", file.scope.id()), file, None)
+					let name = Words("settings").name("i", file.scope.id());
+					self.file_row(id, name, &file.path, None)
 				});
 				vec![
-					("files", None, files.collect()),
-					(
+					group("files", None, files.collect()),
+					group(
 						"instructions",
 						Some(tr!("settings.instructions").into_owned()),
 						instructions.collect(),
 					),
-					("mcp", Some(tr!(Page::Mcp.label()).into_owned()), servers.collect()),
+					group("mcp", Some(Tab::Mcp.label(self.words())), servers.collect()),
 				]
 			},
-			Page::Updates => {
+			Tab::Updates => {
 				let mut rows = vec![self.update_row()];
-				rows.extend(settings());
-				vec![("updates", None, rows)]
+				rows.extend(
+					self
+						.table
+						.map_or_default(|(table, _)| self.plain_rows(table.updates)),
+				);
+				vec![group("updates", None, rows)]
 			},
-			_ => {
-				let broken = self.held(self.scope).filter(|held| held.error.is_some());
-				let rows = match broken {
-					// Nothing is written over a file that can't be read.
-					Some(held) => vec![self.file_row(
-						held.file.scope.id().to_owned(),
-						scope_name(held.file.scope),
-						&held.file,
-						held.error.as_deref(),
-					)],
-					None => settings(),
-				};
+			Tab::Own(page) => {
 				let scope = self.scope_row(page).into_iter().collect();
-				vec![(SCOPE, None, scope), (page.id(), None, rows)]
+				let mut groups = vec![group(SCOPE, None, scope)];
+				match self.held(self.scope).filter(|held| held.error.is_some()) {
+					// Nothing is written over a file that can't be read.
+					Some(held) => {
+						let scope = held.file.scope;
+						let error = held.error.as_deref();
+						let id = scope.id().to_owned();
+						let row = self.file_row(id, scope_name(scope), &held.file.path, error);
+						groups.push(group(page.id, None, vec![row]));
+					},
+					None => groups.extend(self.own_groups(page)),
+				}
+				groups
 			},
 		}
 	}
@@ -751,39 +616,48 @@ impl Settings {
 		} else {
 			vec![self.page]
 		};
+		// Last, and kept in sight: a row above the others would push the one
+		// just pressed from under the pointer.
+		let restart = self
+			.restart_group()
+			.filter(|_| !searching)
+			.map(|group| (self.page, group));
+		let groups = pages.into_iter().flat_map(|page| {
+			self
+				.groups(page)
+				.into_iter()
+				.map(move |group| (page, group))
+		});
 		let mut sections = Vec::new();
-		for page in pages {
-			for (id, title, mut rows) in self.page_sections(page) {
-				if searching {
-					rows.retain(|row| {
-						let label = row.label.as_deref().unwrap_or_default();
-						let hint = row.hint.as_deref().unwrap_or_default();
-						let name = row
-							.id
-							.strip_prefix("option:")
-							.or_else(|| row.id.strip_prefix(SET))
-							.unwrap_or(&row.id);
-						let page = tr!(page.label());
-						let title = title.as_deref().unwrap_or_default();
-						let text = format!("{page} {title} {label} {hint} {name}").to_lowercase();
-						row.id != SCOPE && query.split_whitespace().all(|word| text.contains(word))
-					});
-				}
-				if !rows.is_empty() {
-					sections.push(PrefsSection {
-						id: Some(id.to_owned()),
-						title,
-						page: Some(page.id().to_owned()),
-						rows,
-					});
-				}
+		for (page, Group { id, title, hint, mut rows }) in groups.chain(restart) {
+			if searching {
+				let page = page.label(self.words());
+				let section = title.as_deref().unwrap_or_default();
+				rows.retain(|row| row.id != SCOPE && matches(&query, &page, section, row));
+			}
+			if !rows.is_empty() {
+				sections.push(PrefsSection {
+					pin: (id == RESTART).then_some(true),
+					id: Some(id),
+					title,
+					hint,
+					page: Some(page.id().to_owned()),
+					rows,
+				});
 			}
 		}
 		sections
 	}
 
-	fn open_page(&mut self, page: Page) {
+	fn open_page(&mut self, page: Tab) {
 		self.page = page;
+		// Back to the user's file on a page with nothing for the one picked.
+		if let Tab::Own(own) = page
+			&& let scopes = self.scopes(own)
+			&& !scopes.contains(&self.scope)
+		{
+			self.scope = scopes.first().copied().unwrap_or(Scope::User);
+		}
 		self.query.set("", None);
 		self.selected = None;
 		self.editing = None;
@@ -792,66 +666,21 @@ impl Settings {
 		self.reload();
 	}
 
-	/// Writes `value` for the setting of `row`; null takes it out.
-	fn write(&mut self, row: &str, value: &Value) {
-		let Some(setting) = self.setting(row) else {
-			return;
-		};
-		let Some(held) = self.target(setting).and_then(|scope| self.held(scope)) else {
-			return;
-		};
-		self.failed = held
-			.file
-			.set(&setting.path(), Some(value).filter(|value| !value.is_null()))
-			.err()
-			.map(|error| (row.to_owned(), error.to_string()));
-		self.reload();
-	}
-
-	/// The value `change` from `setting`'s control stands for, null for the
-	/// agent's default; `None` when it isn't one of the control's.
-	fn value(&self, setting: &Setting, change: &Value) -> Option<Value> {
-		Some(match setting.kind {
-			_ if change.is_null() => Value::Null,
-			Kind::Switch(_) => change.as_bool()?.into(),
-			Kind::Off if change.as_bool()? => Value::Null,
-			Kind::Off => "1".into(),
-			Kind::Choice(..) => match change.as_str()? {
-				"" => Value::Null,
-				value => {
-					let known = setting.options(self.target(setting)?);
-					known.iter().find(|(v, _)| *v == value)?.0.into()
-				},
-			},
-			Kind::Days(_) => {
-				let days = change.as_f64().filter(|days| *days >= 1.0)?;
-				serde_json::from_str(&format!("{days:.0}")).ok()?
-			},
-			Kind::Text => {
-				let text = change
-					.as_str()?
-					.split_whitespace()
-					.collect::<Vec<_>>()
-					.join(" ");
-				if text.is_empty() {
-					Value::Null
-				} else {
-					text.into()
-				}
-			},
-		})
-	}
-
 	fn change(&mut self, row: &str, change: &Value) -> Step {
 		self.editing = None;
-		self.removing = None;
+		if self.removing.take().as_deref() == Some(row) {
+			if change == REMOVE {
+				self.remove(row);
+			}
+			return Step::Stay;
+		}
 		if row == ADD {
 			self.add_server(change.as_str().unwrap_or_default());
 			return Step::Stay;
 		}
 		if row.starts_with(SERVER) {
 			match change.as_str() {
-				Some("remove") => self.removing = Some(row.to_owned()),
+				Some(REMOVE) => self.removing = Some(row.to_owned()),
 				Some(state) => {
 					self.change_server(row, |source, server| source.turn(server, state == "on"));
 				},
@@ -872,10 +701,8 @@ impl Settings {
 			}
 			return Step::Stay;
 		}
-		if let Some(setting) = self.setting(row) {
-			if let Some(value) = self.value(setting, change) {
-				self.write(row, &value);
-			}
+		if let Some((setting, entry)) = self.setting(row) {
+			self.change_setting(row, setting, entry, change);
 			return Step::Stay;
 		}
 		let control = self.session.iter().find(|r| r.id == row);
@@ -896,21 +723,48 @@ impl Settings {
 		Step::Run(Effect::SetConfig { id: acp::SessionConfigId::new(option), value })
 	}
 
+	/// Takes the server or the entry of `row` out, which the user confirmed.
+	fn remove(&mut self, row: &str) {
+		if row.starts_with(SERVER) {
+			self.change_server(row, mcp::Source::remove);
+		} else {
+			self.remove_entry(row);
+		}
+		// The next entry has its place now: holding Enter is to take out one.
+		self.selected = None;
+	}
+
 	/// Enter on row `id`, or a press on what opens its editor.
 	fn activate(&mut self, id: &str) -> Step {
 		self.selected = Some(id.to_owned());
 		if self.removing.take().as_deref() == Some(id) {
-			self.change_server(id, mcp::Source::remove);
+			self.remove(id);
 			return Step::Stay;
 		}
-		if let Some(place) = id.strip_prefix(SERVERS) {
-			let listed = place
-				.parse()
-				.ok()
-				.and_then(|place: usize| self.servers.get(place));
-			return match listed.filter(|listed| self.opens && listed.source.plain) {
-				Some(listed) => Step::Finish(Effect::EditSettings(listed.source.path.clone())),
-				None => Step::Stay,
+		if self.is_entry(id) {
+			self.removing = Some(id.to_owned());
+			return Step::Stay;
+		}
+		if id == RESTART {
+			return Step::Finish(Effect::Restart);
+		}
+		let servers = [SERVERS, BROKEN].iter().find_map(|kind| {
+			let place = id.strip_prefix(kind)?.parse::<usize>().ok()?;
+			let listed = self.servers.get(place)?;
+			Some((
+				listed,
+				if *kind == BROKEN {
+					&listed.broken
+				} else {
+					&listed.source.path
+				},
+			))
+		});
+		if let Some((listed, path)) = servers {
+			return if self.opens && listed.opens(path) {
+				Step::Finish(Effect::EditSettings(path.clone()))
+			} else {
+				Step::Stay
 			};
 		}
 		if id == UPDATE {
@@ -949,10 +803,16 @@ impl Settings {
 				Step::Stay
 			},
 			Some(Control::Text { value, .. }) => {
-				let mut draft = Composer::new(History::default());
-				draft.set(value, None);
-				self.editing = Some((id.to_owned(), Draft::Text(Box::new(draft))));
+				self.type_in(id, &value);
 				Step::Stay
+			},
+			// More than a control holds.
+			Some(Control::Action { .. }) => {
+				let file = self
+					.setting(id)
+					.and_then(|(setting, _)| self.held(self.target(setting)?))
+					.map(|held| held.file.path.clone());
+				file.map_or(Step::Stay, |path| Step::Finish(Effect::EditSettings(path)))
 			},
 			_ => Step::Stay,
 		}
@@ -1008,11 +868,31 @@ impl Settings {
 		let pages = self.pages();
 		let at = pages
 			.iter()
-			.position(|page| *page == self.page)
+			.position(|page| page.id() == self.page.id())
 			.unwrap_or(0);
 		let step = if back { pages.len() - 1 } else { 1 };
 		self.open_page(pages[(at + step) % pages.len()]);
 	}
+}
+
+/// `text` and the sentence `next` after it, apart as its language has them:
+/// Chinese puts no space after its full stop.
+fn then(mut text: String, next: &str) -> String {
+	if text.ends_with(|c: char| c.is_ascii()) {
+		text.push(' ');
+	}
+	text.push_str(next);
+	text
+}
+
+/// The link to where `agent` documents a page.
+fn docs(agent: &str, url: &str) -> ui::TextNode<Msg> {
+	ui::text(
+		ui::span(tr!("settings.docs", agent = agent))
+			.style("link")
+			.href(url),
+	)
+	.key("docs")
 }
 
 /// The row that picks the scope to write, `scope`'s file being `path`.
@@ -1031,8 +911,27 @@ fn scope_choice(scope: Scope, path: &Path, options: Vec<ui::ChoiceOption>) -> Pr
 	}
 }
 
-fn on_off(on: bool) -> String {
-	words("v", if on { "on" } else { "off" })
+/// Whether every word of `query` is in what `row` of section `section` on
+/// page `page` says or is called.
+fn matches(query: &str, page: &str, section: &str, row: &PrefsRow) -> bool {
+	let name = ["option:", SET]
+		.iter()
+		.find_map(|kind| row.id.strip_prefix(kind))
+		.unwrap_or(&row.id);
+	let mut text =
+		[Some(page), Some(section), row.label.as_deref(), row.hint.as_deref(), Some(name)]
+			.into_iter()
+			.flatten()
+			.collect::<Vec<_>>()
+			.join(" ");
+	if let Some(Control::Choice { options, .. }) = &row.control {
+		for label in options.iter().filter_map(|option| option.label.as_deref()) {
+			text.push(' ');
+			text.push_str(label);
+		}
+	}
+	let text = text.to_lowercase();
+	query.split_whitespace().all(|word| text.contains(word))
 }
 
 impl Overlay for Settings {
@@ -1059,14 +958,19 @@ impl Overlay for Settings {
 			.into_iter()
 			.map(|page| PrefsPage {
 				id: page.id().to_owned(),
-				label: Some(tr!(page.label()).into_owned()),
+				label: Some(page.label(self.words())),
 				icon: Some(page.icon().into()),
+				changed: match page {
+					Tab::Own(page) => u32::try_from(self.set_on(page)).ok().filter(|n| *n > 0),
+					_ => None,
+				},
 				..PrefsPage::default()
 			})
 			.collect();
 		let mut page = ui::prefs()
 			.key(KEY)
 			.role("acp.settings")
+			.labels("written")
 			.title(self.agent.as_str())
 			.pages(pages)
 			.page(self.page.id())
@@ -1096,19 +1000,34 @@ impl Overlay for Settings {
 				let id = change.item.clone().unwrap_or_default();
 				msg(KEY, Action::Setting(id, change.value.clone()))
 			});
-		if !matches!(self.page, Page::Session | Page::Files) {
-			page = page.lead(if self.page == Page::Mcp {
-				tr!("settings.restart_mcp")
-			} else {
-				tr!("settings.restart")
-			});
+		let lead = match self.page {
+			Tab::Session | Tab::Files => None,
+			Tab::Mcp => Some(tr!("settings.restart_mcp").into_owned()),
+			Tab::Updates => Some(tr!("settings.restart").into_owned()),
+			Tab::Own(own) => Some(match self.words().about("page", own.id) {
+				Some(about) => then(about, &tr!("settings.restart")),
+				None => tr!("settings.restart").into_owned(),
+			}),
+		};
+		if let Some(lead) = lead {
+			page = page.lead(lead);
+		}
+		if let Tab::Own(own) = self.page
+			&& self.query.text.trim().is_empty()
+		{
+			page = page.child(docs(&self.agent, own.docs));
 		}
 		if let Some((row, draft)) = &self.editing {
 			let mut editing = Editing { row: row.clone(), ..Editing::default() };
 			match draft {
 				Draft::Option(value) => editing.option = Some(value.clone()),
 				Draft::Text(draft) => {
-					editing.draft = Some(draft.text.clone());
+					// A secret is typed as dots, one a UTF-16 unit for the caret.
+					editing.draft = Some(if self.hides(row) {
+						"•".repeat(draft.text.encode_utf16().count())
+					} else {
+						draft.text.clone()
+					});
 					editing.cursor = Some(draft.cursor);
 				},
 			}
@@ -1147,7 +1066,9 @@ impl Overlay for Settings {
 			.collect();
 		let selected = self.selected.as_ref().filter(|s| ids.contains(s));
 		if key.is("enter") {
-			return match selected.or_else(|| ids.first()).cloned() {
+			// The first find, but no row the user has not come to.
+			let first = ids.first().filter(|_| !self.query.text.trim().is_empty());
+			return match selected.or(first).cloned() {
 				Some(id) => self.activate(&id),
 				None => Step::Stay,
 			};
@@ -1163,6 +1084,9 @@ impl Overlay for Settings {
 
 	fn action(&mut self, action: Action) -> Step {
 		match action {
+			// Enter twice says it is sure; a second press may have been made
+			// before the question showed.
+			Action::Activate(id) if self.removing.as_ref() == Some(&id) => {},
 			Action::Activate(id) => return self.activate(&id),
 			Action::Setting(id, value) => return self.change(&id, &value),
 			Action::Select(id) => match &mut self.editing {
@@ -1182,9 +1106,11 @@ impl Overlay for Settings {
 			Action::Act(act) if act == "close" => return Step::Close,
 			Action::Act(act) if act == "done" => self.editing = None,
 			Action::Act(act) => {
-				if let Some(page) = act.strip_prefix("page:").and_then(Page::named)
-					&& self.pages().contains(&page)
-				{
+				let named = act.strip_prefix("page:").and_then(|id| {
+					let mut pages = self.pages().into_iter();
+					pages.find(|page| page.id() == id)
+				});
+				if let Some(page) = named {
 					self.open_page(page);
 				}
 			},
@@ -1211,7 +1137,10 @@ impl Overlay for Settings {
 
 	fn feed(&mut self, feed: Feed) {
 		match feed {
-			Feed::Settings(rows) => self.session = rows,
+			Feed::Settings { rows, models } => {
+				self.session = rows;
+				self.models = models;
+			},
 			Feed::Update(update) => self.update = update,
 			_ => {},
 		}

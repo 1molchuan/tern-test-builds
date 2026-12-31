@@ -231,15 +231,31 @@ Code's can't: ask Claude to stop it.
 Type `/` for the list. A command shows only when the agent supports it, and
 the agent's own commands follow Tern's. If both have one of the same name,
 `/name` is Tern's and `//name` the agent's. `/changelog`, `/add-dir` and
-`/remove-dir` are the exception: the agent's own replaces Tern's.
+`/remove-dir` are the exception: the agent's own replaces Tern's. After a
+command, the message box shows what can follow it, and lists the words it
+takes as you type one (`/effort ul`). Enter runs a command typed in full and
+completes one that isn't. The message you write after `/new`, `/fork` or
+`/retry` stays in the message box, as does a line Tern can't make out.
+
+`/help` looks them up: every command of the agent's own interface with what it
+does, what it takes and a link to the agent's documentation, by what it is
+for. Type to search their names and explanations, press Tab for the next
+group, and Enter to put one in the message box. Dimmed ones do nothing in
+the chat: only the agent's own interface has them, the agent dropped them, or
+your version, plan or model doesn't offer them. Type one of those and the chat
+says so rather than send it to the model as a message; where Tern has a
+command for the same, that runs instead (`/resume` opens `/sessions`).
+`//name` sends it as it is.
 
 | Command | What it does |
 | --- | --- |
 | `/agent` | Switch to another agent |
 | `/model [NAME]` | Choose the model |
 | `/effort [LEVEL]` | Change the thinking level |
+| `/fast`, `/ultrafast [on\|off]` | Answer faster for more usage, where the agent and the model offer it |
+| `/ultracode [on\|off]` | Have Claude Code work with workflows of subagents in this session |
 | `/mode [NAME]` | Choose the mode, such as plan mode |
-| `/settings` | Change the session's options and the agent's [own settings](#agent-settings), or update the agent |
+| `/settings [PAGE]` | Change the session's options and the agent's [own settings](#agent-settings), or update the agent; other words are searched for |
 | `/config` | Pick an option for the current session |
 | `/sessions` | Open an earlier session |
 | `/new` | Start a new session |
@@ -264,7 +280,7 @@ the agent's own commands follow Tern's. If both have one of the same name,
 | `/log` | Show the messages exchanged with the agent |
 | `/changelog` | Show the agent's release notes |
 | `/login`, `/logout` | Sign in to or out of the agent |
-| `/help` | Show the shortcuts and commands |
+| `/help [WORDS]` | Look up what can be typed |
 | `/quit`, `/exit` | Leave the chat |
 
 Press `?` in an empty message box for every shortcut, the text editing ones
@@ -309,24 +325,40 @@ stop a running turn first.
 
 Start a new session before you archive or delete the open one.
 
+A session you open again goes on with the model and thinking level it was left
+on, and with the speed and Ultracode if you set them in it. The rest follows
+the agent's settings, as in a new chat.
+
 ### Agent settings
 
-`/settings` opens the agent's settings in pages: the options of the current
-session, its models, permissions, personalization, Git, MCP servers, privacy,
-updates and the files behind them. Which pages there are depends on the agent; one you
-added yourself has its session options only. Type to search all pages, and
-press `Tab` for the next one.
+`/settings` opens the agent's settings in pages. The first has the options of
+the current session, the last ones its MCP servers, its updates and the files
+behind them. Those between are the agent's own, named and sorted as in its apps
+and documentation, with the settings a chat in Tern goes by: Claude Code has
+pages for its sandbox and for agents and workflows, Codex for its environment
+and personalization, OpenCode for the roles of its models. An agent you added
+yourself has its session options only. Type to search all pages, and press
+`Tab` for the next one. The link at a page's end leads to the agent's
+documentation.
 
 - **Save to** picks the file a change goes to: yours for every project, the
-  project's shared one, or your own for this project where the agent has one.
-  A setting the agent ignores in a project's file isn't offered there.
+  project's shared one, or your own for this project where the agent has one
+  (Tern keeps that out of Git when it makes it). A setting the agent ignores in
+  a project's file isn't offered there, and one another file has the last word
+  on says which.
 - A dot marks what the file sets. **Reset** takes the setting out of the file,
-  so that the agent's default applies.
+  so that the agent's default applies. What no control can show, such as a
+  policy you wrote yourself or a setting under the name an older version of the
+  agent had for it, is left to the file: **Edit** opens it.
+- Rules, folders and variables have a row each. Type a new one in **Add**. A
+  permission rule goes to the allowed ones unless it starts with `ask` or
+  `deny`, and the menu on its row moves or removes it.
 - Tern changes that one setting and leaves comments and everything else in the
   file as they are. It doesn't write to a file with a syntax error; open it
   with **Edit** to fix it.
 - The options of the current session apply at once. Everything else applies to
-  new chats; `/restart` applies it to the open one.
+  new chats; **Restart**, which shows after a change, or `/restart` applies it
+  to the open one.
 - **MCP servers** lists the servers in the agent's own files; turn one off or
   remove it from the menu on its row. To add one, write its name and then its
   command or address, as for the agent's own `mcp add`:

@@ -1,0 +1,814 @@
+[copilot_commands.file]
+en = "Give Copilot a file to read"
+zh-Hans = "让 Copilot 读取某个文件"
+zh-Hant = "讓 Copilot 讀取某個檔案"
+
+[copilot_commands.file_about]
+en = "Type @ and part of a file's name, then pick it from the list."
+zh-Hans = "输入 @ 和文件名的一部分，再从列表中选择。"
+zh-Hant = "輸入 @ 和檔案名稱的一部分，再從清單中選擇。"
+
+[copilot_commands.shell]
+en = "Run a shell command yourself"
+zh-Hans = "自己运行一条 Shell 命令"
+zh-Hant = "自己執行一條 Shell 指令"
+
+[copilot_commands.shell_about]
+en = "Tern runs it in the chat's folder and gives Copilot the output with your next message. Start with !! to keep the output to yourself, as Copilot's own interface always does."
+zh-Hans = "Tern 会在对话所在的文件夹中运行它，并在你发送下一条消息时把输出交给 Copilot。以 !! 开头则输出只有你能看到，Copilot 自带界面一律如此。"
+zh-Hant = "Tern 會在對話所在的資料夾中執行它，並在你傳送下一則訊息時把輸出交給 Copilot。以 !! 開頭則輸出只有你能看到，Copilot 自帶介面一律如此。"
+
+[copilot_commands.issue]
+en = "Add a GitHub issue or pull request to the message"
+zh-Hans = "在消息中附上 GitHub 议题或拉取请求"
+zh-Hant = "在訊息中附上 GitHub 議題或拉取請求"
+
+[copilot_commands.issue_about]
+en = "Here the number goes to Copilot as plain text. Ask it to read the issue or pull request, or paste its link."
+zh-Hans = "在这里，编号只会作为普通文字发给 Copilot。请直接让它读取该议题或拉取请求，或粘贴链接。"
+zh-Hant = "在這裡，編號只會作為一般文字傳給 Copilot。請直接讓它讀取該議題或拉取請求，或貼上連結。"
+
+[copilot_commands.hand_off]
+en = "Hand the task to Copilot on GitHub"
+zh-Hans = "将任务交给 GitHub 上的 Copilot"
+zh-Hant = "將任務交給 GitHub 上的 Copilot"
+
+[copilot_commands.hand_off_about]
+en = "The same as /delegate."
+zh-Hans = "与 /delegate 相同。"
+zh-Hant = "與 /delegate 相同。"
+
+[copilot_commands.real_shell]
+en = "Open an interactive shell in the project folder"
+zh-Hans = "在项目文件夹中打开交互式 Shell"
+zh-Hant = "在專案資料夾中開啟互動式 Shell"
+
+[copilot_commands.real_shell_about]
+en = "In Tern, open a terminal pane beside the chat instead."
+zh-Hans = "在 Tern 中，请在对话旁打开一个终端面板。"
+zh-Hant = "在 Tern 中，請在對話旁開啟一個終端機面板。"
+
+[copilot_commands.quick_help]
+en = "Open quick help"
+zh-Hans = "打开快速帮助"
+zh-Hant = "開啟快速說明"
+
+[copilot_commands.quick_help_about]
+en = "Copilot reads it on an empty prompt. In Tern, use /help."
+zh-Hans = "在 Copilot 自带界面中，需在输入框为空时输入。在 Tern 中请使用 /help。"
+zh-Hant = "在 Copilot 自帶介面中，需在輸入框為空時輸入。在 Tern 中請使用 /help。"
+
+[copilot_commands.new]
+en = "Start a new chat"
+zh-Hans = "开始新对话"
+zh-Hant = "開始新對話"
+
+[copilot_commands.new_about]
+en = "In its own interface Copilot keeps the old session running in the background."
+zh-Hans = "在 Copilot 自带界面中，原来的会话会继续在后台运行。"
+zh-Hant = "在 Copilot 自帶介面中，原來的工作階段會繼續在背景執行。"
+
+[copilot_commands.clear]
+en = "Close this chat and start fresh"
+zh-Hans = "关闭当前对话，重新开始"
+zh-Hant = "關閉目前對話，重新開始"
+
+[copilot_commands.clear_about]
+en = "In Tern this is /new. The old chat stays in /sessions."
+zh-Hans = "在 Tern 中即 /new，原来的对话仍可在 /sessions 中找到。"
+zh-Hant = "在 Tern 中即 /new，原來的對話仍可在 /sessions 中找到。"
+
+[copilot_commands.resume]
+en = "Switch to another chat"
+zh-Hans = "切换到其他对话"
+zh-Hant = "切換到其他對話"
+
+[copilot_commands.resume_about]
+en = "Tern shows a list to search and pick from."
+zh-Hans = "Tern 会列出对话，供你搜索和选择。"
+zh-Hant = "Tern 會列出對話，供你搜尋和選擇。"
+
+[copilot_commands.fork]
+en = "Copy this chat into a new one"
+zh-Hans = "将当前对话复制为新对话"
+zh-Hant = "將目前對話複製為新對話"
+
+[copilot_commands.rewind]
+en = "Go back to an earlier turn"
+zh-Hans = "回到之前的某一轮"
+zh-Hant = "回到先前的某一輪"
+
+[copilot_commands.rewind_about]
+en = "Later turns are gone from the chat, so use /fork first if you want to keep them."
+zh-Hans = "之后的内容会从对话中移除，如需保留，请先使用 /fork。"
+zh-Hant = "之後的內容會從對話中移除，如需保留，請先使用 /fork。"
+
+[copilot_commands.ask]
+en = "Ask a side question that stays out of the conversation"
+zh-Hans = "提一个不计入对话的附带问题"
+zh-Hant = "提一個不計入對話的附帶問題"
+
+[copilot_commands.rename]
+en = "Rename this chat"
+zh-Hans = "重命名当前对话"
+zh-Hant = "重新命名目前對話"
+
+[copilot_commands.session]
+en = "Show details of this chat"
+zh-Hans = "查看当前对话的详情"
+zh-Hant = "檢視目前對話的詳細資訊"
+
+[copilot_commands.session_about]
+en = "Type //session with one of the words for Copilot's own, such as //session checkpoints or //session plan. In its terminal, delete and delete-all only show what would go until you add --yes."
+zh-Hans = "要使用 Copilot 自己的命令，请输入 //session 加子命令，例如 //session checkpoints 或 //session plan。在它的终端界面中，delete 和 delete-all 只会预览，加上 --yes 才真正删除。"
+zh-Hant = "要使用 Copilot 自己的指令，請輸入 //session 加子指令，例如 //session checkpoints 或 //session plan。在它的終端機介面中，delete 和 delete-all 只會預覽，加上 --yes 才真正刪除。"
+
+[copilot_commands.share]
+en = "Share this chat through a link on GitHub"
+zh-Hans = "通过 GitHub 链接分享当前对话"
+zh-Hant = "透過 GitHub 連結分享目前對話"
+
+[copilot_commands.share_about]
+en = "link makes the link, which people who can read the repository can open, and off stops sharing. The chat has to be synced to your account first (/settings system)."
+zh-Hans = "link 会创建链接，有权读取该仓库的人都能打开；off 停止分享。对话需要先同步到你的账户（/settings system）。"
+zh-Hant = "link 會建立連結，有權讀取該儲存庫的人都能開啟；off 停止分享。對話需要先同步到你的帳戶（/settings system）。"
+
+[copilot_commands.export]
+en = "Save this chat to a file"
+zh-Hans = "将当前对话保存为文件"
+zh-Hant = "將目前對話儲存為檔案"
+
+[copilot_commands.export_about]
+en = "Tern writes a file of its own. HTML files and gists are only in Copilot's own interface."
+zh-Hans = "Tern 会导出自己的文件。HTML 文件和 gist 仅在 Copilot 自带界面中可用。"
+zh-Hant = "Tern 會匯出自己的檔案。HTML 檔案和 gist 僅在 Copilot 自帶介面中可用。"
+
+[copilot_commands.copy]
+en = "Copy the last answer"
+zh-Hans = "复制上一条回答"
+zh-Hant = "複製上一則回答"
+
+[copilot_commands.remote]
+en = "Follow and steer this chat from GitHub on the web or your phone"
+zh-Hans = "在网页或手机版 GitHub 上查看并操作当前对话"
+zh-Hant = "在網頁或手機版 GitHub 上檢視並操作目前對話"
+
+[copilot_commands.remote_about]
+en = "on gives you a link that works for your account alone, and off ends the connection. This computer has to stay awake and online."
+zh-Hans = "on 会给出仅你的账户可用的链接，off 断开连接。这台电脑需要保持唤醒并联网。"
+zh-Hant = "on 會給出僅你的帳戶可用的連結，off 中斷連線。這台電腦需要保持喚醒並連線。"
+
+[copilot_commands.chronicle]
+en = "Reports and tips from your past sessions"
+zh-Hans = "根据过往会话生成报告和建议"
+zh-Hant = "根據過往工作階段產生報告和建議"
+
+[copilot_commands.chronicle_about]
+en = "standup sums up the last day, search TERM looks through all sessions, cost-tips shows where tokens go, and improve suggests changes to the project's instructions. skills create, review and status draft skills from how you work."
+zh-Hans = "standup 总结最近一天的工作，search 加关键词可搜索所有会话，cost-tips 分析 token 花在哪里，improve 建议如何改进项目指令。skills create、review 和 status 会根据你的使用习惯起草技能。"
+zh-Hant = "standup 總結最近一天的工作，search 加關鍵字可搜尋所有工作階段，cost-tips 分析 token 花在哪裡，improve 建議如何改進專案指示。skills create、review 和 status 會根據你的使用習慣起草技能。"
+
+[copilot_commands.cwd]
+en = "Work in another folder"
+zh-Hans = "切换到其他文件夹工作"
+zh-Hant = "切換到其他資料夾工作"
+
+[copilot_commands.cwd_about]
+en = "In Tern this is /move FOLDER, which goes on with the chat there."
+zh-Hans = "在 Tern 中即 /move 加文件夹，对话会在那里继续。"
+zh-Hant = "在 Tern 中即 /move 加資料夾，對話會在那裡繼續。"
+
+[copilot_commands.worktree]
+en = "Go on in a new Git worktree"
+zh-Hans = "在新的 Git 工作树中继续"
+zh-Hant = "在新的 Git 工作樹中繼續"
+
+[copilot_commands.worktree_about]
+en = "Uncommitted changes stay behind. In Tern, ask Copilot to create the worktree, then use /move with its folder."
+zh-Hans = "未提交的更改会留在原处。在 Tern 中，可以让 Copilot 创建工作树，再用 /move 切换到该文件夹。"
+zh-Hant = "未提交的變更會留在原處。在 Tern 中，可以讓 Copilot 建立工作樹，再用 /move 切換到該資料夾。"
+
+[copilot_commands.move]
+en = "Take uncommitted changes along into a new Git worktree"
+zh-Hans = "将未提交的更改移到新的 Git 工作树"
+zh-Hant = "將未提交的變更移到新的 Git 工作樹"
+
+[copilot_commands.move_about]
+en = "Tern's own /move is something else: it goes on with the chat in the folder you name."
+zh-Hans = "Tern 自己的 /move 与此不同：它会在你指定的文件夹中继续对话。"
+zh-Hant = "Tern 自己的 /move 與此不同：它會在你指定的資料夾中繼續對話。"
+
+[copilot_commands.restart]
+en = "Restart Copilot and reopen this chat"
+zh-Hans = "重启 Copilot 并恢复当前对话"
+zh-Hant = "重新啟動 Copilot 並恢復目前對話"
+
+[copilot_commands.restart_about]
+en = "Needed for most changes in the settings."
+zh-Hans = "大多数设置更改需要重启才会生效。"
+zh-Hant = "大多數設定變更需要重新啟動才會生效。"
+
+[copilot_commands.exit]
+en = "Close this chat"
+zh-Hans = "关闭当前对话"
+zh-Hant = "關閉目前對話"
+
+[copilot_commands.model]
+en = "Choose the model for this chat"
+zh-Hans = "选择当前对话的模型"
+zh-Hant = "選擇目前對話的模型"
+
+[copilot_commands.model_about]
+en = "Auto lets Copilot choose for each task. The default for new chats is in /settings model. In Copilot's own interface, --global, --repo and --local save a default."
+zh-Hans = "选 Auto 则由 Copilot 按任务选择。新对话的默认模型在 /settings model 中设置。在 Copilot 自带界面中，--global、--repo 和 --local 用于保存默认值。"
+zh-Hant = "選 Auto 則由 Copilot 按任務選擇。新對話的預設模型在 /settings model 中設定。在 Copilot 自帶介面中，--global、--repo 和 --local 用於儲存預設值。"
+
+[copilot_commands.escalate]
+en = "Go on with the current task on a stronger model or workflow"
+zh-Hans = "换用更强的模型或工作流继续当前任务"
+zh-Hant = "換用更強的模型或工作流程繼續目前任務"
+
+[copilot_commands.escalate_about]
+en = "Interrupts what Copilot is doing. Add a note to say what isn't working."
+zh-Hans = "会中断 Copilot 正在进行的工作。可以附上说明，指出哪里不顺利。"
+zh-Hant = "會中斷 Copilot 正在進行的工作。可以附上說明，指出哪裡不順利。"
+
+[copilot_commands.compact]
+en = "Shorten the conversation to free context"
+zh-Hans = "压缩对话，释放上下文"
+zh-Hant = "壓縮對話，釋放上下文"
+
+[copilot_commands.compact_about]
+en = "Add what the summary should keep, such as /compact focus on the auth module."
+zh-Hans = "可以说明摘要应保留的重点，例如 /compact focus on the auth module。"
+zh-Hant = "可以說明摘要應保留的重點，例如 /compact focus on the auth module。"
+
+[copilot_commands.context]
+en = "Show what fills the context"
+zh-Hans = "查看上下文的占用情况"
+zh-Hant = "檢視上下文的佔用情況"
+
+[copilot_commands.init]
+en = "Write instructions for Copilot about this project"
+zh-Hans = "为此项目编写 Copilot 指令文件"
+zh-Hant = "為此專案編寫 Copilot 指示檔"
+
+[copilot_commands.init_about]
+en = "Copilot looks through the code first. Add what the instructions should say, or suppress to stop being asked about it here."
+zh-Hans = "Copilot 会先查看代码。可以补充指令应包含的内容，或用 suppress 让此文件夹不再提示。"
+zh-Hant = "Copilot 會先檢視程式碼。可以補充指示應包含的內容，或用 suppress 讓此資料夾不再提示。"
+
+[copilot_commands.instructions]
+en = "See the files Copilot takes instructions from"
+zh-Hans = "查看 Copilot 的指令文件"
+zh-Hant = "檢視 Copilot 的指示檔"
+
+[copilot_commands.instructions_about]
+en = "Tern opens yours and the project's. Turning single files off is only in Copilot's own interface."
+zh-Hans = "Tern 可打开你的和项目的指令文件。停用单个文件仅在 Copilot 自带界面中可用。"
+zh-Hant = "Tern 可開啟你的和專案的指示檔。停用單個檔案僅在 Copilot 自帶介面中可用。"
+
+[copilot_commands.memory]
+en = "Turn Copilot Memory on or off, or see whether it is on"
+zh-Hans = "开启、关闭 Copilot Memory 或查看状态"
+zh-Hant = "開啟、關閉 Copilot Memory 或檢視狀態"
+
+[copilot_commands.memory_about]
+en = "on and off are saved for all chats. Copilot can't delete a memory: do that in the repository's settings on GitHub or in your Copilot settings there."
+zh-Hans = "on 和 off 会保存并用于所有对话。Copilot 无法删除记忆，请在 GitHub 上的仓库设置或你的 Copilot 设置中删除。"
+zh-Hant = "on 和 off 會儲存並用於所有對話。Copilot 無法刪除記憶，請在 GitHub 上的儲存庫設定或你的 Copilot 設定中刪除。"
+
+[copilot_commands.subconscious]
+en = "Have Copilot sort what it remembers now"
+zh-Hans = "立即整理 Copilot 的记忆"
+zh-Hant = "立即整理 Copilot 的記憶"
+
+[copilot_commands.subconscious_about]
+en = "Needs experimental features, which are on the Maintenance page of the settings."
+zh-Hans = "需要在设置的“维护”页打开实验功能。"
+zh-Hant = "需要在設定的「維護」頁開啟實驗功能。"
+
+[copilot_commands.index]
+en = "See whether this project is indexed for code search"
+zh-Hans = "查看此项目的代码搜索索引"
+zh-Hant = "檢視此專案的程式碼搜尋索引"
+
+[copilot_commands.index_about]
+en = "status shows the local index and GitHub's. remote asks GitHub to index the repository."
+zh-Hans = "status 显示本地和 GitHub 上的索引。remote 请求 GitHub 为该仓库建立索引。"
+zh-Hant = "status 顯示本機和 GitHub 上的索引。remote 請求 GitHub 為該儲存庫建立索引。"
+
+[copilot_commands.permissions]
+en = "Choose what Copilot may do without asking"
+zh-Hans = "选择 Copilot 无需询问即可执行的操作"
+zh-Hant = "選擇 Copilot 無需詢問即可執行的操作"
+
+[copilot_commands.permissions_about]
+en = "In Tern this is a session option. Manual asks each time, assisted lets a model approve what it finds safe, and Allow All approves everything. Assisted is a convenience, not protection."
+zh-Hans = "在 Tern 中这是会话选项。Manual 每次都询问，辅助模式由模型批准它认为安全的操作，Allow All 批准一切。辅助模式只图方便，并非安全保障。"
+zh-Hant = "在 Tern 中這是工作階段選項。Manual 每次都詢問，輔助模式由模型核准它認為安全的操作，Allow All 核准一切。輔助模式只圖方便，並非安全保障。"
+
+[copilot_commands.allow-all]
+en = "Let Copilot do everything without asking"
+zh-Hans = "让 Copilot 免询问执行一切操作"
+zh-Hant = "讓 Copilot 免詢問執行一切操作"
+
+[copilot_commands.allow-all_about]
+en = "Covers all tools, paths and websites. Your organization's rules still count. In Tern this is a session option."
+zh-Hans = "涵盖所有工具、路径和网站，组织的规则仍然有效。在 Tern 中这是会话选项。"
+zh-Hant = "涵蓋所有工具、路徑和網站，組織的規則仍然有效。在 Tern 中這是工作階段選項。"
+
+[copilot_commands.reset-allowed-tools]
+en = "Take back every permission you gave"
+zh-Hans = "撤销你授予的所有权限"
+zh-Hant = "撤銷你授予的所有權限"
+
+[copilot_commands.reset-allowed-tools_about]
+en = "Turns off assisted permissions and Allow All, and clears what you approved in this chat and for good in this project."
+zh-Hans = "关闭辅助权限和 Allow All，并清除你在当前对话中以及为此项目永久批准的内容。"
+zh-Hant = "關閉輔助權限和 Allow All，並清除你在目前對話中以及為此專案永久核准的內容。"
+
+[copilot_commands.sandbox]
+en = "Limit the files and hosts commands can reach"
+zh-Hans = "限制命令可访问的文件和主机"
+zh-Hant = "限制指令可存取的檔案和主機"
+
+[copilot_commands.sandbox_about]
+en = "status and policy show what counts now. enable and disable also change your saved setting; add session to change this chat alone. The full settings are in /settings sandbox."
+zh-Hans = "status 和 policy 显示当前生效的规则。enable 和 disable 还会更改已保存的设置，加上 session 则只影响当前对话。完整设置在 /settings sandbox 中。"
+zh-Hant = "status 和 policy 顯示目前生效的規則。enable 和 disable 還會變更已儲存的設定，加上 session 則只影響目前對話。完整設定在 /settings sandbox 中。"
+
+[copilot_commands.add-dir]
+en = "Let Copilot work in another folder too"
+zh-Hans = "允许 Copilot 访问另一个文件夹"
+zh-Hant = "允許 Copilot 存取另一個資料夾"
+
+[copilot_commands.add-dir_about]
+en = "Its skills and custom agents are loaded and trusted as well. Add --save to keep the access for this repository."
+zh-Hans = "其中的技能和自定义智能体也会被加载并受信任。加上 --save 可为此仓库保留访问权限。"
+zh-Hant = "其中的技能和自訂智慧代理也會被載入並受信任。加上 --save 可為此儲存庫保留存取權限。"
+
+[copilot_commands.list-dirs]
+en = "List the folders Copilot may use"
+zh-Hans = "列出 Copilot 可访问的文件夹"
+zh-Hant = "列出 Copilot 可存取的資料夾"
+
+[copilot_commands.list-dirs_about]
+en = "Tern lists those of this chat. Type //list-dirs for Copilot's own list, with the saved ones."
+zh-Hans = "Tern 列出当前对话的文件夹。输入 //list-dirs 可查看 Copilot 自己的列表，其中包括已保存的文件夹。"
+zh-Hant = "Tern 列出目前對話的資料夾。輸入 //list-dirs 可檢視 Copilot 自己的清單，其中包括已儲存的資料夾。"
+
+[copilot_commands.remove-dir]
+en = "Take a folder's access away again"
+zh-Hans = "取消对某个文件夹的访问权限"
+zh-Hant = "取消對某個資料夾的存取權限"
+
+[copilot_commands.remove-dir_about]
+en = "Also forgets it where it was saved for this repository."
+zh-Hans = "如已为此仓库保存，也会一并移除。"
+zh-Hant = "如已為此儲存庫儲存，也會一併移除。"
+
+[copilot_commands.plan]
+en = "Make a plan before any code is written"
+zh-Hans = "在编写代码前先制定计划"
+zh-Hant = "在編寫程式碼前先制定計畫"
+
+[copilot_commands.plan_about]
+en = "You review the plan before Copilot starts. The mode menu does the same for the messages that follow."
+zh-Hans = "Copilot 动手前由你审阅计划。也可以在模式菜单中切换，用于之后的消息。"
+zh-Hant = "Copilot 動手前由你審閱計畫。也可以在模式選單中切換，用於之後的訊息。"
+
+[copilot_commands.autopilot]
+en = "Work on an objective until it is done"
+zh-Hans = "持续工作，直到完成目标"
+zh-Hant = "持續工作，直到完成目標"
+
+[copilot_commands.autopilot_about]
+en = "It starts at once and goes on turn after turn. Add --max-ai-credits 50 to pause at that cost. In a chat autopilot allows everything unless your organization forbids it, so consider the sandbox. on and off only switch the mode."
+zh-Hans = "立即开始，并逐轮持续工作。加上 --max-ai-credits 50 可在达到该费用时暂停。在对话中，除非组织禁止，Autopilot 会允许一切操作，建议配合沙盒使用。on 和 off 只切换模式。"
+zh-Hant = "立即開始，並逐輪持續工作。加上 --max-ai-credits 50 可在達到該費用時暫停。在對話中，除非組織禁止，Autopilot 會允許一切操作，建議搭配沙盒使用。on 和 off 只切換模式。"
+
+[copilot_commands.fleet]
+en = "Split a task among subagents that work side by side"
+zh-Hans = "将任务拆分给多个子智能体并行处理"
+zh-Hant = "將任務拆分給多個子智慧代理並行處理"
+
+[copilot_commands.fleet_about]
+en = "Works best once there is a plan, such as /fleet implement the plan. Without a prompt it takes the open to-dos. Every subagent uses AI credits of its own."
+zh-Hans = "最好先制定计划，例如 /fleet implement the plan。不带提示词时，会处理未完成的待办事项。每个子智能体都会消耗 AI 点数。"
+zh-Hant = "最好先制定計畫，例如 /fleet implement the plan。不帶提示詞時，會處理未完成的待辦事項。每個子智慧代理都會消耗 AI 點數。"
+
+[copilot_commands.delegate]
+en = "Hand the work to Copilot on GitHub as a pull request"
+zh-Hans = "将工作交给 GitHub 上的 Copilot，以拉取请求交付"
+zh-Hant = "將工作交給 GitHub 上的 Copilot，以拉取請求交付"
+
+[copilot_commands.delegate_about]
+en = "It works in the cloud on a branch of its own, even with this computer off. --base picks the branch the pull request goes to."
+zh-Hans = "它在云端的独立分支上工作，即使关闭这台电脑也会继续。--base 指定拉取请求的目标分支。"
+zh-Hant = "它在雲端的獨立分支上工作，即使關閉這台電腦也會繼續。--base 指定拉取請求的目標分支。"
+
+[copilot_commands.research]
+en = "Look into a topic on GitHub and the web and write a report"
+zh-Hans = "在 GitHub 和网络上研究某个主题并撰写报告"
+zh-Hant = "在 GitHub 和網路上研究某個主題並撰寫報告"
+
+[copilot_commands.research_about]
+en = "Made for questions that need digging. Say what the report is for and which repositories matter."
+zh-Hans = "适合需要深入调查的问题。请说明报告的用途以及相关仓库。"
+zh-Hant = "適合需要深入調查的問題。請說明報告的用途以及相關儲存庫。"
+
+[copilot_commands.every]
+en = "Repeat a prompt on a schedule"
+zh-Hans = "按计划重复执行提示词"
+zh-Hant = "按排程重複執行提示詞"
+
+[copilot_commands.every_about]
+en = "An interval such as 30m, 2h or 1d comes first, from 10 seconds to a day. Without one Copilot picks the times itself. It ends with this chat, and stop prompt 4 cancels number 4. Copilot may only offer it with experimental features on."
+zh-Hans = "先写间隔，例如 30m、2h 或 1d，范围为 10 秒到 1 天。不写则由 Copilot 自行安排时间。对话结束后即停止，发送 stop prompt 4 可取消第 4 项。可能需要打开实验功能才提供。"
+zh-Hant = "先寫間隔，例如 30m、2h 或 1d，範圍為 10 秒到 1 天。不寫則由 Copilot 自行安排時間。對話結束後即停止，傳送 stop prompt 4 可取消第 4 項。可能需要開啟實驗功能才提供。"
+
+[copilot_commands.after]
+en = "Run a prompt once, later"
+zh-Hans = "稍后执行一次提示词"
+zh-Hant = "稍後執行一次提示詞"
+
+[copilot_commands.after_about]
+en = "The delay comes first, such as 30m or 2h. This chat has to stay open until then. Copilot may only offer it with experimental features on."
+zh-Hans = "先写延迟时间，例如 30m 或 2h。在此之前对话需保持打开。可能需要打开实验功能才提供。"
+zh-Hant = "先寫延遲時間，例如 30m 或 2h。在此之前對話需保持開啟。可能需要開啟實驗功能才提供。"
+
+[copilot_commands.agent]
+en = "Switch to a custom agent"
+zh-Hans = "切换到自定义智能体"
+zh-Hant = "切換到自訂智慧代理"
+
+[copilot_commands.agent_about]
+en = "In Tern this is a session option. Tern's own /agent changes to another coding agent, such as Codex."
+zh-Hans = "在 Tern 中这是会话选项。Tern 自己的 /agent 用于换成其他编程智能体，例如 Codex。"
+zh-Hant = "在 Tern 中這是工作階段選項。Tern 自己的 /agent 用於換成其他程式設計智慧代理，例如 Codex。"
+
+[copilot_commands.subagents]
+en = "Choose the model of each subagent, or turn it off"
+zh-Hans = "为各子智能体选择模型或将其停用"
+zh-Hant = "為各子智慧代理選擇模型或將其停用"
+
+[copilot_commands.subagents_about]
+en = "In Tern they are in the settings. Tern's own /agents shows the subagents at work in this chat."
+zh-Hans = "在 Tern 中位于设置里。Tern 自己的 /agents 显示当前对话中正在工作的子智能体。"
+zh-Hant = "在 Tern 中位於設定裡。Tern 自己的 /agents 顯示目前對話中正在工作的子智慧代理。"
+
+[copilot_commands.tasks]
+en = "See running subagents and commands"
+zh-Hans = "查看运行中的子智能体和命令"
+zh-Hant = "檢視執行中的子智慧代理和指令"
+
+[copilot_commands.workflows]
+en = "Watch dynamic workflows at work"
+zh-Hans = "查看动态工作流的运行情况"
+zh-Hant = "檢視動態工作流程的執行情況"
+
+[copilot_commands.workflows_about]
+en = "To start one, ask Copilot for it in words. It needs experimental features, and a plan billed by usage."
+zh-Hans = "要启动工作流，直接用文字告诉 Copilot。需要打开实验功能，并使用按用量计费的套餐。"
+zh-Hant = "要啟動工作流程，直接用文字告訴 Copilot。需要開啟實驗功能，並使用按用量計費的方案。"
+
+[copilot_commands.sidekicks]
+en = "See the agents that help along in the background"
+zh-Hans = "查看在后台协助的智能体"
+zh-Hant = "檢視在背景協助的智慧代理"
+
+[copilot_commands.review]
+en = "Review your changes for bugs"
+zh-Hans = "审查更改中的错误"
+zh-Hant = "審查變更中的錯誤"
+
+[copilot_commands.review_about]
+en = "A subagent reads the changes and changes nothing itself. Add what to look at, such as a file or a concern."
+zh-Hans = "由子智能体阅读更改，不会修改代码。可以说明要关注的文件或问题。"
+zh-Hant = "由子智慧代理閱讀變更，不會修改程式碼。可以說明要關注的檔案或問題。"
+
+[copilot_commands.security-review]
+en = "Check your changes for security problems"
+zh-Hans = "检查更改中的安全问题"
+zh-Hant = "檢查變更中的安全問題"
+
+[copilot_commands.security-review_about]
+en = "Looks at uncommitted changes, or at the whole branch when there are none. It is not an audit of the project."
+zh-Hans = "检查未提交的更改；没有时检查整个分支。这不是对整个项目的审计。"
+zh-Hant = "檢查未提交的變更；沒有時檢查整個分支。這不是對整個專案的稽核。"
+
+[copilot_commands.rubber-duck]
+en = "Get a second opinion on the current work"
+zh-Hans = "就当前工作征求第二意见"
+zh-Hant = "就目前工作徵求第二意見"
+
+[copilot_commands.rubber-duck_about]
+en = "Another model looks for weak points in a plan, code or tests. Add what it should judge."
+zh-Hans = "由另一个模型找出计划、代码或测试中的薄弱之处。可以说明要评判的内容。"
+zh-Hant = "由另一個模型找出計畫、程式碼或測試中的薄弱之處。可以說明要評判的內容。"
+
+[copilot_commands.diff]
+en = "Look through the changes in this folder"
+zh-Hans = "查看此文件夹中的更改"
+zh-Hant = "檢視此資料夾中的變更"
+
+[copilot_commands.diff_about]
+en = "In Tern this opens the Git view."
+zh-Hans = "在 Tern 中会打开 Git 界面。"
+zh-Hant = "在 Tern 中會開啟 Git 介面。"
+
+[copilot_commands.blame]
+en = "Find out how code came to be, and the Copilot sessions behind it"
+zh-Hans = "追溯代码的来历以及相关的 Copilot 会话"
+zh-Hant = "追溯程式碼的來歷以及相關的 Copilot 工作階段"
+
+[copilot_commands.blame_about]
+en = "Give it a piece of code, a pull request or a commit."
+zh-Hans = "可以提供一段代码、一个拉取请求或一次提交。"
+zh-Hant = "可以提供一段程式碼、一個拉取請求或一次提交。"
+
+[copilot_commands.pr]
+en = "Create, fix or merge the branch's pull request"
+zh-Hans = "创建、修复或合并当前分支的拉取请求"
+zh-Hant = "建立、修復或合併目前分支的拉取請求"
+
+[copilot_commands.pr_about]
+en = "In Tern, ask Copilot in words to open or fix the pull request."
+zh-Hans = "在 Tern 中，直接用文字让 Copilot 创建或修复拉取请求。"
+zh-Hant = "在 Tern 中，直接用文字讓 Copilot 建立或修復拉取請求。"
+
+[copilot_commands.skills]
+en = "List, add and remove skills"
+zh-Hans = "列出、添加和移除技能"
+zh-Hant = "列出、新增和移除技能"
+
+[copilot_commands.skills_about]
+en = "add takes a file, a folder or an https address. Add --project to install a file or address for this repository alone. An enabled skill runs as a command of its own name."
+zh-Hans = "add 可接文件、文件夹或 https 地址。加上 --project 可将文件或地址中的技能只安装到此仓库。已启用的技能可直接用其名称作为命令运行。"
+zh-Hant = "add 可接檔案、資料夾或 https 位址。加上 --project 可將檔案或位址中的技能只安裝到此儲存庫。已啟用的技能可直接用其名稱作為指令執行。"
+
+[copilot_commands.plugin]
+en = "List installed plugins"
+zh-Hans = "列出已安装的插件"
+zh-Hant = "列出已安裝的外掛"
+
+[copilot_commands.plugin_about]
+en = "Turn them on and off in /settings capabilities. To install one, run copilot plugin install in a terminal."
+zh-Hans = "可在 /settings capabilities 中开关插件。要安装插件，请在终端中运行 copilot plugin install。"
+zh-Hant = "可在 /settings capabilities 中開關外掛。要安裝外掛，請在終端機中執行 copilot plugin install。"
+
+[copilot_commands.mcp]
+en = "See and switch the MCP servers of this chat"
+zh-Hans = "查看并切换当前对话的 MCP 服务器"
+zh-Hant = "檢視並切換目前對話的 MCP 伺服器"
+
+[copilot_commands.mcp_about]
+en = "Add one of the words: /mcp list shows which servers are connected, /mcp reload reads their files again. To add or remove servers, use /settings mcp."
+zh-Hans = "请加上子命令：/mcp list 显示服务器的连接状态，/mcp reload 重新读取配置。要添加或移除服务器，请使用 /settings mcp。"
+zh-Hant = "請加上子指令：/mcp list 顯示伺服器的連線狀態，/mcp reload 重新讀取設定。要新增或移除伺服器，請使用 /settings mcp。"
+
+[copilot_commands.computer]
+en = "Let Copilot use the apps on this computer"
+zh-Hans = "允许 Copilot 操作这台电脑上的应用"
+zh-Hant = "允許 Copilot 操作這台電腦上的應用程式"
+
+[copilot_commands.computer_about]
+en = "on is saved for later chats. macOS asks for the Accessibility and Screen Recording permissions."
+zh-Hans = "on 会保存并用于之后的对话。macOS 会请求辅助功能和屏幕录制权限。"
+zh-Hant = "on 會儲存並用於之後的對話。macOS 會請求輔助使用和螢幕錄製權限。"
+
+[copilot_commands.extensions]
+en = "Manage extensions of Copilot's own interface"
+zh-Hans = "管理 Copilot 自带界面的扩展"
+zh-Hant = "管理 Copilot 自帶介面的擴充功能"
+
+[copilot_commands.extensions_about]
+en = "Needs experimental features."
+zh-Hans = "需要打开实验功能。"
+zh-Hant = "需要開啟實驗功能。"
+
+[copilot_commands.lsp]
+en = "Set up and test language servers"
+zh-Hans = "配置和测试语言服务器"
+zh-Hant = "設定和測試語言伺服器"
+
+[copilot_commands.lsp_about]
+en = "They are set up in ~/.copilot/lsp-config.json."
+zh-Hans = "语言服务器在 ~/.copilot/lsp-config.json 中配置。"
+zh-Hant = "語言伺服器在 ~/.copilot/lsp-config.json 中設定。"
+
+[copilot_commands.ide]
+en = "Connect to VS Code or another editor"
+zh-Hans = "连接 VS Code 等编辑器"
+zh-Hant = "連接 VS Code 等編輯器"
+
+[copilot_commands.usage]
+en = "Show what you have used and what is left"
+zh-Hans = "查看已用量和剩余额度"
+zh-Hant = "檢視已用量和剩餘額度"
+
+[copilot_commands.usage_about]
+en = "Copilot bills AI credits by the tokens each model reads and writes."
+zh-Hans = "Copilot 按各模型读写的 token 数量计算 AI 点数。"
+zh-Hant = "Copilot 按各模型讀寫的 token 數量計算 AI 點數。"
+
+[copilot_commands.limits]
+en = "Cap the AI credits Copilot may use"
+zh-Hans = "限制 Copilot 可用的 AI 点数"
+zh-Hant = "限制 Copilot 可用的 AI 點數"
+
+[copilot_commands.limits_about]
+en = "A soft limit of at least 30 credits. In Tern, cap an objective with /autopilot and --max-ai-credits."
+zh-Hans = "这是软上限，最少 30 点。在 Tern 中，可用 /autopilot 加 --max-ai-credits 限制单个目标。"
+zh-Hant = "這是軟上限，最少 30 點。在 Tern 中，可用 /autopilot 加 --max-ai-credits 限制單個目標。"
+
+[copilot_commands.login]
+en = "Sign in to Copilot"
+zh-Hans = "登录 Copilot"
+zh-Hant = "登入 Copilot"
+
+[copilot_commands.logout]
+en = "Sign out of Copilot"
+zh-Hans = "退出登录 Copilot"
+zh-Hant = "登出 Copilot"
+
+[copilot_commands.logout_about]
+en = "A sign-in from the GitHub CLI or a token in an environment variable stays."
+zh-Hans = "来自 GitHub CLI 的登录或环境变量中的令牌不受影响。"
+zh-Hant = "來自 GitHub CLI 的登入或環境變數中的權杖不受影響。"
+
+[copilot_commands.user]
+en = "Switch between signed-in accounts"
+zh-Hans = "切换已登录的账户"
+zh-Hant = "切換已登入的帳戶"
+
+[copilot_commands.settings]
+en = "Change Copilot's settings"
+zh-Hans = "更改 Copilot 的设置"
+zh-Hant = "變更 Copilot 的設定"
+
+[copilot_commands.settings_about]
+en = "Tern shows them on pages of its own. Add a page or words to look for, such as /settings sandbox."
+zh-Hans = "Tern 用自己的页面显示这些设置。可以加上页面名称或搜索词，例如 /settings sandbox。"
+zh-Hant = "Tern 用自己的頁面顯示這些設定。可以加上頁面名稱或搜尋字詞，例如 /settings sandbox。"
+
+[copilot_commands.config]
+en = "Open the settings at one area"
+zh-Hans = "打开设置中的某个部分"
+zh-Hant = "開啟設定中的某個部分"
+
+[copilot_commands.config_about]
+en = "Tern's own /config has the options of the open chat instead."
+zh-Hans = "Tern 自己的 /config 则是当前对话的选项。"
+zh-Hant = "Tern 自己的 /config 則是目前對話的選項。"
+
+[copilot_commands.experimental]
+en = "Turn features in preview on or off"
+zh-Hans = "开启或关闭预览功能"
+zh-Hant = "開啟或關閉預覽功能"
+
+[copilot_commands.experimental_about]
+en = "They count after a restart."
+zh-Hans = "重启后生效。"
+zh-Hant = "重新啟動後生效。"
+
+[copilot_commands.refine]
+en = "Rewrite a rough prompt into a clear one"
+zh-Hans = "将粗略的提示词改写清楚"
+zh-Hant = "將粗略的提示詞改寫清楚"
+
+[copilot_commands.voice]
+en = "Dictate your prompts"
+zh-Hans = "用语音输入提示词"
+zh-Hant = "用語音輸入提示詞"
+
+[copilot_commands.search]
+en = "Search the conversation"
+zh-Hans = "搜索对话内容"
+zh-Hant = "搜尋對話內容"
+
+[copilot_commands.theme]
+en = "Change the colors"
+zh-Hans = "更改配色"
+zh-Hant = "變更配色"
+
+[copilot_commands.theme_about]
+en = "Tern's own theme sets the colors of this chat."
+zh-Hans = "此对话的配色由 Tern 的主题决定。"
+zh-Hant = "此對話的配色由 Tern 的佈景主題決定。"
+
+[copilot_commands.statusline]
+en = "Choose what the status line shows"
+zh-Hans = "选择状态栏显示的内容"
+zh-Hant = "選擇狀態列顯示的內容"
+
+[copilot_commands.vim]
+en = "Edit prompts with Vim keys"
+zh-Hans = "用 Vim 按键编辑提示词"
+zh-Hant = "用 Vim 按鍵編輯提示詞"
+
+[copilot_commands.terminal-setup]
+en = "Set the terminal up for messages of several lines"
+zh-Hans = "配置终端以输入多行消息"
+zh-Hant = "設定終端機以輸入多行訊息"
+
+[copilot_commands.streamer-mode]
+en = "Hide preview model names and quota on screen"
+zh-Hans = "隐藏预览模型名称和额度信息"
+zh-Hant = "隱藏預覽模型名稱和額度資訊"
+
+[copilot_commands.keep-alive]
+en = "Keep the computer awake"
+zh-Hans = "防止电脑进入睡眠"
+zh-Hant = "防止電腦進入睡眠"
+
+[copilot_commands.environments]
+en = "Manage remote connections of this computer"
+zh-Hans = "管理这台电脑的远程连接"
+zh-Hant = "管理這台電腦的遠端連線"
+
+[copilot_commands.environments_about]
+en = "Where remote access is switched on. /remote on needs it."
+zh-Hans = "在此开启远程访问，/remote on 需要先开启它。"
+zh-Hant = "在此開啟遠端存取，/remote on 需要先開啟它。"
+
+[copilot_commands.app]
+en = "Open this session in the GitHub Copilot app"
+zh-Hans = "在 GitHub Copilot 应用中打开此会话"
+zh-Hant = "在 GitHub Copilot 應用程式中開啟此工作階段"
+
+[copilot_commands.help]
+en = "Show the commands"
+zh-Hans = "查看命令"
+zh-Hant = "檢視指令"
+
+[copilot_commands.env]
+en = "Show the instructions, servers, skills, agents and hooks in use"
+zh-Hans = "查看已加载的指令、服务器、技能、智能体和钩子"
+zh-Hant = "檢視已載入的指示、伺服器、技能、智慧代理和掛鉤"
+
+[copilot_commands.env_about]
+en = "The quickest way to see why something isn't there."
+zh-Hans = "想知道某项内容为何缺失时，这是最快的方法。"
+zh-Hant = "想知道某項內容為何缺少時，這是最快的方法。"
+
+[copilot_commands.changelog]
+en = "See what changed in Copilot"
+zh-Hans = "查看 Copilot 的更新内容"
+zh-Hant = "檢視 Copilot 的更新內容"
+
+[copilot_commands.version]
+en = "Show the version and look for updates"
+zh-Hans = "查看版本并检查更新"
+zh-Hant = "檢視版本並檢查更新"
+
+[copilot_commands.update]
+en = "Update Copilot"
+zh-Hans = "更新 Copilot"
+zh-Hant = "更新 Copilot"
+
+[copilot_commands.update_about]
+en = "Stable and prerelease versions are a choice on the same page."
+zh-Hans = "稳定版和预发布版可在同一页面选择。"
+zh-Hant = "穩定版和預先發佈版可在同一頁面選擇。"
+
+[copilot_commands.downgrade]
+en = "Go back to an earlier version"
+zh-Hans = "退回较早的版本"
+zh-Hant = "退回較早的版本"
+
+[copilot_commands.downgrade_about]
+en = "For team accounts."
+zh-Hans = "适用于团队账户。"
+zh-Hant = "適用於團隊帳戶。"
+
+[copilot_commands.feedback]
+en = "Send feedback to GitHub"
+zh-Hans = "向 GitHub 发送反馈"
+zh-Hant = "向 GitHub 傳送意見回饋"
+
+[copilot_commands.feedback_about]
+en = "A public issue or a private note. Tern sends neither."
+zh-Hans = "可以创建公开议题，也可以私下反馈。Tern 不提供此功能。"
+zh-Hant = "可以建立公開議題，也可以私下回饋。Tern 不提供此功能。"
+
+[copilot_commands.diagnose]
+en = "Look through the session's log for problems"
+zh-Hans = "分析会话日志中的问题"
+zh-Hant = "分析工作階段日誌中的問題"
+
+[copilot_commands.diagnose_about]
+en = "In Tern, /log shows the messages between Tern and Copilot."
+zh-Hans = "在 Tern 中，/log 显示 Tern 与 Copilot 之间的消息。"
+zh-Hant = "在 Tern 中，/log 顯示 Tern 與 Copilot 之間的訊息。"
+
+[copilot_commands.collect-debug-logs]
+en = "Pack the debug logs to share them"
+zh-Hans = "打包调试日志以便分享"
+zh-Hant = "打包偵錯日誌以便分享"
+
+[copilot_commands.collect-debug-logs_about]
+en = "share uploads them to GitHub and gist makes a secret gist. Look through them first."
+zh-Hans = "share 会上传到 GitHub，gist 会创建私密 gist。请先检查内容。"
+zh-Hant = "share 會上傳到 GitHub，gist 會建立私密 gist。請先檢查內容。"

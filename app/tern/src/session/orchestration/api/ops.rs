@@ -1309,7 +1309,7 @@ fn chat_view(session: &Session, by: By<'_>, pane: &Pane) -> Option<ChatView> {
 			.or_else(|| pane.title().map(std::borrow::Cow::into_owned))
 			.unwrap_or_default(),
 		state,
-		model: model_of(pane),
+		model: agents::model(pane),
 		task: session
 			.task_records()
 			.filter(|(host, t)| (by.home == LOCAL || *host == by.home) && t.chat == chat)
@@ -1342,13 +1342,6 @@ fn agent_of(pane: &Pane) -> String {
 		}),
 	};
 	id.filter(|id| valid_id(id)).unwrap_or_default().to_owned()
-}
-
-/// The model `pane`'s chat shows.
-fn model_of(pane: &Pane) -> Option<String> {
-	let doc = agents::chat(pane)?.doc();
-	let model = agents::content(doc, doc.chat_model()?);
-	Some(model).filter(|model| !model.is_empty())
 }
 
 /// The chats on `host`, or on every machine `by` may use, those of its own

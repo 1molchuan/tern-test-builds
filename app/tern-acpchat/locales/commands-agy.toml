@@ -1,0 +1,439 @@
+[agy_commands.file]
+en = "Point to a file or folder"
+zh-Hans = "引用文件或文件夹"
+zh-Hant = "引用檔案或資料夾"
+
+[agy_commands.file_about]
+en = "Type part of its path and pick it. Sending a message straight to a subagent with @ and its name works only in the agent's own terminal interface."
+zh-Hans = "输入部分路径后选择即可。用 @ 加名称直接给子智能体发消息，只能在它自带的终端界面中使用。"
+zh-Hant = "輸入部分路徑後選擇即可。用 @ 加名稱直接傳訊息給子智慧代理，只能在它自帶的終端機介面中使用。"
+
+[agy_commands.shell]
+en = "Run a command yourself"
+zh-Hans = "自己运行一条命令"
+zh-Hant = "自己執行一條指令"
+
+[agy_commands.shell_about]
+en = "Tern runs it in the chat's folder and sends what it printed along with your next message. With !! the output stays with you."
+zh-Hans = "Tern 会在对话所在的文件夹中运行，并把输出随你的下一条消息发送。用 !! 则输出只有你能看到。"
+zh-Hant = "Tern 會在對話所在的資料夾中執行，並把輸出隨你的下一則訊息傳送。用 !! 則輸出只有你能看到。"
+
+[agy_commands.shortcuts]
+en = "List shortcuts and commands"
+zh-Hans = "列出快捷键和命令"
+zh-Hant = "列出快速鍵和指令"
+
+[agy_commands.shortcuts_about]
+en = "In the agent's own interface, typed into an empty message box."
+zh-Hans = "在它自带的界面中，在空的输入框里输入即可。"
+zh-Hant = "在它自帶的介面中，在空的輸入框裡輸入即可。"
+
+[agy_commands.clear]
+en = "Start a new chat"
+zh-Hans = "开始新对话"
+zh-Hant = "開始新對話"
+
+[agy_commands.resume]
+en = "Find and reopen an earlier chat"
+zh-Hans = "查找并重新打开以前的对话"
+zh-Hant = "尋找並重新開啟以前的對話"
+
+[agy_commands.fork]
+en = "Continue in a copy of this chat"
+zh-Hans = "在当前对话的副本中继续"
+zh-Hant = "在目前對話的副本中繼續"
+
+[agy_commands.fork_about]
+en = "The original stays as it is. Copying into another Antigravity project works only in the agent's own terminal interface."
+zh-Hans = "原对话保持不变。复制到另一个 Antigravity 项目只能在它自带的终端界面中进行。"
+zh-Hant = "原對話保持不變。複製到另一個 Antigravity 專案只能在它自帶的終端機介面中進行。"
+
+[agy_commands.rewind]
+en = "Go back to an earlier message"
+zh-Hans = "回到之前的某条消息"
+zh-Hant = "回到之前的某則訊息"
+
+[agy_commands.rename]
+en = "Rename the chat"
+zh-Hans = "重命名对话"
+zh-Hant = "重新命名對話"
+
+[agy_commands.exit]
+en = "Close the chat"
+zh-Hans = "关闭对话"
+zh-Hant = "關閉對話"
+
+[agy_commands.detach]
+en = "Leave the shared server while its sessions keep running"
+zh-Hans = "离开共享服务器，其中的会话继续运行"
+zh-Hant = "離開共用伺服器，其中的工作階段繼續執行"
+
+[agy_commands.projects]
+en = "Create and edit Antigravity projects"
+zh-Hans = "创建和编辑 Antigravity 项目"
+zh-Hant = "建立和編輯 Antigravity 專案"
+
+[agy_commands.model]
+en = "Pick the model"
+zh-Hans = "选择模型"
+zh-Hant = "選擇模型"
+
+[agy_commands.model_about]
+en = "Running a single message on another model, and choosing the two models of Orchestrator, works only in the agent's own terminal interface."
+zh-Hans = "让单条消息使用另一个模型，以及为 Orchestrator 选择两个模型，只能在它自带的终端界面中进行。"
+zh-Hant = "讓單則訊息使用另一個模型，以及為 Orchestrator 選擇兩個模型，只能在它自帶的終端機介面中進行。"
+
+[agy_commands.effort]
+en = "Set how much the model thinks"
+zh-Hans = "设置模型的思考强度"
+zh-Hant = "設定模型的思考強度"
+
+[agy_commands.effort_about]
+en = "The levels depend on the model: most have low, medium and high, some xhigh or max. Orchestrator has none."
+zh-Hans = "可选强度取决于模型：多数有 low、medium 和 high，部分还有 xhigh 或 max。Orchestrator 不可调节。"
+zh-Hant = "可選強度取決於模型：多數有 low、medium 和 high，部分還有 xhigh 或 max。Orchestrator 不可調整。"
+
+[agy_commands.compact]
+en = "Summarize the chat to free up context"
+zh-Hans = "总结对话以腾出上下文"
+zh-Hant = "總結對話以騰出上下文"
+
+[agy_commands.compact_about]
+en = "Alone it summarizes and stops. Text after it guides the summary and is then answered in the same turn. It has to come first in the message, and changes no files."
+zh-Hans = "单独使用时，总结后即停止。后面的文字会指导总结，并在同一回合中得到回答。它必须位于消息开头，不会修改任何文件。"
+zh-Hant = "單獨使用時，總結後即停止。後面的文字會指導總結，並在同一回合中得到回答。它必須位於訊息開頭，不會修改任何檔案。"
+
+[agy_commands.context]
+en = "Show what fills the context"
+zh-Hans = "查看上下文的占用情况"
+zh-Hant = "查看上下文的佔用情況"
+
+[agy_commands.add-dir]
+en = "Let the agent work in another folder too"
+zh-Hans = "让智能体也能使用另一个文件夹"
+zh-Hant = "讓智慧代理也能使用另一個資料夾"
+
+[agy_commands.learn]
+en = "Turn lessons from this chat into rules or skills"
+zh-Hans = "把对话中的经验整理为规则或技能"
+zh-Hant = "把對話中的經驗整理為規則或技能"
+
+[agy_commands.learn_about]
+en = "It shows you a proposal first and writes nothing until you agree. Add a few words to point it at one lesson."
+zh-Hans = "它会先给出方案，经你同意后才写入。可以加几个词，指明要整理哪条经验。"
+zh-Hant = "它會先給出方案，經你同意後才寫入。可以加幾個詞，指明要整理哪條經驗。"
+
+[agy_commands.permissions]
+en = "Set what is allowed, asked about and denied"
+zh-Hans = "设置允许、询问和拒绝的操作"
+zh-Hant = "設定允許、詢問和拒絕的操作"
+
+[agy_commands.permissions_about]
+en = "Tern changes the rules for all projects. Those of one project, or shared with the desktop app, are changed in the agent's own terminal interface."
+zh-Hans = "Tern 修改的是对所有项目生效的规则。单个项目的规则，以及与桌面应用共享的规则，需要在它自带的终端界面中修改。"
+zh-Hant = "Tern 修改的是對所有專案生效的規則。單一專案的規則，以及與桌面應用程式共用的規則，需要在它自帶的終端機介面中修改。"
+
+[agy_commands.plan]
+en = "Draft a plan for you to review before any edit"
+zh-Hans = "先拟定计划供你审阅，再动手修改"
+zh-Hant = "先擬定計畫供你審閱，再動手修改"
+
+[agy_commands.plan_about]
+en = "Without a task it asks questions to find the goal. Combine it with an interview: /plan /grill-me and then the task."
+zh-Hans = "不写任务时，它会通过提问来明确目标。可以与访谈结合使用：先写 /plan /grill-me，再写任务。"
+zh-Hant = "不寫任務時，它會透過提問來釐清目標。可以與訪談結合使用：先寫 /plan /grill-me，再寫任務。"
+
+[agy_commands.grill-me]
+en = "Have the agent interview you before it starts"
+zh-Hans = "让智能体在动手前先向你提问"
+zh-Hant = "讓智慧代理在動手前先向你提問"
+
+[agy_commands.grill-me_about]
+en = "Questions come in rounds, each with a recommended answer. What the code can answer it looks up itself."
+zh-Hans = "问题分轮提出，每个都附有推荐答案。能从代码中找到答案的，它会自己查看。"
+zh-Hant = "問題分輪提出，每個都附有建議答案。能從程式碼中找到答案的，它會自己查看。"
+
+[agy_commands.goal]
+en = "Keep working until a goal is verified as done"
+zh-Hans = "持续工作，直到确认目标已完成"
+zh-Hant = "持續工作，直到確認目標已完成"
+
+[agy_commands.goal_about]
+en = "Say how to tell that it is done, such as which tests must pass. There is no limit on rounds, so it can use a lot of quota. A new goal cancels the last one, and so does telling the agent to stop. Tern's /guided-goal helps you write one."
+zh-Hans = "请写明完成的标准，例如哪些测试必须通过。轮数没有上限，可能消耗大量额度。设定新目标会取消上一个，让智能体停下也会取消。Tern 的 /guided-goal 可以帮你撰写目标。"
+zh-Hant = "請寫明完成的標準，例如哪些測試必須通過。輪數沒有上限，可能消耗大量額度。設定新目標會取消上一個，讓智慧代理停下也會取消。Tern 的 /guided-goal 可以幫你撰寫目標。"
+
+[agy_commands.boost]
+en = "Solve a hard problem with several agents in rounds"
+zh-Hans = "让多个智能体分轮解决难题"
+zh-Hant = "讓多個智慧代理分輪解決難題"
+
+[agy_commands.boost_about]
+en = "For stubborn bugs, race conditions and algorithms: agents try, challenge and check a solution before you get it. On paid plans."
+zh-Hans = "适合棘手的错误、竞态条件和算法问题：多个智能体会反复尝试、质疑并验证方案，再交给你。需要付费套餐。"
+zh-Hant = "適合棘手的錯誤、競態條件和演算法問題：多個智慧代理會反覆嘗試、質疑並驗證方案，再交給你。需要付費方案。"
+
+[agy_commands.swarm]
+en = "Split a task among named agents that work in parallel"
+zh-Hans = "把任务拆分给多个具名智能体并行完成"
+zh-Hant = "把任務拆分給多個具名智慧代理並行完成"
+
+[agy_commands.swarm_about]
+en = "Good for work that divides by file or package; a verifier checks the results. Every worker is an agent of its own, so quota goes much faster. In preview. The live board (/swarm board) opens only in the agent's own terminal interface."
+zh-Hans = "适合能按文件或包拆分的工作，并有一个验证者检查结果。每个成员都是独立的智能体，额度消耗快得多。目前为预览功能。实时看板（/swarm board）只能在它自带的终端界面中打开。"
+zh-Hant = "適合能按檔案或套件拆分的工作，並有一個驗證者檢查結果。每個成員都是獨立的智慧代理，額度消耗快得多。目前為預覽功能。即時看板（/swarm board）只能在它自帶的終端機介面中開啟。"
+
+[agy_commands.teamwork]
+en = "Start a team of agents for a project of several days"
+zh-Hans = "组建智能体团队，完成历时数天的项目"
+zh-Hant = "組建智慧代理團隊，完成歷時數天的專案"
+
+[agy_commands.teamwork_about]
+en = "For migrations, large refactors and long research, with independent checks at each milestone. On paid plans."
+zh-Hans = "适合迁移、大型重构和长期研究，每个里程碑都有独立检查。需要付费套餐。"
+zh-Hant = "適合遷移、大型重構和長期研究，每個里程碑都有獨立檢查。需要付費方案。"
+
+[agy_commands.run-workflow]
+en = "Write and run a script that directs many agents in phases"
+zh-Hans = "编写并运行脚本，分阶段调度多个智能体"
+zh-Hant = "編寫並執行指令碼，分階段調度多個智慧代理"
+
+[agy_commands.run-workflow_about]
+en = "For work in many independent pieces or in fixed stages, such as one review for each file. You approve the script before it runs, unless your permissions allow it already."
+zh-Hans = "适合由许多独立部分或固定阶段组成的工作，例如逐个文件审查。脚本运行前需要你批准，除非权限设置已经允许。"
+zh-Hant = "適合由許多獨立部分或固定階段組成的工作，例如逐一檔案審查。指令碼執行前需要你核准，除非權限設定已經允許。"
+
+[agy_commands.schedule]
+en = "Wake the agent later, once or again and again"
+zh-Hans = "稍后唤醒智能体，可以是一次或定期重复"
+zh-Hant = "稍後喚醒智慧代理，可以是一次或定期重複"
+
+[agy_commands.schedule_about]
+en = "Say when in plain words, as a duration or as a cron expression: /schedule in 10 minutes, check the deploy. It belongs to this chat, so keep the chat open and the computer awake."
+zh-Hans = "时间可以用自然语言、时长或 cron 表达式表示，例如 /schedule in 10 minutes, check the deploy。它只属于当前对话，请保持对话打开，并且不要让电脑休眠。"
+zh-Hant = "時間可以用自然語言、時長或 cron 運算式表示，例如 /schedule in 10 minutes, check the deploy。它只屬於目前對話，請保持對話開啟，並且不要讓電腦睡眠。"
+
+[agy_commands.browser]
+en = "Hand a web task to the browser subagent"
+zh-Hans = "把网页任务交给浏览器子智能体"
+zh-Hant = "把網頁任務交給瀏覽器子智慧代理"
+
+[agy_commands.browser_about]
+en = "It controls your own Google Chrome, version 144 or later, which must be running with remote debugging on. Say how it should end, such as with a screenshot of the page."
+zh-Hans = "它会控制你自己的 Google Chrome（144 或更新版本），Chrome 必须已在运行并开启远程调试。请写明最终要得到什么，例如页面截图。"
+zh-Hant = "它會控制你自己的 Google Chrome（144 或更新版本），Chrome 必須已在執行並開啟遠端偵錯。請寫明最終要得到什麼，例如頁面截圖。"
+
+[agy_commands.agents]
+en = "Watch subagents"
+zh-Hans = "查看子智能体"
+zh-Hant = "查看子智慧代理"
+
+[agy_commands.agents_about]
+en = "Switching to a custom agent, one from .agents/agents or ~/.gemini/config/agents, works only in the agent's own terminal interface."
+zh-Hans = "切换到自定义智能体（位于 .agents/agents 或 ~/.gemini/config/agents）只能在它自带的终端界面中进行。"
+zh-Hant = "切換到自訂智慧代理（位於 .agents/agents 或 ~/.gemini/config/agents）只能在它自帶的終端機介面中進行。"
+
+[agy_commands.tasks]
+en = "Show commands and subagents in the background"
+zh-Hans = "查看后台的命令和子智能体"
+zh-Hant = "查看背景的指令和子智慧代理"
+
+[agy_commands.btw]
+en = "Ask a side question without interrupting the agent"
+zh-Hans = "在不打断智能体的情况下顺便提问"
+zh-Hant = "在不打斷智慧代理的情況下順便提問"
+
+[agy_commands.btw_about]
+en = "The question and its answer stay out of the chat."
+zh-Hans = "问题和回答都不会进入当前对话。"
+zh-Hant = "問題和回答都不會進入目前對話。"
+
+[agy_commands.diff]
+en = "Look through the changes"
+zh-Hans = "查看修改内容"
+zh-Hant = "查看修改內容"
+
+[agy_commands.artifact]
+en = "Review the agent's plan"
+zh-Hans = "审阅智能体的计划"
+zh-Hant = "審閱智慧代理的計畫"
+
+[agy_commands.artifact_about]
+en = "The agent's own terminal interface also shows the other documents it wrote for you."
+zh-Hans = "它自带的终端界面还会显示它为你撰写的其他文档。"
+zh-Hant = "它自帶的終端機介面還會顯示它為你撰寫的其他文件。"
+
+[agy_commands.skills]
+en = "List the skills that are loaded"
+zh-Hans = "列出已加载的技能"
+zh-Hant = "列出已載入的技能"
+
+[agy_commands.skills_about]
+en = "In Tern, type / to find them: every skill is a command by its own name. A new chat has the skills you just added."
+zh-Hans = "在 Tern 中输入 / 即可找到：每个技能都是与其同名的命令。新对话会包含刚添加的技能。"
+zh-Hant = "在 Tern 中輸入 / 即可找到：每個技能都是與其同名的指令。新對話會包含剛新增的技能。"
+
+[agy_commands.plugin]
+en = "Install plugins and turn them on or off"
+zh-Hans = "安装插件，或打开、关闭插件"
+zh-Hant = "安裝外掛，或開啟、關閉外掛"
+
+[agy_commands.plugin_about]
+en = "Tern runs the agent's command line for it. Follow list, install, uninstall, enable or disable with a plugin's name. A new chat goes by the change."
+zh-Hans = "Tern 会用它的命令行来完成。list、install、uninstall、enable 或 disable 后面写插件名称。更改对新对话生效。"
+zh-Hant = "Tern 會用它的命令列來完成。list、install、uninstall、enable 或 disable 後面寫外掛名稱。變更對新對話生效。"
+
+[agy_commands.hooks]
+en = "Manage hooks"
+zh-Hans = "管理钩子"
+zh-Hant = "管理掛鉤"
+
+[agy_commands.hooks_about]
+en = "Your hooks run in Tern's chats as well. They are in ~/.gemini/config/hooks.json, and a project's in .agents/hooks.json."
+zh-Hans = "你的钩子在 Tern 的对话中同样会运行。它们位于 ~/.gemini/config/hooks.json，项目的钩子位于 .agents/hooks.json。"
+zh-Hant = "你的掛鉤在 Tern 的對話中同樣會執行。它們位於 ~/.gemini/config/hooks.json，專案的掛鉤位於 .agents/hooks.json。"
+
+[agy_commands.mcp]
+en = "Manage MCP servers"
+zh-Hans = "管理 MCP 服务器"
+zh-Hant = "管理 MCP 伺服器"
+
+[agy_commands.agy-customizations]
+en = "Get help writing rules, skills, plugins, hooks and servers"
+zh-Hans = "协助编写规则、技能、插件、钩子和服务器配置"
+zh-Hant = "協助編寫規則、技能、外掛、掛鉤和伺服器設定"
+
+[agy_commands.agy-customizations_about]
+en = "The agent reads its guide to them first. Say what you want, such as a hook that blocks git push --force."
+zh-Hans = "智能体会先阅读相关指南。请写明你的需求，例如一个阻止 git push --force 的钩子。"
+zh-Hant = "智慧代理會先閱讀相關指南。請寫明你的需求，例如一個阻止 git push --force 的掛鉤。"
+
+[agy_commands.migrate-agent-settings]
+en = "Bring settings over from Claude Code, Codex, Cursor and Gemini CLI"
+zh-Hans = "从 Claude Code、Codex、Cursor 和 Gemini CLI 迁移设置"
+zh-Hant = "從 Claude Code、Codex、Cursor 和 Gemini CLI 遷移設定"
+
+[agy_commands.migrate-agent-settings_about]
+en = "It gathers their servers, skills, commands, subagents and instructions in one Antigravity plugin."
+zh-Hans = "它会把其中的服务器、技能、命令、子智能体和指令文件汇集为一个 Antigravity 插件。"
+zh-Hant = "它會把其中的伺服器、技能、指令、子智慧代理和指示檔彙整為一個 Antigravity 外掛。"
+
+[agy_commands.usage]
+en = "Show the quota left and what this chat has used"
+zh-Hans = "查看剩余额度和当前对话的用量"
+zh-Hant = "查看剩餘額度和目前對話的用量"
+
+[agy_commands.usage_about]
+en = "With a Gemini API key there is no plan quota to show."
+zh-Hans = "使用 Gemini API 密钥时没有套餐额度可显示。"
+zh-Hant = "使用 Gemini API 金鑰時沒有方案額度可顯示。"
+
+[agy_commands.credits]
+en = "Show your AI credits and where to buy more"
+zh-Hans = "查看 AI 点数余额和购买链接"
+zh-Hant = "查看 AI 點數餘額和購買連結"
+
+[agy_commands.credits_about]
+en = "For paid personal Google AI Pro and Ultra plans. Whether chats use them is in /settings."
+zh-Hans = "适用于付费的个人 Google AI Pro 和 Ultra 套餐。对话是否使用点数，可在 /settings 中设置。"
+zh-Hant = "適用於付費的個人 Google AI Pro 和 Ultra 方案。對話是否使用點數，可在 /settings 中設定。"
+
+[agy_commands.upgrade]
+en = "Open the page to upgrade your plan"
+zh-Hans = "打开升级套餐的页面"
+zh-Hant = "開啟升級方案的頁面"
+
+[agy_commands.logout]
+en = "Sign out"
+zh-Hans = "退出登录"
+zh-Hant = "登出"
+
+[agy_commands.credentials]
+en = "Manage secrets for agents that run in the cloud"
+zh-Hans = "管理云端智能体使用的机密信息"
+zh-Hant = "管理雲端智慧代理使用的機密資訊"
+
+[agy_commands.config]
+en = "Change the agent's settings"
+zh-Hans = "更改智能体的设置"
+zh-Hant = "變更智慧代理的設定"
+
+[agy_commands.config_about]
+en = "In Tern, /config opens the options of the current chat instead."
+zh-Hans = "在 Tern 中，/config 打开的是当前对话的选项。"
+zh-Hant = "在 Tern 中，/config 開啟的是目前對話的選項。"
+
+[agy_commands.keybindings]
+en = "Change keyboard shortcuts"
+zh-Hans = "更改键盘快捷键"
+zh-Hant = "變更鍵盤快速鍵"
+
+[agy_commands.statusline]
+en = "Turn the status line on or off, or have a script draw it"
+zh-Hans = "打开或关闭状态行，或用脚本生成其内容"
+zh-Hant = "開啟或關閉狀態列，或用指令碼產生其內容"
+
+[agy_commands.theme]
+en = "Change the colors"
+zh-Hans = "更改配色"
+zh-Hant = "變更配色"
+
+[agy_commands.thinking]
+en = "Show or hide the model's full thinking"
+zh-Hans = "显示或隐藏模型的完整思考过程"
+zh-Hant = "顯示或隱藏模型的完整思考過程"
+
+[agy_commands.title]
+en = "Turn the script for the window's title on or off"
+zh-Hans = "打开或关闭窗口标题脚本"
+zh-Hant = "開啟或關閉視窗標題指令碼"
+
+[agy_commands.copy]
+en = "Copy the last answer"
+zh-Hans = "复制最近一次回答"
+zh-Hant = "複製最近一次回答"
+
+[agy_commands.open]
+en = "Open a file in your editor"
+zh-Hans = "在编辑器中打开文件"
+zh-Hant = "在編輯器中開啟檔案"
+
+[agy_commands.remote-control]
+en = "Steer this terminal session from a browser or phone"
+zh-Hans = "用浏览器或手机操控此终端会话"
+zh-Hant = "用瀏覽器或手機操控此終端機工作階段"
+
+[agy_commands.voice]
+en = "Talk with the agent, or dictate a message"
+zh-Hans = "与智能体语音交谈，或口述消息"
+zh-Hant = "與智慧代理語音交談，或口述訊息"
+
+[agy_commands.record]
+en = "Dictate a message"
+zh-Hans = "口述消息"
+zh-Hant = "口述訊息"
+
+[agy_commands.antigravity-guide]
+en = "Ask how to use Antigravity"
+zh-Hans = "询问 Antigravity 的用法"
+zh-Hant = "詢問 Antigravity 的用法"
+
+[agy_commands.antigravity-guide_about]
+en = "The agent answers from the official documentation, which takes a turn. It may ask before it opens antigravity.google."
+zh-Hans = "智能体根据官方文档回答，会消耗一个回合。打开 antigravity.google 之前可能会先询问你。"
+zh-Hant = "智慧代理根據官方文件回答，會消耗一個回合。開啟 antigravity.google 之前可能會先詢問你。"
+
+[agy_commands.help]
+en = "List commands and shortcuts"
+zh-Hans = "列出命令和快捷键"
+zh-Hant = "列出指令和快速鍵"
+
+[agy_commands.changelog]
+en = "Show what is new"
+zh-Hans = "查看更新内容"
+zh-Hant = "查看更新內容"
+
+[agy_commands.feedback]
+en = "Send feedback to Google"
+zh-Hans = "向 Google 发送反馈"
+zh-Hant = "向 Google 傳送意見回饋"

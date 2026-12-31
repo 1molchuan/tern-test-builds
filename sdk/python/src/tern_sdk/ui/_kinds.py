@@ -1472,6 +1472,7 @@ def prefs(
     pages: Sequence[PrefsPage] | None = None,
     page: str | None = None,
     lead: str | None = None,
+    labels: Literal["written"] | None = None,
     sections: Sequence[PrefsSection] | None = None,
     query: str | None = None,
     cursor: int | None = None,
@@ -1481,7 +1482,8 @@ def prefs(
 ) -> Node:
     """A settings page or sheet driven by the program's data and keys."""
     own = {
-        "title": title, "pages": pages, "page": page, "lead": lead, "sections": sections,
-        "query": query, "cursor": cursor, "focus": focus, "editing": editing,
+        "title": title, "pages": pages, "page": page, "lead": lead, "labels": labels,
+        "sections": sections, "query": query, "cursor": cursor, "focus": focus,
+        "editing": editing,
     }  # fmt: skip
     return make("prefs", own, children, common)

@@ -66,6 +66,20 @@
 - 用户的决定：重试丢图片和其他项一起做；opencode 要有聊天界面；原来标成「做不了」的要调研后再下结论；子代理要把相互调用算进去；桌面要加「从这里分叉」；其他 CLI 的会话还是从现有的 `/sessions` 接入，不直接读各家的会话文件；Cursor CLI 先不做兼容。
 - 还没做：用真账号试 Codex、Copilot、Vibe、Antigravity；在真窗口里看一遍。
 
+## 各智能体的设置、档位和命令参考
+
+2026-12-31 做完，已合并到 `main`，随下一个版本发布。
+
+| 要求 | 状态 | 还没验证的 |
+| --- | --- | --- |
+| 各家的 `/settings` 不再一个样 | 完成。六家各有一张表 `app/tern-acpchat/src/overlays/settings/<agent>.rs`，页面、分组和名称跟着各自的桌面应用与官方文档，文案在 `locales/settings-<agent>.toml` | 这台 Mac 没装 Copilot 和 Vibe，只用不应答的替身看过画面 |
+| Claude 的 Ultracode 和 Fast mode，Codex 的 Fast 和 Ultrafast | 完成。模型菜单里思考强度旁边的开关，另有 `/ultracode`、`/fast`、`/ultrafast`；只画智能体自己报告的选项 | 真的 Claude Code 和 Codex 上看过画面，没有发消息比较速度。这里的 Codex 走网关，没有 Ultrafast |
+| 在聊天里查指令文档 | 完成。`/help` 列出各家自己的全部命令、参数、说明和文档链接，数据在 `app/tern-acpchat/src/reference/<agent>.rs` | |
+
+- 表里的字段和命令以 2026-12-30 的官方文档与各家源码为准，各文件开头写了核对的版本和有意略去的项。智能体升级后照着重新核对。
+- 三种语言缺哪条文案、哪条没用到，`schema.rs` 和 `reference.rs` 的测试会指出来。
+- 审查提过、没有改的：Copilot 晚些才报告 `/compact`（它的文档说以报告的列表为准）；OpenCode 会读上级文件夹的 `opencode.json`，页面不显示；Claude 旧的文件夹级本地文件里的权限规则没有并进页面；没装沙盒的 Windows 上 Codex 的默认权限没有核对。
+
 ## 测试结果
 
 - 全部通过：`stencil-acp`、`tern-acpchat`、`tern-surface`、`stencil-kit`、`stencil-ui`、`stencil-svg-gfx`，以及 `tern` 的相关部分。

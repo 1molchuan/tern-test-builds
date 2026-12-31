@@ -7,16 +7,20 @@
 //! file that doesn't parse is never written.
 
 use std::{
+	ffi::OsStr,
 	fs, io,
+	ops::Range,
 	path::{Path, PathBuf},
+	process::Command,
+	time::{Duration, Instant},
 };
 
 use jsonc_parser::{
 	ParseOptions,
-	cst::{CstInputValue, CstObject, CstRootNode},
+	cst::{CstInputValue, CstNode, CstObject, CstObjectProp, CstRootNode},
 };
 use serde_json::Value;
-use stencil_os::user::Env;
+use stencil_os::{bounded::Bounded, user::Env};
 use toml_edit::{DocumentMut, Item, Table, TableLike};
 
 use crate::registry;
@@ -36,8 +40,6 @@ pub enum Scope {
 	Project,
 	/// The user in this project.
 	Local,
-	/// The folder `OPENCODE_CONFIG_DIR` names.
-	Directory,
 }
 
 impl Scope {
@@ -48,7 +50,6 @@ impl Scope {
 			Self::Custom => "custom",
 			Self::Project => "project",
 			Self::Local => "local",
-			Self::Directory => "directory",
 		}
 	}
 }
@@ -60,9 +61,10 @@ pub struct File {
 	pub scope: Scope,
 	/// Where it is.
 	pub path:  PathBuf,
-	/// A file of the same scope the agent reads before this one, which wins
-	/// (an `opencode.json` beside an `opencode.jsonc`).
-	pub under: Option<PathBuf>,
+	/// The files of the same scope the agent reads before this one, which wins
+	/// (an `opencode.json` beside an `opencode.jsonc`), the last winning over
+	/// the others.
+	pub under: Vec<PathBuf>,
 }
 
 /// Why a configuration file couldn't be read or changed.
@@ -84,30 +86,110 @@ pub enum ConfigError {
 		/// The setting asked for.
 		key:  String,
 	},
+	/// The setting that takes a list holds something else.
+	#[error("{}", stencil_i18n::tr!("config.no_list", path = path.display().to_string(), key = key.as_str()))]
+	NoList {
+		/// The file.
+		path: PathBuf,
+		/// The setting asked for.
+		key:  String,
+	},
 	/// A file operation failed.
 	#[error("{0}")]
 	Io(#[from] io::Error),
 }
 
-/// A project can have its own settings below the checkout root. Prefer
-/// the nearest existing file, otherwise offer a new one at the root.
-pub(crate) fn project(cwd: &Path, home: Option<&Path>, names: &[&str]) -> PathBuf {
+impl ConfigError {
+	/// The file it is about, where it says so.
+	pub fn path(&self) -> Option<&Path> {
+		match self {
+			Self::Malformed { path, .. }
+			| Self::NoSection { path, .. }
+			| Self::NoList { path, .. } => Some(path),
+			Self::Io(_) => None,
+		}
+	}
+}
+
+/// The folders a project's files can be in, from `cwd` up to the checkout's
+/// root.
+fn project_dirs<'p>(cwd: &'p Path, home: Option<&'p Path>) -> Vec<&'p Path> {
+	let mut dirs = Vec::new();
 	for dir in cwd.ancestors() {
 		if Some(dir) == home {
 			break;
 		}
-		if let Some(file) = names
-			.iter()
-			.map(|name| dir.join(name))
-			.find(|p| p.is_file())
-		{
-			return file;
-		}
+		dirs.push(dir);
 		if dir.join(".git").exists() {
-			return dir.join(names[0]);
+			return dirs;
 		}
 	}
-	cwd.join(names[0])
+	// No checkout: the folders above say nothing of a project.
+	dirs
+}
+
+/// The root of the checkout `cwd` is in; for a worktree, that of the main one.
+fn checkout(cwd: &Path) -> Option<PathBuf> {
+	let root = cwd.ancestors().find(|dir| dir.join(".git").exists())?;
+	let main = fs::read_to_string(root.join(".git")).ok().and_then(|text| {
+		let of = root.join(text.strip_prefix("gitdir:")?.trim());
+		// `<main>/.git/worktrees/<name>`; a submodule's is in `modules`.
+		let worktrees = of.parent().filter(|dir| dir.ends_with("worktrees"))?;
+		let git = worktrees.parent().filter(|git| git.ends_with(".git"))?;
+		Some(git.parent()?.to_owned())
+	});
+	Some(main.unwrap_or_else(|| root.to_owned()))
+}
+
+/// A project can have its own settings below the checkout root. Prefer
+/// the nearest existing file, otherwise offer a new one at the root.
+pub(crate) fn project(cwd: &Path, home: Option<&Path>, names: &[&str]) -> PathBuf {
+	let dirs = project_dirs(cwd, home);
+	let found = dirs
+		.iter()
+		.flat_map(|dir| names.iter().map(|name| dir.join(name)))
+		.find(|path| path.is_file());
+	let root = dirs.last().filter(|dir| dir.join(".git").exists());
+	found.unwrap_or_else(|| root.map_or(cwd, |root| root).join(names[0]))
+}
+
+/// The files Codex reads for a project, the nearest to `cwd`, which wins, last:
+/// those of the checkout, or without one the folder's own alone. Without any,
+/// the one to make.
+fn codex_project(cwd: &Path, home: Option<&Path>) -> Vec<PathBuf> {
+	let name = ".codex/config.toml";
+	let mut dirs = project_dirs(cwd, home);
+	if !cwd.ancestors().any(|dir| dir.join(".git").exists()) {
+		dirs.truncate(1);
+	}
+	let mut files: Vec<PathBuf> = dirs.iter().rev().map(|dir| dir.join(name)).collect();
+	files.retain(|path| path.is_file());
+	if files.is_empty() {
+		let root = dirs.last().filter(|dir| dir.join(".git").exists());
+		files.push(root.map_or(cwd, |root| root).join(name));
+	}
+	files
+}
+
+/// The files `OpenCode` reads for a project, the winning one last: those
+/// directly in its folders, then those in an `.opencode` of theirs, in each
+/// the nearest to `cwd` and the one with comments last. Without any, the one
+/// to make.
+fn opencode_project(cwd: &Path, home: Option<&Path>) -> Vec<PathBuf> {
+	let dirs = project_dirs(cwd, home);
+	let nearest = |name: &str| {
+		dirs
+			.iter()
+			.map(|dir| dir.join(name))
+			.find(|path| path.is_file())
+	};
+	let names =
+		["opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc"];
+	let mut files: Vec<PathBuf> = names.into_iter().filter_map(nearest).collect();
+	if files.is_empty() {
+		files.push(project(cwd, home, &names[..1]));
+	}
+	files
 }
 
 /// The configuration files of built-in agent `agent` for a session in `cwd`,
@@ -118,7 +200,7 @@ pub fn files(agent: &str, cwd: &Path, env: Env<'_>) -> Vec<File> {
 	let mut files = Vec::<File>::new();
 	let mut add = |scope, path: PathBuf| {
 		if path.is_absolute() && !files.iter().any(|file| file.path == path) {
-			files.push(File { scope, path, under: None });
+			files.push(File { scope, path, under: Vec::new() });
 		}
 	};
 	let var = |key: &str| env.path(key).map(|path| cwd.join(path));
@@ -129,14 +211,28 @@ pub fn files(agent: &str, cwd: &Path, env: Env<'_>) -> Vec<File> {
 			if let Some(dir) = folder("CLAUDE_CONFIG_DIR", ".claude") {
 				add(Scope::User, dir.join("settings.json"));
 			}
-			add(Scope::Project, project_file(&[".claude/settings.json"]));
-			add(Scope::Local, project_file(&[".claude/settings.local.json"]));
+			// The shared file counts in the session's folder alone; the user's own
+			// is kept at the checkout's root, over one an older version left in
+			// the folder.
+			add(Scope::Project, cwd.join(".claude/settings.json"));
+			let name = ".claude/settings.local.json";
+			let root = checkout(cwd).filter(|root| Some(root) != home.as_ref() && !cfg!(windows));
+			let here = cwd.join(name);
+			let path = root.map_or_else(|| here.clone(), |root| root.join(name));
+			if path.is_absolute() {
+				let under = Some(here).filter(|here| *here != path && here.is_file());
+				files.push(File { scope: Scope::Local, path, under: Vec::from_iter(under) });
+			}
 		},
 		"codex" => {
 			if let Some(dir) = folder("CODEX_HOME", ".codex") {
 				add(Scope::User, dir.join("config.toml"));
 			}
-			add(Scope::Project, project_file(&[".codex/config.toml"]));
+			let mut under = codex_project(cwd, home.as_deref());
+			let path = under.pop().filter(|path| path.is_absolute());
+			if let Some(path) = path.filter(|path| files.iter().all(|file| file.path != *path)) {
+				files.push(File { scope: Scope::Project, path, under });
+			}
 		},
 		"copilot" => {
 			if let Some(dir) = folder("COPILOT_HOME", ".copilot") {
@@ -153,37 +249,44 @@ pub fn files(agent: &str, cwd: &Path, env: Env<'_>) -> Vec<File> {
 			}
 		},
 		"vibe" => {
-			if let Some(dir) = folder("VIBE_HOME", ".vibe") {
+			let own = folder("VIBE_HOME", ".vibe");
+			if let Some(dir) = &own {
 				add(Scope::User, dir.join("config.toml"));
 			}
-			add(Scope::Project, project_file(&[".vibe/config.toml"]));
+			// It goes up past the checkout's root and reads the nearest alone: a
+			// new one below that would take the place of all there is in it.
+			let name = ".vibe/config.toml";
+			let stop = own.as_deref().and_then(Path::parent);
+			let found = cwd
+				.ancestors()
+				.take_while(|dir| Some(*dir) != stop)
+				.map(|dir| dir.join(name))
+				.find(|path| path.is_file());
+			add(Scope::Project, found.unwrap_or_else(|| project_file(&[name])));
 		},
 		"opencode" => {
 			if let Some(file) = var("OPENCODE_CONFIG") {
 				add(Scope::Custom, file);
 			}
-			if let Some(dir) = var("OPENCODE_CONFIG_DIR") {
-				add(Scope::Directory, dir.join("opencode.json"));
+			// The folder this names is read in place of the user's own.
+			let dir = var("OPENCODE_CONFIG_DIR")
+				.or_else(|| Some(folder("XDG_CONFIG_HOME", ".config")?.join("opencode")));
+			if let Some(dir) = dir {
+				add(Scope::User, dir.join("opencode.json"));
 			}
-			if let Some(dir) = folder("XDG_CONFIG_HOME", ".config") {
-				add(Scope::User, dir.join("opencode/opencode.json"));
-			}
-			add(
-				Scope::Project,
-				project_file(&[
-					"opencode.json",
-					"opencode.jsonc",
-					".opencode/opencode.json",
-					".opencode/opencode.jsonc",
-				]),
-			);
 			// The one with comments is read last.
-			for file in &mut files {
+			for file in files.iter_mut().filter(|file| file.scope == Scope::User) {
 				let commented = file.path.with_extension("jsonc");
-				if file.scope != Scope::Custom && file.path != commented && commented.is_file() {
+				if commented.is_file() {
 					let plain = std::mem::replace(&mut file.path, commented);
-					file.under = plain.is_file().then_some(plain);
+					file
+						.under
+						.extend(Some(plain).filter(|plain| plain.is_file()));
 				}
+			}
+			let mut under = opencode_project(cwd, home.as_deref());
+			if let Some(path) = under.pop().filter(|path| path.is_absolute()) {
+				files.push(File { scope: Scope::Project, path, under });
 			}
 		},
 		_ => {},
@@ -210,7 +313,10 @@ pub fn instructions(agent: &str, cwd: &Path, env: Env<'_>) -> Vec<File> {
 			".github/copilot-instructions.md",
 		),
 		"opencode" => (
-			folder("XDG_CONFIG_HOME", ".config").map(|dir| dir.join("opencode/AGENTS.md")),
+			env.path("OPENCODE_CONFIG_DIR")
+				.map(|dir| cwd.join(dir))
+				.or_else(|| Some(folder("XDG_CONFIG_HOME", ".config")?.join("opencode")))
+				.map(|dir| dir.join("AGENTS.md")),
 			"AGENTS.md",
 		),
 		"agy" => (None, "AGENTS.md"),
@@ -220,7 +326,7 @@ pub fn instructions(agent: &str, cwd: &Path, env: Env<'_>) -> Vec<File> {
 	let shared = project(cwd, home.as_deref(), &[shared]);
 	[(Scope::User, user), (Scope::Project, Some(shared))]
 		.into_iter()
-		.filter_map(|(scope, path)| Some(File { scope, path: path?, under: None }))
+		.filter_map(|(scope, path)| Some(File { scope, path: path?, under: Vec::new() }))
 		.filter(|file| file.path.is_absolute())
 		.collect()
 }
@@ -273,25 +379,27 @@ pub fn read(path: &Path) -> Result<Value, ConfigError> {
 		.unwrap_or_else(|| Value::Object(serde_json::Map::new())))
 }
 
-/// TOML's values as JSON's; a date as its text.
-fn table(from: &dyn TableLike) -> Value {
-	fn value(from: &toml_edit::Value) -> Value {
-		match from {
-			toml_edit::Value::String(s) => s.value().as_str().into(),
-			toml_edit::Value::Integer(n) => (*n.value()).into(),
-			toml_edit::Value::Float(n) => (*n.value()).into(),
-			toml_edit::Value::Boolean(on) => (*on.value()).into(),
-			toml_edit::Value::Datetime(at) => at.value().to_string().into(),
-			toml_edit::Value::Array(list) => list.iter().map(value).collect(),
-			toml_edit::Value::InlineTable(fields) => table(fields),
-		}
+/// A TOML value as JSON's; a date as its text.
+fn json_value(from: &toml_edit::Value) -> Value {
+	match from {
+		toml_edit::Value::String(s) => s.value().as_str().into(),
+		toml_edit::Value::Integer(n) => (*n.value()).into(),
+		toml_edit::Value::Float(n) => (*n.value()).into(),
+		toml_edit::Value::Boolean(on) => (*on.value()).into(),
+		toml_edit::Value::Datetime(at) => at.value().to_string().into(),
+		toml_edit::Value::Array(list) => list.iter().map(json_value).collect(),
+		toml_edit::Value::InlineTable(fields) => table(fields),
 	}
+}
+
+/// A TOML table as a JSON object.
+fn table(from: &dyn TableLike) -> Value {
 	from
 		.iter()
 		.map(|(key, item)| {
 			let item = match item {
 				Item::None => Value::Null,
-				Item::Value(from) => value(from),
+				Item::Value(from) => json_value(from),
 				Item::Table(fields) => table(fields),
 				Item::ArrayOfTables(list) => list.iter().map(|fields| table(fields)).collect(),
 			};
@@ -310,31 +418,79 @@ impl File {
 				Value::Null
 			})
 		};
-		let mut values = self.under.as_deref().map_or(Value::Null, &mut read);
-		merge(&mut values, read(&self.path));
+		let mut values = Value::Null;
+		for path in self.under.iter().chain([&self.path]) {
+			merge(&mut values, read(path));
+		}
 		(values, error)
 	}
 
 	/// Sets `key` to `value`, or takes it out so that the agent's default
-	/// stands: in whichever file of the scope has it, else in the one that
-	/// wins.
+	/// stands, with the sections it leaves empty: in whichever file of the
+	/// scope has it, else in the one that wins.
 	///
 	/// # Errors
 	///
 	/// [`set`]'s.
 	pub fn set(&self, key: &[&str], value: Option<&Value>) -> Result<(), ConfigError> {
-		if let Some(under) = &self.under
-			&& get(&read(under)?, key).is_some()
-		{
-			if value.is_some() && get(&read(&self.path)?, key).is_some() {
-				return set(&self.path, key, value);
-			}
-			set(under, key, value)?;
-			if value.is_some() {
-				return Ok(());
+		if value.is_some() {
+			return set(self.holds(key)?, key, value);
+		}
+		for under in &self.under {
+			reset(under, key)?;
+		}
+		reset(&self.path, key)
+	}
+
+	/// Adds `item` to the end of the list at `key`: in whichever file of the
+	/// scope has it, else in the one that wins.
+	///
+	/// # Errors
+	///
+	/// [`push`]'s.
+	pub fn push(&self, key: &[&str], item: &Value) -> Result<(), ConfigError> {
+		push(self.holds(key)?, key, item)
+	}
+
+	/// Takes `item`, entry `at` when it was read, out of the list at `key`,
+	/// and the list with its last one.
+	///
+	/// # Errors
+	///
+	/// [`take`]'s.
+	pub fn take(&self, key: &[&str], at: usize, item: &Value) -> Result<(), ConfigError> {
+		let path = self.holds(key)?;
+		if alone(path, key, item)? {
+			return reset(path, key);
+		}
+		replace(path, key, at, item, None)
+	}
+
+	/// Puts `new` in the place of `item`, entry `at` when it was read, in the
+	/// list at `key`.
+	///
+	/// # Errors
+	///
+	/// [`push`]'s.
+	pub fn swap(
+		&self,
+		key: &[&str],
+		at: usize,
+		item: &Value,
+		new: &Value,
+	) -> Result<(), ConfigError> {
+		replace(self.holds(key)?, key, at, item, Some(new))
+	}
+
+	/// The scope's file whose `key` counts: the one that wins among those that
+	/// have it, else among all.
+	fn holds(&self, key: &[&str]) -> Result<&Path, ConfigError> {
+		for path in std::iter::once(&self.path).chain(self.under.iter().rev()) {
+			if get(&read(path)?, key).is_some() {
+				return Ok(path);
 			}
 		}
-		set(&self.path, key, value)
+		Ok(&self.path)
 	}
 }
 
@@ -363,69 +519,556 @@ pub fn set(path: &Path, key: &[&str], value: Option<&Value>) -> Result<(), Confi
 	let Some((name, sections)) = key.split_last() else {
 		return Ok(());
 	};
-	let no_section = || ConfigError::NoSection { path: path.to_owned(), key: key.join(".") };
-	let changed = if is_toml(path) {
-		let mut doc = toml(path)?;
-		let found = set_toml(doc.as_table_mut(), sections, name, value).ok_or_else(no_section)?;
-		found.then(|| doc.to_string())
+	if value.is_none()
+		&& is_toml(path)
+		&& let Some(text) = cut(&text(path)?, sections, name)
+	{
+		return write(path, &text);
+	}
+	change(
+		path,
+		|object| set_json(object, sections, name, value),
+		|table| set_toml(table, sections, name, value),
+	)?
+	.ok_or_else(|| ConfigError::NoSection { path: path.to_owned(), key: key.join(".") })
+}
+
+/// Takes `key` out of the file at `path`, and what sections of a JSON file it
+/// leaves empty: `OpenCode` goes by an empty one as by any other, in place of
+/// the same section of the files under it.
+fn reset(path: &Path, key: &[&str]) -> Result<(), ConfigError> {
+	let Some((name, sections)) = key.split_last().filter(|_| !is_toml(path)) else {
+		return set(path, key, None);
+	};
+	change(
+		path,
+		|object| {
+			let changed = set_json(object.clone(), sections, name, None)?;
+			if changed {
+				prune(&object, sections);
+			}
+			Some(changed)
+		},
+		|_| None,
+	)?
+	.ok_or_else(|| ConfigError::NoSection { path: path.to_owned(), key: key.join(".") })
+}
+
+/// Takes the section `sections` lead to out of `root` when there is nothing
+/// in it, not even a comment, then the one it was in, and so on.
+fn prune(root: &CstObject, sections: &[&str]) {
+	let Some((name, above)) = sections.split_last() else {
+		return;
+	};
+	let Ok(Some(at)) = json_at(root.clone(), above, false) else {
+		return;
+	};
+	let Some(prop) = property(&at, name) else {
+		return;
+	};
+	let holds = |node: &CstNode| node.is_comment() || node.as_object_prop().is_some();
+	if prop
+		.object_value()
+		.is_some_and(|section| !section.children().iter().any(holds))
+	{
+		prop.remove();
+		prune(root, above);
+	}
+}
+
+/// The lines `item` under `key` is on in a TOML text, its tables one by one.
+fn lines_of(key: &toml_edit::Key, item: &Item, found: &mut Vec<Range<usize>>) -> Option<()> {
+	let tables: Vec<&Table> = match item {
+		Item::None => return Some(()),
+		Item::Value(value) => {
+			found.push(key.span()?.start..value.span()?.end);
+			return Some(());
+		},
+		Item::Table(table) => vec![table],
+		Item::ArrayOfTables(list) => list.iter().collect(),
+	};
+	tables
+		.into_iter()
+		.try_for_each(|table| lines_in(table, found))
+}
+
+/// The lines of `table`: its heading's, if it has one, and what is in it.
+fn lines_in(table: &Table, found: &mut Vec<Range<usize>>) -> Option<()> {
+	if !table.is_dotted() && !table.is_implicit() {
+		found.push(table.span()?);
+	}
+	table
+		.iter()
+		.try_for_each(|(name, item)| lines_of(table.key(name)?, item, found))
+}
+
+/// TOML `text` without the lines of `name` in `sections`, everything else to
+/// the letter: what is written above it may be the file's heading, or a
+/// setting put aside. `None` when it isn't there or shares its line with
+/// others.
+fn cut(text: &str, sections: &[&str], name: &str) -> Option<String> {
+	let doc = toml_edit::Document::parse(text).ok()?;
+	let mut at = doc.as_table();
+	let mut found = Vec::new();
+	let mut parts = sections.iter().chain([&name]).peekable();
+	while let Some(part) = parts.next() {
+		let item = at.get(part)?;
+		if parts.peek().is_none() {
+			lines_of(at.key(part)?, item, &mut found)?;
+			break;
+		}
+		at = match item {
+			Item::Table(table) => table,
+			Item::ArrayOfTables(list) => {
+				let table = list.get(parts.next()?.parse().ok()?)?;
+				if parts.peek().is_none() {
+					lines_in(table, &mut found)?;
+					break;
+				}
+				table
+			},
+			_ => return None,
+		};
+	}
+	found.sort_by_key(|lines| lines.start);
+	// A byte order mark is no part of the first line.
+	let mark = text.len() - text.trim_start_matches('\u{feff}').len();
+	let (mut left, mut from) = (String::new(), 0);
+	for Range { start, end } in found {
+		let start = text[..start].rfind('\n').map_or(mark, |line| line + 1);
+		let end = text[end..]
+			.find('\n')
+			.map_or(text.len(), |line| end + line + 1);
+		if start > from {
+			join(&mut left, &text[from..start], from > 0);
+		}
+		from = from.max(end);
+	}
+	join(&mut left, &text[from..], from > 0);
+	Some(left)
+}
+
+/// Adds `text` to `left`; where lines between them went (`cut`), without a
+/// second empty line in their place.
+fn join(left: &mut String, text: &str, cut: bool) {
+	let empty = left.is_empty() || left.ends_with("\n\n") || left.ends_with("\n\r\n");
+	left.push_str(if cut && empty {
+		text.trim_start_matches(['\r', '\n'])
 	} else {
-		let root = json(path)?;
-		let object = root.object_value_or_create().ok_or_else(no_section)?;
-		let found = set_json(object, sections, name, value).ok_or_else(no_section)?;
-		found.then(|| {
+		text
+	});
+}
+
+/// Adds `item` to the end of the list at `key` of the file at `path`, making
+/// the list, and the file, when there is none. What is in the list stays as
+/// it is written.
+///
+/// # Errors
+///
+/// [`set`]'s, or something other than a list is at `key`.
+pub fn push(path: &Path, key: &[&str], item: &Value) -> Result<(), ConfigError> {
+	let Some((name, sections)) = key.split_last() else {
+		return Ok(());
+	};
+	change(
+		path,
+		|object| {
+			let at = json_at(object, sections, true).ok()??;
+			at.array_value_or_create(name)?.append(json_input(item));
+			Some(true)
+		},
+		|table| {
+			let at = toml_at(table, sections, true).ok()??;
+			if !at.contains_key(name) {
+				at.insert(name, Item::Value(toml_edit::Array::new().into()));
+			}
+			let list = at.get_mut(name)?.as_array_mut()?;
+			let mut item = toml_item(item)?.into_value().ok()?;
+			if let Some(last) = list
+				.len()
+				.checked_sub(1)
+				.and_then(|last| list.get_mut(last))
+			{
+				let text = |raw: Option<&toml_edit::RawString>| {
+					raw.and_then(|raw| raw.as_str())
+						.unwrap_or_default()
+						.to_owned()
+				};
+				let (before, after) = (text(last.decor().prefix()), text(last.decor().suffix()));
+				// On a line of its own where the one before it is.
+				let before = before
+					.rfind('\n')
+					.map_or_else(|| " ".to_owned(), |line| before[line..].to_owned());
+				last.decor_mut().set_suffix("");
+				// That one's comment stays beside it: it is what follows on its
+				// line, behind the comma or, without one, before the bracket.
+				let comma = list.trailing_comma();
+				let rest = if comma {
+					text(Some(list.trailing()))
+				} else {
+					after
+				};
+				let (beside, rest) = rest.split_at(line_end(&rest));
+				let (beside, rest) = if beside.contains('#') {
+					(beside, rest)
+				} else {
+					("", &*format!("{beside}{rest}"))
+				};
+				let before = if beside.is_empty() || before.starts_with('\n') {
+					format!("{beside}{before}")
+				} else {
+					format!("{beside}\n{before}")
+				};
+				if comma {
+					list.set_trailing(rest);
+					*item.decor_mut() = toml_edit::Decor::new(before, "");
+				} else {
+					*item.decor_mut() = toml_edit::Decor::new(before, rest);
+				}
+				list.push_formatted(item);
+			} else {
+				list.push(item);
+			}
+			Some(true)
+		},
+	)?
+	.ok_or_else(|| ConfigError::NoList { path: path.to_owned(), key: key.join(".") })
+}
+
+/// Where the line `text` starts on ends.
+fn line_end(text: &str) -> usize {
+	text.find('\n').unwrap_or(text.len())
+}
+
+/// Takes entry `nth` out of `list` with the comment beside it. The comments
+/// beside the others stay beside them, and those above it above what follows.
+fn take_out(list: &mut toml_edit::Array, nth: usize) {
+	let text = |raw: Option<&toml_edit::RawString>| -> String {
+		raw.and_then(|raw| raw.as_str())
+			.unwrap_or_default()
+			.to_owned()
+	};
+	let gone = list.remove(nth);
+	let above = text(gone.decor().prefix());
+	// What stands between the one taken out and what follows it.
+	let last = nth == list.len();
+	let after = match list.get(nth) {
+		Some(next) => text(next.decor().prefix()),
+		None if list.trailing_comma() => text(Some(list.trailing())),
+		None => text(gone.decor().suffix()),
+	};
+	let kept = above.rfind('\n').map_or("", |line| &above[..line]);
+	let joined = if after.contains('\n') {
+		format!("{kept}{}", &after[line_end(&after)..])
+	} else if last {
+		format!("{kept}{after}")
+	} else {
+		above
+	};
+	if let Some(next) = list.get_mut(nth) {
+		next.decor_mut().set_prefix(joined);
+	} else if list.trailing_comma() {
+		list.set_trailing(joined);
+	} else if let Some(before) = nth.checked_sub(1).and_then(|before| list.get_mut(before)) {
+		before.decor_mut().set_suffix(joined);
+	}
+}
+
+/// Takes the first entry like `item` out of the list at `key` of the file at
+/// `path`, and the list with its last one.
+///
+/// # Errors
+///
+/// [`push`]'s.
+pub fn take(path: &Path, key: &[&str], item: &Value) -> Result<(), ConfigError> {
+	replace(path, key, 0, item, None)
+}
+
+/// The place of `item` in `entries`: `at` where it is still there, else that
+/// of the first like it. Of rules that say the same the order counts.
+fn place(entries: &[Option<Value>], at: usize, item: &Value) -> Option<usize> {
+	let same = |entry: &Option<Value>| entry.as_ref() == Some(item);
+	let there = entries.get(at).is_some_and(same).then_some(at);
+	there.or_else(|| entries.iter().position(same))
+}
+
+/// Whether `item` is all there is in the list at `key` of the file at `path`.
+fn alone(path: &Path, key: &[&str], item: &Value) -> Result<bool, ConfigError> {
+	let values = read(path)?;
+	let list = get(&values, key).and_then(Value::as_array);
+	Ok(list.is_some_and(|list| *list == [item.clone()]))
+}
+
+/// Puts `new` in the place of `item`, entry `at` when it was read, or without
+/// `new` takes it out, and the list with its last one.
+fn replace(
+	path: &Path,
+	key: &[&str],
+	at: usize,
+	item: &Value,
+	new: Option<&Value>,
+) -> Result<(), ConfigError> {
+	let Some((name, sections)) = key.split_last() else {
+		return Ok(());
+	};
+	// The last one takes the list along, whose lines a reset cuts out.
+	if new.is_none() && is_toml(path) && alone(path, key, item)? {
+		return set(path, key, None);
+	}
+	change(
+		path,
+		|object| {
+			let Some(section) = json_at(object, sections, false).ok()? else {
+				return Some(false);
+			};
+			let Some(prop) = property(&section, name) else {
+				return Some(false);
+			};
+			let entries = prop.array_value()?.elements();
+			let read: Vec<_> = entries.iter().map(|entry| entry.to_serde_value()).collect();
+			let Some(nth) = place(&read, at, item) else {
+				return Some(false);
+			};
+			let last = entries.len() == 1;
+			let entry = entries.into_iter().nth(nth)?;
+			match new {
+				Some(new) => match (entry.as_object(), entry.as_string_lit(), new) {
+					// Only what differs: there are comments in it, too.
+					(Some(entry), _, Value::Object(fields)) => {
+						for (key, value) in fields {
+							if item.get(key) != Some(value) {
+								set_json(entry.clone(), &[], key, Some(value))?;
+							}
+						}
+						let gone = item
+							.as_object()?
+							.keys()
+							.filter(|key| !fields.contains_key(*key));
+						for key in gone {
+							set_json(entry.clone(), &[], key, None)?;
+						}
+					},
+					(Some(entry), ..) => entry.replace_with(json_input(new)).map(drop)?,
+					(_, Some(entry), _) => entry.replace_with(json_input(new)).map(drop)?,
+					_ => return None,
+				},
+				None if last => prop.remove(),
+				None => entry.remove(),
+			}
+			Some(true)
+		},
+		|table_| {
+			let Some(section) = toml_at(table_, sections, false).ok()? else {
+				return Some(false);
+			};
+			let Some(found) = section.get_mut(name) else {
+				return Some(false);
+			};
+			let list = found.as_array_mut()?;
+			let read: Vec<_> = list.iter().map(|entry| Some(json_value(entry))).collect();
+			let Some(nth) = place(&read, at, item) else {
+				return Some(false);
+			};
+			match new {
+				Some(new) => {
+					list.replace(nth, toml_item(new)?.into_value().ok()?);
+				},
+				None if list.len() == 1 => {
+					section.remove(name);
+				},
+				None => take_out(list, nth),
+			}
+			Some(true)
+		},
+	)?
+	.ok_or_else(|| ConfigError::NoList { path: path.to_owned(), key: key.join(".") })
+}
+
+/// Changes the file at `path` by `json` or `toml`, whichever it is written
+/// in; each says whether it changed anything, or `None` when what is there
+/// doesn't let it, which is handed back with the file left alone.
+fn change(
+	path: &Path,
+	json: impl FnOnce(CstObject) -> Option<bool>,
+	toml: impl FnOnce(&mut Table) -> Option<bool>,
+) -> Result<Option<()>, ConfigError> {
+	let changed = if is_toml(path) {
+		let before = text(path)?;
+		// The heading stays on top, whatever comes in at the root.
+		let (heading, rest) = before.split_at(heading(&before));
+		let mut doc: DocumentMut = rest
+			.parse()
+			.map_err(|error: toml_edit::TomlError| malformed(path, &error.message()))?;
+		let Some(changed) = toml(doc.as_table_mut()) else {
+			return Ok(None);
+		};
+		changed.then(|| {
+			let mut text = format!("{heading}{doc}");
+			// `toml_edit` ends every line in a line feed alone.
+			let ends = before.matches('\n').count();
+			if ends > 0 && ends == before.matches("\r\n").count() {
+				text = text.replace("\r\n", "\n").replace('\n', "\r\n");
+			}
+			text
+		})
+	} else {
+		let root = self::json(path)?;
+		let Some(changed) = root.object_value_or_create().and_then(json) else {
+			return Ok(None);
+		};
+		changed.then(|| {
 			let mut text = root.to_string();
 			if !text.ends_with('\n') {
-				text.push('\n');
+				text.push_str(if text.contains("\r\n") { "\r\n" } else { "\n" });
 			}
 			text
 		})
 	};
-	let Some(text) = changed else {
-		return Ok(());
-	};
-	// A dotfiles repository's link stays one.
-	let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+	if let Some(text) = changed {
+		write(path, &text)?;
+	}
+	Ok(Some(()))
+}
+
+/// How much of TOML `text` is its heading: the comments at the top up to the
+/// last empty line among them, or all when nothing else is in it.
+fn heading(text: &str) -> usize {
+	// `toml_edit` drops a byte order mark.
+	let mark = text.len() - text.trim_start_matches('\u{feff}').len();
+	let (mut at, mut end) = (mark, mark);
+	for line in text[mark..].split_inclusive('\n') {
+		let bare = line.trim();
+		if !bare.is_empty() && !bare.starts_with('#') {
+			return end;
+		}
+		at += line.len();
+		if bare.is_empty() {
+			end = at;
+		}
+	}
+	if text.ends_with('\n') { at } else { end }
+}
+
+/// Puts `text` in the file at `path`.
+fn write(path: &Path, text: &str) -> Result<(), ConfigError> {
+	// A dotfiles repository's link stays one, also to a file not there yet.
+	let target =
+		fs::canonicalize(path).unwrap_or_else(|_| match (path.parent(), fs::read_link(path)) {
+			(Some(dir), Ok(to)) => dir.join(to),
+			_ => path.to_owned(),
+		});
 	let permissions = fs::metadata(&target).map(|meta| meta.permissions()).ok();
+	if permissions.as_ref().is_some_and(fs::Permissions::readonly) {
+		return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
+	}
 	registry::write_atomic(&target, text.as_bytes())?;
-	if let Some(permissions) = permissions {
-		fs::set_permissions(&target, permissions)?;
+	match permissions {
+		Some(permissions) => fs::set_permissions(&target, permissions)?,
+		None if path.file_name().is_some_and(|name| name == OWN) => leave_out(path),
+		None => {},
 	}
 	Ok(())
 }
 
-/// Whether anything changed; `None` when a section is no object.
-fn set_json(
-	mut at: CstObject,
-	sections: &[&str],
-	name: &str,
-	value: Option<&Value>,
-) -> Option<bool> {
-	fn input(value: &Value) -> CstInputValue {
-		match value {
-			Value::Null => CstInputValue::Null,
-			Value::Bool(on) => CstInputValue::Bool(*on),
-			Value::Number(n) => CstInputValue::Number(n.to_string()),
-			Value::String(s) => CstInputValue::String(s.clone()),
-			Value::Array(list) => CstInputValue::Array(list.iter().map(input).collect()),
-			Value::Object(fields) => {
-				CstInputValue::Object(fields.iter().map(|(k, v)| (k.clone(), input(v))).collect())
-			},
+/// What the files of the user's own in a project are called, which the agents
+/// keep out of Git: there can be keys in them.
+const OWN: &str = "settings.local.json";
+
+/// How long Git may take to say whether it ignores a file.
+const GIT_WAIT: Duration = Duration::from_secs(5);
+
+/// Has Git ignore `path`, just made in a checkout, as its agent does where it
+/// makes the file: by the checkout's own list, which is not in the repository.
+fn leave_out(path: &Path) {
+	let Some(root) = path.ancestors().find(|dir| dir.join(".git").exists()) else {
+		return;
+	};
+	let git = |args: &[&OsStr]| {
+		let mut command = Command::new("git");
+		command.arg("-C").arg(root).args(args);
+		stencil_os::console::windowless(&mut command);
+		stencil_os::bounded::output(command, None, Instant::now() + GIT_WAIT, 64 << 10)
+	};
+	let ignored = git(&["check-ignore".as_ref(), path.as_os_str()]);
+	let list = git(&["rev-parse", "--git-path", "info/exclude"].map(OsStr::new));
+	let (Err(Bounded::Failed(_)), Ok(list)) = (ignored, list) else {
+		// It is on some list, or there is no Git.
+		return;
+	};
+	let list = root.join(String::from_utf8_lossy(&list).trim_end());
+	let Some(name) = path.strip_prefix(root).ok().and_then(Path::to_str) else {
+		return;
+	};
+	let added = fs::read_to_string(&list).or_else(|error| {
+		let none = error.kind() == io::ErrorKind::NotFound;
+		if none { Ok(String::new()) } else { Err(error) }
+	});
+	let added = added.and_then(|mut text| {
+		if !text.is_empty() && !text.ends_with('\n') {
+			text.push('\n');
 		}
+		text.extend(["/", &name.replace('\\', "/"), "\n"]);
+		registry::write_atomic(&list, text.as_bytes())
+	});
+	if let Err(error) = added {
+		tracing::warn!(%error, path = %path.display(), "Git doesn't ignore a new settings file");
 	}
+}
+
+/// `value` as a JSON file's editor takes it.
+fn json_input(value: &Value) -> CstInputValue {
+	match value {
+		Value::Null => CstInputValue::Null,
+		Value::Bool(on) => CstInputValue::Bool(*on),
+		Value::Number(n) => CstInputValue::Number(n.to_string()),
+		Value::String(s) => CstInputValue::String(s.clone()),
+		Value::Array(list) => CstInputValue::Array(list.iter().map(json_input).collect()),
+		Value::Object(fields) => CstInputValue::Object(
+			fields
+				.iter()
+				.map(|(k, v)| (k.clone(), json_input(v)))
+				.collect(),
+		),
+	}
+}
+
+/// The property `name` of `at` that counts: of several the last, as the agents
+/// read it.
+fn property(at: &CstObject, name: &str) -> Option<CstObjectProp> {
+	at.properties().into_iter().rev().find(|prop| {
+		let called = prop.name().and_then(|called| called.decoded_value().ok());
+		called.as_deref() == Some(name)
+	})
+}
+
+/// The object `sections` lead to from `at`; an absent one is made when
+/// `make`, else `Ok(None)`. An error: one of them is no object.
+fn json_at(mut at: CstObject, sections: &[&str], make: bool) -> Result<Option<CstObject>, ()> {
 	for section in sections {
-		at = match value {
-			Some(_) => at.object_value_or_create(section)?,
-			None => match at.get(section) {
-				Some(prop) => prop.object_value()?,
-				None => return Some(false),
-			},
+		at = match property(&at, section) {
+			Some(prop) => prop.object_value().ok_or(())?,
+			None if make => at.object_value_or_create(section).ok_or(())?,
+			None => return Ok(None),
 		};
 	}
-	match (at.get(name), value) {
-		(Some(prop), Some(value)) => prop.set_value(input(value)),
-		(Some(prop), None) => prop.remove(),
+	Ok(Some(at))
+}
+
+/// Whether anything changed; `None` when a section is no object.
+fn set_json(at: CstObject, sections: &[&str], name: &str, value: Option<&Value>) -> Option<bool> {
+	let Some(at) = json_at(at, sections, value.is_some()).ok()? else {
+		return Some(false);
+	};
+	match (property(&at, name), value) {
+		(Some(prop), Some(value)) => prop.set_value(json_input(value)),
+		(Some(_), None) => {
+			// Every one, or the one before would count from now on.
+			while let Some(prop) = property(&at, name) {
+				prop.remove();
+			}
+		},
 		(None, Some(value)) => {
-			at.append(name, input(value));
+			at.append(name, json_input(value));
 		},
 		(None, None) => return Some(false),
 	}
@@ -596,13 +1239,70 @@ mod tests {
 	}
 
 	#[test]
+	fn opencodes_own_folder_wins_over_direct_files_and_its_variable_replaces_the_users() {
+		let repo = tempfile::tempdir().unwrap();
+		let root = repo.path();
+		let cwd = root.join("src");
+		for dir in [".git", ".opencode", "src", "own", "user/opencode"] {
+			fs::create_dir_all(root.join(dir)).unwrap();
+		}
+		fs::write(root.join("user/opencode/opencode.json"), "{}").unwrap();
+		fs::write(cwd.join("opencode.json"), r#"{"model": "a/near", "update": "auto"}"#).unwrap();
+		fs::write(root.join(".opencode/opencode.json"), r#"{"model": "a/own"}"#).unwrap();
+		let var = |key: &str| match key {
+			"XDG_CONFIG_HOME" => Some(root.join("user").into_os_string()),
+			"OPENCODE_CONFIG_DIR" => Some(root.join("own").into_os_string()),
+			_ => None,
+		};
+		let files = files("opencode", &cwd, Env::new(&var));
+		let paths: Vec<_> = files.iter().map(|file| file.path.clone()).collect();
+		assert_eq!(paths, [root.join("own/opencode.json"), root.join(".opencode/opencode.json")]);
+		let project = &files[1];
+		assert_eq!(project.under, [cwd.join("opencode.json")]);
+		let (values, _) = project.read();
+		assert_eq!(values, json!({"model": "a/own", "update": "auto"}));
+		// Out of every file, or the one under it would come back.
+		project.set(&["model"], None).unwrap();
+		assert_eq!(get(&project.read().0, &["model"]), None);
+		let told = instructions("opencode", &cwd, Env::new(&var));
+		assert_eq!(told[0].path, root.join("own/AGENTS.md"));
+	}
+
+	#[test]
+	fn claudes_project_file_is_the_folders_and_the_local_one_the_main_checkouts() {
+		let dir = tempfile::tempdir().unwrap();
+		let (main, tree) = (dir.path().join("main"), dir.path().join("tree"));
+		let git = main.join(".git/worktrees/tree");
+		fs::create_dir_all(&git).unwrap();
+		fs::create_dir_all(tree.join("src/.claude")).unwrap();
+		fs::write(tree.join(".git"), format!("gitdir: {}\n", git.display())).unwrap();
+		let cwd = tree.join("src");
+		let none = |_: &str| None;
+		let paths = |cwd: &Path| -> Vec<(Scope, PathBuf, usize)> {
+			let files = files("claude", cwd, Env::new(&none)).into_iter();
+			files
+				.map(|file| (file.scope, file.path, file.under.len()))
+				.collect()
+		};
+		let local = main.join(".claude/settings.local.json");
+		assert_eq!(paths(&cwd), [
+			(Scope::Project, cwd.join(".claude/settings.json"), 0),
+			(Scope::Local, local.clone(), 0),
+		]);
+		// What an older version left in the folder is still read.
+		fs::write(cwd.join(".claude/settings.local.json"), "{}").unwrap();
+		assert_eq!(paths(&cwd)[1], (Scope::Local, local, 1));
+		assert_eq!(paths(dir.path())[1].1, dir.path().join(".claude/settings.local.json"));
+	}
+
+	#[test]
 	fn two_files_of_a_scope_read_as_one_and_a_change_lands_where_the_setting_is() {
 		let dir = tempfile::tempdir().unwrap();
 		let (under, path) = (dir.path().join("opencode.json"), dir.path().join("opencode.jsonc"));
 		fs::write(&under, r#"{"model": "a/b", "share": "auto", "compaction": {"auto": true}}"#)
 			.unwrap();
 		fs::write(&path, "{\n\t// mine\n\t\"share\": \"manual\"\n}\n").unwrap();
-		let file = File { scope: Scope::User, path: path.clone(), under: Some(under.clone()) };
+		let file = File { scope: Scope::User, path: path.clone(), under: vec![under.clone()] };
 		let (values, error) = file.read();
 		assert!(error.is_none());
 		assert_eq!(values["model"], "a/b");
@@ -662,6 +1362,266 @@ mod tests {
 		);
 		set(&path, &["model"], None).unwrap();
 		assert_eq!(get(&read(&path).unwrap(), &["model"]), None);
+	}
+
+	#[test]
+	fn a_list_gains_and_loses_entries_and_keeps_how_the_others_are_written() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("settings.json");
+		let before = "{\n  \"permissions\": {\n    \"allow\": [\n      // tests\n      \"Bash(just \
+		              *)\", // ours\n      \"Read\"\n    ]\n  }\n}\n";
+		fs::write(&path, before).unwrap();
+		let allow = ["permissions", "allow"];
+		push(&path, &allow, &json!("Edit")).unwrap();
+		push(&path, &["permissions", "deny"], &json!("Read(.env)")).unwrap();
+		let text = fs::read_to_string(&path).unwrap();
+		assert!(text.contains("// tests") && text.contains("// ours"), "{text}");
+		let list = |key: &str| read(&path).unwrap()["permissions"][key].clone();
+		assert_eq!(list("allow"), json!(["Bash(just *)", "Read", "Edit"]));
+		take(&path, &allow, &json!("Read")).unwrap();
+		take(&path, &allow, &json!("not there")).unwrap();
+		take(&path, &["none", "allow"], &json!("Read")).unwrap();
+		assert_eq!(list("allow"), json!(["Bash(just *)", "Edit"]));
+		assert!(fs::read_to_string(&path).unwrap().contains("// tests"));
+		take(&path, &["permissions", "deny"], &json!("Read(.env)")).unwrap();
+		assert_eq!(list("deny"), Value::Null, "the last one takes the list along");
+
+		let path = dir.path().join("config.toml");
+		let before = "# mine\nroots = [\n\t\"/a\", # first\n\t\"/b\"\n]\nflat = [\"x\"]\n";
+		fs::write(&path, before).unwrap();
+		push(&path, &["roots"], &json!("/c")).unwrap();
+		push(&path, &["flat"], &json!("y")).unwrap();
+		push(&path, &["sandbox", "roots"], &json!("/d")).unwrap();
+		let text = fs::read_to_string(&path).unwrap();
+		assert!(text.contains("\t\"/b\",\n\t\"/c\"\n]\nflat = [\"x\", \"y\"]\n"), "{text}");
+		assert!(text.contains("# first") && text.contains("[sandbox]\nroots = [\"/d\"]"), "{text}");
+		take(&path, &["roots"], &json!("/a")).unwrap();
+		take(&path, &["sandbox", "roots"], &json!("/d")).unwrap();
+		assert_eq!(read(&path).unwrap()["roots"], json!(["/b", "/c"]));
+		assert_eq!(get(&read(&path).unwrap(), &["sandbox", "roots"]), None);
+	}
+
+	#[test]
+	fn an_entry_is_replaced_where_it_stands() {
+		let dir = tempfile::tempdir().unwrap();
+		let rule = |effect: &str| json!({"action": "bash", "resource": "git *", "effect": effect});
+		let path = dir.path().join("opencode.json");
+		let before = "{\n  \"permissions\": [\n    // mine\n    { \"action\": \"bash\", \
+		              \"resource\": \"git *\", \"effect\": \"ask\" },\n    { \"action\": \"edit\", \
+		              \"resource\": \"*\", \"effect\": \"allow\" }\n  ]\n}\n";
+		fs::write(&path, before).unwrap();
+		replace(&path, &["permissions"], 0, &rule("ask"), Some(&rule("allow"))).unwrap();
+		replace(&path, &["permissions"], 0, &rule("ask"), Some(&rule("deny"))).unwrap();
+		let text = fs::read_to_string(&path).unwrap();
+		assert!(text.contains("// mine"), "{text}");
+		let list = read(&path).unwrap()["permissions"].clone();
+		assert_eq!(list[0], rule("allow"));
+		assert_eq!((list[1]["action"].clone(), list.as_array().unwrap().len()), (json!("edit"), 2));
+
+		let path = dir.path().join("config.toml");
+		fs::write(&path, "roots = [\n\t\"/a\", # first\n\t\"/b\",\n]\n").unwrap();
+		replace(&path, &["roots"], 0, &json!("/a"), Some(&json!("/c"))).unwrap();
+		let text = fs::read_to_string(&path).unwrap();
+		assert_eq!(text, "roots = [\n\t\"/c\", # first\n\t\"/b\",\n]\n");
+	}
+
+	/// What becomes of `before` in a file called `name` by `change`.
+	fn changed(name: &str, before: &str, change: impl FnOnce(&Path)) -> String {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join(name);
+		fs::write(&path, before).unwrap();
+		change(&path);
+		fs::read_to_string(&path).unwrap()
+	}
+
+	#[test]
+	fn a_reset_in_toml_leaves_what_is_written_above() {
+		let reset = |before: &str, key: &[&str]| {
+			changed("c.toml", before, |path| set(path, key, None).unwrap())
+		};
+		let head = "# kept in ~/dotfiles\n\n# model = \"mini\"\n";
+		assert_eq!(
+			reset(&format!("{head}model = \"a\" # now\nx = 1\n"), &["model"]),
+			format!("{head}x = 1\n")
+		);
+		let last = "[features]\na = true\n# costly\nb = true\n\n[tools]\nx = 1\n";
+		assert_eq!(reset(last, &["features", "b"]), last.replace("b = true\n", ""));
+		let servers =
+			"x = 1\n\n# ---- servers ----\n\n[s.a]\nc = 1\n\n[s.a.env]\nK = \"v\"\n\n[s.b]\nc = 2\n";
+		assert_eq!(reset(servers, &["s", "a"]), "x = 1\n\n# ---- servers ----\n\n[s.b]\nc = 2\n");
+		assert_eq!(reset("t = { a = 1, b = 2 }\n", &["t", "a"]), "t = { b = 2 }\n");
+	}
+
+	#[test]
+	fn a_toml_file_keeps_its_heading_on_top_and_its_line_ends() {
+		let add = |before: &str| {
+			changed("c.toml", before, |path| set(path, &["model"], Some(&json!("b"))).unwrap())
+		};
+		assert_eq!(
+			add("# mine\n\n# on\n[f]\na = 1\n"),
+			"# mine\n\nmodel = \"b\"\n# on\n[f]\na = 1\n"
+		);
+		assert_eq!(add("# mine\n"), "# mine\nmodel = \"b\"\n");
+		let crlf =
+			"\u{feff}# mine\r\nmodel = \"a\" # now\r\n\r\n[f]\r\nt = \"\"\"\r\nx\r\n\"\"\"\r\n";
+		assert_eq!(add(crlf), crlf.replace("\"a\"", "\"b\""));
+	}
+
+	#[test]
+	fn a_comment_stays_beside_its_entry() {
+		let list = "l = [\n  \"/a\", # one\n  \"/b\", # two\n  \"/c\", # three\n]\n";
+		for (item, line) in
+			[("/a", "  \"/a\", # one\n"), ("/b", "  \"/b\", # two\n"), ("/c", "  \"/c\", # three\n")]
+		{
+			let after = changed("c.toml", list, |path| take(path, &["l"], &json!(item)).unwrap());
+			assert_eq!(after, list.replace(line, ""));
+		}
+		let add =
+			|before: &str| changed("c.toml", before, |path| push(path, &["l"], &json!("/d")).unwrap());
+		assert_eq!(add(list), list.replace(']', "  \"/d\",\n]"));
+		assert_eq!(add("l = [\n  \"/a\" # one\n]\n"), "l = [\n  \"/a\", # one\n  \"/d\"\n]\n");
+	}
+
+	#[test]
+	fn of_two_equal_rules_the_one_meant_changes_and_keeps_its_comments() {
+		let rule = |effect: &str| json!({"action": "shell", "resource": "git *", "effect": effect});
+		let line =
+			"    { \"action\": \"shell\", /* CI */ \"resource\": \"git *\", \"effect\": \"ask\" }";
+		let other = line.replace("git *", "*");
+		let before = format!("{{\n  \"p\": [\n{line},\n{other},\n{line}\n  ]\n}}\n");
+		let after = changed("c.jsonc", &before, |path| {
+			replace(path, &["p"], 2, &rule("ask"), Some(&rule("deny"))).unwrap();
+		});
+		assert_eq!(
+			after,
+			format!("{{\n  \"p\": [\n{line},\n{other},\n{}\n  ]\n}}\n", line.replace("ask", "deny"))
+		);
+	}
+
+	#[test]
+	fn a_reset_takes_the_sections_it_leaves_empty_along() {
+		let reset = |before: &str, key: &[&str]| {
+			changed("c.jsonc", before, |path| {
+				let file = File { scope: Scope::Project, path: path.to_owned(), under: Vec::new() };
+				file.set(key, None).unwrap();
+			})
+		};
+		let deep = r#"{"a": {"b": {"c": 1}}, "d": 1}"#;
+		assert_eq!(read_text(&reset(deep, &["a", "b", "c"])), json!({"d": 1}));
+		assert_eq!(read_text(&reset(deep, &["a", "b", "x"])), read_text(deep));
+		let more = r#"{"a": {"b": {"c": 1}, "d": 1}}"#;
+		assert_eq!(read_text(&reset(more, &["a", "b", "c"])), json!({"a": {"d": 1}}));
+		let told = "{\n  \"a\": {\n    // why\n    \"b\": 1\n  }\n}\n";
+		assert!(reset(told, &["a", "b"]).contains("// why"));
+		// So does the last entry of a list.
+		let list = r#"{"p": {"allow": ["x"]}}"#;
+		let after = changed("c.json", list, |path| {
+			let file = File { scope: Scope::Project, path: path.to_owned(), under: Vec::new() };
+			file.take(&["p", "allow"], 0, &json!("x")).unwrap();
+		});
+		assert_eq!(read_text(&after), json!({}));
+	}
+
+	/// What JSON `text` says.
+	fn read_text(text: &str) -> Value {
+		serde_json::from_str(text).unwrap()
+	}
+
+	#[test]
+	fn git_ignores_a_file_of_the_users_own_that_is_made_in_a_checkout() {
+		let dir = tempfile::tempdir().unwrap();
+		let root = fs::canonicalize(dir.path()).unwrap();
+		let git = |args: &[&str]| {
+			let run = Command::new("git").arg("-C").arg(&root).args(args).output();
+			let run = run.unwrap();
+			assert!(run.status.success(), "{run:?}");
+			String::from_utf8(run.stdout).unwrap()
+		};
+		git(&["init", "-q"]);
+		let own = root.join("sub/.claude/settings.local.json");
+		set(&own, &["env", "KEY"], Some(&json!("s"))).unwrap();
+		set(&root.join(".claude/settings.json"), &["model"], Some(&json!("a"))).unwrap();
+		assert_eq!(git(&["status", "--porcelain", "-uall"]), "?? .claude/settings.json\n");
+		let list = fs::read_to_string(root.join(".git/info/exclude")).unwrap();
+		assert!(list.ends_with("/sub/.claude/settings.local.json\n"), "{list}");
+		// Once is enough, and one on a list of the user's needs none.
+		fs::remove_file(&own).unwrap();
+		set(&own, &["model"], Some(&json!("a"))).unwrap();
+		assert_eq!(fs::read_to_string(root.join(".git/info/exclude")).unwrap(), list);
+	}
+
+	#[test]
+	fn of_a_key_given_twice_the_last_is_changed() {
+		let twice = r#"{"model": "a", "x": 1, "model": "b"}"#;
+		let after =
+			changed("c.json", twice, |path| set(path, &["model"], Some(&json!("c"))).unwrap());
+		assert_eq!(after, format!("{}\n", twice.replace("\"b\"", "\"c\"")));
+		let after = changed("c.json", twice, |path| set(path, &["model"], None).unwrap());
+		assert!(!after.contains("model"), "{after}");
+	}
+
+	#[test]
+	fn vibes_and_codexs_project_files_are_those_they_read() {
+		let dir = tempfile::tempdir().unwrap();
+		let home = fs::canonicalize(dir.path()).unwrap().join("home");
+		let work = home.join("work");
+		let (repo, sub, loose) = (work.join("api"), work.join("api/sub"), work.join("notes"));
+		for dir in [repo.join(".git"), sub.join(".codex"), repo.join(".codex"), loose.clone()] {
+			fs::create_dir_all(dir).unwrap();
+		}
+		for name in [".vibe/config.toml", ".codex/config.toml"] {
+			fs::create_dir_all(work.join(name).parent().unwrap()).unwrap();
+			fs::write(work.join(name), "").unwrap();
+		}
+		let var =
+			|key: &str| (key == "HOME" || key == "USERPROFILE").then(|| home.clone().into_os_string());
+		let project = |agent: &str, cwd: &Path| {
+			let mut files = files(agent, cwd, Env::new(&var)).into_iter();
+			files.find(|file| file.scope == Scope::Project).unwrap()
+		};
+		// Vibe reads the nearest alone, past the checkout's root.
+		assert_eq!(project("vibe", &repo).path, work.join(".vibe/config.toml"));
+		// Codex stays in the checkout, or without one in the folder.
+		assert_eq!(project("codex", &repo).path, repo.join(".codex/config.toml"));
+		assert_eq!(project("codex", &loose).path, loose.join(".codex/config.toml"));
+		for dir in [&repo, &sub] {
+			fs::write(dir.join(".codex/config.toml"), "").unwrap();
+		}
+		let file = project("codex", &sub);
+		assert_eq!(
+			(file.path, file.under),
+			(sub.join(".codex/config.toml"), vec![repo.join(".codex/config.toml")])
+		);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_link_to_a_file_not_there_yet_stays_and_a_read_only_file_is_not_written() {
+		use std::os::unix::fs::PermissionsExt as _;
+		let dir = tempfile::tempdir().unwrap();
+		let link = dir.path().join("settings.json");
+		std::os::unix::fs::symlink("dotfiles.json", &link).unwrap();
+		set(&link, &["model"], Some(&json!("a"))).unwrap();
+		assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+		let real = dir.path().join("dotfiles.json");
+		assert_eq!(read(&real).unwrap(), json!({"model": "a"}));
+		fs::set_permissions(&real, fs::Permissions::from_mode(0o444)).unwrap();
+		set(&link, &["model"], Some(&json!("b"))).unwrap_err();
+		assert_eq!(read(&real).unwrap(), json!({"model": "a"}));
+	}
+
+	#[test]
+	fn only_a_list_takes_an_entry() {
+		let dir = tempfile::tempdir().unwrap();
+		for (name, text) in [("a.json", r#"{"allow": "all"}"#), ("a.toml", "allow = \"all\"\n")] {
+			let path = dir.path().join(name);
+			fs::write(&path, text).unwrap();
+			for change in [push, take] {
+				let error = change(&path, &["allow"], &json!("x")).unwrap_err();
+				assert!(matches!(error, ConfigError::NoList { .. }), "{name}: {error}");
+			}
+			assert_eq!(fs::read_to_string(&path).unwrap(), text);
+		}
 	}
 
 	#[test]

@@ -1204,9 +1204,15 @@ pub struct PrefsSection {
 	/// Title.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub title: Option<String>,
+	/// A line about the whole section, under its title.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub hint:  Option<String>,
 	/// The page it belongs to (search results).
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub page:  Option<String>,
+	/// Kept in sight at the page's bottom edge while the page scrolls.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub pin:   Option<bool>,
 	/// The rows.
 	pub rows:  Vec<PrefsRow>,
 }
@@ -1220,6 +1226,10 @@ pub struct PrefsRow {
 	/// Label.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub label:         Option<String>,
+	/// The label is a name as code has it: in the code font, its case left
+	/// alone.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub mono:          Option<bool>,
 	/// A line under the label.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub hint:          Option<String>,

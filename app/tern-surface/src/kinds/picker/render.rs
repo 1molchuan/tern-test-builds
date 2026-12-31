@@ -418,7 +418,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 		view::elide(ui, cx.st, elided);
 	}
 	let focus = p.str("focus").unwrap_or("list");
-	for f in ["list", "scopes", "tabs", "strip", "preview"] {
+	for f in ["list", "scopes", "tabs", "strip", "toggles", "preview"] {
 		ui.toggle_class(dom.sheet, &format!("f-{f}"), f == focus);
 	}
 	let state = p.str("state").unwrap_or("ready");
@@ -837,15 +837,20 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 		});
 	}
 
-	// Strip, level.
+	// Strip, level and toggles.
 	if changed(&mut ps.drawn, "strip", get("strip")) {
 		draw_strip(ui, dom, p.obj("strip"), &mut ps.lists.strip);
 	}
-	if changed(&mut ps.drawn, "level", get("level"))
-		&& let Some(lv) = &mut ps.level
-	{
+	let level = changed(&mut ps.drawn, "level", get("level"));
+	let toggles = changed(&mut ps.drawn, "toggles", &json!([get("toggles"), get("toggle")]));
+	if let Some(lv) = ps.level.as_mut().filter(|_| level || toggles) {
 		let shown = lv.shown();
-		picker_level::draw(ui, lv, p.obj("level"));
+		if level {
+			picker_level::draw(ui, lv, p.obj("level"));
+		}
+		if toggles {
+			picker_level::draw_toggles(ui, lv, p.arr("toggles"), p.str("toggle"));
+		}
 		ps.reshaped |= shown != lv.shown() && !opened;
 	}
 	if opened || reanchored {
@@ -872,7 +877,9 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 	let total = p.count("total").map(|t| t as u64);
 	let count = match (state, total) {
 		("loading", _) => "…".to_owned(),
-		(_, Some(t)) if t != shown => format!("{} of {}", thousands(shown), thousands(t)),
+		(_, Some(t)) if t != shown => {
+			tr!("page.find_counter", number = thousands(shown), total = thousands(t))
+		},
 		_ => thousands(shown),
 	};
 	if ui.text_content(dom.count) != count {

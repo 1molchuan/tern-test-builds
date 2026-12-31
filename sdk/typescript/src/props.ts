@@ -1054,7 +1054,7 @@ export interface PickerProps {
    readonly cursor?: number;
    readonly placeholder?: string;
    readonly noun?: string;
-   readonly focus?: 'list' | 'scopes' | 'tabs' | 'strip' | 'preview' | (string & {});
+   readonly focus?: 'list' | 'scopes' | 'tabs' | 'strip' | 'toggles' | 'preview' | (string & {});
    readonly state?: 'ready' | 'loading' | 'error' | (string & {});
    readonly message?: Spans;
    readonly empty?: Spans;
@@ -1091,6 +1091,27 @@ export interface PickerProps {
       }[];
       readonly selected?: string;
    };
+   /** A stepped slider on a row above the action bar. */
+   readonly level?: {
+      readonly label: string;
+      readonly steps: readonly { readonly id: string; readonly label: string }[];
+      readonly value: string;
+      readonly detail?: string;
+      readonly icon?: IconName;
+      readonly keys?: readonly string[];
+      readonly disabled?: true | string;
+   };
+   /** Switches at the end of the `level` row; consecutive ones of one `set` are radio buttons. */
+   readonly toggles?: readonly {
+      readonly id: string;
+      readonly label: Spans;
+      readonly on?: boolean;
+      readonly icon?: IconName;
+      readonly set?: string;
+      readonly disabled?: true | string;
+   }[];
+   /** The toggle your keys are on while `focus` is `toggles`. */
+   readonly toggle?: string;
    readonly actions?: readonly PickerAction[];
 }
 
@@ -1605,6 +1626,7 @@ export type PrefsControl =
 export interface PrefsRow {
    readonly id: string;
    readonly label?: string;
+   readonly mono?: boolean;
    readonly hint?: string;
    readonly warning?: string;
    readonly disabled?: string;
@@ -1626,10 +1648,13 @@ export interface PrefsProps {
    }[];
    readonly page?: string;
    readonly lead?: string;
+   readonly labels?: 'written';
    readonly sections?: readonly {
       readonly id?: string;
       readonly title?: string;
+      readonly hint?: string;
       readonly page?: string;
+      readonly pin?: boolean;
       readonly rows: readonly PrefsRow[];
    }[];
    readonly query?: string;

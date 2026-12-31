@@ -93,6 +93,15 @@ pub fn find<'a>(
 	doc.children(node).find_map(|child| find(doc, child, test))
 }
 
+/// The model agent `pane`'s chat names in its composer or status bar: the
+/// first text of that chip, which can go on to its speed and the like.
+pub fn model(pane: &Pane) -> Option<String> {
+	let doc = chat(pane)?.doc();
+	let chip = doc.chat_model()?;
+	let name = find(doc, chip, &|node| node.kind() == Kind::Text);
+	Some(content(doc, name.unwrap_or(chip))).filter(|name| !name.is_empty())
+}
+
 /// The chat surface ([`Surface::chat`]) of agent `pane`, live or ended.
 pub fn chat(pane: &Pane) -> Option<&Surface> {
 	pane

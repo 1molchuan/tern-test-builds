@@ -518,6 +518,28 @@
 				}
 			}
 
+			/* what holds whatever row is picked goes under the slider, across the sheet */
+			.pk-toggles {
+				flex: 1 0 100%;
+				flex-wrap: wrap;
+				margin-left: 0;
+			}
+			.pk-tset {
+				flex: 1 1 auto;
+				border-radius: var(--ctl-r-touch);
+			}
+			.pk-toggle {
+				flex: 1 0 auto;
+				height: 40px;
+				padding: 0 12px;
+				border-radius: 6px;
+				font-size: 14px;
+				.ico {
+					width: 15px;
+					height: 15px;
+				}
+			}
+
 			/* the model sheet's footer: the session's thinking level */
 			.pk-think {
 				flex: none;

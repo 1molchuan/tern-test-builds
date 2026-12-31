@@ -1425,7 +1425,11 @@
 			}
 		}
 		.pk-level {
-			height: 38px;
+			min-height: 38px;
+			padding-block: 7px;
+		}
+		.pk-toggle {
+			height: 20px;
 		}
 		.pk-lv-track {
 			height: 24px;
@@ -2538,7 +2542,7 @@
 		box-shadow: inset 0 0 0 1px var(--l3);
 	}
 
-	/* ---------- level (`level`, picker_level.rs): one row at the sheet's foot, the label then a pill track whose fill runs to
+	/* ---------- level (`level`, picker_level.rs): a row at the sheet's foot, the label then a pill track whose fill runs to
 	   the value named in a dark chip in the middle behind the composer's thinking ring. The fill is a `flux()`
 	   shader heating up the ladder (`data-heat` 0–5): still gray, then sky, blue, violet and magenta with energy drifting
 	   faster and brighter, filaments and a breathing glow from 3, and fire with sparks on the top step. Its clock
@@ -2546,14 +2550,19 @@
 	.sf-picker .pk-level {
 		flex: none;
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 14px;
-		height: 44px;
-		padding: 0 14px 0 20px;
+		align-content: center;
+		gap: 8px 14px;
+		min-height: 44px;
+		padding: 8px 14px 8px 20px;
 		box-shadow: inset 0 1px 0 var(--l1);
 		user-select: none;
 		&.dis {
-			opacity: 0.5;
+			.pk-lv-l,
+			.pk-lv-track {
+				opacity: 0.5;
+			}
 			.pk-lv-track {
 				cursor: default;
 			}
@@ -2575,7 +2584,8 @@
 	}
 	.pk-lv-track {
 		position: relative;
-		flex: 1;
+		/* narrower than this the toggles go under it */
+		flex: 1 1 220px;
 		height: 26px;
 		border-radius: 999px;
 		background: var(--fill-2);
@@ -2723,6 +2733,70 @@
 		-stencil-text-duration: 280ms;
 		-stencil-text-offset: 0 6px;
 		-stencil-text-blur: 3px;
+	}
+}
+
+/* ---------- toggles (`toggles`, picker_toggles.rs) at the end of the level row: what holds whatever row is picked. One
+   set is a joined track, the one that is on a flat plate with its icon lit; a switch of its own has a track of its own */
+@scope (.sf-region, .sf-picker) {
+	.pk-toggles {
+		flex: none;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin-left: auto;
+	}
+	.pk-tset {
+		display: flex;
+		padding: 2px;
+		border-radius: var(--ctl-r);
+		background: var(--fill-2);
+	}
+	.pk-toggle {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 5px;
+		height: 22px;
+		padding: 0 9px;
+		border: 0;
+		border-radius: var(--ctl-r-sm);
+		background: none;
+		font: 500 12px var(--sans);
+		color: var(--t2);
+		white-space: nowrap;
+		transition:
+			background-color 0.15s var(--ease),
+			color 0.15s var(--ease);
+		.ic {
+			display: inline-flex;
+			color: var(--t3);
+		}
+		.ico {
+			width: 13px;
+			height: 13px;
+		}
+		&:hover {
+			color: var(--t1);
+			transition:
+				background-color 0s,
+				color 0s;
+		}
+		&.on {
+			color: var(--t1);
+			background: var(--fill-3);
+			.ic {
+				color: var(--accent-ink);
+			}
+		}
+		&.off {
+			opacity: 0.5;
+			cursor: default;
+		}
+	}
+	/* keyboard focus on the toggles, as on the strip */
+	.pk-sheet.f-toggles .pk-toggle.sel {
+		box-shadow: inset 0 0 0 1px var(--accent);
 	}
 }
 @keyframes pk-lv-clock {

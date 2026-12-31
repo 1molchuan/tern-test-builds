@@ -9,7 +9,7 @@
 //! [`FILE_MAX`] bytes, an agent its [`SESSIONS`] sessions used last.
 
 use std::{
-	collections::HashMap,
+	collections::{BTreeMap, HashMap},
 	fmt::Write as _,
 	fs,
 	io::{self, Write as _},
@@ -69,6 +69,11 @@ pub struct Choice {
 	/// Its thinking level's.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub effort: Option<String>,
+	/// What the user chose in the chat of the options that go with the model
+	/// (its speed, Claude Code's Ultracode), by id: the others go by the
+	/// agent's settings.
+	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+	pub with:   BTreeMap<String, String>,
 }
 
 /// A [`Choice`]'s line, told from a [`Record`]'s by its key.

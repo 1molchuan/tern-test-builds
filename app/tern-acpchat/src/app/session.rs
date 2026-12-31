@@ -12,12 +12,12 @@ use stencil_acp::{
 
 use super::{
 	App, Ui,
-	requests::{Cancel, Pending, Request},
+	requests::{Cancel, Pending, Request, Was},
 	rewind::Origin,
 };
 use crate::{
 	BranchFrom, Start,
-	config::{choices, select_of},
+	config::{choices, named, select_of},
 	ledger::Choice,
 	model::{Divider, Entry, Tone},
 	osc,
@@ -440,6 +440,8 @@ impl App {
 					| Pending::SetLegacyModel { .. }
 			)
 		});
+		self.session.owed.clear();
+		self.session.launched.clear();
 		self.drop_reading();
 		self.panels.forget_context();
 	}
@@ -1005,13 +1007,23 @@ impl App {
 		}
 		if !self.session.started {
 			self.session.started = true;
-			if let Some(model) = self.launch.model.clone() {
-				if self.valid_launch_selection(&model) {
-					self.apply_model(&model);
-				}
-			}
-			if let Some(effort) = self.launch.effort.clone() {
-				if self.valid_launch_selection(&effort) {
+			// What only the model asked for may have waits until it is set.
+			let later = if let Some(model) = self.launch.model.clone()
+				&& self.valid_launch_selection(&model)
+			{
+				self.apply_model(&model);
+				self.settling()
+			} else {
+				false
+			};
+			if let Some(effort) = self.launch.effort.clone()
+				&& self.valid_launch_selection(&effort)
+			{
+				let level = acp::SessionConfigOptionCategory::ThoughtLevel;
+				let config = &self.transcript.session.config;
+				if later && config_pick(config, &level, &effort).is_none() {
+					self.session.launched.push(("effort".to_owned(), effort));
+				} else {
 					self.apply_effort(&effort);
 				}
 			}
@@ -1024,7 +1036,12 @@ impl App {
 			}
 			for (id, value) in self.launch.options.clone() {
 				if self.valid_launch_selection(&id) && self.valid_launch_selection(&value) {
-					self.apply_option(&id, &value);
+					let config = &self.transcript.session.config;
+					if later && named(config, &id, &value).is_none() {
+						self.session.launched.push((id, value));
+					} else {
+						self.apply_option(&id, &value);
+					}
 				}
 			}
 			if let Some(text) = self.launch.prompt.take() {
@@ -1062,6 +1079,7 @@ impl App {
 			model: current(model).or_else(|| legacy.map(|m| m.current.clone())),
 			named,
 			effort: current(acp::SessionConfigOptionCategory::ThoughtLevel),
+			with: self.session.chosen.clone(),
 		}
 	}
 
@@ -1072,7 +1090,8 @@ impl App {
 			return;
 		};
 		let choice = self.running_on();
-		if choice == Choice::default() || self.opening_session() || self.settling() {
+		let settled = self.session.owed.is_empty() && !self.settling();
+		if choice == Choice::default() || self.opening_session() || !settled {
 			return;
 		}
 		if let Err(err) = self.session.ledger.choose(&session.0, choice) {
@@ -1080,10 +1099,11 @@ impl App {
 		}
 	}
 
-	/// Puts a session opened again back on the model and thinking level it was
-	/// left on: many agents bring it back on their default.
+	/// Puts a session opened again back on the model, thinking level and speed
+	/// it was left on: many agents bring it back on their default.
 	fn choose_again(&mut self) {
-		let Some(Choice { model, named, effort }) = self
+		self.session.chosen.clear();
+		let Some(Choice { model, named, effort, with }) = self
 			.session
 			.id
 			.as_ref()
@@ -1091,8 +1111,42 @@ impl App {
 		else {
 			return;
 		};
-		// The launch's own level goes after this.
-		let effort = effort.filter(|_| self.session.started || self.launch.effort.is_none());
+		// The launch's own level and options go after this.
+		let started = self.session.started;
+		let effort = effort.filter(|_| started || self.launch.effort.is_none());
+		let launched = &self.launch.options;
+		let ours = |id: &String| !started && launched.iter().any(|(own, _)| own == id);
+		self.session.chosen = with.clone();
+		self.session.owed = with.into_iter().filter(|(id, _)| !ours(id)).collect();
+		self.choose_model_again(model, named, effort);
+		self.pay_options();
+	}
+
+	/// Sets the options a session opened again was left with, and those of the
+	/// launch that waited for its model, once nothing they wait for is
+	/// unanswered. One of the former the agent no longer offers is let go.
+	pub(super) fn pay_options(&mut self) {
+		if self.settling() {
+			return;
+		}
+		for (id, value) in std::mem::take(&mut self.session.launched) {
+			self.apply_option(&id, &value);
+		}
+		for (id, value) in std::mem::take(&mut self.session.owed) {
+			let config = &self.transcript.session.config;
+			if let Some((id, value, false)) = named(config, &id, &value) {
+				self.set_config(id, value);
+			}
+		}
+	}
+
+	/// The model and level of [`Self::choose_again`].
+	fn choose_model_again(
+		&mut self,
+		model: Option<String>,
+		named: Option<String>,
+		effort: Option<String>,
+	) {
 		let config = &self.transcript.session.config;
 		let legacy = self.session.legacy.as_ref();
 		let offered = |saved: &str| {
@@ -1133,8 +1187,9 @@ impl App {
 
 	/// `--model`: the model option's value matching `model` by id, else by
 	/// name (case-insensitively), else the legacy model list's (for
-	/// Antigravity, also the one whose id the name spells).
-	pub(super) fn apply_model(&mut self, model: &str) {
+	/// Antigravity, also the one whose id the name spells). False, with a
+	/// notice, when the agent has none such.
+	pub(super) fn apply_model(&mut self, model: &str) -> bool {
 		let config = &self.transcript.session.config;
 		let agy = self.agy();
 		match config_pick(config, &acp::SessionConfigOptionCategory::Model, model) {
@@ -1160,14 +1215,16 @@ impl App {
 							model = model
 						),
 					);
+					return false;
 				},
 			},
 		}
+		true
 	}
 
 	/// `--effort`: the thought-level option's value matching `effort` by id,
-	/// else by name (case-insensitively).
-	pub(super) fn apply_effort(&mut self, effort: &str) {
+	/// else by name (case-insensitively). False, with a notice, without one.
+	pub(super) fn apply_effort(&mut self, effort: &str) -> bool {
 		let config = &self.transcript.session.config;
 		match config_pick(config, &acp::SessionConfigOptionCategory::ThoughtLevel, effort) {
 			Some((_, _, true)) => {},
@@ -1183,8 +1240,10 @@ impl App {
 						effort = effort
 					),
 				);
+				return false;
 			},
 		}
+		true
 	}
 
 	/// The mode for a chat whose user is another agent, when the agent has one.
@@ -1214,33 +1273,11 @@ impl App {
 	/// `--option ID=VALUE`: config option `id`, its value by id or name; the
 	/// thought level goes by `effort` and `reasoning` too.
 	fn apply_option(&mut self, id: &str, value: &str) {
-		let found = self
-			.transcript
-			.session
-			.config
-			.iter()
-			.find(|o| o.id.0.eq_ignore_ascii_case(id));
-		let picked = found.and_then(|option| {
-			let value = match &option.kind {
-				acp::SessionConfigKind::Select(select) => {
-					let all = choices(select);
-					let hit = all.iter().find(|o| &*o.value.0 == value).or_else(|| {
-						all.iter().find(|o| {
-							o.value.0.eq_ignore_ascii_case(value) || o.name.eq_ignore_ascii_case(value)
-						})
-					})?;
-					acp::SessionConfigOptionValue::value_id(hit.value.clone())
-				},
-				acp::SessionConfigKind::Boolean(_) => {
-					acp::SessionConfigOptionValue::Boolean { value: value.parse().ok()? }
-				},
-				_ => return None,
-			};
-			Some((option.id.clone(), value))
-		});
-		match picked {
-			Some((id, value)) => self.set_config(id, value),
-			None if found.is_none() && matches!(id, "effort" | "reasoning") => {
+		let config = &self.transcript.session.config;
+		let has = config.iter().any(|o| o.id.0.eq_ignore_ascii_case(id));
+		match named(config, id, value) {
+			Some((id, value, _)) => self.set_config(id, value),
+			None if !has && matches!(id, "effort" | "reasoning") => {
 				self.apply_effort(value);
 			},
 			None => {
@@ -1287,7 +1324,8 @@ impl App {
 	}
 
 	/// `--mode`: a session mode by id or name, else the mode option's value.
-	pub(super) fn apply_mode(&mut self, mode: &str) {
+	/// False, with a notice, without one.
+	pub(super) fn apply_mode(&mut self, mode: &str) -> bool {
 		let by_mode = self.session.modes.as_ref().and_then(|m| {
 			m.available_modes
 				.iter()
@@ -1300,20 +1338,21 @@ impl App {
 				.map(|x| x.id.clone())
 		});
 		if let Some(id) = by_mode {
-			return self.set_mode(id);
+			self.set_mode(id);
+			return true;
 		}
 		let config = &self.transcript.session.config;
-		match config_pick(config, &acp::SessionConfigOptionCategory::Mode, mode) {
-			Some((id, value, _)) => {
-				self.set_config(id, acp::SessionConfigOptionValue::value_id(value));
-			},
-			None => {
-				self.transcript.notice(
-					Tone::Warning,
-					stencil_i18n::tr!("app_session.has_no_mode_named", agent = self.name(), mode = mode),
-				);
-			},
+		if let Some((id, value, _)) =
+			config_pick(config, &acp::SessionConfigOptionCategory::Mode, mode)
+		{
+			self.set_config(id, acp::SessionConfigOptionValue::value_id(value));
+			return true;
 		}
+		self.transcript.notice(
+			Tone::Warning,
+			stencil_i18n::tr!("app_session.has_no_mode_named", agent = self.name(), mode = mode),
+		);
+		false
 	}
 
 	/// `session/set_mode`.
@@ -1347,35 +1386,28 @@ impl App {
 		let Some(session) = self.session.id.clone() else {
 			return;
 		};
+		// What it was left at counts no more.
+		self.session.owed.retain(|(owed, _)| *owed != *id.0);
 		// Shown at once; the answer carries the whole set.
-		for option in &mut self.transcript.session.config {
-			if option.id != id {
-				continue;
-			}
-			if option.category == Some(acp::SessionConfigOptionCategory::Model) {
-				self.panels.forget_context();
-			}
-			match (&mut option.kind, &value) {
-				(
-					acp::SessionConfigKind::Select(s),
-					acp::SessionConfigOptionValue::ValueId { value },
-				) => {
-					s.current_value = value.clone();
-				},
-				(
-					acp::SessionConfigKind::Boolean(b),
-					acp::SessionConfigOptionValue::Boolean { value },
-				) => {
-					b.current_value = *value;
-				},
-				_ => {},
-			}
+		let config = &mut self.transcript.session.config;
+		let option = config.iter().find(|option| option.id == id);
+		let chosen = self.session.chosen.get(&*id.0).cloned();
+		if let Some(kept) = option.and_then(|option| crate::config::kept(option, &value)) {
+			self.session.chosen.insert(id.to_string(), kept);
 		}
+		let before =
+			option
+				.and_then(crate::config::value)
+				.map(|value| Was { id: id.clone(), value, chosen });
+		if option.is_some_and(|o| o.category == Some(acp::SessionConfigOptionCategory::Model)) {
+			self.panels.forget_context();
+		}
+		crate::config::show(config, &id, &value);
 		let request = acp::SetSessionConfigOptionRequest::new(session, id, value);
 		self.request(
 			acp::AGENT_METHOD_NAMES.session_set_config_option,
 			&request,
-			Pending::SetConfig { effort },
+			Pending::SetConfig { effort, before },
 		);
 	}
 }

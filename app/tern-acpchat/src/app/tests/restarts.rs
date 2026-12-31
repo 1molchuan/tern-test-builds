@@ -6,6 +6,7 @@ use super::*;
 use crate::{
 	BranchFrom, Start,
 	carry::{Said, Speaker},
+	config::named,
 	ledger::Choice,
 	overlay::Effect,
 };
@@ -46,7 +47,13 @@ impl Chat {
 	}
 
 	fn created(&mut self, id: &str) {
-		self.reply(is_new, Ok(json!({"sessionId": id})));
+		self.created_on(id, json!({}));
+	}
+
+	/// Session `id` opens on `config`, an answer's `configOptions`.
+	fn created_on(&mut self, id: &str, mut config: Value) {
+		config["sessionId"] = json!(id);
+		self.reply(is_new, Ok(config));
 	}
 
 	/// `act` stops the agent; the one started in its place initializes.
@@ -322,6 +329,194 @@ fn woken(model: &str, level: &str, launched: impl FnOnce(&mut Launch)) -> Chat {
 	chat
 }
 
+/// A model option at `model` and, on Fable, a speed; Ultracode on every one.
+fn claude_on(model: &str, fast: bool, ultracode: bool) -> Value {
+	let mut options = json!([
+		{"id": "model", "name": "Model", "category": "model", "type": "select",
+			"currentValue": model, "options": [
+				{"value": "opus", "name": "Opus"}, {"value": "fable", "name": "Fable"}]},
+		{"id": "ultracode", "name": "Ultracode", "category": "model_config", "type": "boolean",
+			"currentValue": ultracode},
+	]);
+	if model == "fable" {
+		options
+			.as_array_mut()
+			.expect("a list")
+			.push(json!({"id": "fast", "name": "Fast mode",
+			"category": "speed", "type": "boolean", "currentValue": fast}));
+	}
+	json!({"configOptions": options})
+}
+
+/// A chat about to open session `s1`, left on Fable with its speed and
+/// Ultracode turned on by the user.
+fn left_fast() -> Chat {
+	let mut chat = Chat::opening();
+	let on = |id: &str| (id.to_owned(), "true".to_owned());
+	let choice = Choice {
+		model: Some("fable".into()),
+		with: [on("fast"), on("ultracode")].into(),
+		..Choice::default()
+	};
+	let ledger = &chat.app.session.ledger;
+	ledger.choose("s1", choice).expect("written");
+	chat.app.launch.start = Start::Resume("s1".into());
+	chat
+}
+
+#[test]
+fn a_session_opened_again_has_its_speed_and_ultracode_back_after_its_model() {
+	let mut chat = left_fast();
+	chat.initialize(open_code());
+	chat.reply(is_load, Ok(claude_on("opus", false, false)));
+	// Fast mode is Fable's: it waits for the model.
+	assert_eq!(set(&chat, 1), [(json!("model"), json!("fable"))]);
+	chat.reply(is_set, Ok(claude_on("fable", false, false)));
+	assert_eq!(set(&chat, 3)[1..], [
+		(json!("fast"), json!(true)),
+		(json!("ultracode"), json!(true))
+	]);
+	// What is still owed is not lost to what the agent says meanwhile.
+	assert_eq!(chat.app.session.ledger.choice("s1").expect("kept").with["fast"], "true");
+	for id in chat.app.requests.ids(is_set) {
+		let result = Ok(claude_on("fable", true, true));
+		chat.app.event(&mut chat.ui, Event::Answer { id, result });
+	}
+	assert_eq!(set(&chat, 3).len(), 3);
+}
+
+#[test]
+fn a_restart_goes_by_the_agents_settings_in_what_the_user_did_not_choose() {
+	let mut chat = Chat::opening();
+	chat.app.launch.start = Start::Resume("s1".into());
+	chat.initialize(open_code());
+	chat.reply(is_load, Ok(claude_on("fable", false, false)));
+	chat.app.local(&mut chat.ui, "fast", "on");
+	chat.reply(is_set, Ok(claude_on("fable", true, false)));
+	// Ultracode was turned on in the agent's settings meanwhile, and the
+	// session comes back at the speed they say.
+	chat.restarts(Chat::exits);
+	chat.reply(is_load, Ok(claude_on("fable", false, true)));
+	assert_eq!(set(&chat, 1), [(json!("fast"), json!(true))]);
+	let ultracode = named(&chat.app.transcript.session.config, "ultracode", "true");
+	assert!(ultracode.is_some_and(|(_, _, on)| on));
+}
+
+#[test]
+fn what_the_user_sets_while_a_session_opens_outdoes_what_it_was_left_with() {
+	let mut chat = left_fast();
+	chat.initialize(open_code());
+	chat.reply(is_load, Ok(claude_on("opus", false, true)));
+	assert_eq!(set(&chat, 1), [(json!("model"), json!("fable"))]);
+	chat.app.local(&mut chat.ui, "ultracode", "off");
+	let ids = chat.app.requests.ids(is_set);
+	for id in ids {
+		let result = Ok(claude_on("fable", false, false));
+		chat.app.event(&mut chat.ui, Event::Answer { id, result });
+	}
+	assert_eq!(set(&chat, 3)[1..], [
+		(json!("ultracode"), json!(false)),
+		(json!("fast"), json!(true))
+	]);
+}
+
+#[test]
+fn a_launch_option_of_the_model_asked_for_waits_for_it() {
+	let launched = |options: &[(&str, &str)]| {
+		let mut chat = Chat::opening();
+		chat.app.launch.model = Some("fable".into());
+		chat.app.launch.options = options
+			.iter()
+			.map(|(id, value)| ((*id).into(), (*value).into()))
+			.collect();
+		chat.app.launch.prompt = Some("go on".into());
+		chat.initialize(open_code());
+		chat.created_on("s1", claude_on("opus", false, false));
+		assert_eq!(set(&chat, 1), [(json!("model"), json!("fable"))]);
+		chat.reply(is_set, Ok(claude_on("fable", false, false)));
+		chat
+	};
+	let warned = |chat: &Chat| {
+		let mut items = chat.app.transcript.items().iter();
+		items.any(|item| matches!(item.entry, Entry::Notice { tone: Tone::Warning, .. }))
+	};
+	let mut chat = launched(&[("fast", "true")]);
+	assert_eq!(set(&chat, 2)[1..], [(json!("fast"), json!(true))]);
+	assert_eq!(chat.queued(), ["go on"], "it waits for that too");
+	chat.reply(is_set, Ok(claude_on("fable", true, false)));
+	assert_eq!(chat.prompted(1), ["go on"]);
+	assert!(!warned(&chat));
+	let chat = launched(&[("warp", "true")]);
+	assert!(warned(&chat), "the model has it neither");
+	assert_eq!(chat.prompted(1), ["go on"]);
+}
+
+#[test]
+fn changes_refused_one_after_another_leave_an_option_where_it_was() {
+	let mut chat = Chat::opening();
+	chat.app.launch.start = Start::Resume("s1".into());
+	chat.initialize(open_code());
+	chat.reply(is_load, Ok(claude_on("fable", false, false)));
+	let fast = |chat: &Chat| {
+		let config = &chat.app.transcript.session.config;
+		named(config, "fast", "true").expect("Fable has it").2
+	};
+	let refuse = |chat: &mut Chat| {
+		let id = chat
+			.app
+			.requests
+			.ids(is_set)
+			.into_iter()
+			.min()
+			.expect("asked");
+		let request = chat.app.requests.answered(id).expect("in flight");
+		let refused = Err(RpcError::new(RpcError::INVALID_PARAMS, "no"));
+		chat.app.answer(&mut chat.ui, request, refused);
+	};
+	for turn in ["on", "off", "on"] {
+		chat.app.local(&mut chat.ui, "fast", turn);
+	}
+	assert!(fast(&chat));
+	refuse(&mut chat);
+	refuse(&mut chat);
+	assert!(fast(&chat), "the last one is still out");
+	refuse(&mut chat);
+	assert!(!fast(&chat) && chat.app.session.chosen.is_empty());
+
+	// One the agent took is where the next goes back to.
+	chat.app.local(&mut chat.ui, "fast", "on");
+	chat.reply(is_set, Ok(claude_on("fable", true, false)));
+	chat.app.local(&mut chat.ui, "fast", "off");
+	refuse(&mut chat);
+	assert!(fast(&chat));
+	assert_eq!(chat.app.session.chosen["fast"], "true");
+}
+
+#[test]
+fn a_session_opened_again_lets_go_of_an_option_it_no_longer_has() {
+	let mut chat = Chat::opening();
+	let with = [("fast".to_owned(), "true".to_owned())].into();
+	let choice = Choice { model: Some("opus".into()), with, ..Choice::default() };
+	chat
+		.app
+		.session
+		.ledger
+		.choose("s1", choice)
+		.expect("written");
+	chat.app.launch.start = Start::Resume("s1".into());
+	chat.initialize(open_code());
+	chat.reply(is_load, Ok(claude_on("opus", false, false)));
+	assert!(set(&chat, 0).is_empty() && chat.app.session.owed.is_empty());
+	assert!(
+		chat
+			.app
+			.transcript
+			.items()
+			.iter()
+			.all(|item| { !matches!(&item.entry, Entry::Notice { .. }) })
+	);
+}
+
 #[test]
 fn a_session_opened_again_goes_on_with_the_model_it_was_left_on() {
 	// What the user picks is kept once the agent agreed to all of it.
@@ -412,7 +607,7 @@ fn a_model_listed_under_another_id_when_its_session_opens_again_is_found_by_its_
 	let left_on = |id: &str, name: Option<&str>| {
 		let mut chat = Chat::opening();
 		let choice =
-			Choice { model: Some(id.to_owned()), named: name.map(str::to_owned), effort: None };
+			Choice { model: Some(id.to_owned()), named: name.map(str::to_owned), ..Choice::default() };
 		chat
 			.app
 			.session

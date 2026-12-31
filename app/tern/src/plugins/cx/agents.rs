@@ -21,7 +21,7 @@ use super::{Caller, Shared, app_id, borrow, lua_id, resolve_spec};
 use crate::{
 	plugins::ops::agents::{
 		self as ops, AgentScope, agents, chat, content, ends_turn, exited, last_answer, last_reply,
-		pane_info, text,
+		model, pane_info, text,
 	},
 	session::{Pane, shell_events::SessionHandle},
 	view::Tern,
@@ -218,13 +218,6 @@ pub fn state(pane: &Pane) -> &'static str {
 	} else {
 		"idle"
 	}
-}
-
-/// The model agent `pane`'s chat shows (its composer's or status bar's
-/// model chip), as it reads there.
-pub fn model(pane: &Pane) -> Option<String> {
-	let doc = chat(pane)?.doc();
-	doc.chat_model().map(|node| content(doc, node))
 }
 
 /// How many messages a transcript holds unless asked otherwise.
@@ -934,6 +927,15 @@ mod tests {
 			None
 		);
 		assert_eq!(update(json!([["set", "k", {"composerPart": null}]])).as_deref(), Some("dock"));
+		// What the chip says after the model's name is none of it.
+		let chip = json!({"id": "chip", "k": "row", "p": {"composerPart": "model"}, "c": [
+			{"id": "glyph", "k": "icon", "p": {"name": "model"}},
+			{"id": "name", "k": "text", "p": {"text": "Fable 5.2"}},
+			{"id": "dot", "k": "text", "p": {"text": "·"}},
+			{"id": "mode", "k": "text", "p": {"text": "Ultracode"}},
+		]});
+		let ops = json!([["del", "k"], ["add", "chip", "dock", null, chip]]);
+		assert_eq!(update(ops).as_deref(), Some("Fable 5.2"));
 	}
 
 	#[test]

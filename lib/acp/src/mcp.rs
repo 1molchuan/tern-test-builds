@@ -27,6 +27,9 @@ pub enum McpError {
 	/// There is one of this name.
 	#[error("{}", stencil_i18n::tr!("mcp.taken", name = _0.as_str()))]
 	Taken(String),
+	/// This file turns it off, for others too.
+	#[error("{}", stencil_i18n::tr!("mcp.elsewhere", path = _0.display().to_string()))]
+	Elsewhere(PathBuf),
 	/// The file couldn't be read or changed.
 	#[error(transparent)]
 	Config(#[from] ConfigError),
@@ -43,6 +46,17 @@ enum Style {
 	Vibe,
 }
 
+/// A list of the servers turned off, for an agent that keeps such.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Off {
+	/// Its file.
+	path: PathBuf,
+	/// Where in it.
+	at:   Vec<String>,
+	/// It speaks for the user alone, and here alone.
+	own:  bool,
+}
+
 /// A file with servers in it, there or not.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Source {
@@ -55,9 +69,9 @@ pub struct Source {
 	style:     Style,
 	/// Where in it the servers are.
 	at:        Vec<String>,
-	/// The list of the servers turned off, for an agent that keeps one: its
-	/// file and where in it.
-	off:       Option<(PathBuf, Vec<String>)>,
+	/// The lists of those turned off; a server is on when it is on none, and
+	/// turned off on the first.
+	off:       Vec<Off>,
 }
 
 /// What a server is.
@@ -114,16 +128,15 @@ pub fn sources(agent: &str, cwd: &Path, env: Env<'_>) -> Vec<Source> {
 		plain: true,
 		style,
 		at: owned(at),
-		off: None,
+		off: Vec::new(),
 	};
 	let configured = |style, at: &[&str]| -> Vec<Source> {
 		config::files(agent, cwd, env)
 			.into_iter()
 			.flat_map(|file| {
 				let scope = file.scope;
-				[Some(file.path), file.under]
-					.into_iter()
-					.flatten()
+				std::iter::once(file.path)
+					.chain(file.under.into_iter().rev())
 					.map(move |path| source(scope, path, style, at))
 			})
 			.collect()
@@ -141,10 +154,17 @@ pub fn sources(agent: &str, cwd: &Path, env: Env<'_>) -> Vec<Source> {
 				Style::Claude,
 				&["mcpServers"],
 			);
-			shared.off = config::files(agent, cwd, env)
-				.into_iter()
-				.find(|file| file.scope == Scope::Local)
-				.map(|file| (file.path, owned(&["disabledMcpjsonServers"])));
+			let mut files = config::files(agent, cwd, env);
+			files.sort_by_key(|file| file.scope != Scope::Local);
+			let lists = files.into_iter().flat_map(|file| {
+				let paths = std::iter::once(file.path).chain(file.under);
+				paths.map(move |path| Off {
+					path,
+					at: owned(&["disabledMcpjsonServers"]),
+					own: file.scope == Scope::Local,
+				})
+			});
+			shared.off = lists.collect();
 			found.push(shared);
 			// It knows a project by its checkout's path; which one it takes for
 			// a linked worktree is its own affair.
@@ -156,8 +176,8 @@ pub fn sources(agent: &str, cwd: &Path, env: Env<'_>) -> Vec<Source> {
 				let at = ["projects", root, "mcpServers"];
 				found.push(source(Scope::Local, state.clone(), Style::Claude, &at));
 				for source in found.iter_mut().filter(|source| source.path == state) {
-					let off = owned(&["projects", root, "disabledMcpServers"]);
-					source.off = Some((state.clone(), off));
+					let at = owned(&["projects", root, "disabledMcpServers"]);
+					source.off = vec![Off { path: state.clone(), at, own: true }];
 				}
 			}
 			for source in &mut found {
@@ -177,7 +197,8 @@ pub fn sources(agent: &str, cwd: &Path, env: Env<'_>) -> Vec<Source> {
 				found.push(source(Scope::Project, own, Style::Copilot, at));
 			}
 			for source in &mut found {
-				source.off = Some((dir.join("settings.json"), owned(&["disabledMcpServers"])));
+				let at = owned(&["disabledMcpServers"]);
+				source.off = vec![Off { path: dir.join("settings.json"), at, own: true }];
 			}
 			found
 		},
@@ -258,12 +279,15 @@ impl Server {
 }
 
 impl Source {
-	/// The names on the list of servers turned off.
-	fn listed(&self) -> Result<Vec<String>, ConfigError> {
-		match &self.off {
-			Some((path, at)) => Ok(texts(config::get(&config::read(path)?, &borrowed(at)))),
-			None => Ok(Vec::new()),
-		}
+	/// The names on each list of servers turned off.
+	fn listed(&self) -> Result<Vec<(&Off, Vec<String>)>, ConfigError> {
+		let lists = self.off.iter();
+		lists
+			.map(|off| {
+				let values = config::read(&off.path)?;
+				Ok((off, texts(config::get(&values, &borrowed(&off.at)))))
+			})
+			.collect()
 	}
 
 	/// The servers in it.
@@ -307,31 +331,61 @@ impl Source {
 		}
 		let off = self.listed()?;
 		for server in &mut servers {
-			server.on &= !off.contains(&server.name);
+			server.on &= !off.iter().any(|(_, names)| names.contains(&server.name));
 		}
 		Ok(servers)
 	}
 
 	/// Whether [`Self::turn`] can turn its servers on and off.
 	pub const fn turns(&self) -> bool {
-		!matches!(self.style, Style::Claude) || self.off.is_some()
+		!matches!(self.style, Style::Claude) || !self.off.is_empty()
+	}
+
+	/// `server` as the file has it now: another program may have moved it in
+	/// a list since it was read.
+	fn now(&self, server: &Server) -> Result<Option<Server>, ConfigError> {
+		let servers = self.servers()?;
+		let same = |s: &&Server| s.name == server.name && s.at == server.at;
+		let found = servers.iter().find(same);
+		let found = found.or_else(|| servers.iter().find(|s| s.name == server.name));
+		Ok(found.cloned())
+	}
+
+	/// Takes `server` off the user's own lists of those turned off.
+	fn unlist(&self, server: &Server) -> Result<(), ConfigError> {
+		let name = Value::from(server.name.as_str());
+		for (off, names) in self.listed()?.into_iter().filter(|(off, _)| off.own) {
+			let times = names.iter().filter(|listed| **listed == server.name);
+			times
+				.into_iter()
+				.try_for_each(|_| config::take(&off.path, &borrowed(&off.at), &name))?;
+		}
+		Ok(())
 	}
 
 	/// Turns `server` on or off.
 	///
 	/// # Errors
 	///
-	/// The file can't be read or changed.
+	/// The file can't be read or changed, or another turns it off, for others
+	/// than this user or beyond this project.
 	pub fn turn(&self, server: &Server, on: bool) -> Result<(), McpError> {
-		if let Some((path, at)) = &self.off {
-			let mut names = self.listed()?;
-			names.retain(|name| *name != server.name);
-			if !on {
-				names.push(server.name.clone());
-			}
-			let names = (!names.is_empty()).then(|| Value::from(names));
-			return Ok(config::set(path, &borrowed(at), names.as_ref())?);
+		if let Some(first) = self.off.first() {
+			let mut lists = self.listed()?.into_iter();
+			let listed = lists.find(|(off, names)| names.contains(&server.name) && (!on || !off.own));
+			return match listed {
+				Some((off, _)) if on => Err(McpError::Elsewhere(off.path.clone())),
+				None if on => Ok(self.unlist(server)?),
+				Some(_) => Ok(()),
+				None => {
+					let name = Value::from(server.name.as_str());
+					Ok(config::push(&first.path, &borrowed(&first.at), &name)?)
+				},
+			};
 		}
+		let Some(server) = &self.now(server)? else {
+			return Ok(());
+		};
 		// What an agent's older or newer format calls it, if it is there.
 		let old = server.at.len() == 2 && self.style == Style::OpenCode;
 		let (key, value) = if self.style == Style::Codex || old {
@@ -352,12 +406,11 @@ impl Source {
 	///
 	/// The file can't be read or changed.
 	pub fn remove(&self, server: &Server) -> Result<(), McpError> {
-		config::set(&self.path, &borrowed(&server.at), None)?;
-		// One added under the name later isn't off from the start.
-		if self.off.is_some() && !server.on {
-			self.turn(server, true)?;
+		if let Some(now) = self.now(server)? {
+			config::set(&self.path, &borrowed(&now.at), None)?;
 		}
-		Ok(())
+		// One added under the name later isn't off from the start.
+		Ok(self.unlist(server)?)
 	}
 
 	/// Writes `new` to the file.
@@ -528,13 +581,18 @@ mod tests {
 
 	/// The sources of `agent` with a home and a checkout under `root`.
 	fn at(agent: &str, root: &Path) -> Vec<Source> {
+		in_folder(agent, root, "")
+	}
+
+	/// [`at`] for a session in folder `sub` of the checkout.
+	fn in_folder(agent: &str, root: &Path, sub: &str) -> Vec<Source> {
 		let (home, repo) = (root.join("home"), root.join("repo"));
 		fs::create_dir_all(repo.join(".git")).unwrap();
 		fs::create_dir_all(&home).unwrap();
 		let var = |key: &str| {
 			matches!(key, "HOME" | "USERPROFILE").then(|| OsString::from(home.as_os_str()))
 		};
-		sources(agent, &repo, Env::new(&var))
+		sources(agent, &repo.join(sub), Env::new(&var))
 	}
 
 	fn names(source: &Source) -> Vec<(String, bool)> {
@@ -631,6 +689,50 @@ mod tests {
 		source.turn(&server, false).unwrap();
 		assert_eq!(config::read(&source.path).unwrap()["mcp"]["old"]["enabled"], false);
 		assert_eq!(names(&source), [("old".into(), false)]);
+	}
+
+	#[test]
+	fn a_shared_server_claude_code_was_told_to_refuse_anywhere_is_off() {
+		let root = tempfile::tempdir().unwrap();
+		let cwd = root.path().join("repo/sub");
+		let shared = || {
+			let mut sources = in_folder("claude", root.path(), "sub").into_iter();
+			let found = sources.find(|source| source.scope == Scope::Project);
+			found.unwrap()
+		};
+		shared().add(&New::parse("docs npx b").unwrap()).unwrap();
+		// Where an older version kept the user's own.
+		let refuse = ["disabledMcpjsonServers"];
+		config::push(&cwd.join(".claude/settings.local.json"), &refuse, &json!("docs")).unwrap();
+		let source = shared();
+		assert_eq!(names(&source), [("docs".into(), false)]);
+		source.turn(&source.servers().unwrap()[0], true).unwrap();
+		assert_eq!(names(&source), [("docs".into(), true)]);
+		// What a file of all who work here says is not undone in passing.
+		let theirs = cwd.join(".claude/settings.json");
+		config::push(&theirs, &refuse, &json!("docs")).unwrap();
+		let docs = source.servers().unwrap().remove(0);
+		assert!(!docs.on);
+		let refused = source.turn(&docs, true).unwrap_err();
+		assert!(matches!(refused, McpError::Elsewhere(path) if path == theirs));
+		source.remove(&docs).unwrap();
+		assert_eq!(config::read(&theirs).unwrap()["disabledMcpjsonServers"], json!(["docs"]));
+	}
+
+	#[test]
+	fn a_server_of_a_list_is_found_again_after_the_file_changed() {
+		let root = tempfile::tempdir().unwrap();
+		let source = at("vibe", root.path()).remove(0);
+		for text in ["old npx a", "docs npx b", "tickets npx c"] {
+			source.add(&New::parse(text).unwrap()).unwrap();
+		}
+		let shown = source.servers().unwrap();
+		source.remove(&shown[0]).unwrap();
+		source.turn(&shown[1], false).unwrap();
+		assert_eq!(names(&source), [("docs".into(), false), ("tickets".into(), true)]);
+		source.remove(&shown[1]).unwrap();
+		source.remove(&shown[1]).unwrap();
+		assert_eq!(names(&source), [("tickets".into(), true)]);
 	}
 
 	#[test]
