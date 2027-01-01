@@ -193,16 +193,6 @@ en = "Stage every change"
 zh-Hans = "暂存全部更改"
 zh-Hant = "暫存全部變更"
 
-[git.paths]
-en = "Path"
-zh-Hans = "路径"
-zh-Hant = "路徑"
-
-[git.tree]
-en = "Tree"
-zh-Hans = "目录树"
-zh-Hant = "目錄樹"
-
 [git.nothing_staged]
 en = "Nothing staged yet"
 zh-Hans = "还没有暂存的更改"
@@ -304,9 +294,9 @@ zh-Hans = "再按一次，丢弃这个区块"
 zh-Hant = "再按一次，捨棄這個區塊"
 
 [git.hunks_to_discard]
-en = "Switch to Hunks (4) to discard part of a file"
-zh-Hans = "切换到区块视图（4）可丢弃部分更改"
-zh-Hant = "切換到區塊檢視（4）可捨棄部分變更"
+en = "Click lines to pick them, or switch to Hunks (4), to discard part of a file"
+zh-Hans = "点选几行，或切换到区块视图（4），可丢弃部分更改"
+zh-Hant = "點選幾行，或切換到區塊檢視（4），可捨棄部分變更"
 
 [git.no_agent]
 en = "{agent} isn't connected"
@@ -433,11 +423,6 @@ en = "Close"
 zh-Hans = "关闭"
 zh-Hant = "關閉"
 
-[git.changes]
-en = "{count, plural, one {{count} change} other {{count} changes}}"
-zh-Hans = "{count, plural, other {{count} 个更改}}"
-zh-Hant = "{count, plural, other {{count} 個變更}}"
-
 [git.files]
 en = "{count, plural, one {{count} file} other {{count} files}}"
 zh-Hans = "{count, plural, other {{count} 个文件}}"
@@ -452,3 +437,288 @@ zh-Hant = "{count, plural, other {還有 {count} 個區塊，切換到行內檢�
 en = "{count, plural, one {Press ⌫ again to discard the changes to {count} file} other {Press ⌫ again to discard the changes to {count} files}}"
 zh-Hans = "{count, plural, other {再按一次 ⌫，丢弃 {count} 个文件的更改}}"
 zh-Hant = "{count, plural, other {再按一次 ⌫，捨棄 {count} 個檔案的變更}}"
+
+[git.changes]
+en = "Changes"
+zh-Hans = "更改"
+zh-Hant = "變更"
+
+[git.commits]
+en = "Commits"
+zh-Hans = "提交"
+zh-Hant = "提交"
+
+[git.pull]
+en = "Pull"
+zh-Hans = "拉取"
+zh-Hant = "拉取"
+
+[git.pull_really]
+en = "Pull anyway"
+zh-Hans = "仍要拉取"
+zh-Hant = "仍要拉取"
+
+[git.pull_about]
+en = "Take in the commits of {upstream}"
+zh-Hans = "合入 {upstream} 的提交"
+zh-Hant = "合入 {upstream} 的提交"
+
+[git.pull_again]
+en = "{agent} is working in these files. Press again to pull anyway"
+zh-Hans = "{agent} 正在改这些文件。再按一次仍要拉取"
+zh-Hant = "{agent} 正在改這些檔案。再按一次仍要拉取"
+
+[git.push]
+en = "Push"
+zh-Hans = "推送"
+zh-Hant = "推送"
+
+[git.push_about]
+en = "Push your commits to {upstream}"
+zh-Hans = "把你的提交推送到 {upstream}"
+zh-Hant = "將你的提交推送到 {upstream}"
+
+[git.publish]
+en = "Publish"
+zh-Hans = "发布分支"
+zh-Hant = "發佈分支"
+
+[git.publish_about]
+en = "Push this branch to the remote for the first time"
+zh-Hans = "首次把这个分支推送到远程"
+zh-Hant = "首次將這個分支推送到遠端"
+
+[git.pulling]
+en = "Pulling…"
+zh-Hans = "正在拉取…"
+zh-Hant = "正在拉取…"
+
+[git.pushing]
+en = "Pushing…"
+zh-Hans = "正在推送…"
+zh-Hant = "正在推送…"
+
+[git.fetching]
+en = "Fetching…"
+zh-Hans = "正在获取…"
+zh-Hant = "正在擷取…"
+
+[git.committing]
+en = "Committing…"
+zh-Hans = "正在提交…"
+zh-Hant = "正在提交…"
+
+[git.one_at_a_time]
+en = "Wait for the last operation to end"
+zh-Hans = "请等上一个操作完成"
+zh-Hant = "請等上一個操作完成"
+
+[git.no_remote]
+en = "This repository has no remote"
+zh-Hans = "这个仓库没有远程仓库"
+zh-Hant = "這個儲存庫沒有遠端"
+
+[git.no_branch]
+en = "No branch is checked out"
+zh-Hans = "当前没有检出分支"
+zh-Hant = "目前沒有簽出分支"
+
+[git.no_upstream]
+en = "This branch is not on a remote yet"
+zh-Hans = "这个分支还没有推送到远程"
+zh-Hant = "這個分支還沒有推送到遠端"
+
+[git.nothing_to_undo]
+en = "Nothing to undo"
+zh-Hans = "没有可撤销的操作"
+zh-Hant = "沒有可復原的操作"
+
+[git.nothing_to_redo]
+en = "Nothing to redo"
+zh-Hans = "没有可重做的操作"
+zh-Hant = "沒有可重做的操作"
+
+[git.rejected]
+en = "The remote has commits you don't have yet"
+zh-Hans = "远程有你还没有的提交"
+zh-Hant = "遠端有你還沒有的提交"
+
+[git.pull_and_push]
+en = "Pull and push again"
+zh-Hans = "拉取后重新推送"
+zh-Hant = "拉取後重新推送"
+
+[git.not_now]
+en = "Not now"
+zh-Hans = "暂不"
+zh-Hant = "暫不"
+
+[git.operation]
+en = "A {kind} is in progress"
+zh-Hans = "{kind}进行中"
+zh-Hant = "{kind}進行中"
+
+[git.sign_in]
+en = "Sign in to the remote"
+zh-Hans = "登录远程仓库"
+zh-Hant = "登入遠端"
+
+[git.sign_in_to]
+en = "Sign in to {host}"
+zh-Hans = "登录 {host}"
+zh-Hant = "登入 {host}"
+
+[git.ssh]
+en = "Unlock the SSH key"
+zh-Hans = "解锁 SSH 密钥"
+zh-Hant = "解鎖 SSH 金鑰"
+
+[git.ssh_key]
+en = "Unlock the SSH key {key}"
+zh-Hans = "解锁 SSH 密钥 {key}"
+zh-Hant = "解鎖 SSH 金鑰 {key}"
+
+[git.signing]
+en = "Unlock the signing key"
+zh-Hans = "解锁签名密钥"
+zh-Hant = "解鎖簽署金鑰"
+
+[git.username]
+en = "Username (optional with a token)"
+zh-Hans = "用户名（用令牌时可不填）"
+zh-Hant = "使用者名稱（用權杖時可不填）"
+
+[git.password]
+en = "Password or token"
+zh-Hans = "密码或令牌"
+zh-Hant = "密碼或權杖"
+
+[git.passphrase]
+en = "Passphrase"
+zh-Hans = "密钥口令"
+zh-Hant = "金鑰密語"
+
+[git.used_once]
+en = "Used once, never saved, and not shown to the agent"
+zh-Hans = "只用这一次，不会保存，也不会给智能体看"
+zh-Hant = "只用這一次，不會儲存，也不會給智慧代理看"
+
+[git.cancel]
+en = "Cancel"
+zh-Hans = "取消"
+zh-Hant = "取消"
+
+[git.continue]
+en = "Continue"
+zh-Hans = "继续"
+zh-Hant = "繼續"
+
+[git.not_signed_in]
+en = "Not signed in"
+zh-Hans = "未登录"
+zh-Hant = "未登入"
+
+[git.needs_you]
+en = "Git is waiting for you: open /git"
+zh-Hans = "Git 需要你处理：请打开 /git"
+zh-Hant = "Git 需要你處理：請開啟 /git"
+
+[git.commit_push]
+en = "Commit and push"
+zh-Hans = "提交并推送"
+zh-Hant = "提交並推送"
+
+[git.commit_push_about]
+en = "Commit the staged changes and push them"
+zh-Hans = "提交已暂存的更改并推送"
+zh-Hant = "提交已暫存的變更並推送"
+
+[git.unpushed]
+en = "not pushed"
+zh-Hans = "未推送"
+zh-Hant = "未推送"
+
+[git.more_commits]
+en = "Older commits"
+zh-Hans = "更早的提交"
+zh-Hant = "更早的提交"
+
+[git.ask]
+en = "Tell {agent} about this"
+zh-Hans = "告诉 {agent} 怎么改"
+zh-Hant = "告訴 {agent} 怎麼改"
+
+[git.ask_hint]
+en = "Tell {agent} what to change here…"
+zh-Hans = "让 {agent} 改这里…"
+zh-Hant = "讓 {agent} 改這裡…"
+
+[git.ask_send]
+en = "Send"
+zh-Hans = "发送"
+zh-Hant = "傳送"
+
+[git.ask_sent]
+en = "Sent to {agent}"
+zh-Hans = "已发给 {agent}"
+zh-Hant = "已傳給 {agent}"
+
+[git.ask_queued]
+en = "Queued: {agent} gets it when this turn ends"
+zh-Hans = "已排队：这一轮结束后发给 {agent}"
+zh-Hant = "已排隊：這一輪結束後傳給 {agent}"
+
+[git.unpick]
+en = "Clear the selection"
+zh-Hans = "取消选择"
+zh-Hant = "取消選取"
+
+[git.secret_in_chat]
+en = "That holds a secret: paste it in the chat, where it gets a name"
+zh-Hans = "其中有密钥：请粘贴到对话里，在那里给它取名"
+zh-Hant = "其中有密鑰：請貼到對話裡，在那裡為它命名"
+
+[git.discard_lines_again]
+en = "Press again to discard these lines. This can't be undone"
+zh-Hans = "再按一次丢弃这几行，之后无法撤销"
+zh-Hant = "再按一次捨棄這幾行，之後無法復原"
+
+[git.key_tab]
+en = "Changes or commits"
+zh-Hans = "更改或提交"
+zh-Hant = "變更或提交"
+
+[git.key_ask]
+en = "Tell the agent about the lines, hunk or file"
+zh-Hans = "让智能体处理选中的行、区块或文件"
+zh-Hant = "讓智慧代理處理選取的行、區塊或檔案"
+
+[git.key_undo]
+en = "Undo or redo"
+zh-Hans = "撤销或重做"
+zh-Hant = "復原或重做"
+
+[git.key_commit_push]
+en = "Commit and push"
+zh-Hans = "提交并推送"
+zh-Hant = "提交並推送"
+
+[git.key_remote]
+en = "Pull or push"
+zh-Hans = "拉取或推送"
+zh-Hant = "拉取或推送"
+
+[git.key_fetch]
+en = "Fetch"
+zh-Hans = "获取远程更新"
+zh-Hant = "擷取遠端更新"
+
+[git.conflicts]
+en = "{count, plural, one {The {kind} stopped at {count} conflict} other {The {kind} stopped at {count} conflicts}}"
+zh-Hans = "{count, plural, other {{kind}停在 {count} 个冲突上}}"
+zh-Hant = "{count, plural, other {{kind}停在 {count} 個衝突上}}"
+
+[git.picked]
+en = "{count, plural, one {{count} line} other {{count} lines}}"
+zh-Hans = "{count, plural, other {已选 {count} 行}}"
+zh-Hant = "{count, plural, other {已選 {count} 行}}"

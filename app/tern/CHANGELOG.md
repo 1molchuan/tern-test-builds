@@ -72,7 +72,7 @@ versions (`src/changelog.rs`).
 - **Feedback from a chat**: ask Claude Code or Codex to write up a bug or a feature idea, then edit the draft and save it with Tern's reports (off by default, Settings › Agents › MCP servers)
 - **Guided goals in agent chats**: `/guided-goal` has Claude Code, Codex, OpenCode or Antigravity ask you what the goal is and how to check it, then work on it in its own goal mode.
 - **Precise mode in agent chats**: `/precise` has a small model check each reply for work left undone and the agent finish it, up to three times; `/precise model` picks the model.
-- **Git in agent chats**: `/git` opens the repository's changes over the chat, as in omp: read diffs side by side, stage files or hunks, and commit with a message the agent can write, following your Commit message instructions (Settings › Git).
+- **Git in agent chats**: `/git` opens the repository over the chat: read diffs and past commits, stage files, hunks or single lines, commit with a message the agent can write (following Settings › Git), pull, push and undo, and tell the agent what to change about the lines you pick.
 - Use `/restart` to restart the agent in the same chat.
 - **Settings for every agent**: `/settings` in agent chats has pages made for that agent, as its own apps and documentation have them, saved for you or for the project; `/settings WORDS` finds one.
 - **Speeds and Ultracode**: Codex's Fast and Ultrafast and Claude Code's fast mode and Ultracode are switches beside the thinking level in the model menu, and commands (`/fast`, `/ultrafast`, `/ultracode`).

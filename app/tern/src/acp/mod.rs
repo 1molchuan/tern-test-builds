@@ -538,6 +538,7 @@ fn run_chat(
 		open_sessions: in_pane.then(|| std::sync::Arc::new(open::sessions) as _),
 		git: git.git_config(),
 		git_prompts: git.ai().prompts,
+		git_pull: git.pull_mode,
 		open_git: in_pane.then(|| std::sync::Arc::new(open::git) as _),
 		open_file: (in_pane
 			|| std::env::var_os(crate::daemon::open::WINDOW_SOCKET_ENV)

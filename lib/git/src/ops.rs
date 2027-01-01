@@ -600,6 +600,34 @@ impl std::fmt::Debug for AuthInput {
 	}
 }
 
+/// Concise single-line summary of git's auth error for a prompt,
+/// stripping any embedded `user[:pass]@` URL credentials.
+pub fn auth_detail(detail: &str) -> Option<String> {
+	let line = detail
+		.lines()
+		.map(str::trim)
+		.find(|line| !line.is_empty())?;
+	let mut out = String::with_capacity(line.len());
+	let mut rest = line;
+	while let Some(scheme_end) = rest.find("://") {
+		let prefix_end = scheme_end + 3;
+		out.push_str(&rest[..prefix_end]);
+		let tail = &rest[prefix_end..];
+		let authority_end = tail
+			.find(|c: char| c.is_whitespace() || matches!(c, '/' | '\'' | '"'))
+			.unwrap_or(tail.len());
+		let authority = &tail[..authority_end];
+		out.push_str(
+			authority
+				.rfind('@')
+				.map_or(authority, |at| &authority[at + 1..]),
+		);
+		rest = &tail[authority_end..];
+	}
+	out.push_str(rest);
+	Some(out)
+}
+
 /// Overwrites `secret`'s bytes with zeroes using volatile writes and a
 /// compiler fence so the optimizer cannot eliminate the wipe.
 pub(crate) fn wipe_string(secret: &mut String) {

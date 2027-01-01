@@ -4715,21 +4715,25 @@ impl RepoSession {
 			&& (self.composer.amend || self.snap.working.is_dirty())
 	}
 
-	/// Commits the composer (and pushes when `push`).
-	pub fn commit(&mut self, push: bool, notes: &mut Notes) {
-		if !self.can_commit() {
-			return;
-		}
+	/// The operation that commits the composer (and pushes when `push`), while
+	/// it can.
+	pub fn commit_op(&self, push: bool) -> Option<Op> {
 		let c = &self.composer;
-		let op = Op::Commit {
+		self.can_commit().then(|| Op::Commit {
 			summary: c.summary.trim().to_owned(),
 			body: c.body.trim().to_owned(),
 			amend: c.amend,
 			push,
 			no_verify: c.no_verify,
 			gpg_sign: c.gpg_sign,
-		};
-		self.run(op, notes);
+		})
+	}
+
+	/// Commits the composer (and pushes when `push`).
+	pub fn commit(&mut self, push: bool, notes: &mut Notes) {
+		if let Some(op) = self.commit_op(push) {
+			self.run(op, notes);
+		}
 	}
 
 	/// Stages every unstaged change (if any) and then commits the composer.
@@ -5225,15 +5229,6 @@ impl RepoSession {
 		self.auth_prompt.take()
 	}
 
-	/// Reports the operation an auth or passphrase prompt is pending for as
-	/// failed, for a view that has no way to ask.
-	pub fn refuse_auth_prompt(&mut self, notes: &mut Notes) {
-		if let Some(AuthPrompt { op, detail, .. }) = self.auth_prompt.take() {
-			let text = tr!("repo.operation-failed", operation = op_label(&op));
-			notes.push(Level::Error, text, detail);
-		}
-	}
-
 	/// Takes the pending non-fast-forward push rejection, if any.
 	pub const fn take_push_rejected(&mut self) -> Option<PushRejected> {
 		self.push_rejected.take()
@@ -5259,11 +5254,20 @@ impl RepoSession {
 		&mut self,
 		op: Op,
 	) -> Result<flume::Receiver<Result<String, String>>, String> {
+		self.retry_observed(op, None)
+	}
+
+	/// [`Self::run_observed`] with the credentials an [`AuthPrompt`] asked for.
+	pub fn retry_observed(
+		&mut self,
+		op: Op,
+		auth: Option<AuthInput>,
+	) -> Result<flume::Receiver<Result<String, String>>, String> {
 		if !self.ready {
 			return Err(tr!("error.repo-loading").into_owned());
 		}
 		let (sender, receiver) = flume::unbounded();
-		let ticket = self.submit(op, None);
+		let ticket = self.submit(op, auth);
 		self.observers.push((ticket, sender));
 		Ok(receiver)
 	}

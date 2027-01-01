@@ -662,6 +662,8 @@ struct Screen {
 	walk:      Option<rewind::Walk>,
 	/// The Git page, while it is open.
 	git:       Option<Box<git::GitPage>>,
+	/// The one closed last: it opens again with what was begun on it.
+	git_rest:  Option<Box<git::GitPage>>,
 	/// What the user does with the subagents.
 	subagents: subagents::Subagents,
 	/// The welcome logo's bytes and blob id.
@@ -835,6 +837,7 @@ impl App {
 				child: None,
 				walk: None,
 				git: None,
+				git_rest: None,
 				subagents: subagents::Subagents::default(),
 				logo,
 				hidden: store::read(&launch.state_dir.join(view::HIDDEN)),

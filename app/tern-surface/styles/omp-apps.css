@@ -209,13 +209,15 @@
 		gap: 10px;
 		padding: 4px 16px 12px 6px;
 	}
+	/* the buttons take a line of their own where the file would be left without room */
 	.sf-row[data-role='omp.app.git.bar'] {
 		flex: none;
+		flex-wrap: wrap;
 		min-height: 36px;
-		gap: 12px;
+		gap: 6px 12px;
 	}
 	.sf-row[data-role='omp.app.git.where'] {
-		flex: 1 1 auto;
+		flex: 1 1 200px;
 		min-width: 0;
 		gap: 10px;
 	}
@@ -232,6 +234,7 @@
 	.sf-row[data-role='omp.app.git.tools'] {
 		flex: none;
 		gap: 6px;
+		margin-left: auto;
 	}
 	/* the diff owns the rest of the column and scrolls inside a quiet well */
 	.sf-diff[data-role='omp.app.git.diff'] {
@@ -347,9 +350,14 @@
 		}
 		> [data-role='omp.app.git.main'] > :last-child,
 		> [data-role='omp.app.git.side']
-			> :is([data-role='omp.app.git.changes'], [data-role='omp.app.git.files']) {
+			> :is(
+				[data-role='omp.app.git.changes'],
+				[data-role='omp.app.git.files'],
+				[data-role='omp.app.git.commits']
+			) {
 			flex: 1 0 120px;
 			height: 120px;
+			max-height: none;
 			overflow-y: auto;
 		}
 		/* a passing status line takes its text line and the gap from the diff, so the files stay put
@@ -514,7 +522,13 @@
 		.sf-tabs[data-role='omp.app.seg'] {
 			height: auto;
 		}
-		[data-role='omp.app.git.bar'] [data-role='omp.btn'] {
+		[data-role='omp.app.git.bar'] [data-role='omp.btn'],
+		:is(
+				[data-role='omp.app.git.remote'],
+				[data-role='omp.app.git.picks'],
+				[data-role='omp.app.git.notice']
+			)
+			:is([data-role='omp.app.qbtn'], [data-role^='omp.app.ibtn']) {
 			min-height: var(--tp-ctl);
 		}
 		/* on one line the icons give the file name and the badge some of their width */
@@ -538,6 +552,96 @@
 		flex: none;
 		min-height: 30px;
 		gap: 10px;
+	}
+	/* agent chats: the branch and its remote, over the sheet's tabs */
+	.sf-row[data-role='omp.app.git.remote'] {
+		flex: none;
+		min-height: 28px;
+		gap: 10px;
+		> [data-role='omp.app.git.remote-name'] {
+			flex: 0 1 auto;
+			min-width: 40px;
+			font: 550 13px/1.3 var(--sans);
+			color: var(--t1);
+		}
+	}
+	.sf-row[data-role='omp.app.git.remote-acts'],
+	.sf-row[data-role='omp.app.git.notice-acts'] {
+		flex: none;
+	}
+	.sf-row[data-role='omp.app.git.remote-acts']
+		.sf-row[data-role='omp.app.qbtn'][data-tone='warning'] {
+		color: var(--tc);
+	}
+	.sf-row[data-role='omp.app.git.busy'] {
+		height: 22px;
+		font: 500 12px/1 var(--sans);
+		color: var(--t3);
+	}
+	/* the commits over what the one picked changed: a long list takes half and scrolls */
+	[data-role='omp.app.git.commits'] {
+		flex: 0 1 auto;
+		min-height: 72px;
+		max-height: 50%;
+		overflow-y: auto;
+		scrollbar-width: thin;
+		scrollbar-color: var(--l3) transparent;
+		> .sf-row[data-role='omp.app.qbtn'] {
+			align-self: flex-start;
+			margin: 4px 0;
+		}
+		+ [data-role='omp.app.git.commit-info'] {
+			padding-top: 12px;
+			box-shadow:
+				inset 0 1px 0 var(--l1),
+				inset 0 -1px 0 var(--l1);
+		}
+	}
+	.sf-item[data-role='omp.app.git.commit-row'] .sf-item-ic {
+		color: var(--t4);
+	}
+	.sf-item[data-role='omp.app.git.commit-row'] .sf-item-value {
+		font: 500 12px/1 var(--sans);
+		color: var(--t4);
+	}
+	/* the lines picked: a strip under the diff while there are some */
+	.sf-row[data-role='omp.app.git.picks'] {
+		flex: none;
+		order: 1;
+		min-height: 36px;
+		gap: 8px;
+		padding: 0 6px 0 12px;
+		border-radius: 10px;
+		background: var(--fill-1);
+		box-shadow: inset 0 0 0 1px var(--l1);
+		> [data-role='omp.app.git.picks-about'] {
+			flex: 0 1 auto;
+			min-width: 32px;
+			max-width: 30%;
+			font: 500 12px/1.3 var(--sans);
+			color: var(--t3);
+		}
+		> [data-role^='omp.app.git.field'] {
+			flex: 1 1 0;
+			min-width: 80px;
+		}
+	}
+	/* the password git asks for, in the commit form's place */
+	.sf-input[data-role='omp.app.git.signin-field'] {
+		align-self: stretch;
+	}
+	/* something git waits for the user with */
+	.sf-row[data-role='omp.app.git.notice'] {
+		flex: none;
+		flex-wrap: wrap;
+		gap: 4px 8px;
+		padding-top: 10px;
+		font: 13px/1.4 var(--sans);
+		color: var(--t2);
+		box-shadow: inset 0 1px 0 var(--l1);
+		> .sf-row[data-role='omp.app.git.notice-acts'] {
+			margin-left: auto;
+		}
 	}
 	.sf-row[data-role='omp.app.git.title'] {
 		min-width: 0;
@@ -745,8 +849,12 @@
 	}
 	.sf-row[data-role='omp.app.git.foot'] {
 		flex: none;
+		flex-wrap: wrap;
 		gap: 8px;
 		padding-top: 6px;
+		> :last-child {
+			margin-left: auto;
+		}
 	}
 	.sf-row[data-role^='omp.app.git.toggle'] {
 		flex: none;

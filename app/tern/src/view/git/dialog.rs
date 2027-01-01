@@ -1740,7 +1740,7 @@ fn fill(app: &mut Tern, parent: NodeId, form: &Form) -> bool {
 		| Form::ExternalModified { .. }
 		| Form::TrustRepo { .. } => false,
 		Form::AuthPrompt { kind, detail, .. } => {
-			if let Some(summary) = auth_detail_line(detail) {
+			if let Some(summary) = stencil_git::ops::auth_detail(detail) {
 				ui!(retain &mut app.ui, parent => <div class="dlg-err">{summary}</div>);
 			}
 			match kind {
@@ -3242,34 +3242,6 @@ fn shake(app: &mut Tern) {
 	if let Some(handle) = app.git.dialog.handle {
 		stencil_kit::motion::shake(&mut app.ui, handle.card);
 	}
-}
-
-/// Concise single-line summary of git's auth error for the prompt card,
-/// stripping any embedded `user[:pass]@` URL credentials.
-fn auth_detail_line(detail: &str) -> Option<String> {
-	let line = detail
-		.lines()
-		.map(str::trim)
-		.find(|line| !line.is_empty())?;
-	let mut out = String::with_capacity(line.len());
-	let mut rest = line;
-	while let Some(scheme_end) = rest.find("://") {
-		let prefix_end = scheme_end + 3;
-		out.push_str(&rest[..prefix_end]);
-		let tail = &rest[prefix_end..];
-		let authority_end = tail
-			.find(|c: char| c.is_whitespace() || matches!(c, '/' | '\'' | '"'))
-			.unwrap_or(tail.len());
-		let authority = &tail[..authority_end];
-		out.push_str(
-			authority
-				.rfind('@')
-				.map_or(authority, |at| &authority[at + 1..]),
-		);
-		rest = &tail[authority_end..];
-	}
-	out.push_str(rest);
-	Some(out)
 }
 
 /// Enter submits (⌘Enter in a multi-line field), Esc cancels.
