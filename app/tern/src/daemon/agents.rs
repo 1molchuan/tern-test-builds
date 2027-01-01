@@ -898,9 +898,8 @@ pub fn wait(script: &Script, agent: &str, until: Until, timeout: Duration) -> io
 	// The question was open when last looked: the row asked for after that
 	// shows it, not the one before it.
 	let mut open = false;
-	// After an early read, the budget the regular poll would have had.
-	// Zero means the next sleep runs out the clock.
-	let mut poll_reserve = None;
+	// Remaining budgets at which to start the last reads.
+	let mut final_polls = None;
 	// Every question to the window has a number of its own, so that none
 	// gets the answer to an earlier one, of another `tern` either.
 	let mut asks = u64::from(process::id()) << 32;
@@ -933,19 +932,25 @@ pub fn wait(script: &Script, agent: &str, until: Until, timeout: Duration) -> io
 		}
 		if !open {
 			let budget = remaining();
-			let delay = if let Some(reserve) = poll_reserve {
-				// Keep the regular poll, counting time spent on the early read.
-				// Once out of polls, reply rejects a read at the deadline.
-				poll_reserve = Some(Duration::ZERO);
-				budget.saturating_sub(reserve)
-			} else if budget <= WAIT_POLL + WAIT_POLL / 4 {
-				// A full interval would leave little or no time for an answer.
-				poll_reserve = Some(budget.saturating_sub(WAIT_POLL));
-				budget.saturating_sub(budget / 4)
+			let delay = if budget <= WAIT_POLL + WAIT_POLL / 4 {
+				// A slow first snapshot can leave less than a full interval.
+				// Check halfway and three quarters through what remains, then
+				// keep the regular poll if it still fits. Count time spent on
+				// the reads themselves against the same deadline.
+				let polls = final_polls.get_or_insert_with(|| {
+					[budget / 2, budget / 4, budget.saturating_sub(WAIT_POLL)].into_iter()
+				});
+				budget.saturating_sub(polls.next().unwrap_or_default())
 			} else {
 				WAIT_POLL
 			};
-			std::thread::sleep(delay);
+			// macOS can batch an ordinary sleep past the deadline. Only
+			// the last two intervals need a precise wake.
+			if budget <= WAIT_POLL * 2 {
+				stencil_thread::sleep_until(Instant::now() + delay);
+			} else {
+				std::thread::sleep(delay);
+			}
 		}
 		let (found, next, next_facts) = get(&line)?;
 		if found != pane {

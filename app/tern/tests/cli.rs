@@ -1263,6 +1263,10 @@ fn child_answered(
 ) -> (Output, Vec<String>) {
 	let deadline = Instant::now() + Duration::from_secs(5);
 	let mut asked = Vec::new();
+	let (tx, wake) = flume::bounded(1);
+	for window in windows {
+		window.set_wake(stencil_thread::Wake::Channel(tx.clone()));
+	}
 	while child.try_wait().expect("tern's status").is_none() {
 		for (index, window) in windows.iter().enumerate() {
 			for update in window.updates() {
@@ -1279,7 +1283,9 @@ fn child_answered(
 			let _ = child.wait();
 			panic!("tern {args:?} did not end; the windows were asked {asked:?}");
 		}
-		thread::sleep(Duration::from_millis(5));
+		// Answer a control call as soon as it arrives. The timeout is
+		// only for noticing the child exiting without another call.
+		let _ = wake.recv_timeout(Duration::from_millis(5));
 	}
 	(child.wait_with_output().expect("tern's output"), asked)
 }
@@ -1499,24 +1505,38 @@ fn agents_wait_reads_a_reply_ready_during_the_last_poll_interval() {
 	window.take_controls();
 	window.inspect().expect("the daemon answers");
 
-	// The agent finishes after the first snapshot, or in the last case
-	// after the early read but in time for the regular poll.
-	for (timeout, working) in [("0.25", 1), ("0.26", 1), ("0.31", 2)] {
-		let mut polls = 0;
+	// A slow first answer can leave less than a full poll interval even
+	// when the original timeout was longer. The regular poll still counts
+	// when there is time for it.
+	for (timeout, working, first_ms) in
+		[("0.25", 1, 0), ("0.26", 1, 0), ("0.31", 2, 0), ("0.31", 2, 80)]
+	{
+		let started = Instant::now();
+		let mut polls = Vec::new();
 		let (output, _) = tern_answered(
 			&d.socket,
 			&[&window],
 			&["agents", "wait", "7", "--timeout", timeout],
 			|_, _| {
-				polls += 1;
-				if polls <= working {
+				polls.push(started.elapsed());
+				if polls.len() == 1 {
+					stencil_thread::sleep_until(Instant::now() + Duration::from_millis(first_ms));
+				}
+				if polls.len() <= working {
 					Some(agent_answer(agent_row(7, "working", None), false, None))
 				} else {
 					Some(agent_answer(agent_row(7, "idle", Some("done")), false, Some("reply")))
 				}
 			},
 		);
-		assert_eq!(printed(&output), "done\n", "timeout {timeout}");
+		assert!(
+			output.status.success(),
+			"timeout {timeout}, first reply delayed {first_ms} ms, polled at {polls:?}, done at \
+			 {:?}: {}",
+			started.elapsed(),
+			String::from_utf8_lossy(&output.stderr)
+		);
+		assert_eq!(output.stdout, b"done\n", "timeout {timeout}");
 	}
 }
 

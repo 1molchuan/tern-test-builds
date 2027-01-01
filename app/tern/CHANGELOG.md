@@ -389,6 +389,7 @@ versions (`src/changelog.rs`).
 - Agent chats with an unsent draft could fail to wake from sleep with "The program did not resume", every time if the draft held a secret
 - Agent chats woken or restarted in a hidden tab could stop updating until you showed them
 - Stopping an agent with `tern agents` could start leaving its chat instead of ending its turn
+- `tern agents wait` could time out even when a reply was ready if the first check took most of a short timeout
 - The shortcuts sheet left out what some shortcuts do
 - Answering a second question in the same turn could freeze the chat with the question still open
 - Claude Code chats showed as working forever, holding back queued messages, after Claude compacted an idle chat's context
