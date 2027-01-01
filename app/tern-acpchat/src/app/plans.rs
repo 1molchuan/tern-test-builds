@@ -108,7 +108,7 @@ impl App {
 	}
 
 	/// Whether the session is in a mode that only plans.
-	fn planning(&self) -> bool {
+	pub(super) fn planning(&self) -> bool {
 		self.transcript.session.mode.as_deref().is_some_and(plans) || self.plan_option().is_some()
 	}
 

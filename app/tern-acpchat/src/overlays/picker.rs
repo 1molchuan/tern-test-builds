@@ -50,8 +50,12 @@ enum Pick {
 	Values(Box<acp::SessionConfigOption>),
 	/// Opens the model switcher.
 	Models,
+	/// Opens the mode picker.
+	Modes,
 	/// Switches to a mode.
 	Mode(acp::SessionModeId),
+	/// Switches to Tern's synthetic Bypass mode for Antigravity.
+	Bypass,
 	/// Switches to a model (the model switcher).
 	Model(ModelChoice),
 	/// Opens a stored session in its folder, with its additional roots.
@@ -472,7 +476,9 @@ impl Picker {
 				None => Step::Stay,
 			},
 			Pick::Models => Step::Run(Effect::PickModel),
+			Pick::Modes => Step::Run(Effect::PickMode),
 			Pick::Mode(mode) => Step::Finish(Effect::SetMode(mode)),
+			Pick::Bypass => Step::Finish(Effect::SetBypass),
 			Pick::Model(model) => {
 				let effort = match &self.kind {
 					Kind::Models(models) => models.moved(self.row(id)),

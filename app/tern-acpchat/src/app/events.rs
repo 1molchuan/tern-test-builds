@@ -163,6 +163,13 @@ impl App {
 					);
 					self.keep_choice();
 				}
+				if matches!(effect, transcript::Effect::Config | transcript::Effect::Mode)
+					&& self.session.bypass
+					&& self.planning()
+					&& !self.setting_mode()
+				{
+					self.session.bypass = false;
+				}
 				if effect == transcript::Effect::Commands {
 					self.draft.completion.commands_changed();
 				}
@@ -273,12 +280,14 @@ impl App {
 		}
 	}
 
-	/// The option that allows `request` once, when the chat answers permission
-	/// requests itself ([`crate::Launch::auto_approve`]) and this is no plan to
-	/// approve.
-	fn approves(&self, request: &acp::RequestPermissionRequest) -> Option<acp::PermissionOptionId> {
+	/// The option that allows `request` once when it is a non-plan, non-side
+	/// tool permission request.
+	pub(super) fn allow_once(
+		&self,
+		request: &acp::RequestPermissionRequest,
+	) -> Option<acp::PermissionOptionId> {
 		// A question asked aside may not act.
-		if !self.launch.auto_approve || self.is_side(&request.session_id) {
+		if self.is_side(&request.session_id) {
 			return None;
 		}
 		let call = &request.tool_call;
@@ -294,6 +303,18 @@ impl App {
 			.iter()
 			.find(|option| option.kind == acp::PermissionOptionKind::AllowOnce)
 			.map(|option| option.option_id.clone())
+	}
+
+	/// The option that allows `request` once, when the chat answers permission
+	/// requests itself ([`App::auto_approve`]) and this is no plan to approve.
+	pub(super) fn approves(
+		&self,
+		request: &acp::RequestPermissionRequest,
+	) -> Option<acp::PermissionOptionId> {
+		self
+			.auto_approve()
+			.then(|| self.allow_once(request))
+			.flatten()
 	}
 
 	/// Where updates for `session` go: the open session's and the one being

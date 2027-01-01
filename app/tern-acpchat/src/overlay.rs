@@ -117,6 +117,9 @@ pub enum Effect {
 	},
 	/// Switch the session mode.
 	SetMode(acp::SessionModeId),
+	/// Switch Antigravity into Tern's synthetic Bypass mode (Auto +
+	/// auto-approve).
+	SetBypass,
 	/// Open a stored session in place of this one.
 	Load {
 		/// The session.
@@ -140,6 +143,8 @@ pub enum Effect {
 	Reference,
 	/// Open the model switcher.
 	PickModel,
+	/// Open the mode picker.
+	PickMode,
 	/// Open the picker for a session setting.
 	PickSetting(String),
 	/// Edit one of the current agent's configuration files in Tern.

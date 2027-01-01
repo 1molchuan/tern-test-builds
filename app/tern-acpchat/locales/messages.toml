@@ -2718,6 +2718,11 @@ vi = "{agent} không có mức độ suy nghĩ nào tên {effort}"
 zh-Hans = "{agent} 没有名为 {effort} 的思考强度"
 zh-Hant = "{agent} 沒有名為 {effort} 的思考強度"
 
+[app_session.bypass_mode_about]
+en = "Auto mode; approve all permission requests automatically."
+zh-Hans = "自动模式，并自动同意所有权限请求。"
+zh-Hant = "自動模式，並自動同意所有權限請求。"
+
 [app_session.has_no_mode_named]
 en = "{agent} has no mode named {mode}"
 ar = "ليس لدى {agent} وضع باسم {mode}"

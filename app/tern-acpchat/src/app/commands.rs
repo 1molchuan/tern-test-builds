@@ -709,13 +709,19 @@ impl App {
 				}
 				levels
 			},
-			"mode" => match &self.session.modes {
-				Some(modes) => modes
-					.available_modes
-					.iter()
-					.map(|mode| mode.id.0.to_string())
-					.collect(),
-				None => values(acp::SessionConfigOptionCategory::Mode),
+			"mode" => {
+				let mut list: Vec<String> = match &self.session.modes {
+					Some(modes) => modes
+						.available_modes
+						.iter()
+						.map(|mode| mode.id.0.to_string())
+						.collect(),
+					None => values(acp::SessionConfigOptionCategory::Mode),
+				};
+				if self.has_synthetic_bypass() {
+					list.push(super::BYPASS_MODE.to_owned());
+				}
+				list
 			},
 			name => owned(&reference::words(&args(name))),
 		}
@@ -1061,22 +1067,33 @@ impl App {
 
 	/// The mode picker: the session modes, else the mode option's values.
 	pub(super) fn open_mode(&mut self) {
+		let bypass = self.has_synthetic_bypass();
+		let attach = |picker: Picker| {
+			if bypass {
+				picker.with_bypass(
+					stencil_i18n::tr!("app_session.bypass_mode_about").into_owned(),
+					self.session.bypass,
+				)
+			} else {
+				picker
+			}
+		};
 		if let Some(modes) = self
 			.session
 			.modes
 			.as_ref()
-			.filter(|m| m.available_modes.len() > 1)
+			.filter(|m| m.available_modes.len() > 1 || (bypass && !m.available_modes.is_empty()))
 		{
 			let mut modes = modes.clone();
 			if let Some(current) = &self.transcript.session.mode {
 				modes.current_mode_id = acp::SessionModeId::new(current.as_str());
 			}
-			return self.overlays.open(Picker::modes(&modes));
+			return self.overlays.open(attach(Picker::modes(&modes)));
 		}
 		match select_of(&self.transcript.session.config, &acp::SessionConfigOptionCategory::Mode)
 			.and_then(|(option, _)| Picker::values(option))
 		{
-			Some(picker) => self.overlays.open(picker),
+			Some(picker) => self.overlays.open(attach(picker)),
 			None => {
 				self.hint(stencil_i18n::tr!("app_commands.has_no_modes", agent = self.name()));
 			},
@@ -1085,14 +1102,48 @@ impl App {
 
 	/// Alt+M: the next session mode, else the mode option's next value.
 	pub(super) fn cycle_mode(&mut self) {
+		let bypass = self.has_synthetic_bypass();
 		if let Some(modes) = self
 			.session
 			.modes
 			.as_ref()
-			.filter(|m| m.available_modes.len() > 1)
+			.filter(|m| m.available_modes.len() > 1 || (bypass && !m.available_modes.is_empty()))
 		{
+			if bypass {
+				if self.session.bypass {
+					let first = modes.available_modes[0].id.clone();
+					return self.set_mode(first);
+				}
+				if self.transcript.session.mode.as_deref()
+					== modes.available_modes.last().map(|m| &*m.id.0)
+				{
+					return self.enable_bypass();
+				}
+			}
 			let id = next_mode(modes, self.transcript.session.mode.as_deref());
 			return self.set_mode(id);
+		}
+		if bypass
+			&& let Some((option, select)) =
+				select_of(&self.transcript.session.config, &acp::SessionConfigOptionCategory::Mode)
+		{
+			let list: Vec<_> = choices(select)
+				.into_iter()
+				.filter(|v| &*v.value.0 != PERSISTENT)
+				.collect();
+			if !list.is_empty() {
+				if self.session.bypass {
+					let id = option.id.clone();
+					let value = acp::SessionConfigOptionValue::value_id(list[0].value.clone());
+					return self.set_config(id, value, By::User);
+				}
+				if list
+					.last()
+					.is_some_and(|last| last.value == select.current_value)
+				{
+					return self.enable_bypass();
+				}
+			}
 		}
 		self.cycle_option(&acp::SessionConfigOptionCategory::Mode);
 	}

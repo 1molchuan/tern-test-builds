@@ -368,15 +368,18 @@ pub(super) fn withdrawn_error() -> RpcError {
 /// An agent request whose sheet is open.
 pub(super) struct Shown {
 	/// The JSON-RPC id it answers.
-	pub(super) id:      Value,
+	pub(super) id:         Value,
 	/// The sheet's overlay key.
-	pub(super) key:     String,
+	pub(super) key:        String,
 	/// Which sheet.
-	pub(super) sheet:   Sheet,
+	pub(super) sheet:      Sheet,
 	/// What ends it before the user answers.
-	pub(super) scope:   Scope,
+	pub(super) scope:      Scope,
 	/// What the program status says the turn waits on, and its message.
-	pub(super) blocker: (osc::Kind, String),
+	pub(super) blocker:    (osc::Kind, String),
+	/// The one-time allow option when this is a non-plan, non-side tool
+	/// permission sheet, so switching into Bypass approves it at once.
+	pub(super) auto_allow: Option<acp::PermissionOptionId>,
 }
 
 impl Shown {
@@ -640,6 +643,34 @@ impl Requests {
 			end(&s.id, &s.sheet);
 			false
 		});
+	}
+
+	/// Closes and returns every open tool permission sheet that carries an
+	/// `auto_allow` option.
+	pub(super) fn approve_shown(
+		&mut self,
+		overlays: &mut Stack,
+	) -> Vec<(Value, acp::PermissionOptionId)> {
+		let mut approved = Vec::new();
+		self.shown.retain_mut(|shown| {
+			let Some(option) = shown.auto_allow.take() else {
+				return true;
+			};
+			overlays.close(&shown.key);
+			approved.push((shown.id.clone(), option));
+			false
+		});
+		approved
+	}
+
+	/// Takes the queue of waiting agent requests so the caller can filter it.
+	pub(super) fn take_waiting(&mut self) -> VecDeque<Waiting> {
+		std::mem::take(&mut self.waiting)
+	}
+
+	/// Restores the remaining waiting agent requests after filtering.
+	pub(super) fn restore_waiting(&mut self, waiting: VecDeque<Waiting>) {
+		self.waiting = waiting;
 	}
 
 	/// The agent exited: nothing it asked or was asked is open any more, and

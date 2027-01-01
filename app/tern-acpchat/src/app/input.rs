@@ -834,6 +834,7 @@ impl App {
 				}
 			},
 			Effect::PickModel => self.open_model(),
+			Effect::PickMode => self.open_mode(),
 			Effect::PickSetting(id) => self.pick_setting(&id),
 			Effect::EditSettings(path) => {
 				if let Some(open) = self.launch.open_file.clone() {
@@ -902,6 +903,7 @@ impl App {
 			},
 			Effect::SetConfig { id, value } => self.set_config(id, value, By::User),
 			Effect::SetMode(mode) => self.set_mode(mode),
+			Effect::SetBypass => self.enable_bypass(),
 			Effect::Judge(model) => self.set_judge(model),
 			Effect::Load { id, cwd, add_dirs, title } => {
 				if self.prompts.turn.is_some() {
@@ -991,7 +993,7 @@ impl App {
 		self.screen.dirty = true;
 		let (sheet, scope) = (next.sheet(), next.scope());
 		let question = |msg: String| (osc::Kind::Question, msg);
-		let (id, key, blocker) = match next {
+		let (id, key, blocker, auto_allow) = match next {
 			Waiting::Permission(id, request) => {
 				let tool = &request.tool_call.tool_call_id.0;
 				let title = self
@@ -1003,15 +1005,16 @@ impl App {
 				let known = self.transcript.tool(tool);
 				if let Some(proposal) = Proposal::of(&id, &request, known) {
 					let (key, title) = self.open_plan(proposal);
-					(id, key, question(title))
+					(id, key, question(title), None)
 				} else {
+					let allow = self.allow_once(&request);
 					let call = &request.tool_call;
 					let asker =
 						self.asker(&request.session_id.0, Some(&call.tool_call_id.0), call.meta.as_ref());
 					let sheet = Permission::new(id.clone(), *request, known).asked_by(asker);
 					let key = sheet.key().to_owned();
 					self.overlays.raise(sheet);
-					(id, key, (osc::Kind::Permission, title))
+					(id, key, (osc::Kind::Permission, title), allow)
 				}
 			},
 			Waiting::Ask(id, message, form) => {
@@ -1037,14 +1040,14 @@ impl App {
 				let blocker = question(sheet.title().to_owned());
 				let key = sheet.key().to_owned();
 				self.overlays.raise(sheet);
-				(id, key, blocker)
+				(id, key, blocker, None)
 			},
 			Waiting::Link(id, message, url) => {
 				let key = Link::key_for(&url.elicitation_id.0);
 				let blocker = (osc::Kind::Auth, message.clone());
 				let sheet = Link::new(self.name(), id.clone(), message, *url);
 				self.overlays.raise(sheet);
-				(id, key, blocker)
+				(id, key, blocker, None)
 			},
 			Waiting::CursorAsk(id, asked) => {
 				let msg = asked
@@ -1055,7 +1058,7 @@ impl App {
 				let sheet = Ask::cursor(id.clone(), *asked);
 				let key = sheet.key().to_owned();
 				self.overlays.raise(sheet);
-				(id, key, question(msg))
+				(id, key, question(msg), None)
 			},
 			Waiting::CursorPlan(id, plan) => {
 				let msg = plan
@@ -1064,9 +1067,11 @@ impl App {
 					.unwrap_or_else(|| stencil_i18n::tr!("app_input.plan").into_owned());
 				let sheet = PlanSheet::new(self.name(), id.clone(), *plan);
 				self.overlays.raise(sheet);
-				(id, PlanSheet::KEY.to_owned(), question(msg))
+				(id, PlanSheet::KEY.to_owned(), question(msg), None)
 			},
 		};
-		self.requests.show(Shown { id, key, sheet, scope, blocker });
+		self
+			.requests
+			.show(Shown { id, key, sheet, scope, blocker, auto_allow });
 	}
 }

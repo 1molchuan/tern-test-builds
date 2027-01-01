@@ -115,6 +115,19 @@ impl Picker {
 		picker
 	}
 
+	/// Appends Tern's synthetic Bypass mode row (Antigravity's Auto mode with
+	/// client-side auto-approval), marking it current when `active`.
+	pub fn with_bypass(mut self, detail: String, active: bool) -> Self {
+		self.rows.push(
+			Row::new(crate::app::BYPASS_MODE, crate::app::BYPASS_LABEL, Pick::Bypass)
+				.detail(Some(detail)),
+		);
+		if active {
+			self.mark_current(crate::app::BYPASS_MODE.to_owned());
+		}
+		self
+	}
+
 	/// Every config option: a boolean flips, a select opens its values.
 	pub fn config(options: &[acp::SessionConfigOption]) -> Self {
 		let mut picker = Self::new(
@@ -133,6 +146,8 @@ impl Picker {
 					acp::SessionConfigKind::Select(s) => {
 						let pick = if o.category == Some(acp::SessionConfigOptionCategory::Model) {
 							Pick::Models
+						} else if o.category == Some(acp::SessionConfigOptionCategory::Mode) {
+							Pick::Modes
 						} else {
 							Pick::Values(Box::new(o.clone()))
 						};

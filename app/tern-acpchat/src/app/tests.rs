@@ -5506,3 +5506,167 @@ fn the_command_list_shows_each_commands_own_icon() {
 	assert_ne!(rewind, "slash");
 	assert_ne!(new, rewind);
 }
+
+#[test]
+fn antigravity_synthetic_bypass_mode_uses_auto_and_auto_approves_permissions() {
+	let agy_modes = |current: &str| {
+		json!([{
+			"id": "mode", "name": "Mode", "category": "mode", "type": "select",
+			"currentValue": current,
+			"options": [
+				{"value": "default", "name": "Default"},
+				{"value": "accept-edits", "name": "Accept edits"},
+				{"value": "auto", "name": "Auto"},
+				{"value": "plan", "name": "Plan"},
+			],
+		}])
+	};
+	let permission = |id: u64, kind: &str| Event::Permission {
+		id:      json!(id),
+		request: serde_json::from_value(json!({
+			"sessionId": "s1",
+			"toolCall": {"toolCallId": format!("t{id}"), "title": "Run", "kind": kind},
+			"options": [
+				{"optionId": "once", "name": "Allow once", "kind": "allow_once"},
+				{"optionId": "reject", "name": "Reject", "kind": "reject_once"},
+			],
+		}))
+		.expect("permission request"),
+	};
+
+	let mut chat = Chat::agy();
+	let config: Vec<acp::SessionConfigOption> =
+		serde_json::from_value(agy_modes("default")).expect("agy modes");
+	chat.app.transcript.session.config = config;
+
+	// The mode picker includes synthetic Bypass; switching into it sets `auto`
+	// on the wire and marks Bypass active.
+	chat.app.open_mode();
+	let picker = chat.app.overlays.nodes()[0].to_json();
+	assert!(picker.to_string().contains("\"bypass\""), "Bypass row is listed");
+	chat.app.render(&mut chat.ui);
+	let activate_mode = |chat: &mut Chat, item: &str| {
+		chat.app.render(&mut chat.ui);
+		let event = json!({"ev": "activate", "sf": SURFACE, "id": "layer.modes", "item": item});
+		let bytes = format!("\x1b_tsp;e;{event}\x1b\\").into_bytes();
+		chat.input.send(bytes).expect("the terminal");
+		let input = chat
+			.ui
+			.tern
+			.next(Some(Duration::ZERO))
+			.expect("reading the terminal")
+			.expect("the activate event");
+		assert!(matches!(input, tern_sdk::Input::Msg(..)), "nothing activates {item}");
+		chat.app.input(&mut chat.ui, input);
+	};
+	activate_mode(&mut chat, "bypass");
+	assert_eq!(chat.app.active_mode(), Some("Bypass"));
+	let sent = chat.wire(1);
+	assert_eq!(sent[0]["method"], "session/set_config_option");
+	assert_eq!(sent[0]["params"]["value"], "auto");
+	chat.reply(
+		|p| matches!(p, Pending::SetConfig { .. }),
+		Ok(json!({"configOptions": agy_modes("auto")})),
+	);
+	assert_eq!(chat.app.active_mode(), Some("Bypass"));
+
+	// Tool permissions are auto-approved with AllowOnce; plan approvals still
+	// ask.
+	chat.app.event(&mut chat.ui, permission(10, "execute"));
+	assert!(chat.app.requests.next_waiting(&chat.app.overlays).is_none());
+	let sent = chat.wire(2);
+	assert_eq!(sent[1]["id"], 10);
+	assert_eq!(sent[1]["result"]["outcome"], json!({"outcome": "selected", "optionId": "once"}));
+	chat.app.event(&mut chat.ui, permission(11, "switch_mode"));
+	assert!(chat.app.requests.next_waiting(&chat.app.overlays).is_some());
+
+	// Reopening the mode picker checks Bypass, so picking Auto exits Bypass
+	// even though the underlying agent mode is already `auto`.
+	chat.app.open_mode();
+	assert_eq!(chat.app.overlays.nodes()[0].props().get("current"), Some(&json!(["bypass"])));
+	activate_mode(&mut chat, "auto");
+	assert_eq!(chat.app.active_mode(), Some("Auto"));
+	chat.app.event(&mut chat.ui, permission(12, "execute"));
+	assert!(chat.app.requests.next_waiting(&chat.app.overlays).is_some());
+
+	// An open tool permission sheet is approved at once when switching into
+	// Bypass.
+	chat.app.event(&mut chat.ui, permission(13, "execute"));
+	chat.app.show_waiting();
+	assert!(chat.app.requests.blocker().is_some());
+	assert!(chat.app.apply_mode("bypass"));
+	assert_eq!(chat.app.active_mode(), Some("Bypass"));
+	assert!(chat.app.requests.blocker().is_none());
+	let sent = chat.wire_until(|sent| sent.iter().any(|m| m["id"] == 13));
+	let reply = sent.iter().find(|m| m["id"] == 13).expect("approved sheet");
+	assert_eq!(reply["result"]["outcome"], json!({"outcome": "selected", "optionId": "once"}));
+
+	// Alt+M cycles through Bypass and back to Default.
+	chat.app.cycle_mode();
+	assert_eq!(chat.app.active_mode(), Some("Default"));
+	for want in ["Accept edits", "Auto", "Plan", "Bypass", "Default"] {
+		chat.app.cycle_mode();
+		assert_eq!(chat.app.active_mode(), Some(want));
+	}
+}
+
+#[test]
+fn agy_launched_with_dangerously_skip_permissions_opens_in_bypass_mode() {
+	let agy_modes = json!([{
+		"id": "mode", "name": "Mode", "category": "mode", "type": "select",
+		"currentValue": "default",
+		"options": [
+			{"value": "default", "name": "Default"},
+			{"value": "accept-edits", "name": "Accept edits"},
+			{"value": "auto", "name": "Auto"},
+			{"value": "plan", "name": "Plan"},
+		],
+	}]);
+	let mut chat = Chat::opening();
+	chat.app.launch.forward.args = vec!["--dangerously-skip-permissions".to_owned()];
+	chat.app.answer(
+		&mut chat.ui,
+		Request {
+			what:   Pending::Initialize,
+			method: acp::AGENT_METHOD_NAMES.initialize,
+			params: Value::Null,
+		},
+		Ok(json!({"protocolVersion": 1, "agentInfo": {"name": "Antigravity ACP Server", "version": "1.6.7"}})),
+	);
+	assert_eq!(chat.sent(1), ["session/new"]);
+	chat.reply(
+		|p| matches!(p, Pending::New(..)),
+		Ok(json!({"sessionId": "s1", "configOptions": agy_modes})),
+	);
+	assert_eq!(chat.app.active_mode(), Some("Bypass"));
+	assert!(chat.app.auto_approve());
+	let sent = chat.wire_until(|sent| {
+		sent
+			.iter()
+			.any(|m| m["method"] == "session/set_config_option")
+	});
+	let set = sent
+		.iter()
+		.find(|m| m["method"] == "session/set_config_option")
+		.expect("set_config_option");
+	assert_eq!(set["params"]["value"], "auto");
+
+	// Non-Antigravity agents do not get a synthetic Bypass mode.
+	let mut other = Chat::opening();
+	other.app.launch.agent.id = "codex".to_owned();
+	other.app.answer(
+		&mut other.ui,
+		Request {
+			what:   Pending::Initialize,
+			method: acp::AGENT_METHOD_NAMES.initialize,
+			params: Value::Null,
+		},
+		Ok(json!({"protocolVersion": 1})),
+	);
+	assert_eq!(other.sent(1), ["session/new"]);
+	other.reply(
+		|p| matches!(p, Pending::New(..)),
+		Ok(json!({"sessionId": "s1", "configOptions": agy_modes})),
+	);
+	assert!(!other.app.has_synthetic_bypass());
+}

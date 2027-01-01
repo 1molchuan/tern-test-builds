@@ -350,7 +350,7 @@ impl App {
 		let waits = self
 			.transcript
 			.waiting_subagent()
-			.filter(|_| !self.launch.auto_approve)
+			.filter(|_| !self.auto_approve())
 			.map(|name| stencil_i18n::tr!("subagents.waits", name = name));
 		let kind = self
 			.requests

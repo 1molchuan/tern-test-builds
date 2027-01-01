@@ -105,6 +105,12 @@ use prompts::Steer;
 use requests::{Request, Requests};
 use session::Place;
 
+/// The id and label of Tern's synthetic Bypass mode for Antigravity
+/// (`auto` mode plus client-side auto-approval of tool permission prompts).
+pub const BYPASS_MODE: &str = "bypass";
+/// Display name of Tern's synthetic Bypass mode for Antigravity.
+pub const BYPASS_LABEL: &str = "Bypass";
+
 /// How a switch that is `on` or off reads beside its command.
 fn picker_toggle(on: bool) -> String {
 	let key = if on {
@@ -529,6 +535,9 @@ struct SessionState {
 	index:         Option<Index>,
 	/// The session's modes (the current one is the transcript's).
 	modes:         Option<acp::SessionModeState>,
+	/// Tern's synthetic Bypass mode is active for Antigravity (`auto` mode
+	/// plus client-side auto-approval of tool permission prompts).
+	bypass:        bool,
 	/// The legacy `models` state (Gemini, Qwen, Antigravity; Grok's
 	/// `initialize._meta.modelState`), used when no model option exists.
 	legacy:        Option<legacy::Models>,
@@ -796,6 +805,7 @@ impl App {
 				scope:         overlay::Scope::Here,
 				index:         None,
 				modes:         None,
+				bypass:        false,
 				legacy:        None,
 				noticed:       Noticed::default(),
 				started:       false,
@@ -887,6 +897,23 @@ impl App {
 	fn antigravity(&self) -> bool {
 		let server = self.agent.init.as_ref().and_then(|i| i.agent_info.as_ref());
 		self.agy() || server.is_some_and(|info| info.name == ext::ANTIGRAVITY)
+	}
+
+	/// Whether the chat answers tool permission requests itself: from its
+	/// launch (`opencode --auto`) or Antigravity's synthetic Bypass mode.
+	pub(super) const fn auto_approve(&self) -> bool {
+		self.launch.auto_approve || self.session.bypass
+	}
+
+	/// Whether the chat was launched with `agy --dangerously-skip-permissions`.
+	pub(super) fn agy_launched_bypass(&self) -> bool {
+		self.antigravity()
+			&& self
+				.launch
+				.forward
+				.args
+				.iter()
+				.any(|arg| arg == "--dangerously-skip-permissions")
 	}
 
 	/// The limits the dock shows: the connection's quota snapshot, else the

@@ -62,6 +62,9 @@ impl App {
 
 	/// The mode's name, when there are two or more to choose from.
 	pub(super) fn active_mode(&self) -> Option<&str> {
+		if self.session.bypass {
+			return Some(super::BYPASS_LABEL);
+		}
 		let config = &self.transcript.session.config;
 		match self
 			.session

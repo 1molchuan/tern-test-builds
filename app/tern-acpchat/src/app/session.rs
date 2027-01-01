@@ -15,8 +15,8 @@ use stencil_acp::{
 use stencil_os::path::enterable_dir;
 
 use super::{
-	App, Ui, params,
-	requests::{Cancel, Pending, Renewal, Request, Was},
+	App, BYPASS_MODE, Ui, params,
+	requests::{Cancel, Pending, Renewal, Request, Waiting, Was},
 	rewind::Origin,
 };
 use crate::{
@@ -1090,6 +1090,10 @@ impl App {
 			self.transcript.session.title = Some(title);
 		}
 		let old = self.session.id.take_if(|old| *old != id);
+		let switched = old.is_some();
+		if switched {
+			self.session.bypass = false;
+		}
 		if !std::mem::take(&mut self.session.was.1) && old.is_some() {
 			self.session.was.0.clear();
 		}
@@ -1178,6 +1182,8 @@ impl App {
 				if self.valid_launch_selection(&mode) {
 					self.apply_mode(&mode);
 				}
+			} else if self.agy_launched_bypass() && self.has_synthetic_bypass() {
+				self.enable_bypass();
 			} else if self.launch.unattended {
 				self.go_unattended();
 			}
@@ -1214,6 +1220,8 @@ impl App {
 					self.draft.composer.set(text, None);
 				}
 			}
+		} else if switched && self.agy_launched_bypass() && self.has_synthetic_bypass() {
+			self.enable_bypass();
 		}
 		match self.session.wanted.take() {
 			Some(Wanted::New) => self.new_session(),
@@ -1635,9 +1643,133 @@ impl App {
 		});
 	}
 
+	/// Whether the chat offers Tern's synthetic Bypass mode for Antigravity
+	/// (`auto` mode plus client-side auto-approval), because `agy acp` does not
+	/// expose a bypass mode of its own.
+	pub(super) fn has_synthetic_bypass(&self) -> bool {
+		if !self.antigravity() {
+			return false;
+		}
+		let is_native_bypass = |id: &str| {
+			id.eq_ignore_ascii_case(BYPASS_MODE) || id.eq_ignore_ascii_case("bypassPermissions")
+		};
+		if let Some(modes) = &self.session.modes {
+			return !modes.available_modes.is_empty()
+				&& !modes
+					.available_modes
+					.iter()
+					.any(|m| is_native_bypass(&m.id.0));
+		}
+		select_of(&self.transcript.session.config, &acp::SessionConfigOptionCategory::Mode)
+			.is_some_and(|(_, select)| {
+				let list = choices(select);
+				!list.is_empty() && !list.iter().any(|o| is_native_bypass(&o.value.0))
+			})
+	}
+
+	/// The real Antigravity execution mode that backs Tern's synthetic Bypass
+	/// mode: `auto` when offered, else `accept-edits`, else `default`, else the
+	/// first non-plan mode.
+	fn bypass_target(&self) -> Option<String> {
+		let pick = |ids: &[&str]| -> Option<String> {
+			for wanted in ["auto", "accept-edits", "default"] {
+				if let Some(&id) = ids.iter().find(|&&id| id.eq_ignore_ascii_case(wanted)) {
+					return Some(id.to_owned());
+				}
+			}
+			ids.iter()
+				.copied()
+				.find(|id| !id.eq_ignore_ascii_case("plan"))
+				.map(str::to_owned)
+		};
+		if let Some(modes) = &self.session.modes {
+			let ids: Vec<&str> = modes.available_modes.iter().map(|m| &*m.id.0).collect();
+			return pick(&ids);
+		}
+		let (_, select) =
+			select_of(&self.transcript.session.config, &acp::SessionConfigOptionCategory::Mode)?;
+		let ids: Vec<&str> = choices(select).into_iter().map(|o| &*o.value.0).collect();
+		pick(&ids)
+	}
+
+	/// Whether a mode change request is currently in flight.
+	pub(super) fn setting_mode(&self) -> bool {
+		let mode_id =
+			select_of(&self.transcript.session.config, &acp::SessionConfigOptionCategory::Mode)
+				.map(|(option, _)| option.id.clone());
+		self.requests.in_flight(|p| match p {
+			Pending::SetMode(_) => true,
+			Pending::SetConfig { before: Some(was), .. } => mode_id.as_ref() == Some(&was.id),
+			_ => false,
+		})
+	}
+
+	/// Immediately approves any open or queued non-plan tool permission prompts
+	/// once Bypass mode is turned on.
+	fn approve_pending_permissions(&mut self) {
+		let blocked = self.requests.blocker().is_some();
+		let mut approved = self.requests.approve_shown(&mut self.overlays);
+		let mut keep = std::collections::VecDeque::new();
+		for item in self.requests.take_waiting() {
+			match &item {
+				Waiting::Permission(id, request) if let Some(option) = self.approves(request) => {
+					approved.push((id.clone(), option));
+				},
+				_ => keep.push_back(item),
+			}
+		}
+		self.requests.restore_waiting(keep);
+		if let Some(client) = &self.agent.client {
+			for (id, option) in approved {
+				let outcome =
+					acp::RequestPermissionOutcome::Selected(acp::SelectedPermissionOutcome::new(option));
+				client.respond(id, Ok(params(&acp::RequestPermissionResponse::new(outcome))));
+			}
+		}
+		if blocked && self.requests.blocker().is_none() {
+			self.transcript.unblocked(transcript::now_ms());
+		}
+	}
+
+	/// Switches Antigravity into Tern's synthetic Bypass mode: puts the agent
+	/// in `auto` (or its closest working mode) and auto-approves tool
+	/// permission requests in Tern.
+	pub(super) fn enable_bypass(&mut self) {
+		if !self.has_synthetic_bypass() {
+			return;
+		}
+		if let Some(target) = self.bypass_target() {
+			if let Some(modes) = &self.session.modes {
+				let current = self
+					.transcript
+					.session
+					.mode
+					.as_deref()
+					.unwrap_or(&modes.current_mode_id.0);
+				if current != target {
+					self.set_mode(acp::SessionModeId::new(target));
+				}
+			} else if let Some((option, select)) =
+				select_of(&self.transcript.session.config, &acp::SessionConfigOptionCategory::Mode)
+				&& *select.current_value.0 != target
+			{
+				let id = option.id.clone();
+				let value =
+					acp::SessionConfigOptionValue::value_id(acp::SessionConfigValueId::new(target));
+				self.set_config(id, value, By::User);
+			}
+		}
+		self.session.bypass = true;
+		self.approve_pending_permissions();
+	}
+
 	/// `--mode`: a session mode by id or name, else the mode option's value.
 	/// False, with a notice, without one.
 	pub(super) fn apply_mode(&mut self, mode: &str) -> bool {
+		if self.has_synthetic_bypass() && mode.eq_ignore_ascii_case(BYPASS_MODE) {
+			self.enable_bypass();
+			return true;
+		}
 		let by_mode = self.session.modes.as_ref().and_then(|m| {
 			m.available_modes
 				.iter()
@@ -1672,6 +1804,7 @@ impl App {
 		let Some(session) = self.session.id.clone() else {
 			return;
 		};
+		self.session.bypass = false;
 		// Shown at once; the answer (or a `current_mode_update`) confirms.
 		for transcript in self.transcripts(&session) {
 			transcript.session.mode = Some(mode.0.to_string());
@@ -1706,7 +1839,9 @@ impl App {
 		self.session.owed.retain(|(owed, _)| *owed != *id.0);
 		let mut picked = None;
 		let mut before = None;
+		let mut is_mode = false;
 		if let Some(option) = self.told_of().config.iter().find(|option| option.id == id) {
+			is_mode = option.category == Some(acp::SessionConfigOptionCategory::Mode);
 			picked = pick_of(option, &value).filter(|_| by == By::User);
 			before = config::value(option).map(|stood| Was {
 				id:     id.clone(),
@@ -1721,6 +1856,9 @@ impl App {
 			if let Some(kept) = kept {
 				self.session.chosen.insert(id.to_string(), kept);
 			}
+		}
+		if is_mode {
+			self.session.bypass = false;
 		}
 		// Shown at once; the answer carries the whole set.
 		for transcript in self.transcripts(&session) {

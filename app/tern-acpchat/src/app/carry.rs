@@ -134,11 +134,15 @@ impl App {
 			cwd: None,
 			model: model.or_else(|| self.launch.model.clone()),
 			effort: effort.or_else(|| self.launch.effort.clone()),
-			mode: session
-				.mode
-				.clone()
-				.or_else(mode)
-				.or_else(|| self.launch.mode.clone()),
+			mode: if self.session.bypass {
+				Some(super::BYPASS_MODE.to_owned())
+			} else {
+				session
+					.mode
+					.clone()
+					.or_else(mode)
+					.or_else(|| self.launch.mode.clone())
+			},
 			said,
 			known: 0,
 		}
