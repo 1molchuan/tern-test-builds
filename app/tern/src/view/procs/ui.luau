@@ -82,7 +82,7 @@ local lastSyncedRows = ""
 
 -- View state owned in Luau.
 local st = {
-	selected = {} :: { [number]: number }, -- pid -> born
+	selected = {} :: { [number]: number | string }, -- pid -> born
 	cursor = nil :: number?,
 	anchor = nil :: number?,
 	shut = {} :: { [number]: boolean },
@@ -3378,6 +3378,30 @@ end
 
 -- ------------------------------------------------------------------- parts: dedicated Ports view
 
+-- A socket or file lookup can outlive its owner. Only offer Quit for the
+-- original process, and check again if a click arrives after a new sample.
+local function quitOwnerButton(parent, owner, className: string)
+	local pid = owner.pid
+	local function current()
+		local p = procByPid[pid]
+		return p and owner.born and owner.born ~= 0 and p.born == owner.born
+	end
+	if not current() then
+		return
+	end
+	kit.button(parent, "q", {
+		class = className,
+		text = labels.quit,
+		on = {
+			click = function(ui)
+				if current() then
+					sendQuit(ui, { pid }, false)
+				end
+			end,
+		},
+	})
+end
+
 local function portsView(root, parent, pv)
 	local wrap = kit.el(parent, "ports", "div", { class = "pr-ports" })
 
@@ -3483,15 +3507,7 @@ local function portsView(root, parent, pv)
 						end,
 					},
 				})
-				kit.button(lrow, "q", {
-					class = "btn sm quiet pr-danger",
-					text = labels.quit,
-					on = {
-						click = function(ui)
-							sendQuit(ui, { pid }, false)
-						end,
-					},
-				})
+				quitOwnerButton(lrow, lk, "btn sm quiet pr-danger")
 			end
 		else
 			kit.el(res, "none", "div", {
@@ -3559,17 +3575,7 @@ local function portsView(root, parent, pv)
 				kit.el(procCell, "n", "span", { class = "pr-pproc-id", text = "—" })
 			end
 			local actCell = kit.el(row, "act", "div", { class = "pr-pc act" })
-			if pid and procByPid[pid] then
-				kit.button(actCell, "q", {
-					class = "btn sm quiet pr-prow-quit",
-					text = labels.quit,
-					on = {
-						click = function(ui)
-							sendQuit(ui, { pid }, false)
-						end,
-					},
-				})
-			end
+			quitOwnerButton(actCell, pt, "btn sm quiet pr-prow-quit")
 		end
 		if pv.totalMatched > #pv.rows then
 			kit.el(plist, "trunc", "div", {

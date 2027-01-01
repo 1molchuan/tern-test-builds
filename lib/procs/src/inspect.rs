@@ -45,6 +45,9 @@ pub enum SocketState {
 pub struct PortEntry {
 	/// Owning process id.
 	pub pid:         u32,
+	/// The owner's birth when inspected, or 0 if unverified.
+	#[serde(default)]
+	pub born:        u64,
 	/// Short process name.
 	pub proc_name:   String,
 	/// Protocol and IP version.
@@ -112,6 +115,9 @@ pub struct ProcDetail {
 pub struct FileLock {
 	/// Process id holding the file.
 	pub pid:       u32,
+	/// The holder's birth when inspected, or 0 if unverified.
+	#[serde(default)]
+	pub born:      u64,
 	/// Short process name.
 	pub proc_name: String,
 	/// Open descriptor path that matched the query.
@@ -183,6 +189,7 @@ pub fn synthetic_ports() -> Vec<PortEntry> {
 	let mut ports = vec![
 		PortEntry {
 			pid:         1302,
+			born:        0,
 			proc_name:   String::from("node"),
 			proto:       SocketProto::Tcp,
 			local_addr:  String::from("127.0.0.1"),
@@ -193,6 +200,7 @@ pub fn synthetic_ports() -> Vec<PortEntry> {
 		},
 		PortEntry {
 			pid:         1505,
+			born:        0,
 			proc_name:   String::from("postgres"),
 			proto:       SocketProto::Tcp,
 			local_addr:  String::from("127.0.0.1"),
@@ -203,6 +211,7 @@ pub fn synthetic_ports() -> Vec<PortEntry> {
 		},
 		PortEntry {
 			pid:         1410,
+			born:        0,
 			proc_name:   String::from("python3"),
 			proto:       SocketProto::Tcp,
 			local_addr:  String::from("0.0.0.0"),
@@ -213,6 +222,7 @@ pub fn synthetic_ports() -> Vec<PortEntry> {
 		},
 		PortEntry {
 			pid:         crate::synthetic::OWN,
+			born:        0,
 			proc_name:   String::from(own_name),
 			proto:       SocketProto::Udp,
 			local_addr:  String::from("0.0.0.0"),
@@ -223,6 +233,7 @@ pub fn synthetic_ports() -> Vec<PortEntry> {
 		},
 		PortEntry {
 			pid:         1720,
+			born:        0,
 			proc_name:   String::from("ssh"),
 			proto:       SocketProto::Tcp,
 			local_addr:  String::from("192.168.1.42"),
@@ -233,6 +244,7 @@ pub fn synthetic_ports() -> Vec<PortEntry> {
 		},
 		PortEntry {
 			pid:         crate::synthetic::OWN,
+			born:        0,
 			proc_name:   String::from(own_name),
 			proto:       SocketProto::Tcp,
 			local_addr:  String::from("127.0.0.1"),
@@ -243,6 +255,7 @@ pub fn synthetic_ports() -> Vec<PortEntry> {
 		},
 		PortEntry {
 			pid:         643,
+			born:        0,
 			proc_name:   String::from("Safari"),
 			proto:       SocketProto::Tcp,
 			local_addr:  String::from("192.168.1.42"),
@@ -253,6 +266,7 @@ pub fn synthetic_ports() -> Vec<PortEntry> {
 		},
 		PortEntry {
 			pid:         812,
+			born:        0,
 			proc_name:   String::from("Slack"),
 			proto:       SocketProto::Tcp,
 			local_addr:  String::from("192.168.1.42"),
@@ -298,7 +312,7 @@ pub fn synthetic_find_file_locks(path: &Path) -> Vec<FileLock> {
 				continue;
 			}
 			if path_matches(Path::new(&file.path), path, None) {
-				locks.push(FileLock { pid, proc_name: String::from(name), path: file.path });
+				locks.push(FileLock { pid, born: 0, proc_name: String::from(name), path: file.path });
 			}
 		}
 	}
@@ -657,6 +671,7 @@ mod platform {
 			if fds.is_empty() {
 				continue;
 			}
+			let born = stencil_os::process::birth(pid).unwrap_or(0);
 			let mut name: Option<String> = None;
 			for fd in fds {
 				if fd.proc_fdtype != libc::PROX_FDTYPE_SOCKET as u32 {
@@ -666,7 +681,7 @@ mod platform {
 					continue;
 				};
 				let proc_name = name.get_or_insert_with(|| read_proc_name(pid));
-				if let Some(entry) = socket_to_port_entry(pid, proc_name, &sock.psi) {
+				if let Some(entry) = socket_to_port_entry(pid, born, proc_name, &sock.psi) {
 					ports.push(entry);
 				}
 			}
@@ -695,7 +710,8 @@ mod platform {
 			match fd.proc_fdtype as libc::c_int {
 				libc::PROX_FDTYPE_SOCKET => {
 					if let Some(sock) = read_socket_fdinfo(pid, fd_num) {
-						let entry = socket_to_port_entry(pid, &proc_name, &sock.psi);
+						let entry =
+							socket_to_port_entry(pid, actual_born.unwrap_or(0), &proc_name, &sock.psi);
 						if need_file {
 							let label = entry.as_ref().map_or_else(
 								|| unix_or_generic_socket_label(&sock.psi),
@@ -771,6 +787,7 @@ mod platform {
 			if fds.is_empty() {
 				continue;
 			}
+			let born = stencil_os::process::birth(pid).unwrap_or(0);
 			let mut name: Option<String> = None;
 			for fd in fds {
 				if fd.proc_fdtype != libc::PROX_FDTYPE_VNODE as u32 {
@@ -785,7 +802,7 @@ mod platform {
 				}
 				if path_matches(Path::new(&vpath), target, canonical_target) {
 					let proc_name = name.get_or_insert_with(|| read_proc_name(pid)).clone();
-					locks.push(FileLock { pid, proc_name, path: vpath });
+					locks.push(FileLock { pid, born, proc_name, path: vpath });
 				}
 			}
 		}
@@ -947,7 +964,12 @@ mod platform {
 		}
 	}
 
-	fn socket_to_port_entry(pid: u32, proc_name: &str, psi: &SocketInfo) -> Option<PortEntry> {
+	fn socket_to_port_entry(
+		pid: u32,
+		born: u64,
+		proc_name: &str,
+		psi: &SocketInfo,
+	) -> Option<PortEntry> {
 		let (is_tcp, insi, tcp_state) = match psi.soi_kind {
 			SOCKINFO_TCP => {
 				// SAFETY: `soi_kind == SOCKINFO_TCP` selects the `pri_tcp` union
@@ -1019,6 +1041,7 @@ mod platform {
 
 		Some(PortEntry {
 			pid,
+			born,
 			proc_name: proc_name.to_owned(),
 			proto,
 			local_addr,
@@ -1261,11 +1284,12 @@ mod platform {
 			return Vec::new();
 		}
 		let wanted_inodes: HashSet<u64> = sockets.iter().map(|s| s.inode).collect();
-		let mut owners: HashMap<u64, Vec<(u32, String)>> = HashMap::new();
+		let mut owners: HashMap<u64, Vec<(crate::Identity, String)>> = HashMap::new();
 		for pid in iter_proc_pids() {
 			let Ok(fds) = fs::read_dir(format!("/proc/{pid}/fd")) else {
 				continue;
 			};
+			let owner = crate::Identity { pid, born: stencil_os::process::birth(pid).unwrap_or(0) };
 			let mut name: Option<String> = None;
 			for entry in fds.filter_map(Result::ok) {
 				let Ok(target) = fs::read_link(entry.path()) else {
@@ -1277,8 +1301,8 @@ mod platform {
 				if wanted_inodes.contains(&inode) {
 					let proc_name = name.get_or_insert_with(|| read_proc_name(pid)).clone();
 					let list = owners.entry(inode).or_default();
-					if !list.iter().any(|(p, _)| *p == pid) {
-						list.push((pid, proc_name));
+					if !list.iter().any(|(p, _)| *p == owner) {
+						list.push((owner, proc_name));
 					}
 				}
 			}
@@ -1287,9 +1311,10 @@ mod platform {
 		let mut ports = Vec::new();
 		for sock in sockets {
 			if let Some(list) = owners.get(&sock.inode) {
-				for (pid, proc_name) in list {
+				for (owner, proc_name) in list {
 					ports.push(PortEntry {
-						pid:         *pid,
+						pid:         owner.pid,
+						born:        owner.born,
 						proc_name:   proc_name.clone(),
 						proto:       sock.proto,
 						local_addr:  sock.local_addr.clone(),
@@ -1349,6 +1374,7 @@ mod platform {
 				if sock_inodes.contains(&sock.inode) {
 					let entry = PortEntry {
 						pid,
+						born: actual_born.unwrap_or(0),
 						proc_name: proc_name.clone(),
 						proto: sock.proto,
 						local_addr: sock.local_addr,
@@ -1402,6 +1428,7 @@ mod platform {
 			let Ok(fds) = fs::read_dir(format!("/proc/{pid}/fd")) else {
 				continue;
 			};
+			let born = stencil_os::process::birth(pid).unwrap_or(0);
 			let mut name: Option<String> = None;
 			for entry in fds.filter_map(Result::ok) {
 				let Ok(link) = fs::read_link(entry.path()) else {
@@ -1417,7 +1444,7 @@ mod platform {
 				let clean = link_str.strip_suffix(" (deleted)").unwrap_or(&link_str);
 				if path_matches(Path::new(clean), target, canonical_target) {
 					let proc_name = name.get_or_insert_with(|| read_proc_name(pid)).clone();
-					locks.push(FileLock { pid, proc_name, path: clean.to_owned() });
+					locks.push(FileLock { pid, born, proc_name, path: clean.to_owned() });
 				}
 			}
 		}
@@ -1539,7 +1566,7 @@ mod platform {
 		}
 	}
 
-	fn proc_names() -> HashMap<u32, String> {
+	fn proc_owners() -> HashMap<u32, (String, u64)> {
 		let mut map = HashMap::new();
 		// SAFETY: plain Toolhelp snapshot; closed below.
 		let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
@@ -1557,7 +1584,8 @@ mod platform {
 				.position(|&c| c == 0)
 				.unwrap_or(entry.szExeFile.len());
 			let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
-			map.insert(entry.th32ProcessID, name);
+			let born = stencil_os::process::birth(entry.th32ProcessID).unwrap_or(0);
+			map.insert(entry.th32ProcessID, (name, born));
 			// SAFETY: as above.
 			more = unsafe { Process32NextW(snap, &mut entry) } != 0;
 		}
@@ -1606,7 +1634,7 @@ mod platform {
 			return Vec::new();
 		}
 		let _guard = DllGuard(module);
-		let names = proc_names();
+		let owners = proc_owners();
 		let mut ports = Vec::new();
 
 		// SAFETY: `module` is a live loaded library and the proc name is
@@ -1634,9 +1662,11 @@ mod platform {
 				} else {
 					(None, None)
 				};
+				let (proc_name, born) = owners.get(&row.dw_owning_pid).cloned().unwrap_or_default();
 				ports.push(PortEntry {
 					pid: row.dw_owning_pid,
-					proc_name: names.get(&row.dw_owning_pid).cloned().unwrap_or_default(),
+					born,
+					proc_name,
 					proto: SocketProto::Tcp,
 					local_addr: Ipv4Addr::from(row.dw_local_addr.to_ne_bytes()).to_string(),
 					local_port,
@@ -1657,9 +1687,11 @@ mod platform {
 				} else {
 					(None, None)
 				};
+				let (proc_name, born) = owners.get(&row.dw_owning_pid).cloned().unwrap_or_default();
 				ports.push(PortEntry {
 					pid: row.dw_owning_pid,
-					proc_name: names.get(&row.dw_owning_pid).cloned().unwrap_or_default(),
+					born,
+					proc_name,
 					proto: SocketProto::Tcp6,
 					local_addr: Ipv6Addr::from(row.uc_local_addr).to_string(),
 					local_port,
@@ -1685,9 +1717,11 @@ mod platform {
 				if local_port == 0 {
 					continue;
 				}
+				let (proc_name, born) = owners.get(&row.dw_owning_pid).cloned().unwrap_or_default();
 				ports.push(PortEntry {
 					pid: row.dw_owning_pid,
-					proc_name: names.get(&row.dw_owning_pid).cloned().unwrap_or_default(),
+					born,
+					proc_name,
 					proto: SocketProto::Udp,
 					local_addr: Ipv4Addr::from(row.dw_local_addr.to_ne_bytes()).to_string(),
 					local_port,
@@ -1701,9 +1735,11 @@ mod platform {
 				if local_port == 0 {
 					continue;
 				}
+				let (proc_name, born) = owners.get(&row.dw_owning_pid).cloned().unwrap_or_default();
 				ports.push(PortEntry {
 					pid: row.dw_owning_pid,
-					proc_name: names.get(&row.dw_owning_pid).cloned().unwrap_or_default(),
+					born,
+					proc_name,
 					proto: SocketProto::Udp6,
 					local_addr: Ipv6Addr::from(row.uc_local_addr).to_string(),
 					local_port,
@@ -1722,8 +1758,7 @@ mod platform {
 		actual_born: Option<u64>,
 		_max_files: usize,
 	) -> Option<ProcDetail> {
-		let names = proc_names();
-		if actual_born.is_none() && !names.contains_key(&pid) {
+		if actual_born.is_none() && !proc_owners().contains_key(&pid) {
 			return None;
 		}
 		let ports = list_ports().into_iter().filter(|p| p.pid == pid).collect();
@@ -1927,6 +1962,7 @@ mod tests {
 		assert!(
 			all_ports.iter().any(|p| {
 				p.pid == pid
+					&& p.born == born
 					&& p.proto == SocketProto::Tcp
 					&& p.local_port == tcp_port
 					&& p.state == SocketState::Listen
@@ -1936,6 +1972,7 @@ mod tests {
 		assert!(
 			all_ports.iter().any(|p| {
 				p.pid == pid
+					&& p.born == born
 					&& p.proto == SocketProto::Udp
 					&& p.local_port == udp_port
 					&& p.state == SocketState::Listen
@@ -1970,7 +2007,7 @@ mod tests {
 		assert!(
 			locks
 				.iter()
-				.any(|l| l.pid == pid && l.path.ends_with(tmp_name)),
+				.any(|l| l.pid == pid && l.born == born && l.path.ends_with(tmp_name)),
 			"expected lock by pid {pid} on {}, got {locks:?}",
 			tmp_path.display()
 		);

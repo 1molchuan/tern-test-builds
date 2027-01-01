@@ -255,7 +255,8 @@ use super::*;
 /// operations of the desktop git views (`stencil_git::worker::Job` and
 /// `stencil_git::ops::Op`; [`GIT_DESKTOP_LEVEL`]).
 /// 115: process sessions answer on-demand ports, process inspection, file locks
-/// and tiered history ([`super::super::procs::ProcsRequest::Ports`],
+/// and tiered history. Port and file holders carry their process birth tokens
+/// ([`super::super::procs::ProcsRequest::Ports`],
 /// [`PROCS_INSPECT_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts

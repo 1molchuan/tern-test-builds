@@ -142,21 +142,6 @@ const KEEP: Duration = Duration::from_secs(30);
 /// local host.
 const PORTS_REFRESH_EVERY: u64 = 5;
 
-/// An off-thread reply from a local inspection call (`list_ports`,
-/// `inspect_process`, `find_file_locks`).
-#[cfg(desktop)]
-struct LocalReply {
-	host:    HostId,
-	payload: LocalPayload,
-}
-
-#[cfg(desktop)]
-enum LocalPayload {
-	Ports(Vec<stencil_procs::PortEntry>),
-	Detail { pid: u32, detail: Option<stencil_procs::ProcDetail> },
-	FileLocks { path: String, locks: Vec<stencil_procs::FileLock> },
-}
-
 /// The window's samplers and what they last sampled, one per machine whose
 /// processes its blocks show, shared by that machine's blocks.
 pub struct Procs {
@@ -183,10 +168,10 @@ pub struct Procs {
 	expiry_armed: bool,
 	/// Off-thread local inspection sender (ports, process detail, file locks).
 	#[cfg(desktop)]
-	local_tx:     flume::Sender<LocalReply>,
+	local_tx:     flume::Sender<ProcsReply>,
 	/// Off-thread local inspection receiver drained on the UI thread.
 	#[cfg(desktop)]
-	local_rx:     flume::Receiver<LocalReply>,
+	local_rx:     flume::Receiver<ProcsReply>,
 	/// The sample `procs sample` waits for the focused block to show.
 	#[cfg(native)]
 	awaited:      u64,
@@ -333,18 +318,20 @@ struct Feed {
 	ports_in_flight: bool,
 	/// Sample sequence when ports were last auto-refreshed.
 	ports_seq:       u64,
-	/// Latest inspected process detail.
-	detail:          Option<stencil_procs::ProcDetail>,
-	/// PID currently requested for inspection.
-	detail_pid:      Option<u32>,
-	/// Latest file-lock query `(path, locks)`.
-	file_locks:      Option<(String, Vec<stencil_procs::FileLock>)>,
-	/// Latest time-series history for this host.
-	history_series:  Option<stencil_procs::HistorySeries>,
-	/// Look-back window in seconds for history queries (default 1 hour).
-	history_window:  u64,
+	/// Queries belong to the block that made them, even for a shared sampler.
+	inspections:     HashMap<u64, Inspection>,
 	/// Live processes flagged for sustained memory growth.
 	anomalies:       Vec<stencil_procs::ProcAnomaly>,
+}
+
+#[derive(Default)]
+struct Inspection {
+	target:         Option<stencil_procs::Identity>,
+	detail:         Option<stencil_procs::ProcDetail>,
+	lock_path:      String,
+	file_locks:     Option<(String, Vec<stencil_procs::FileLock>)>,
+	history_window: Option<u64>,
+	history_series: Option<stencil_procs::HistorySeries>,
 }
 
 impl Default for Feed {
@@ -359,11 +346,7 @@ impl Default for Feed {
 			ports_requested: false,
 			ports_in_flight: false,
 			ports_seq:       0,
-			detail:          None,
-			detail_pid:      None,
-			file_locks:      None,
-			history_series:  None,
-			history_window:  3600,
+			inspections:     HashMap::new(),
 			anomalies:       Vec::new(),
 		}
 	}
@@ -382,6 +365,42 @@ enum Source {
 }
 
 impl Feed {
+	/// Workers may finish after a block changed its selection, cleared a
+	/// lookup, or closed. A failed detail reply has no identity to match.
+	fn inspected(&mut self, reply: ProcsReply) {
+		match reply {
+			ProcsReply::Ports(ports) => {
+				self.ports = ports;
+				self.ports_loaded = true;
+				self.ports_in_flight = false;
+			},
+			ProcsReply::Detail(Some(detail)) => {
+				for query in self.inspections.values_mut() {
+					if query.target.is_some_and(|target| {
+						target.pid == detail.pid && (target.born == 0 || target.born == detail.born)
+					}) {
+						query.detail = Some(detail.clone());
+					}
+				}
+			},
+			ProcsReply::History(series) => {
+				for query in self.inspections.values_mut() {
+					if query.history_window == Some(series.window_secs) {
+						query.history_series = Some(series.clone());
+					}
+				}
+			},
+			ProcsReply::FileLocks { path, locks } => {
+				for query in self.inspections.values_mut() {
+					if query.lock_path == path && !path.is_empty() {
+						query.file_locks = Some((path.clone(), locks.clone()));
+					}
+				}
+			},
+			_ => {},
+		}
+	}
+
 	/// Takes samples from `source` from now on: what the last one sampled
 	/// goes (a new source numbers its samples afresh).
 	fn switch(&mut self, source: Source) {
@@ -393,10 +412,7 @@ impl Feed {
 		self.ports_requested = false;
 		self.ports_in_flight = false;
 		self.ports_seq = 0;
-		self.detail = None;
-		self.detail_pid = None;
-		self.file_locks = None;
-		self.history_series = None;
+		self.inspections.clear();
 		self.anomalies.clear();
 	}
 
@@ -1266,9 +1282,13 @@ fn sync_view(app: &mut Tern, id: u64) {
 			} else {
 				s.reset_ports();
 			}
-			s.set_detail(feed.detail_pid, feed.detail.clone());
-			s.set_file_locks(feed.file_locks.clone());
-			s.set_history_series(feed.history_series.clone());
+			let inspection = feed.inspections.get(&id);
+			s.set_detail(
+				inspection.and_then(|i| i.target).map(|t| t.pid),
+				inspection.and_then(|i| i.detail.clone()),
+			);
+			s.set_file_locks(inspection.and_then(|i| i.file_locks.clone()));
+			s.set_history_series(inspection.and_then(|i| i.history_series.clone()));
 			s.set_anomalies(feed.anomalies.clone());
 		}
 		s.set_context(pane_roots, host_name, is_remote, carly_offered);
@@ -1370,10 +1390,24 @@ fn json_u64(v: &Json) -> Option<u64> {
 	})
 }
 
+/// Large birth tokens travel through Luau as decimal strings
+/// (`cap::birth_json`).
+fn parse_birth(v: &Json) -> Option<u64> {
+	match v {
+		Json::String(token) => token.parse().ok(),
+		_ => json_u64(v),
+	}
+}
+
+fn deserialize_birth<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+	let value = serde::Deserialize::deserialize(deserializer)?;
+	parse_birth(&value).ok_or_else(|| serde::de::Error::custom("invalid process birth token"))
+}
+
 fn parse_target(v: &Json) -> Option<Target> {
 	let pid = u32::try_from(json_u64(v.get("pid")?)?).ok()?;
 	let name = v.get("name")?.as_str()?.to_owned();
-	let born = v.get("born").and_then(json_u64).unwrap_or(0);
+	let born = v.get("born").and_then(parse_birth).unwrap_or(0);
 	Some(Target { pid, name, born })
 }
 
@@ -1393,7 +1427,7 @@ fn parse_helpers(v: &Json) -> Vec<Target> {
 					let tuple = item.as_array()?;
 					let pid = u32::try_from(json_u64(tuple.first()?)?).ok()?;
 					let name = tuple.get(1)?.as_str()?.to_owned();
-					let born = tuple.get(2).and_then(json_u64).unwrap_or(0);
+					let born = tuple.get(2).and_then(parse_birth).unwrap_or(0);
 					Some(Target { pid, name, born })
 				})
 				.collect()
@@ -1497,7 +1531,7 @@ fn effect(app: &mut Tern, id: u64, op: &str, value: &str) {
 				.and_then(json_u64)
 				.and_then(|n| u32::try_from(n).ok())
 				.unwrap_or(0);
-			let born = v.get("born").and_then(json_u64).unwrap_or(0);
+			let born = v.get("born").and_then(parse_birth).unwrap_or(0);
 			request_inspect(app, id, pid, born);
 		},
 		"refreshPorts" => {
@@ -1708,28 +1742,16 @@ fn sync_feeds(app: &mut Tern) {
 	}
 	#[cfg(desktop)]
 	while let Ok(reply) = app.procs.local_rx.try_recv() {
-		let Some(feed) = app.procs.feeds.get_mut(&reply.host) else {
-			continue;
-		};
-		match reply.payload {
-			LocalPayload::Ports(ports) => {
-				feed.ports = ports;
-				feed.ports_loaded = true;
-				feed.ports_in_flight = false;
-			},
-			LocalPayload::Detail { pid, detail } => {
-				if feed.detail_pid == Some(pid) {
-					feed.detail = detail;
-				}
-			},
-			LocalPayload::FileLocks { path, locks } => {
-				feed.file_locks = Some((path, locks));
-			},
+		if let Some(feed) = app.procs.feeds.get_mut(&hosts::LOCAL) {
+			feed.inspected(reply);
 		}
 	}
 	let mut signaled = Vec::new();
 	let mut refresh_local_ports = false;
 	for feed in app.procs.feeds.values_mut() {
+		feed
+			.inspections
+			.retain(|id, _| app.session.pane(*id).is_some());
 		let landed = feed.take();
 		match &feed.source {
 			Source::None => {},
@@ -1737,11 +1759,14 @@ fn sync_feeds(app: &mut Tern) {
 				if landed {
 					let seq = feed.snapshot.as_ref().map_or(0, |s| s.seq);
 					feed.anomalies = live.anomalies();
-					if stencil_procs::synthetic() {
-						feed.history_series =
-							Some(stencil_procs::synthetic_series(seq.max(1), feed.history_window));
-					} else if feed.history_series.is_some() {
-						feed.history_series = Some(live.history_series(feed.history_window));
+					for query in feed.inspections.values_mut() {
+						if let Some(window) = query.history_window {
+							query.history_series = Some(if stencil_procs::synthetic() {
+								stencil_procs::synthetic_series(seq.max(1), window)
+							} else {
+								live.history_series(window)
+							});
+						}
 					}
 					let periodic = seq.saturating_sub(feed.ports_seq) >= PORTS_REFRESH_EVERY;
 					if !feed.ports_requested || (!stencil_procs::synthetic() && periodic) {
@@ -1760,25 +1785,7 @@ fn sync_feeds(app: &mut Tern) {
 					match news {
 						ProcsReply::Signaled { signal, results } => signaled.push((signal, results)),
 						ProcsReply::Failed(why) => feed.note = Some(why),
-						ProcsReply::Ports(ports) => {
-							feed.ports = ports;
-							feed.ports_loaded = true;
-						},
-						ProcsReply::Detail(detail) => {
-							if detail
-								.as_ref()
-								.is_none_or(|d| feed.detail_pid == Some(d.pid))
-							{
-								feed.detail = detail;
-							}
-						},
-						ProcsReply::History(series) => {
-							feed.history_series = Some(series);
-						},
-						ProcsReply::FileLocks { path, locks } => {
-							feed.file_locks = Some((path, locks));
-						},
-						ProcsReply::Sample(_) | ProcsReply::Vitals(_) | ProcsReply::Load(_) => {},
+						reply => feed.inspected(reply),
 					}
 				}
 			},
@@ -2072,39 +2079,18 @@ fn request_ports(app: &mut Tern, host: HostId) {
 /// (`pid == 0` clears the current detail).
 fn request_inspect(app: &mut Tern, id: u64, pid: u32, born: u64) {
 	let host = hosts::host_of(id);
-	let feed_host = if hosts::on_this_machine(host) {
-		hosts::LOCAL
-	} else {
-		host
-	};
-	if pid == 0 {
-		if let Some(feed) = app.procs.feeds.get_mut(&feed_host) {
-			feed.detail_pid = None;
-			feed.detail = None;
-		}
-		resync(app, id);
-		return;
-	}
-	if hosts::on_this_machine(host) {
-		let feed = app.procs.here();
-		if feed.detail_pid != Some(pid) {
-			feed.detail = None;
-		}
-		feed.detail_pid = Some(pid);
-		spawn_local_inspect(app, pid, born);
-		resync(app, id);
-		return;
-	}
 	connect(app, host);
-	if let Some(feed) = app.procs.feeds.get_mut(&host) {
-		if feed.detail_pid != Some(pid) {
-			feed.detail = None;
-		}
-		feed.detail_pid = Some(pid);
-		if let Source::Daemon(session) = &feed.source
-			&& session.supports_inspect()
-		{
-			session.inspect(pid, born, 128);
+	let Some(feed) = app.procs.feeds.get_mut(&host) else {
+		return;
+	};
+	let query = feed.inspections.entry(id).or_default();
+	query.target = (pid != 0).then_some(stencil_procs::Identity { pid, born });
+	query.detail = None;
+	if pid != 0 {
+		match &feed.source {
+			Source::Here(_) => spawn_local_inspect(app, pid, born),
+			Source::Daemon(session) if session.supports_inspect() => session.inspect(pid, born, 128),
+			_ => {},
 		}
 	}
 	resync(app, id);
@@ -2114,56 +2100,46 @@ fn request_inspect(app: &mut Tern, id: u64, pid: u32, born: u64) {
 /// host.
 fn request_history(app: &mut Tern, id: u64, window_secs: u64) {
 	let host = hosts::host_of(id);
-	if hosts::on_this_machine(host) {
-		let feed = app.procs.here();
-		feed.history_window = window_secs;
-		if stencil_procs::synthetic() {
-			let seq = feed.snapshot.as_ref().map_or(1, |s| s.seq);
-			feed.history_series = Some(stencil_procs::synthetic_series(seq, window_secs));
-		} else if let Source::Here(live) = &feed.source {
-			feed.history_series = Some(live.history_series(window_secs));
-		}
-		resync(app, id);
-		return;
-	}
 	connect(app, host);
-	if let Some(feed) = app.procs.feeds.get_mut(&host) {
-		feed.history_window = window_secs;
-		if let Source::Daemon(session) = &feed.source
-			&& session.supports_inspect()
-		{
+	let Some(feed) = app.procs.feeds.get_mut(&host) else {
+		return;
+	};
+	let query = feed.inspections.entry(id).or_default();
+	query.history_window = Some(window_secs);
+	query.history_series = match &feed.source {
+		Source::Here(_) if stencil_procs::synthetic() => {
+			let seq = feed.snapshot.as_ref().map_or(1, |s| s.seq);
+			Some(stencil_procs::synthetic_series(seq, window_secs))
+		},
+		Source::Here(live) => Some(live.history_series(window_secs)),
+		Source::Daemon(session) if session.supports_inspect() => {
 			session.history(window_secs);
-		}
-	}
+			None
+		},
+		_ => None,
+	};
+	resync(app, id);
 }
 
 /// Requests file-lock holders matching `path` on block `id`'s host (empty
 /// clears the current lookup).
 fn request_file_locks(app: &mut Tern, id: u64, path: String) {
 	let host = hosts::host_of(id);
-	let feed_host = if hosts::on_this_machine(host) {
-		hosts::LOCAL
-	} else {
-		host
-	};
-	if path.is_empty() {
-		if let Some(feed) = app.procs.feeds.get_mut(&feed_host) {
-			feed.file_locks = None;
-		}
-		resync(app, id);
-		return;
-	}
-	if hosts::on_this_machine(host) {
-		spawn_local_file_locks(app, path);
-		resync(app, id);
-		return;
-	}
 	connect(app, host);
-	if let Some(Source::Daemon(session)) = app.procs.feeds.get(&host).map(|f| &f.source)
-		&& session.supports_inspect()
-	{
-		session.file_locks(path);
+	let Some(feed) = app.procs.feeds.get_mut(&host) else {
+		return;
+	};
+	let query = feed.inspections.entry(id).or_default();
+	query.lock_path.clone_from(&path);
+	query.file_locks = None;
+	if !path.is_empty() {
+		match &feed.source {
+			Source::Here(_) => spawn_local_file_locks(app, path),
+			Source::Daemon(session) if session.supports_inspect() => session.file_locks(path),
+			_ => {},
+		}
 	}
+	resync(app, id);
 }
 
 fn spawn_local_ports(app: &mut Tern) {
@@ -2185,7 +2161,7 @@ fn spawn_local_ports(app: &mut Tern) {
 		feed.ports_in_flight = true;
 		stencil_thread::pool(stencil_thread::Qos::User).spawn(move || {
 			let ports = stencil_procs::list_ports();
-			let _ = tx.send(LocalReply { host: hosts::LOCAL, payload: LocalPayload::Ports(ports) });
+			let _ = tx.send(ProcsReply::Ports(ports));
 			wake.wake();
 		});
 	}
@@ -2197,10 +2173,7 @@ fn spawn_local_inspect(app: &mut Tern, pid: u32, born: u64) {
 		if let Some(d) = &mut detail {
 			d.born = born;
 		}
-		let feed = app.procs.here();
-		if feed.detail_pid == Some(pid) {
-			feed.detail = detail;
-		}
+		app.procs.here().inspected(ProcsReply::Detail(detail));
 		return;
 	}
 	#[cfg(desktop)]
@@ -2209,10 +2182,7 @@ fn spawn_local_inspect(app: &mut Tern, pid: u32, born: u64) {
 		let wake = app.procs.wake.clone();
 		stencil_thread::pool(stencil_thread::Qos::User).spawn(move || {
 			let detail = stencil_procs::inspect_process(pid, born, 128);
-			let _ = tx.send(LocalReply {
-				host:    hosts::LOCAL,
-				payload: LocalPayload::Detail { pid, detail },
-			});
+			let _ = tx.send(ProcsReply::Detail(detail));
 			wake.wake();
 		});
 	}
@@ -2221,8 +2191,9 @@ fn spawn_local_inspect(app: &mut Tern, pid: u32, born: u64) {
 fn spawn_local_file_locks(app: &mut Tern, path: String) {
 	if stencil_procs::synthetic() {
 		let locks = stencil_procs::synthetic_find_file_locks(Path::new(&path));
-		let feed = app.procs.here();
-		feed.file_locks = Some((path, locks));
+		app.procs
+			.here()
+			.inspected(ProcsReply::FileLocks { path, locks });
 		return;
 	}
 	#[cfg(desktop)]
@@ -2231,10 +2202,7 @@ fn spawn_local_file_locks(app: &mut Tern, path: String) {
 		let wake = app.procs.wake.clone();
 		stencil_thread::pool(stencil_thread::Qos::User).spawn(move || {
 			let locks = stencil_procs::find_file_locks(Path::new(&path));
-			let _ = tx.send(LocalReply {
-				host:    hosts::LOCAL,
-				payload: LocalPayload::FileLocks { path, locks },
-			});
+			let _ = tx.send(ProcsReply::FileLocks { path, locks });
 			wake.wake();
 		});
 	}
@@ -2337,7 +2305,7 @@ pub struct Target {
 	/// Display name shown in the confirmation dialog.
 	pub name: String,
 	/// Its birth ([`Proc::born`]); 0: not known.
-	#[serde(default)]
+	#[serde(default, deserialize_with = "deserialize_birth")]
 	pub born: u64,
 }
 
@@ -3555,6 +3523,43 @@ pub fn phone_pop(app: &mut Tern, id: u64, levels: usize) {
 #[cfg(test)]
 mod tests {
 	use super::{MirrorRow, ProcsMirror, SCOPE, SHEET, Script, read_mirror};
+
+	#[cfg(desktop)]
+	#[test]
+	fn task_managers_on_one_host_keep_separate_inspectors_lookups_and_time_ranges() {
+		use super::{ProcsReply, Tern, hosts, request_file_locks, request_history, request_inspect};
+		use crate::{session::Session, settings::Settings};
+
+		stencil_procs::force_synthetic();
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		let first = app.session.new_procs();
+		let second = app.session.new_procs();
+		app.render();
+		request_inspect(&mut app, first, 1302, 0);
+		request_inspect(&mut app, second, 1290, 0);
+		request_history(&mut app, first, 600);
+		request_history(&mut app, second, 3600);
+		let path = "/Users/ada/stencil/Cargo.lock";
+		request_file_locks(&mut app, first, path.into());
+		request_file_locks(&mut app, second, path.into());
+		request_file_locks(&mut app, second, String::new());
+		// The second block cleared the lookup while the worker was running.
+		let feed = app.procs.feeds.get_mut(&hosts::LOCAL).unwrap();
+		feed.inspected(ProcsReply::FileLocks {
+			path:  path.into(),
+			locks: stencil_procs::synthetic_find_file_locks(std::path::Path::new(path)),
+		});
+		super::sync(&mut app);
+		let models = app.procs.models.borrow();
+		let a = models[&first].borrow().snapshot_json();
+		let b = models[&second].borrow().snapshot_json();
+		assert_eq!(a["detail"]["pid"], 1302);
+		assert_eq!(b["detail"]["pid"], 1290);
+		assert_eq!(a["historySeries"]["windowSecs"], 600);
+		assert_eq!(b["historySeries"]["windowSecs"], 3600);
+		assert_eq!(a["fileLocks"]["path"], path);
+		assert!(b.get("fileLocks").is_none());
+	}
 
 	#[cfg(hosts)]
 	#[test]

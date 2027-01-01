@@ -737,6 +737,7 @@ impl Shared {
 				.map(|l| {
 					json!({
 						"pid": l.pid,
+						"born": birth_json(l.born),
 						"procName": l.proc_name,
 						"path": l.path,
 					})
@@ -753,7 +754,7 @@ impl Shared {
 			.map(|a| {
 				json!({
 					"pid": a.pid,
-					"born": a.born,
+					"born": birth_json(a.born),
 					"memRising": a.mem_rising,
 					"memDelta": a.mem_delta,
 				})
@@ -834,6 +835,16 @@ impl Shared {
 	}
 }
 
+/// Luau numbers are doubles. Windows FILETIME tokens need all their low bits
+/// intact when an inspector or signal request comes back through the renderer.
+fn birth_json(born: u64) -> Json {
+	if born > 1_u64 << 53 {
+		Json::String(born.to_string())
+	} else {
+		Json::from(born)
+	}
+}
+
 /// Raw process record serialized inside `snapshot` (absent optionals omitted).
 fn proc_json(p: &Proc, app_icons: &HashMap<PathBuf, String>) -> Json {
 	let mut map = Map::new();
@@ -841,7 +852,7 @@ fn proc_json(p: &Proc, app_icons: &HashMap<PathBuf, String>) -> Json {
 	if let Some(parent) = p.parent {
 		map.insert("parent".into(), json!(parent));
 	}
-	map.insert("born".into(), json!(p.born));
+	map.insert("born".into(), birth_json(p.born));
 	map.insert("name".into(), json!(p.name));
 	if let Some(user) = &p.user {
 		map.insert("user".into(), json!(user));
@@ -929,6 +940,7 @@ const fn event_kind_code(kind: EventKind) -> &'static str {
 fn port_json(p: &PortEntry) -> Json {
 	let mut map = Map::new();
 	map.insert("pid".into(), json!(p.pid));
+	map.insert("born".into(), birth_json(p.born));
 	map.insert("procName".into(), json!(p.proc_name));
 	map.insert("proto".into(), json!(proto_code(p.proto)));
 	map.insert("localAddr".into(), json!(p.local_addr));
@@ -956,7 +968,7 @@ fn open_file_json(f: &OpenFile) -> Json {
 fn detail_json(d: &ProcDetail) -> Json {
 	let mut map = Map::new();
 	map.insert("pid".into(), json!(d.pid));
-	map.insert("born".into(), json!(d.born));
+	map.insert("born".into(), birth_json(d.born));
 	map.insert("ports".into(), Json::Array(d.ports.iter().map(port_json).collect()));
 	map.insert("openFiles".into(), Json::Array(d.open_files.iter().map(open_file_json).collect()));
 	map.insert("openFilesTotal".into(), json!(d.open_files_total));
@@ -1504,6 +1516,7 @@ mod tests {
 		let rev0 = s.revision;
 		let port = PortEntry {
 			pid:         10,
+			born:        42,
 			proc_name:   String::from("node"),
 			proto:       SocketProto::Tcp,
 			local_addr:  String::from("127.0.0.1"),
@@ -1534,6 +1547,7 @@ mod tests {
 		);
 		s.set_file_locks(Some((String::from("/tmp/app"), vec![FileLock {
 			pid:       10,
+			born:      42,
 			proc_name: String::from("node"),
 			path:      String::from("/tmp/app/index.js"),
 		}])));
@@ -1677,6 +1691,128 @@ mod tests {
 		);
 		assert!(svg.contains(r#"d="M235.9 13.0L240.0 1.0" fill="none""#), "{svg}");
 		assert!(svg.contains(r#"vector-effect="non-scaling-stroke""#), "{svg}");
+	}
+
+	#[cfg(native)]
+	#[test]
+	fn the_renderer_preserves_process_births_for_inspection_and_quit_tree() {
+		use tern_plugins::replica::{Script, UiEvent, cap::Caps};
+
+		use super::super::{ProcsMirror, Target, parse_birth, parse_helpers, parse_targets};
+
+		// Adjacent Windows creation times round to the same double in Luau.
+		let mut root = proc(10, None, "editor", 1.0);
+		root.born = 134_000_000_000_000_001;
+		let mut child = proc(11, Some(root.pid), "worker", 0.0);
+		child.born = root.born + 1;
+		let root_target = Target::of(&root);
+		let child_target = Target::of(&child);
+		let shared = shared(false, None);
+		shared
+			.borrow_mut()
+			.sample(Some(&snapshot(1, vec![root, child])));
+		shared.borrow_mut().refresh();
+		let caps = Caps::default();
+		caps.grant("procs", Rc::new(ProcsCap::new(shared, Signal::default())));
+		let access = Access::new("procs.ui", "ui.luau", 0, Some(1), vec!["procs".into()]);
+		let script = Script::with_caps(super::super::UI.script(), caps.lease(access)).unwrap();
+		script.model(true, &super::super::labels()).unwrap();
+		for command in [
+			json!({ "cmd": "select", "pid": root_target.pid }),
+			json!({ "cmd": "inspector", "open": true }),
+			json!({ "cmd": "quit", "tree": true }),
+		] {
+			script
+				.event(&UiEvent {
+					key: String::from("procs"),
+					name: String::from("click"),
+					value: command.to_string(),
+					..UiEvent::default()
+				})
+				.unwrap();
+		}
+		let sent = script.take_sent();
+		let payload = |name: &str| {
+			let event = sent.iter().rev().find(|ev| ev.name == name).expect(name);
+			serde_json::from_str::<serde_json::Value>(&event.value).unwrap()
+		};
+		let mirror: ProcsMirror = serde_json::from_value(payload("sync")).unwrap();
+		assert_eq!(mirror.first.as_ref(), Some(&root_target));
+		assert_eq!(parse_birth(&payload("inspect")["born"]), Some(root_target.born));
+		let quit = payload("quit");
+		assert_eq!(parse_targets(&quit), [root_target]);
+		assert_eq!(parse_helpers(&quit), [child_target]);
+	}
+
+	#[cfg(native)]
+	#[test]
+	fn cached_port_and_file_rows_cannot_quit_a_reused_pid() {
+		use stencil_procs::{FileLock, PortEntry, SocketProto, SocketState};
+		use tern_plugins::replica::{Script, UiEvent, cap::Caps};
+
+		use super::super::{Target, parse_targets};
+
+		let mut owner = proc(10, None, "node", 1.0);
+		owner.born = 134_000_000_000_000_001;
+		let shared = shared(false, None);
+		{
+			let mut model = shared.borrow_mut();
+			model.sample(Some(&snapshot(1, vec![owner.clone()])));
+			model.set_ports(vec![PortEntry {
+				pid:         owner.pid,
+				born:        owner.born,
+				proc_name:   owner.name.clone(),
+				proto:       SocketProto::Tcp,
+				local_addr:  String::from("127.0.0.1"),
+				local_port:  3000,
+				remote_addr: None,
+				remote_port: None,
+				state:       SocketState::Listen,
+			}]);
+			let path = String::from("/tmp/app.db");
+			let lock = FileLock {
+				pid:       owner.pid,
+				born:      owner.born,
+				proc_name: owner.name.clone(),
+				path:      path.clone(),
+			};
+			model.set_file_locks(Some((path, vec![lock])));
+		}
+		let caps = Caps::default();
+		caps.grant("procs", Rc::new(ProcsCap::new(shared.clone(), Signal::default())));
+		let access = Access::new("procs.ui", "ui.luau", 0, Some(1), vec!["procs".into()]);
+		let script = Script::with_caps(super::super::UI.script(), caps.lease(access)).unwrap();
+		script.model(true, &super::super::labels()).unwrap();
+		let click = |key: &str, value: &str| {
+			script
+				.event(&UiEvent {
+					key: key.to_owned(),
+					name: String::from("click"),
+					value: value.to_owned(),
+					..UiEvent::default()
+				})
+				.unwrap();
+			script
+				.take_sent()
+				.iter()
+				.filter(|event| event.name == "quit")
+				.flat_map(|event| parse_targets(&serde_json::from_str(&event.value).unwrap()))
+				.collect::<Vec<_>>()
+		};
+		click("procs", r#"{"cmd":"tab","tab":"ports"}"#);
+		let buttons =
+			["root/main/stage/ports/ptbl/pl/r1/act/q", "root/main/stage/ports/bar/lres/l1/q"];
+		for key in buttons {
+			assert_eq!(click(key, ""), [Target::of(&owner)]);
+		}
+
+		// A replacement of the same name and PID, while both lookups stay cached.
+		owner.born += 1;
+		shared.borrow_mut().sample(Some(&snapshot(2, vec![owner])));
+		script.model(false, &json!({})).unwrap();
+		for key in buttons {
+			assert!(click(key, "").is_empty(), "{key} targeted the replacement");
+		}
 	}
 
 	#[cfg(native)]

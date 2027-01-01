@@ -297,10 +297,10 @@ fn build_registry() -> Vec<Builtin> {
 			visibility: Visibility::Shared,
 			run:        |app, call, _| match arg(call, "operation") {
 				"" | "list" => processes(app, &call.args),
-				"ports" => ops::procs::ports(&call.args).into(),
-				"detail" => ops::procs::detail(&call.args).into(),
-				"file_locks" => ops::procs::file_locks(&call.args).into(),
-				"history" => ops::procs::history(&call.args).into(),
+				"ports" => process_query(app, &call.args, ops::procs::ports),
+				"detail" => process_query(app, &call.args, ops::procs::detail),
+				"file_locks" => process_query(app, &call.args, ops::procs::file_locks),
+				"history" => process_query(app, &call.args, ops::procs::history),
 				"signal" => process_signal(app, hosts::LOCAL, &call.args).into(),
 				operation => Answer::err(
 					process_error(
@@ -850,6 +850,14 @@ pub enum Pending {
 	Lua(super::lua::LuaCall),
 	/// The process monitor's first snapshot.
 	Processes(ProcessWait),
+	/// An on-demand process inspection running off the window thread.
+	#[cfg(desktop)]
+	Inspection {
+		/// The worker's single answer.
+		reply:    flume::Receiver<Answer>,
+		/// Stop waiting if a filesystem lookup stalls.
+		deadline: Instant,
+	},
 	/// A remote host's daemon answering for its settings.
 	HostPrefs(ops::settings::HostWait),
 	/// A canvas shot's picture being drawn.
@@ -864,6 +872,16 @@ impl Pending {
 			#[cfg(native)]
 			Self::Lua(call) => super::lua::step(app, call, now),
 			Self::Processes(wait) => wait.step(app, now),
+			#[cfg(desktop)]
+			Self::Inspection { reply, deadline } => match reply.try_recv() {
+				Ok(answer) => Some(answer),
+				Err(flume::TryRecvError::Disconnected) => {
+					Some(Answer::err("Process inspection stopped."))
+				},
+				Err(flume::TryRecvError::Empty) => {
+					(now >= *deadline).then(|| Answer::err("Process inspection timed out."))
+				},
+			},
 			Self::HostPrefs(wait) => wait.step(app, now),
 			Self::Shot(wait) => wait.step(now),
 		}
@@ -876,6 +894,10 @@ impl Pending {
 			#[cfg(native)]
 			Self::Lua(call) => call.due(now),
 			Self::Processes(wait) => wait.due(now),
+			#[cfg(desktop)]
+			Self::Inspection { reply, deadline } => {
+				!reply.is_empty() || reply.is_disconnected() || now >= *deadline
+			},
 			Self::HostPrefs(wait) => wait.due(app, now),
 			Self::Shot(wait) => wait.due(now),
 		}
@@ -899,6 +921,8 @@ impl Pending {
 			Self::Term(wait) => deadline(wait),
 			Self::Lua(call) => call.next(),
 			Self::Processes(wait) => wait.deadline(),
+			#[cfg(desktop)]
+			Self::Inspection { deadline, .. } => *deadline,
 			Self::HostPrefs(wait) => wait.deadline(),
 			Self::Shot(wait) => wait.deadline(),
 		}
@@ -1244,6 +1268,28 @@ fn page(mut values: impl Iterator<Item = Value>, caps: &super::super::read::Caps
 /// Session metadata is independent of which tab is visible.
 fn sessions(app: &Tern, caps: &super::super::read::Caps) -> Value {
 	ops::places::sessions(app, caps)
+}
+
+/// A file or socket lookup can walk every open descriptor on the host.
+fn process_query(app: &Tern, args: &Value, query: fn(&Value) -> Answer) -> Outcome {
+	#[cfg(desktop)]
+	if !stencil_procs::synthetic() {
+		let args = args.clone();
+		let wake = app.service_wake(super::Capability::Carly);
+		let (tx, reply) = flume::bounded(1);
+		let deadline = Instant::now() + Duration::from_secs(10);
+		if let Err(error) = stencil_thread::blocking::run(stencil_thread::Qos::User, move || {
+			if tx.send(query(&args)).is_ok() {
+				wake.wake();
+			}
+		}) {
+			return Answer::err(error.to_string()).into();
+		}
+		return Outcome::Wait(Pending::Inspection { reply, deadline });
+	}
+	#[cfg(not(desktop))]
+	let _ = app;
+	query(args).into()
 }
 
 /// The `processes` inventory and `inspect object=processes`: this window's

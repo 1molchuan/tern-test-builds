@@ -284,11 +284,14 @@ impl History {
 	/// Returns a [`HistorySeries`] covering the last `window_secs` seconds,
 	/// picking the appropriate resolution tier and extracting notable events.
 	pub fn series(&self, window_secs: u64) -> HistorySeries {
-		if window_secs <= RAW_WINDOW_MAX_SECS {
-			let Some(latest_ts) = self.raw.back().map(|p| p.ts) else {
-				return HistorySeries { window_secs, points: Vec::new(), events: Vec::new() };
-			};
-			let cutoff = latest_ts.saturating_sub(window_secs);
+		let Some(latest) = self.raw.back() else {
+			return HistorySeries { window_secs, points: Vec::new(), events: Vec::new() };
+		};
+		let cutoff = latest.ts.saturating_sub(window_secs);
+		// At faster sampling rates the raw ring can evict samples still
+		// inside the requested window. Keep the full time span in that case.
+		let truncated = self.raw.len() == RAW_CAP && self.raw[0].ts > cutoff;
+		if window_secs <= RAW_WINDOW_MAX_SECS && !truncated {
 			let points: Vec<HistoryPoint> = self
 				.raw
 				.iter()
@@ -825,6 +828,25 @@ mod tests {
 		let week = history.series(7 * 86_400);
 		assert_eq!(week.points.len(), history.long.len());
 		assert!(week.events.iter().any(|e| e.kind == EventKind::CpuSpike));
+	}
+
+	#[test]
+	fn a_ten_minute_window_keeps_early_spikes_at_fast_sampling_rates() {
+		let mut history = History::new();
+		for i in 0..=1200 {
+			let cpu = if i == 120 { 98.0 } else { 15.0 };
+			history.record(i / 2, &make_snap(i, cpu, 0, None, Vec::new()));
+		}
+		let series = history.series(600);
+		assert_eq!(series.points.first().unwrap().ts, 0);
+		assert_eq!(series.points.last().unwrap().ts, 600);
+		assert!(
+			series
+				.events
+				.iter()
+				.any(|e| e.ts == 60 && e.kind == EventKind::CpuSpike)
+		);
+		assert!(history.series(120).events.is_empty());
 	}
 
 	#[test]
