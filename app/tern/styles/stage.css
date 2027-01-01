@@ -275,6 +275,7 @@
 		cursor: default;
 	}
 
+	.tn-pane > .tn-body,
 	.tn-pane > .tn-body > .tv {
 		object-fit: cover;
 	}
@@ -1552,16 +1553,12 @@
 			transform: rotate(360deg);
 		}
 	}
-	.tn-pane.file .tn-body,
-	.tn-pane.git .tn-body,
-	.tn-pane.profile .tn-body,
-	.tn-pane.sqlite .tn-body,
-	.tn-pane.disasm .tn-body,
-	.tn-pane.explorer .tn-body {
-		background: var(--bg-3);
-	}
-	.tn-pane.canvas .tn-body {
-		background: var(--bg-3);
+	/* File views sit on the pane's own surface (and background picture); media,
+	   PDF and slide viewers inside `.ed` keep their own opaque plates. */
+	.tn-pane.file > .tn-body > .ed,
+	.tn-pane.file .ed-contents,
+	.tn-pane.file .gr {
+		background: transparent;
 	}
 
 	/* ---------- browser blocks: the kit toolbar and its loading bar under it

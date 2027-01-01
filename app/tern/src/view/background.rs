@@ -1,8 +1,10 @@
-//! One slideshow per window. Grids paint the same uploaded images behind
-//! their children, leaving cursor, selection and program colors alone. The
-//! panes tiled over the stage each show their part of one picture filling
-//! it; a pane floating over them ([`FLOATING`]) shows a whole one, and one
-//! that came up as a card over the dim ([`CARDS`]) none.
+//! One slideshow per window. Panes paint the same uploaded images behind
+//! their children — terminal grids on `.tv` (leaving cursor, selection and
+//! program colors alone, and draining with sleep) and native blocks on
+//! `.tn-body`. The panes tiled over the stage each show their part of one
+//! picture filling it; a pane floating over them ([`FLOATING`]) shows a
+//! whole one, and cards over the dim ([`CARDS`]) or opaque external surfaces
+//! ([`OPAQUE`]) none.
 
 mod deck;
 mod playback;
@@ -69,6 +71,15 @@ const FLOATING: [&str; 3] = ["pip", "sheet", "tile"];
 /// it, as if the card had a hole.
 const CARDS: [&str; 2] = ["glimpse", "summoned"];
 
+/// Classes of panes whose own surface fills their body (browser web views,
+/// the drawing canvas, shared screens), so no background shows behind them.
+const OPAQUE: [&str; 3] = ["web", "canvas", "screen"];
+
+fn shows_background(ui: &Document, pane: NodeId) -> bool {
+	!CARDS.iter().any(|class| ui.has_class(pane, class))
+		&& !OPAQUE.iter().any(|class| ui.has_class(pane, class))
+}
+
 impl Slide {
 	fn draw(self, cx: &mut PaintCx<'_>, over: Option<gfx::Rect>, opacity: f32) {
 		if let Some(id) = cx.image(self.key) {
@@ -113,24 +124,25 @@ fn source(settings: &BackgroundSettings) -> Option<&BackgroundSource> {
 	settings.source.as_ref().filter(|_| settings.opacity != 0)
 }
 
-/// Whether a terminal shows: nothing loads behind other tabs' panes, or
-/// while the window is out of sight.
+/// Whether a pane that can show the background is in sight: nothing loads
+/// behind other tabs' panes, or while the window is out of sight.
 fn watched(app: &Tern) -> bool {
 	!app.ui.occluded()
 		&& app
 			.stage
-			.grid_handles()
-			.any(|(_, pane, _)| !app.ui.has_class(pane, "off"))
+			.background_targets()
+			.any(|(_, pane, _)| !app.ui.has_class(pane, "off") && shows_background(&app.ui, pane))
 }
 
-/// Whether the picture may move: a terminal shows whose program is not
+/// Whether the picture may move: a pane showing it is in sight and not
 /// asleep. Panes drained to grey keep the picture they had.
 fn lively(app: &Tern) -> bool {
 	!app.ui.occluded()
-		&& app
-			.stage
-			.grid_handles()
-			.any(|(_, pane, _)| !app.ui.has_class(pane, "off") && !app.ui.has_class(pane, "asleep"))
+		&& app.stage.background_targets().any(|(_, pane, _)| {
+			!app.ui.has_class(pane, "off")
+				&& !app.ui.has_class(pane, "asleep")
+				&& shows_background(&app.ui, pane)
+		})
 }
 
 /// Runs after the stage has mounted the active tab's grids.
@@ -326,13 +338,12 @@ fn publish(app: &mut Tern) {
 		frame.opacity = app.session.settings.background.opacity;
 	}
 	let stage = app.stage.root();
-	for (_, pane, grid) in app.stage.grid_handles() {
-		let root = grid.root();
-		let card = CARDS.iter().any(|class| app.ui.has_class(pane, class));
+	for (_, pane, target) in app.stage.background_targets() {
 		let wanted = frame
-			.filter(|_| !card)
-			.map(|frame| Frame { over: over(&app.ui, stage, pane, root), ..frame });
-		apply(&mut app.ui, root, wanted);
+			.filter(|_| shows_background(&app.ui, pane))
+			.map(|frame| Frame { over: over(&app.ui, stage, pane, target), ..frame });
+		app.ui.toggle_class(pane, "tn-bg", wanted.is_some());
+		apply(&mut app.ui, target, wanted);
 	}
 }
 
@@ -343,23 +354,22 @@ pub(super) fn place(app: &mut Tern) {
 		return;
 	}
 	let stage = app.stage.root();
-	for (_, pane, grid) in app.stage.grid_handles() {
-		let root = grid.root();
-		let wanted = over(&app.ui, stage, pane, root);
-		let shown = app.ui.painted::<Frame>(root).map(|frame| frame.over);
+	for (_, pane, target) in app.stage.background_targets() {
+		let wanted = over(&app.ui, stage, pane, target);
+		let shown = app.ui.painted::<Frame>(target).map(|frame| frame.over);
 		if shown.is_some_and(|shown| shown != wanted) {
 			app.ui
-				.update_painted(root, |frame: &mut Frame| frame.over = wanted);
+				.update_painted(target, |frame: &mut Frame| frame.over = wanted);
 		}
 	}
 }
 
-/// The box a picture behind `grid` of `pane` fills ([`Frame::over`]).
-fn over(ui: &Document, stage: NodeId, pane: NodeId, grid: NodeId) -> Option<gfx::Rect> {
+/// The box a picture behind `target` of `pane` fills ([`Frame::over`]).
+fn over(ui: &Document, stage: NodeId, pane: NodeId, target: NodeId) -> Option<gfx::Rect> {
 	if FLOATING.iter().any(|class| ui.has_class(pane, class)) {
 		return None;
 	}
-	let at = ui.offset_in(grid, stage);
+	let at = ui.offset_in(target, stage);
 	Some(gfx::Rect::from_origin_size(-at, ui.box_size(stage)))
 }
 
@@ -672,5 +682,117 @@ mod tests {
 		app.session.settings.background.source = None;
 		app.render();
 		assert!(app.ui.painted::<Frame>(root).is_none());
+	}
+
+	#[test]
+	fn native_blocks_share_the_stage_picture_with_terminals() {
+		use crate::session::{
+			file::{FileRef, Where},
+			sqlite::{Start, Target},
+		};
+
+		let (mut app, rx) = window(BackgroundSource::File(photo().display().to_string()));
+		wait_for(&mut app, &rx, |bg| bg.frame.is_some());
+		let sql = app
+			.session
+			.new_sqlite(Target::Memory, Start::Open, Where::Beside);
+		let nb = app
+			.session
+			.new_untitled_notebook(FileRef::local(std::env::temp_dir().join("bg-test-untitled.ipynb")))
+			.expect("notebook");
+		app.render();
+		app.ui.update(app.ui.now + 1_000.0);
+		place(&mut app);
+
+		let stage = app.stage.root();
+		let whole = gfx::Rect::from_origin_size(gfx::Vec2::ZERO, app.ui.box_size(stage));
+		let targets: Vec<_> = app.stage.background_targets().collect();
+		assert_eq!(targets.len(), 3);
+		for &(id, pane, target) in &targets {
+			assert!(app.ui.has_class(pane, "tn-bg"), "pane {id} wears tn-bg");
+			let frame = app.ui.painted::<Frame>(target).expect("picture on pane");
+			let at = app.ui.offset_in(target, stage);
+			let mapped = frame.over.expect("tiled").translate(at.x, at.y);
+			assert_eq!(mapped, whole, "pane {id} aligns with stage");
+		}
+		assert!(targets.iter().any(|&(id, ..)| id == sql));
+		assert!(targets.iter().any(|&(id, ..)| id == nb));
+
+		app.session.settings.background.source = None;
+		app.render();
+		for &(_, pane, target) in &targets {
+			assert!(!app.ui.has_class(pane, "tn-bg"));
+			assert!(app.ui.painted::<Frame>(target).is_none());
+		}
+	}
+
+	#[test]
+	fn a_tab_with_only_native_blocks_loads_and_advances_slides() {
+		use crate::session::{
+			file::Where,
+			sqlite::{Start, Target},
+		};
+
+		let folder = tempfile::tempdir().unwrap();
+		for name in ["a.jpg", "b.jpg"] {
+			std::fs::copy(photo(), folder.path().join(name)).unwrap();
+		}
+		let source = BackgroundSource::Folder(folder.path().to_string_lossy().into_owned());
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		let (tx, rx) = flume::bounded(1);
+		app.ui.set_work_wake(stencil_thread::Wake::Channel(tx));
+		let shell = app.session.focus_id().expect("initial shell");
+		let sql = app
+			.session
+			.new_sqlite(Target::Memory, Start::Open, Where::Tab);
+		app.session.close_pane(shell);
+		app.session.settings.background.source = Some(source);
+		app.session.settings.background.shuffle = false;
+		app.session.settings.background.interval = 1;
+		app.render();
+
+		assert!(watched(&app), "visible native block counts as watched");
+		wait_for(&mut app, &rx, |bg| bg.frame.is_some());
+		let (_, body) = app.stage.native_body(sql).expect("sqlite body");
+		assert!(app.ui.painted::<Frame>(body).is_some(), "picture paints on native body");
+		pass(&mut app, 3_000.0);
+		assert!(app.desktop.background.next.is_none(), "next slide started loading");
+	}
+
+	#[test]
+	fn opaque_and_card_native_blocks_do_not_paint_the_background() {
+		use stencil_kit::browser::Page;
+
+		use crate::{
+			layout::Dir,
+			session::{
+				Dock,
+				file::Where,
+				sqlite::{Start, Target},
+			},
+		};
+
+		let (mut app, rx) = window(BackgroundSource::File(photo().display().to_string()));
+		wait_for(&mut app, &rx, |bg| bg.frame.is_some());
+		let shell = app.session.focus_id().expect("shell");
+		let sql = app
+			.session
+			.new_sqlite(Target::Memory, Start::Open, Where::Beside);
+		let web = app
+			.session
+			.open_browser_by(shell, Page::new("https://example.com".into()), Dock::Side(Dir::Right))
+			.expect("browser");
+		app.render();
+
+		let (web_pane, web_body) = app.stage.native_body(web).expect("browser body");
+		assert!(app.ui.painted::<Frame>(web_body).is_none(), "opaque browser skips background");
+		assert!(!app.ui.has_class(web_pane, "tn-bg"));
+
+		let (sql_pane, sql_body) = app.stage.native_body(sql).expect("sqlite body");
+		assert!(app.ui.painted::<Frame>(sql_body).is_some());
+		app.ui.add_class(sql_pane, "glimpse");
+		publish(&mut app);
+		assert!(app.ui.painted::<Frame>(sql_body).is_none(), "glimpsed native block is solid");
+		assert!(!app.ui.has_class(sql_pane, "tn-bg"));
 	}
 }

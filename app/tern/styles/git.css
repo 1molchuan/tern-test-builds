@@ -104,7 +104,6 @@
 		inset: 0;
 		z-index: 20;
 		display: none;
-		background: var(--bg-3);
 	}
 	/* The block follows the font size (view/zoom.rs) through its parts, not
    .gb itself: the diff's rows and the whole file view are sized by the

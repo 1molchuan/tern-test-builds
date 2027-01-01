@@ -1298,6 +1298,16 @@ impl Stage {
 			.filter_map(|v| Some((v.id, v.root, v.body.grid_handle()?)))
 	}
 
+	/// Every mounted pane with its root (`.tn-pane`) and the node its
+	/// background paints into: the terminal grid (`.tv`, so sleep drains it
+	/// with the cells) or, for a native block, its body (`.tn-body`).
+	pub fn background_targets(&self) -> impl Iterator<Item = (u64, NodeId, NodeId)> + '_ {
+		self.panes.iter().map(|v| {
+			let target = v.body.grid_handle().map_or(v.inner, GridHandle::root);
+			(v.id, v.root, target)
+		})
+	}
+
 	/// Pane `id`'s surface views, or tmux pane mirror `id`'s overlay's.
 	pub fn surfaces(&self, id: u64) -> Option<&super::surface::Views> {
 		match self.pane(id) {

@@ -2332,13 +2332,12 @@
 			overflow: hidden;
 		}
 		.gb-surface {
+			background: var(--bg-3);
 			box-shadow:
 				0 0 0 1px light-dark(var(--l1), var(--l2)),
 				0 0 44px -14px light-dark(rgba(0, 0, 0, 0.28), rgba(0, 0, 0, 0.8));
 		}
-	}
-	html.glass .gb {
-		&.gb-swiping .kd {
+		.kd {
 			background: var(--bg-3);
 		}
 	}

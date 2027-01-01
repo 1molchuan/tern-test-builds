@@ -432,6 +432,11 @@
 			display: flex;
 		}
 	}
+	/* Let the pane's own surface and background picture show through data grids;
+	   sticky headers and frozen columns keep their opaque fills. */
+	:scope .gr {
+		background: transparent;
+	}
 	.sq-sheet {
 		display: none;
 		position: relative;

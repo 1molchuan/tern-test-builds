@@ -15,7 +15,6 @@
 		min-height: 0;
 		display: flex;
 		flex-direction: column;
-		background: var(--bg-3);
 		color: var(--t1);
 		font-family: var(--sans);
 		font-size: 13px;
@@ -47,6 +46,10 @@
 		border-bottom: 1px solid var(--l1);
 		background: var(--bg-4);
 		zoom: var(--tn-zoom, 1);
+		html.glass &,
+		.tn-pane.tn-bg & {
+			background: var(--fill-1);
+		}
 	}
 
 	.ex-nav-grp,
@@ -442,6 +445,10 @@
 		padding: 0 12px;
 		border-bottom: 1px solid var(--l1);
 		background: var(--bg-4);
+		html.glass &,
+		.tn-pane.tn-bg & {
+			background: var(--fill-1);
+		}
 	}
 
 	.ex-ch {
@@ -1146,6 +1153,10 @@
 		flex-direction: column;
 		background: var(--bg-4);
 		overflow: hidden;
+		html.glass &,
+		.tn-pane.tn-bg & {
+			background: var(--fill-1);
+		}
 	}
 
 	.ex-insp-head {

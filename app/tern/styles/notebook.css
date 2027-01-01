@@ -307,7 +307,6 @@
 	/* ---------- body */
 	:scope {
 		position: relative;
-		background: var(--bg-3);
 		flex: 1;
 		min-width: 0;
 		min-height: 0;

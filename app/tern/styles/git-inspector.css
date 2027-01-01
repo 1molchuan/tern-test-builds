@@ -18,7 +18,8 @@
 		/* one tier off the surface it docks to: the card step */
 		background: var(--bg-4);
 		box-shadow: inset 1px 0 0 var(--l2);
-		html.glass & {
+		html.glass &,
+		.tn-pane.tn-bg & {
 			background: var(--fill-1);
 		}
 		.gb.insp-open & {
