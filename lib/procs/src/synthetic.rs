@@ -20,22 +20,22 @@ use crate::{MemoryParts, Pressure, Proc, Snapshot, State, Tasks, Totals, Vitals}
 static FORCED: AtomicBool = AtomicBool::new(false);
 
 /// The synthetic table's Tern: the process [`own_pid`] names.
-const OWN: u32 = 1102;
+pub const OWN: u32 = 1102;
 /// The instant the synthetic processes' start times count back from: the one
 /// headless runs pin their clock to (`stencil_harness::session::PINNED_NOW`),
 /// so a process "started 2 hours ago" reads the same in every shot.
-const NOW: u64 = 1_790_510_400;
+pub const NOW: u64 = 1_790_510_400;
 /// Seconds since boot at the first sample.
 const UPTIME: u64 = 273_900;
 /// Logical CPUs.
 const CORES: usize = 8;
 /// Physical memory in bytes.
-const MEMORY: u64 = 16 << 30;
+pub const MEMORY: u64 = 16 << 30;
 /// Each sample's CPU factor, by sample number and process: the shares move
 /// from sample to sample, the same way every run.
-const WAVE: [f32; 7] = [1.0, 1.12, 0.91, 1.05, 0.87, 1.19, 0.96];
+pub const WAVE: [f32; 7] = [1.0, 1.12, 0.91, 1.05, 0.87, 1.19, 0.96];
 /// A mebibyte.
-const MB: u64 = 1 << 20;
+pub const MB: u64 = 1 << 20;
 
 /// One synthetic process.
 struct Row {
@@ -154,6 +154,24 @@ pub fn synthetic() -> bool {
 		|| std::env::var_os("STENCIL_PROCS_SOURCE").is_some_and(|v| v == "synthetic")
 }
 
+/// Short name of the synthetic [`OWN`] process.
+pub fn own_name() -> &'static str {
+	row_meta(OWN).map_or("host", |(name, ..)| name)
+}
+
+/// Metadata of a synthetic row `(name, exe, user)` by pid.
+pub fn row_meta(pid: u32) -> Option<(&'static str, &'static str, &'static str)> {
+	ROWS
+		.iter()
+		.find(|row| row.pid == pid)
+		.map(|row| (row.name, row.exe, row.user))
+}
+
+/// All synthetic pids with their `(pid, name, exe, user)`.
+pub fn all_rows() -> impl Iterator<Item = (u32, &'static str, &'static str, &'static str)> {
+	ROWS.iter().map(|r| (r.pid, r.name, r.exe, r.user))
+}
+
 /// Whether the synthetic table shows a process numbered `pid`: on this
 /// machine that number is another process's, if anyone's.
 pub fn is_synthetic(pid: u32) -> bool {
@@ -210,17 +228,38 @@ pub fn snapshot(seq: u64) -> Snapshot {
 		.map(|c| (cpu * wave(c) * if c < 4 { 1.4 } else { 0.6 }).min(100.0))
 		.collect();
 	let gpu = procs.iter().filter_map(|p| p.gpu).sum::<f32>().min(100.0);
+	let memory_used = 9_620 * MB + grown * 2;
+	let wave0 = wave(0);
 	Snapshot {
 		seq,
 		totals: Totals {
 			cpu,
 			cores,
-			memory_used: 9_620 * MB + grown * 2,
+			memory_used,
 			memory_total: MEMORY,
+			memory_parts: Some(MemoryParts {
+				app:        memory_used - 3_900 * MB,
+				wired:      2_300 * MB,
+				compressed: 1_600 * MB,
+				cached:     4_100 * MB,
+			}),
+			pressure: Some(Pressure::Normal),
 			swap_used: 412 * MB,
 			swap_total: 2 << 30,
 			gpu: Some(gpu),
-			load: Some([2.41 * f64::from(wave(0)), 2.08, 1.92]),
+			gpu_memory: Some(1_150 * MB),
+			gpu_cores: Some(10),
+			net_rx: if seq == 1 {
+				0
+			} else {
+				(184_000.0 * wave0) as u64
+			},
+			net_tx: if seq == 1 {
+				0
+			} else {
+				(23_000.0 * wave0) as u64
+			},
+			load: Some([2.41 * f64::from(wave0), 2.08, 1.92]),
 			uptime: UPTIME + seq,
 		},
 		procs,
@@ -234,42 +273,54 @@ pub fn snapshot(seq: u64) -> Snapshot {
 pub fn vitals(seq: u64) -> Vitals {
 	let snap = snapshot(seq);
 	let t = snap.totals;
-	let wave = WAVE[seq as usize % WAVE.len()];
 	Vitals {
 		seq,
 		cpu: t.cpu,
 		cores: CORES,
 		memory_used: t.memory_used,
 		memory_total: t.memory_total,
-		memory_parts: Some(MemoryParts {
-			app:        t.memory_used - 3_900 * MB,
-			wired:      2_300 * MB,
-			compressed: 1_600 * MB,
-			cached:     4_100 * MB,
-		}),
-		pressure: Some(Pressure::Normal),
+		memory_parts: t.memory_parts,
+		pressure: t.pressure,
 		swap_used: t.swap_used,
 		swap_total: t.swap_total,
 		gpu: t.gpu,
-		gpu_memory: Some(1_150 * MB),
-		gpu_cores: Some(10),
+		gpu_memory: t.gpu_memory,
+		gpu_cores: t.gpu_cores,
 		disk_used: 501 << 30,
 		disk_total: 926 << 30,
-		net_rx: if seq == 1 {
-			0
-		} else {
-			(184_000.0 * wave) as u64
-		},
-		net_tx: if seq == 1 {
-			0
-		} else {
-			(23_000.0 * wave) as u64
-		},
+		net_rx: t.net_rx,
+		net_tx: t.net_tx,
 		load: t.load,
 		tasks: Some(Tasks {
 			processes: Some(snap.procs.len() as u32),
 			threads:   snap.procs.iter().filter_map(|p| p.threads).sum(),
 			running:   Some(3),
 		}),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn snapshot_totals_match_vitals_for_enriched_fields() {
+		for seq in [1, 2, 5] {
+			let snap = snapshot(seq);
+			let vit = vitals(seq);
+			assert_eq!(snap.totals.memory_parts, vit.memory_parts);
+			assert_eq!(snap.totals.pressure, vit.pressure);
+			assert_eq!(snap.totals.net_rx, vit.net_rx);
+			assert_eq!(snap.totals.net_tx, vit.net_tx);
+			assert_eq!(snap.totals.gpu_memory, vit.gpu_memory);
+			assert_eq!(snap.totals.gpu_cores, vit.gpu_cores);
+			assert!(snap.totals.memory_parts.is_some());
+			assert_eq!(snap.totals.pressure, Some(Pressure::Normal));
+			if seq == 1 {
+				assert_eq!((snap.totals.net_rx, snap.totals.net_tx), (0, 0));
+			} else {
+				assert!(snap.totals.net_rx > 0 && snap.totals.net_tx > 0);
+			}
+		}
 	}
 }

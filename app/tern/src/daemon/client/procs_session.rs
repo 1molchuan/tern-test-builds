@@ -25,7 +25,7 @@ struct SampledState {
 	/// Samples received so far: the host's numbering starts over with
 	/// every connection, the session's does not.
 	received: u64,
-	/// Signal outcomes and failures, not taken yet.
+	/// Signal outcomes, inspection replies and failures, not taken yet.
 	news:     VecDeque<crate::daemon::procs::ProcsReply>,
 	/// The last [`crate::daemon::procs::ProcsRequest::Run`],
 	/// [`crate::daemon::procs::ProcsRequest::Vitals`] or
@@ -124,12 +124,52 @@ impl ProcsSession {
 			.send(&crate::daemon::procs::ProcsRequest::Signal { signal, targets, born });
 	}
 
+	/// Whether the daemon supports on-demand ports, process inspection, file
+	/// locks and tiered history ([`crate::daemon::wire::PROCS_INSPECT_LEVEL`]).
+	pub fn supports_inspect(&self) -> bool {
+		self.link.shared.level() >= crate::daemon::wire::PROCS_INSPECT_LEVEL
+	}
+
+	/// Requests active network ports across processes on the host; the answer
+	/// arrives as [`crate::daemon::procs::ProcsReply::Ports`].
+	pub fn ports(&self) {
+		self.link.send(&crate::daemon::procs::ProcsRequest::Ports);
+	}
+
+	/// Inspects `pid` on the host (ports, open files capped at `max_files`,
+	/// nice value); the answer arrives as
+	/// [`crate::daemon::procs::ProcsReply::Detail`].
+	pub fn inspect(&self, pid: u32, born: u64, max_files: usize) {
+		self
+			.link
+			.send(&crate::daemon::procs::ProcsRequest::Inspect { pid, born, max_files });
+	}
+
+	/// Requests tiered utilization history over the last `window_secs` seconds
+	/// from the host; the answer arrives as
+	/// [`crate::daemon::procs::ProcsReply::History`].
+	pub fn history(&self, window_secs: u64) {
+		self
+			.link
+			.send(&crate::daemon::procs::ProcsRequest::History { window_secs });
+	}
+
+	/// Finds processes on the host holding open descriptors matching `path`;
+	/// the answer arrives as
+	/// [`crate::daemon::procs::ProcsReply::FileLocks`].
+	pub fn file_locks(&self, path: String) {
+		self
+			.link
+			.send(&crate::daemon::procs::ProcsRequest::FileLocks { path });
+	}
+
 	/// The newest sample.
 	pub fn latest(&self) -> Option<Arc<stencil_procs::Snapshot>> {
 		self.link.sampled.state.lock().latest.clone()
 	}
 
-	/// Signal outcomes and failures that arrived since the last call.
+	/// Signal outcomes, inspection replies and failures that arrived since the
+	/// last call.
 	pub fn take_news(&self) -> Vec<crate::daemon::procs::ProcsReply> {
 		self.link.sampled.state.lock().news.drain(..).collect()
 	}

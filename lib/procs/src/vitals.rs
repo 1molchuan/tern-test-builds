@@ -197,19 +197,16 @@ const fn tasks() -> Option<Tasks> {
 /// call.
 #[cfg(desktop)]
 struct Probe {
-	sys:      System,
-	gpu:      Gpu,
-	disks:    Disks,
+	sys:   System,
+	gpu:   Gpu,
+	disks: Disks,
 	/// Index in `disks` of the volume holding home.
-	home:     Option<usize>,
+	home:  Option<usize>,
 	/// The virtual memory statistics, for [`MemoryParts`].
 	#[cfg(target_os = "macos")]
-	vm:       crate::vm::Vm,
-	#[cfg(not(target_os = "macos"))]
-	networks: Networks,
-	/// Received and sent byte totals of the previous sample, and when.
-	prev:     Option<(u64, u64, Instant)>,
-	seq:      u64,
+	vm:    crate::vm::Vm,
+	net:   NetMeter,
+	seq:   u64,
 }
 
 #[cfg(desktop)]
@@ -230,9 +227,7 @@ impl Probe {
 			home,
 			#[cfg(target_os = "macos")]
 			vm: crate::vm::Vm::new(),
-			#[cfg(not(target_os = "macos"))]
-			networks: Networks::new().expect("sysinfo has a backend on every `SUPPORTED` platform"),
-			prev: None,
+			net: NetMeter::new(),
 			seq: 0,
 		}
 	}
@@ -269,27 +264,7 @@ impl Probe {
 					(total.saturating_sub(disk.available_space()), total)
 				});
 
-		#[cfg(target_os = "macos")]
-		let (rx, tx) = network_totals();
-		#[cfg(not(target_os = "macos"))]
-		let (rx, tx) = {
-			self.networks.refresh(true);
-			self
-				.networks
-				.iter()
-				.filter(|&(name, data)| {
-					!loopback(&name.to_string_lossy(), data.ip_networks().iter().map(|n| n.addr))
-				})
-				.fold((0u64, 0u64), |(rx, tx), (_, d)| {
-					(rx.wrapping_add(d.total_received()), tx.wrapping_add(d.total_transmitted()))
-				})
-		};
-		let now = Instant::now();
-		let (net_rx, net_tx) = self.prev.map_or((0, 0), |(prx, ptx, at)| {
-			let secs = now.duration_since(at).as_secs_f64();
-			(rate(prx, rx, secs), rate(ptx, tx, secs))
-		});
-		self.prev = Some((rx, tx, now));
+		let (net_rx, net_tx) = self.net.sample();
 
 		#[cfg(unix)]
 		let load = System::load_average()
@@ -333,10 +308,62 @@ fn home_volume<'a>(home: &Path, mounts: impl Iterator<Item = &'a Path>) -> Optio
 		.map(|(i, _)| i)
 }
 
+/// Non-loopback network rate tracker shared between [`Probe`] and
+/// [`Sampler`](crate::Sampler).
+#[cfg(desktop)]
+pub struct NetMeter {
+	#[cfg(not(target_os = "macos"))]
+	networks: Networks,
+	/// Received and sent byte totals of the previous sample, and when.
+	prev:     Option<(u64, u64, Instant)>,
+}
+
+#[cfg(desktop)]
+impl NetMeter {
+	#[cfg_attr(
+		target_os = "macos",
+		expect(clippy::missing_const_for_fn, reason = "non-macOS initializes sysinfo::Networks")
+	)]
+	pub fn new() -> Self {
+		Self {
+			#[cfg(not(target_os = "macos"))]
+			networks: Networks::new().expect("sysinfo has a backend on every `SUPPORTED` platform"),
+			prev: None,
+		}
+	}
+
+	/// Reads cumulative non-loopback counters and returns `(net_rx, net_tx)`
+	/// bytes per second since the previous call (0 on the first).
+	pub fn sample(&mut self) -> (u64, u64) {
+		#[cfg(target_os = "macos")]
+		let (rx, tx) = network_totals();
+		#[cfg(not(target_os = "macos"))]
+		let (rx, tx) = {
+			self.networks.refresh(true);
+			self
+				.networks
+				.iter()
+				.filter(|&(name, data)| {
+					!loopback(&name.to_string_lossy(), data.ip_networks().iter().map(|n| n.addr))
+				})
+				.fold((0u64, 0u64), |(rx, tx), (_, d)| {
+					(rx.wrapping_add(d.total_received()), tx.wrapping_add(d.total_transmitted()))
+				})
+		};
+		let now = Instant::now();
+		let rates = self.prev.map_or((0, 0), |(prx, ptx, at)| {
+			let secs = now.duration_since(at).as_secs_f64();
+			(rate(prx, rx, secs), rate(ptx, tx, secs))
+		});
+		self.prev = Some((rx, tx, now));
+		rates
+	}
+}
+
 /// Cumulative non-loopback bytes, without enumerating names or addresses per
 /// interface.
 #[cfg(target_os = "macos")]
-fn network_totals() -> (u64, u64) {
+pub fn network_totals() -> (u64, u64) {
 	let mut mib = [
 		libc::CTL_NET,
 		libc::PF_LINK,
@@ -398,7 +425,7 @@ fn network_totals() -> (u64, u64) {
 
 /// Whether an interface only loops back: named so, or all its addresses are.
 #[cfg(not(any(target_os = "macos", wasm, target_os = "ios", target_os = "android")))]
-fn loopback(name: &str, mut addrs: impl Iterator<Item = std::net::IpAddr>) -> bool {
+pub fn loopback(name: &str, mut addrs: impl Iterator<Item = std::net::IpAddr>) -> bool {
 	if name == "lo" || name == "lo0" || name.contains("Loopback") {
 		return true;
 	}
@@ -411,7 +438,7 @@ fn loopback(name: &str, mut addrs: impl Iterator<Item = std::net::IpAddr>) -> bo
 /// Bytes per second between two cumulative counters `secs` apart; a counter
 /// that went backwards (reset, interface gone) reads 0.
 #[cfg(desktop)]
-fn rate(prev: u64, now: u64, secs: f64) -> u64 {
+pub fn rate(prev: u64, now: u64, secs: f64) -> u64 {
 	if secs <= 0.0 || now < prev {
 		return 0;
 	}

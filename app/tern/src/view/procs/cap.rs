@@ -22,7 +22,10 @@ use std::{
 
 use serde_json::{Map, Value as Json, json};
 use stencil_i18n::tr;
-use stencil_procs::{Proc, Snapshot, State};
+use stencil_procs::{
+	EventKind, FileKind, FileLock, HistoryEvent, HistoryPoint, HistorySeries, OpenFile, PortEntry,
+	Pressure, Proc, ProcAnomaly, ProcDetail, Snapshot, SocketProto, SocketState, State, TopProc,
+};
 use tern_plugins::replica::cap::{Access, Capability, Reply, Signal, View as Rows};
 
 use super::{HISTORY, INTERVALS, table};
@@ -31,9 +34,26 @@ use crate::{
 	session::procs::{Column, ProcsBlock},
 };
 
+const fn default_true() -> bool {
+	true
+}
+
+/// A Tern terminal pane rooted at a process on this host.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct PaneRoot {
+	/// The pane id.
+	pub pane:  u64,
+	/// The pane's root child process id.
+	pub pid:   u32,
+	/// The pane's display label.
+	pub title: String,
+	/// The title of the tab holding the pane.
+	pub tab:   String,
+}
+
 /// What the window says about a block that its renderer shows: the session's
 /// arrangement, the sampling, the shell, and a Back it pressed.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Settings {
 	/// The block's sort and tree, as the session keeps them.
 	pub block:         ProcsBlock,
@@ -49,6 +69,9 @@ pub struct Settings {
 	pub profile:       bool,
 	/// Whether processes can be stopped/continued on this host.
 	pub stoppable:     bool,
+	/// Whether process inspection, ports, history and file locks are available.
+	#[serde(default = "default_true")]
+	pub can_inspect:   bool,
 	/// Rows a page of the table holds (⇞⇟).
 	pub page_rows:     usize,
 	/// Bumped by each Back the window pressed over a process page.
@@ -58,6 +81,25 @@ pub struct Settings {
 	/// The window copies the selected rows itself; otherwise the renderer takes
 	/// ⌘C.
 	pub window_copies: bool,
+}
+
+impl Default for Settings {
+	fn default() -> Self {
+		Self {
+			block:         ProcsBlock::default(),
+			paused:        false,
+			interval:      0,
+			run:           false,
+			phone:         false,
+			profile:       false,
+			stoppable:     false,
+			can_inspect:   true,
+			page_rows:     0,
+			pops:          0,
+			filter:        (0, String::new()),
+			window_copies: false,
+		}
+	}
 }
 
 impl Settings {
@@ -115,6 +157,7 @@ impl Settings {
 				.get("stoppable")
 				.and_then(Json::as_bool)
 				.unwrap_or(!cfg!(windows)),
+			can_inspect: v.get("can_inspect").and_then(Json::as_bool).unwrap_or(true),
 			page_rows: n("page_rows") as usize,
 			pops: n("pops"),
 			filter,
@@ -179,42 +222,66 @@ impl ViewRow {
 /// settings, and the ordered `vlist` index.
 pub struct Shared {
 	/// Latest machine sample (`None` until first sample).
-	pub snap:          Option<Arc<Snapshot>>,
+	pub snap:           Option<Arc<Snapshot>>,
 	/// Index from pid to slot inside `snap.procs`.
-	by_pid:            HashMap<u32, usize>,
+	by_pid:             HashMap<u32, usize>,
 	/// Maximum memory used by any process in `snap` (for memory bar ratios).
-	max_memory:        u64,
+	max_memory:         u64,
 	/// Ordered rows rendered by `Table` (`ui.vlist`).
-	rows:              Vec<ViewRow>,
+	rows:               Vec<ViewRow>,
 	/// Lookup from pid to row index in `rows`.
-	row_of:            HashMap<u32, usize>,
+	row_of:             HashMap<u32, usize>,
 	/// Standalone plugin filter (empty for `ui.luau` blocks).
-	standalone_filter: Option<String>,
+	standalone_filter:  Option<String>,
 	/// The window's settings for the block.
-	pub settings:      Settings,
+	pub settings:       Settings,
 	/// Tern's own process among the rows, when they are this machine's.
-	pub own:           Option<u32>,
+	pub own:            Option<u32>,
 	/// The machine's last [`HISTORY`] CPU, GPU and memory shares (0–1).
-	pub history:       VecDeque<[f32; 3]>,
+	pub history:        VecDeque<[f32; 3]>,
 	/// Why there are no processes to show.
-	pub note:          Option<String>,
+	pub note:           Option<String>,
 	/// Bumped whenever the snapshot or settings changed.
-	pub revision:      u64,
+	pub revision:       u64,
 	/// Bumped whenever `rows` or their stamps changed (`Table::revision`).
-	pub view_revision: u64,
+	pub view_revision:  u64,
 	/// Next per-row change stamp.
-	next_stamp:        u64,
+	next_stamp:         u64,
 	/// Sample sequence whose metrics were stamped into `rows`.
-	stamped_seq:       Option<u64>,
+	stamped_seq:        Option<u64>,
 	/// The host's wake.
-	pub wake:          stencil_thread::Wake,
+	pub wake:           stencil_thread::Wake,
 	/// Granted instance icon tokens (`exe -> "app-N"`).
-	app_icons:         HashMap<PathBuf, String>,
+	app_icons:          HashMap<PathBuf, String>,
 	/// Bumped whenever `app_icons` changes so `refresh()` republishes snapshots.
-	icon_version:      u64,
+	icon_version:       u64,
+	/// Active network ports on this host.
+	pub ports:          Vec<PortEntry>,
+	/// Whether ports have been fetched at least once.
+	pub ports_loaded:   bool,
+	/// Latest inspected process detail.
+	pub detail:         Option<ProcDetail>,
+	/// PID currently requested for inspection.
+	pub detail_pid:     Option<u32>,
+	/// Latest file-lock lookup `(path, locks)`.
+	pub file_locks:     Option<(String, Vec<FileLock>)>,
+	/// Latest time-series history for this host.
+	pub history_series: Option<HistorySeries>,
+	/// Live processes flagged for sustained memory growth.
+	pub anomalies:      Vec<ProcAnomaly>,
+	/// Tern terminal panes rooted at processes on this host.
+	pub pane_roots:     Vec<PaneRoot>,
+	/// Human-readable name of this host.
+	pub host_name:      String,
+	/// Whether this host is a remote machine.
+	pub is_remote:      bool,
+	/// Whether Carly can be asked from this window.
+	pub carly_offered:  bool,
+	/// Bumped whenever inspection, ports, history, anomalies or context change.
+	extra_version:      u64,
 	/// Last snapshot + settings signature so `refresh()` only bumps on real
 	/// change.
-	last_sig:          Option<(Option<u64>, Option<String>, Settings, u64)>,
+	last_sig:           Option<(Option<u64>, Option<String>, Settings, u64, u64)>,
 }
 
 impl Shared {
@@ -238,6 +305,18 @@ impl Shared {
 			wake: stencil_thread::Wake::Noop,
 			app_icons: HashMap::new(),
 			icon_version: 0,
+			ports: Vec::new(),
+			ports_loaded: false,
+			detail: None,
+			detail_pid: None,
+			file_locks: None,
+			history_series: None,
+			anomalies: Vec::new(),
+			pane_roots: Vec::new(),
+			host_name: String::new(),
+			is_remote: false,
+			carly_offered: false,
+			extra_version: 0,
 			last_sig: None,
 		}
 	}
@@ -314,14 +393,15 @@ impl Shared {
 		}
 	}
 
-	/// Marks snapshot revision bumped if snapshot seq, note, settings, or
-	/// granted app icons changed.
+	/// Marks snapshot revision bumped if snapshot seq, note, settings,
+	/// granted app icons, or inspection/history/context fields changed.
 	pub fn refresh(&mut self) -> bool {
 		let sig = (
 			self.snap.as_ref().map(|s| s.seq),
 			self.note.clone(),
 			self.settings.clone(),
 			self.icon_version,
+			self.extra_version,
 		);
 		if self.last_sig.as_ref() == Some(&sig) {
 			return false;
@@ -329,6 +409,85 @@ impl Shared {
 		self.last_sig = Some(sig);
 		self.revision += 1;
 		true
+	}
+
+	/// Updates active network ports and marks them loaded if anything changed.
+	pub fn set_ports(&mut self, ports: Vec<PortEntry>) {
+		if !self.ports_loaded || self.ports != ports {
+			self.ports = ports;
+			self.ports_loaded = true;
+			self.extra_version = self.extra_version.wrapping_add(1);
+			self.refresh();
+		}
+	}
+
+	/// Resets loaded ports when the host source changes.
+	pub fn reset_ports(&mut self) {
+		if self.ports_loaded || !self.ports.is_empty() {
+			self.ports.clear();
+			self.ports_loaded = false;
+			self.extra_version = self.extra_version.wrapping_add(1);
+			self.refresh();
+		}
+	}
+
+	/// Updates the inspected process detail if anything changed.
+	pub fn set_detail(&mut self, pid: Option<u32>, detail: Option<ProcDetail>) {
+		if self.detail_pid != pid || self.detail != detail {
+			self.detail_pid = pid;
+			self.detail = detail;
+			self.extra_version = self.extra_version.wrapping_add(1);
+			self.refresh();
+		}
+	}
+
+	/// Updates the file-lock lookup result if anything changed.
+	pub fn set_file_locks(&mut self, locks: Option<(String, Vec<FileLock>)>) {
+		if self.file_locks != locks {
+			self.file_locks = locks;
+			self.extra_version = self.extra_version.wrapping_add(1);
+			self.refresh();
+		}
+	}
+
+	/// Updates the historical performance time series if anything changed.
+	pub fn set_history_series(&mut self, series: Option<HistorySeries>) {
+		if self.history_series != series {
+			self.history_series = series;
+			self.extra_version = self.extra_version.wrapping_add(1);
+			self.refresh();
+		}
+	}
+
+	/// Updates live memory-growth anomalies if anything changed.
+	pub fn set_anomalies(&mut self, anomalies: Vec<ProcAnomaly>) {
+		if self.anomalies != anomalies {
+			self.anomalies = anomalies;
+			self.extra_version = self.extra_version.wrapping_add(1);
+			self.refresh();
+		}
+	}
+
+	/// Updates host and window context if anything changed.
+	pub fn set_context(
+		&mut self,
+		pane_roots: Vec<PaneRoot>,
+		host_name: String,
+		is_remote: bool,
+		carly_offered: bool,
+	) {
+		if self.pane_roots != pane_roots
+			|| self.host_name != host_name
+			|| self.is_remote != is_remote
+			|| self.carly_offered != carly_offered
+		{
+			self.pane_roots = pane_roots;
+			self.host_name = host_name;
+			self.is_remote = is_remote;
+			self.carly_offered = carly_offered;
+			self.extra_version = self.extra_version.wrapping_add(1);
+			self.refresh();
+		}
 	}
 
 	/// Records a canvas-granted icon `token` for executable `exe`.
@@ -518,13 +677,41 @@ impl Shared {
 			let mut totals = Map::new();
 			totals.insert("cpu".into(), json!(t.cpu));
 			totals.insert("cores".into(), json!(t.cores.len()));
+			let core_loads: Vec<f64> = t
+				.cores
+				.iter()
+				.map(|c| (f64::from(*c) * 10.0).round() / 10.0)
+				.collect();
+			totals.insert("coreLoads".into(), json!(core_loads));
 			totals.insert("memoryUsed".into(), json!(t.memory_used));
 			totals.insert("memoryTotal".into(), json!(t.memory_total));
+			if let Some(mp) = t.memory_parts {
+				totals.insert(
+					"memoryParts".into(),
+					json!({
+						"app": mp.app,
+						"wired": mp.wired,
+						"compressed": mp.compressed,
+						"cached": mp.cached,
+					}),
+				);
+			}
+			if let Some(pressure) = t.pressure {
+				totals.insert("pressure".into(), json!(pressure_code(pressure)));
+			}
 			totals.insert("swapUsed".into(), json!(t.swap_used));
 			totals.insert("swapTotal".into(), json!(t.swap_total));
+			totals.insert("netRx".into(), json!(t.net_rx));
+			totals.insert("netTx".into(), json!(t.net_tx));
 			totals.insert("uptime".into(), json!(t.uptime));
 			if let Some(gpu) = t.gpu {
 				totals.insert("gpu".into(), json!(gpu));
+			}
+			if let Some(gm) = t.gpu_memory {
+				totals.insert("gpuMemory".into(), json!(gm));
+			}
+			if let Some(gc) = t.gpu_cores {
+				totals.insert("gpuCores".into(), json!(gc));
 			}
 			if let Some(load) = t.load {
 				totals.insert("load".into(), json!(load));
@@ -539,6 +726,44 @@ impl Shared {
 		} else {
 			root.insert("procs".into(), Json::Array(Vec::new()));
 		}
+		root.insert("portsLoaded".into(), json!(self.ports_loaded));
+		root.insert("ports".into(), Json::Array(self.ports.iter().map(port_json).collect()));
+		if let Some(detail) = &self.detail {
+			root.insert("detail".into(), detail_json(detail));
+		}
+		if let Some((path, locks)) = &self.file_locks {
+			let locks: Vec<Json> = locks
+				.iter()
+				.map(|l| {
+					json!({
+						"pid": l.pid,
+						"procName": l.proc_name,
+						"path": l.path,
+					})
+				})
+				.collect();
+			root.insert("fileLocks".into(), json!({ "path": path, "locks": locks }));
+		}
+		if let Some(series) = &self.history_series {
+			root.insert("historySeries".into(), history_series_json(series));
+		}
+		let anomalies: Vec<Json> = self
+			.anomalies
+			.iter()
+			.map(|a| {
+				json!({
+					"pid": a.pid,
+					"born": a.born,
+					"memRising": a.mem_rising,
+					"memDelta": a.mem_delta,
+				})
+			})
+			.collect();
+		root.insert("anomalies".into(), Json::Array(anomalies));
+		root.insert("paneRoots".into(), json!(self.pane_roots));
+		root.insert("hostName".into(), json!(self.host_name));
+		root.insert("isRemote".into(), json!(self.is_remote));
+		root.insert("carlyOffered".into(), json!(self.carly_offered));
 		Json::Object(root)
 	}
 
@@ -637,6 +862,9 @@ fn proc_json(p: &Proc, app_icons: &HashMap<PathBuf, String>) -> Json {
 	map.insert("diskWrite".into(), json!(p.disk_write));
 	map.insert("started".into(), json!(p.started));
 	map.insert("cmd".into(), json!(p.cmd));
+	if let Some(cwd) = &p.cwd {
+		map.insert("cwd".into(), json!(cwd.display().to_string()));
+	}
 	let program = Program::of_process(&p.name, &p.cmd);
 	if let Some(exe) = &p.exe {
 		map.insert("exe".into(), json!(exe.display().to_string()));
@@ -648,6 +876,142 @@ fn proc_json(p: &Proc, app_icons: &HashMap<PathBuf, String>) -> Json {
 	}
 	map.insert("icon".into(), json!(program.icon().name()));
 	Json::Object(map)
+}
+
+const fn pressure_code(pressure: Pressure) -> &'static str {
+	match pressure {
+		Pressure::Normal => "normal",
+		Pressure::Elevated => "elevated",
+		Pressure::Critical => "critical",
+	}
+}
+
+const fn proto_code(proto: SocketProto) -> &'static str {
+	match proto {
+		SocketProto::Tcp => "tcp",
+		SocketProto::Tcp6 => "tcp6",
+		SocketProto::Udp => "udp",
+		SocketProto::Udp6 => "udp6",
+	}
+}
+
+const fn socket_state_code(state: SocketState) -> &'static str {
+	match state {
+		SocketState::Listen => "listen",
+		SocketState::Established => "established",
+		SocketState::CloseWait => "close_wait",
+		SocketState::TimeWait => "time_wait",
+		SocketState::SynSent => "syn_sent",
+		SocketState::FinWait => "fin_wait",
+		SocketState::Other => "other",
+	}
+}
+
+const fn file_kind_code(kind: FileKind) -> &'static str {
+	match kind {
+		FileKind::File => "file",
+		FileKind::Dir => "dir",
+		FileKind::Socket => "socket",
+		FileKind::Pipe => "pipe",
+		FileKind::Device => "device",
+		FileKind::Other => "other",
+	}
+}
+
+const fn event_kind_code(kind: EventKind) -> &'static str {
+	match kind {
+		EventKind::CpuSpike => "cpu_spike",
+		EventKind::MemoryPressure => "memory_pressure",
+		EventKind::MemoryJump => "memory_jump",
+	}
+}
+
+fn port_json(p: &PortEntry) -> Json {
+	let mut map = Map::new();
+	map.insert("pid".into(), json!(p.pid));
+	map.insert("procName".into(), json!(p.proc_name));
+	map.insert("proto".into(), json!(proto_code(p.proto)));
+	map.insert("localAddr".into(), json!(p.local_addr));
+	map.insert("localPort".into(), json!(p.local_port));
+	if let Some(remote_addr) = &p.remote_addr {
+		map.insert("remoteAddr".into(), json!(remote_addr));
+	}
+	if let Some(remote_port) = p.remote_port {
+		map.insert("remotePort".into(), json!(remote_port));
+	}
+	map.insert("state".into(), json!(socket_state_code(p.state)));
+	Json::Object(map)
+}
+
+fn open_file_json(f: &OpenFile) -> Json {
+	let mut map = Map::new();
+	if let Some(fd) = f.fd {
+		map.insert("fd".into(), json!(fd));
+	}
+	map.insert("kind".into(), json!(file_kind_code(f.kind)));
+	map.insert("path".into(), json!(f.path));
+	Json::Object(map)
+}
+
+fn detail_json(d: &ProcDetail) -> Json {
+	let mut map = Map::new();
+	map.insert("pid".into(), json!(d.pid));
+	map.insert("born".into(), json!(d.born));
+	map.insert("ports".into(), Json::Array(d.ports.iter().map(port_json).collect()));
+	map.insert("openFiles".into(), Json::Array(d.open_files.iter().map(open_file_json).collect()));
+	map.insert("openFilesTotal".into(), json!(d.open_files_total));
+	if let Some(nice) = d.nice {
+		map.insert("nice".into(), json!(nice));
+	}
+	Json::Object(map)
+}
+
+fn top_proc_json(t: &TopProc) -> Json {
+	json!({
+		"pid": t.pid,
+		"name": t.name,
+		"cpu": t.cpu,
+		"memory": t.memory,
+	})
+}
+
+fn history_point_json(p: &HistoryPoint) -> Json {
+	let mut map = Map::new();
+	map.insert("ts".into(), json!(p.ts));
+	map.insert("cpu".into(), json!(p.cpu));
+	map.insert("memoryUsed".into(), json!(p.memory_used));
+	map.insert("memoryTotal".into(), json!(p.memory_total));
+	map.insert("swapUsed".into(), json!(p.swap_used));
+	if let Some(gpu) = p.gpu {
+		map.insert("gpu".into(), json!(gpu));
+	}
+	map.insert("netRx".into(), json!(p.net_rx));
+	map.insert("netTx".into(), json!(p.net_tx));
+	map.insert("diskRead".into(), json!(p.disk_read));
+	map.insert("diskWrite".into(), json!(p.disk_write));
+	if let Some(pressure) = p.pressure {
+		map.insert("pressure".into(), json!(pressure_code(pressure)));
+	}
+	map.insert("top".into(), Json::Array(p.top.iter().map(top_proc_json).collect()));
+	Json::Object(map)
+}
+
+fn history_event_json(e: &HistoryEvent) -> Json {
+	json!({
+		"ts": e.ts,
+		"kind": event_kind_code(e.kind),
+		"peak": e.peak,
+		"summary": e.summary,
+		"top": e.top.iter().map(top_proc_json).collect::<Vec<_>>(),
+	})
+}
+
+fn history_series_json(s: &HistorySeries) -> Json {
+	json!({
+		"windowSecs": s.window_secs,
+		"points": s.points.iter().map(history_point_json).collect::<Vec<_>>(),
+		"events": s.events.iter().map(history_event_json).collect::<Vec<_>>(),
+	})
 }
 
 /// The capability granted to one instance (`ui.luau`).
@@ -933,10 +1297,17 @@ impl Hosted {
 		self.steer();
 		let changed = {
 			let mut s = self.shared.borrow_mut();
+			let before = s.revision;
 			if let Some(latest) = self.lease.latest() {
+				let prev = s.snap.as_ref().map(|snap| snap.seq);
 				s.sample(Some(&latest));
+				if prev != Some(latest.seq) {
+					s.set_anomalies(self.lease.anomalies());
+					s.set_history_series(Some(self.lease.history_series(3600)));
+				}
 			}
-			s.refresh()
+			s.refresh();
+			s.revision != before
 		};
 		if changed {
 			self.signal.publish(None);
@@ -1073,6 +1444,7 @@ mod tests {
 			phone:         true,
 			profile:       true,
 			stoppable:     true,
+			can_inspect:   true,
 			page_rows:     31,
 			pops:          2,
 			filter:        (5, String::from("node")),
@@ -1083,11 +1455,172 @@ mod tests {
 		let got = Settings::from_json(&floats);
 		assert_eq!((got.interval, got.pops, got.page_rows), (1, 4, 9));
 		assert_eq!(got.filter, (2, String::from("x")));
+		assert!(got.can_inspect);
 		assert_eq!(
 			Settings::from_json(&json!({"interval": 99})).interval,
 			3,
 			"clamped to the offered"
 		);
+	}
+
+	#[test]
+	fn snapshot_json_includes_inspection_history_anomalies_and_context_and_bumps_only_on_change() {
+		use std::path::PathBuf;
+
+		use stencil_procs::{
+			EventKind, FileKind, FileLock, HistoryEvent, HistoryPoint, HistorySeries, MemoryParts,
+			OpenFile, PortEntry, Pressure, ProcAnomaly, ProcDetail, SocketProto, SocketState, TopProc,
+		};
+
+		let shared = shared(false, Some(10));
+		let mut p = proc(10, None, "node", 12.5);
+		p.cwd = Some(PathBuf::from("/tmp/app"));
+		let snap = Arc::new(Snapshot {
+			seq:    1,
+			procs:  vec![p],
+			totals: Totals {
+				cpu: 25.0,
+				cores: vec![10.14, 39.86],
+				memory_used: 4096,
+				memory_total: 8192,
+				memory_parts: Some(MemoryParts {
+					app:        2000,
+					wired:      1000,
+					compressed: 500,
+					cached:     1500,
+				}),
+				pressure: Some(Pressure::Elevated),
+				net_rx: 1200,
+				net_tx: 3400,
+				gpu: Some(15.0),
+				gpu_memory: Some(2048),
+				gpu_cores: Some(16),
+				..Totals::default()
+			},
+			took:   Duration::ZERO,
+		});
+		let mut s = shared.borrow_mut();
+		s.sample(Some(&snap));
+		let rev0 = s.revision;
+		let port = PortEntry {
+			pid:         10,
+			proc_name:   String::from("node"),
+			proto:       SocketProto::Tcp,
+			local_addr:  String::from("127.0.0.1"),
+			local_port:  3000,
+			remote_addr: None,
+			remote_port: None,
+			state:       SocketState::Listen,
+		};
+		s.set_ports(vec![port.clone()]);
+		assert_eq!(s.revision, rev0 + 1);
+		s.set_ports(vec![port.clone()]);
+		assert_eq!(s.revision, rev0 + 1, "unchanged ports do not bump revision");
+
+		s.set_detail(
+			Some(10),
+			Some(ProcDetail {
+				pid:              10,
+				born:             42,
+				ports:            vec![port],
+				open_files:       vec![OpenFile {
+					fd:   Some(3),
+					kind: FileKind::File,
+					path: String::from("/tmp/app/index.js"),
+				}],
+				open_files_total: 1,
+				nice:             Some(5),
+			}),
+		);
+		s.set_file_locks(Some((String::from("/tmp/app"), vec![FileLock {
+			pid:       10,
+			proc_name: String::from("node"),
+			path:      String::from("/tmp/app/index.js"),
+		}])));
+		s.set_history_series(Some(HistorySeries {
+			window_secs: 3600,
+			points:      vec![HistoryPoint {
+				ts:           100,
+				cpu:          25.0,
+				memory_used:  4096,
+				memory_total: 8192,
+				swap_used:    0,
+				gpu:          Some(15.0),
+				net_rx:       1200,
+				net_tx:       3400,
+				disk_read:    100,
+				disk_write:   200,
+				pressure:     Some(Pressure::Elevated),
+				top:          vec![TopProc {
+					pid:    10,
+					name:   String::from("node"),
+					cpu:    12.5,
+					memory: 1024,
+				}],
+			}],
+			events:      vec![HistoryEvent {
+				ts:      100,
+				kind:    EventKind::CpuSpike,
+				peak:    85.0,
+				summary: String::from("CPU 85%"),
+				top:     Vec::new(),
+			}],
+		}));
+		s.set_anomalies(vec![ProcAnomaly {
+			pid:        10,
+			born:       42,
+			mem_rising: true,
+			mem_delta:  64 << 20,
+		}]);
+		s.set_context(
+			vec![super::PaneRoot {
+				pane:  7,
+				pid:   10,
+				title: String::from("node"),
+				tab:   String::from("web"),
+			}],
+			String::from("Local"),
+			false,
+			true,
+		);
+		let rev_done = s.revision;
+		s.set_context(
+			vec![super::PaneRoot {
+				pane:  7,
+				pid:   10,
+				title: String::from("node"),
+				tab:   String::from("web"),
+			}],
+			String::from("Local"),
+			false,
+			true,
+		);
+		assert_eq!(s.revision, rev_done, "unchanged context does not bump revision");
+
+		let out = s.snapshot_json();
+		assert_eq!(out["totals"]["cores"], 2);
+		assert_eq!(out["totals"]["coreLoads"], json!([10.1, 39.9]));
+		assert_eq!(out["totals"]["memoryParts"]["wired"], 1000);
+		assert_eq!(out["totals"]["pressure"], "elevated");
+		assert_eq!(out["totals"]["netRx"], 1200);
+		assert_eq!(out["totals"]["netTx"], 3400);
+		assert_eq!(out["totals"]["gpuMemory"], 2048);
+		assert_eq!(out["totals"]["gpuCores"], 16);
+		assert_eq!(out["procs"][0]["cwd"], "/tmp/app");
+		assert_eq!(out["portsLoaded"], true);
+		assert_eq!(out["ports"][0]["localPort"], 3000);
+		assert_eq!(out["ports"][0]["state"], "listen");
+		assert_eq!(out["detail"]["nice"], 5);
+		assert_eq!(out["detail"]["openFiles"][0]["kind"], "file");
+		assert_eq!(out["fileLocks"]["path"], "/tmp/app");
+		assert_eq!(out["fileLocks"]["locks"][0]["pid"], 10);
+		assert_eq!(out["historySeries"]["windowSecs"], 3600);
+		assert_eq!(out["historySeries"]["events"][0]["kind"], "cpu_spike");
+		assert_eq!(out["anomalies"][0]["memRising"], true);
+		assert_eq!(out["paneRoots"][0]["pane"], 7);
+		assert_eq!(out["hostName"], "Local");
+		assert_eq!(out["isRemote"], false);
+		assert_eq!(out["carlyOffered"], true);
 	}
 
 	#[cfg(native)]

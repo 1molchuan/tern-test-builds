@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- **Task manager views & inspector**: inspect a process's live trace, working directory, open files and ports, group apps, check file locks, quit process trees, and browse per-core and multi-day performance history.
 - **Agents sidebar**: chats from every connected machine by repository, with subtasks, approvals and results. A stronger highlight marks the current chat. A server icon marks folders with remote chats. Hover over a folder for its machines and chat counts, or a chat for its machine, model and usage. Usage shows tokens and costs overall and by repository above each provider's limits. The sidebar slides in and out like Files. Drag its edge to resize it.
 - **Pin chats**: keep a chat at the top of the Agents sidebar with its pin button, or P on its row.
 - **Split from the sidebar**: drag a chat out of the Agents sidebar onto a block to open the two side by side.

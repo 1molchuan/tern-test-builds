@@ -10,13 +10,13 @@ use std::{
 	collections::HashMap,
 	io,
 	sync::{Arc, LazyLock, Weak},
-	time::Duration,
+	time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use parking_lot::Mutex;
 use stencil_thread::Wake;
 
-use crate::{Monitor, Snapshot};
+use crate::{History, HistorySeries, Monitor, ProcAnomaly, Snapshot};
 
 /// The shared sampler and its leases.
 #[derive(Clone, Default)]
@@ -25,13 +25,19 @@ pub struct Hub(Arc<Mutex<State>>);
 #[derive(Default)]
 struct State {
 	/// The sampler, from the first lease that wanted samples.
-	monitor: Option<Monitor>,
+	monitor:         Option<Monitor>,
 	/// What each lease wants.
-	leases:  HashMap<u64, Want>,
+	leases:          HashMap<u64, Want>,
 	/// The last lease's number.
-	next:    u64,
+	next:            u64,
 	/// What the sampler was last told: sampling, every so often.
-	told:    Option<(bool, Duration)>,
+	told:            Option<(bool, Duration)>,
+	/// Persistent multi-tier history across lease close/reopen.
+	history:         History,
+	/// Sequence number of the last snapshot recorded from the active monitor.
+	last_recorded:   Option<u64>,
+	/// Monotonic counter used for synthetic timestamps across monitor restarts.
+	synthetic_ticks: u64,
 }
 
 /// A lease's wish.
@@ -81,6 +87,18 @@ impl Hub {
 		let s = self.0.lock();
 		s.monitor.as_ref().and(s.told)
 	}
+
+	/// Time-series history recorded by this hub over the last `window_secs`
+	/// seconds. Persists across lease close and reopen for the process's
+	/// lifetime.
+	pub fn history_series(&self, window_secs: u64) -> HistorySeries {
+		self.0.lock().history.series(window_secs)
+	}
+
+	/// Live processes currently flagged for sustained memory growth.
+	pub fn anomalies(&self) -> Vec<ProcAnomaly> {
+		self.0.lock().history.anomalies()
+	}
 }
 
 impl Lease {
@@ -111,6 +129,18 @@ impl Lease {
 			monitor.refresh();
 		}
 	}
+
+	/// Time-series history recorded by the underlying [`Hub`] over the last
+	/// `window_secs` seconds.
+	pub fn history_series(&self, window_secs: u64) -> HistorySeries {
+		self.hub.history_series(window_secs)
+	}
+
+	/// Live processes flagged for sustained memory growth by the underlying
+	/// [`Hub`].
+	pub fn anomalies(&self) -> Vec<ProcAnomaly> {
+		self.hub.anomalies()
+	}
 }
 
 impl Drop for Lease {
@@ -120,6 +150,7 @@ impl Drop for Lease {
 			s.leases.remove(&self.id);
 			if s.leases.is_empty() {
 				s.told = None;
+				s.last_recorded = None;
 				s.monitor.take()
 			} else {
 				if let Err(error) = steer(&self.hub, &mut s) {
@@ -142,6 +173,7 @@ fn steer(hub: &Hub, s: &mut State) -> io::Result<()> {
 		(None, None) => {},
 		(None, Some(every)) => {
 			let weak = Arc::downgrade(&hub.0);
+			s.last_recorded = None;
 			s.monitor = Some(Monitor::start(every, Wake::new(move || fan_out(&weak)))?);
 			s.told = Some((true, every));
 		},
@@ -160,12 +192,30 @@ fn steer(hub: &Hub, s: &mut State) -> io::Result<()> {
 	Ok(())
 }
 
-/// A sample landed: every lease hears it (woken outside the lock).
+/// A sample landed: record it into the hub's persistent history, then wake
+/// every lease outside the lock.
 fn fan_out(hub: &Weak<Mutex<State>>) {
 	let Some(hub) = hub.upgrade() else {
 		return;
 	};
-	let wakes: Vec<Wake> = hub.lock().leases.values().map(|w| w.wake.clone()).collect();
+	let wakes: Vec<Wake> = {
+		let mut s = hub.lock();
+		if let Some(snap) = s.monitor.as_ref().and_then(Monitor::latest)
+			&& s.last_recorded != Some(snap.seq)
+		{
+			s.last_recorded = Some(snap.seq);
+			let ts = if crate::synthetic() {
+				s.synthetic_ticks += 1;
+				crate::synthetic::NOW + s.synthetic_ticks
+			} else {
+				SystemTime::now()
+					.duration_since(UNIX_EPOCH)
+					.map_or(0, |d| d.as_secs())
+			};
+			s.history.record(ts, &snap);
+		}
+		s.leases.values().map(|w| w.wake.clone()).collect()
+	};
 	for wake in wakes {
 		wake.wake();
 	}
@@ -202,5 +252,38 @@ mod tests {
 		assert!(hub.state().is_some(), "a held lease keeps the thread");
 		drop(b);
 		assert_eq!(hub.state(), None, "the last lease stops it");
+	}
+
+	#[test]
+	fn history_persists_across_lease_close_and_reopen() {
+		crate::force_synthetic();
+		let hub = Hub::default();
+		let (tx, rx) = flume::unbounded();
+		let lease = hub.lease(Wake::Channel(tx));
+		lease.run(true, Duration::from_secs(1)).unwrap();
+		rx.recv_timeout(Duration::from_secs(2))
+			.expect("first synthetic sample");
+		for _ in 0..5 {
+			lease.refresh();
+			rx.recv_timeout(Duration::from_secs(2))
+				.expect("refreshed synthetic sample");
+		}
+		assert_eq!(hub.history_series(300).points.len(), 6);
+		let anomalies = hub.anomalies();
+		assert!(anomalies.iter().any(|a| a.pid == 1290 && a.mem_rising));
+
+		// Close all leases; monitor stops, history remains intact.
+		drop(lease);
+		assert_eq!(hub.state(), None);
+		assert_eq!(hub.history_series(300).points.len(), 6);
+
+		// Reopen a new lease; new samples append cleanly on top of retained
+		// history.
+		let (tx2, rx2) = flume::unbounded();
+		let lease2 = hub.lease(Wake::Channel(tx2));
+		lease2.run(true, Duration::from_secs(1)).unwrap();
+		rx2.recv_timeout(Duration::from_secs(2))
+			.expect("sample after reopen");
+		assert_eq!(hub.history_series(300).points.len(), 7);
 	}
 }

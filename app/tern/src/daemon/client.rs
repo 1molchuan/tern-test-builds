@@ -3595,6 +3595,12 @@ impl Client {
 		self.shared.level() >= wire::LOAD_LEVEL
 	}
 
+	/// Whether the daemon answers process inspection, ports, file locks and
+	/// history requests.
+	pub fn runs_procs_inspect(&self) -> bool {
+		self.shared.level() >= wire::PROCS_INSPECT_LEVEL
+	}
+
 	/// Whether the daemon (as its last welcome said) writes files a window
 	/// sends ([`Client::put`], [`Client::upload`]).
 	pub fn takes_put(&self) -> bool {

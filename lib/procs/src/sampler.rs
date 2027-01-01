@@ -8,7 +8,13 @@ use sysinfo::{
 	RefreshKind, System, UpdateKind,
 };
 
-use crate::{Proc, Snapshot, State, Totals, gpu::Gpu, threads::Threads, users::Users};
+use crate::{
+	Proc, Snapshot, State, Totals,
+	gpu::{Gpu, Reading},
+	threads::Threads,
+	users::Users,
+	vitals::NetMeter,
+};
 
 /// Synchronous sampler: rates are deltas against its previous call.
 pub struct Sampler {
@@ -16,6 +22,9 @@ pub struct Sampler {
 	gpu:     Gpu,
 	threads: Threads,
 	users:   Users,
+	#[cfg(target_os = "macos")]
+	vm:      crate::vm::Vm,
+	net:     NetMeter,
 	/// Counters of the previous sample per pid, for rates.
 	prev:    HashMap<u32, Counters>,
 	/// The counters being collected (last sample's map, reused).
@@ -43,16 +52,19 @@ impl Sampler {
 	/// Creates a sampler; its first [`sample`](Self::sample) reports zero rates.
 	pub fn new() -> Self {
 		Self {
-			sys:     System::new_with_specifics(RefreshKind::nothing())
+			sys: System::new_with_specifics(RefreshKind::nothing())
 				.expect("sysinfo has a backend on every `SUPPORTED` platform"),
-			gpu:     Gpu::new(),
+			gpu: Gpu::new(),
 			threads: Threads::new(),
-			users:   Users::default(),
-			prev:    HashMap::new(),
-			next:    HashMap::new(),
-			keys:    Vec::new(),
-			at:      None,
-			seq:     0,
+			users: Users::default(),
+			#[cfg(target_os = "macos")]
+			vm: crate::vm::Vm::new(),
+			net: NetMeter::new(),
+			prev: HashMap::new(),
+			next: HashMap::new(),
+			keys: Vec::new(),
+			at: None,
+			seq: 0,
 		}
 	}
 
@@ -147,11 +159,17 @@ impl Sampler {
 		std::mem::swap(&mut self.prev, &mut self.next);
 
 		self.seq += 1;
-		Snapshot { seq: self.seq, procs, totals: self.totals(gpu.device), took: begin.elapsed() }
+		let totals = self.totals(&gpu);
+		Snapshot { seq: self.seq, procs, totals, took: begin.elapsed() }
 	}
 
 	/// Machine totals from the last refresh.
-	fn totals(&self, gpu: Option<f32>) -> Totals {
+	fn totals(&mut self, gpu: &Reading) -> Totals {
+		#[cfg(target_os = "macos")]
+		let (memory_parts, pressure) = (self.vm.parts(), crate::vm::pressure());
+		#[cfg(not(target_os = "macos"))]
+		let (memory_parts, pressure) = (None, None);
+		let (net_rx, net_tx) = self.net.sample();
 		#[cfg(unix)]
 		let load = System::load_average()
 			.ok()
@@ -163,9 +181,15 @@ impl Sampler {
 			cores: self.sys.cpus().iter().map(|c| c.usage()).collect(),
 			memory_used: self.sys.used_memory(),
 			memory_total: self.sys.total_memory(),
+			memory_parts,
+			pressure,
 			swap_used: self.sys.used_swap(),
 			swap_total: self.sys.total_swap(),
-			gpu,
+			gpu: gpu.device,
+			gpu_memory: gpu.memory,
+			gpu_cores: gpu.cores,
+			net_rx,
+			net_tx,
 			load,
 			uptime: System::uptime().unwrap_or(0),
 		}
@@ -297,6 +321,11 @@ mod tests {
 		let me = find(&snapshot, std::process::id()).expect("own process listed");
 		assert!(me.cpu > 0.0, "cpu {}", me.cpu);
 		assert!(snapshot.totals.memory_used <= snapshot.totals.memory_total);
+		#[cfg(target_os = "macos")]
+		{
+			assert!(snapshot.totals.memory_parts.is_some());
+			assert!(snapshot.totals.pressure.is_some());
+		}
 		assert!(
 			snapshot
 				.totals

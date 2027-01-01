@@ -1142,7 +1142,9 @@ impl Daemon {
 	/// samples starts the session's sampler (at most [`MAX_PROCS`] per client:
 	/// more fail), later ones set its interval or pause it (and a `Load` its
 	/// panes), `Refresh` samples at once, `Signal` signals processes on this
-	/// machine and answers how it went, and `Close` ends the session.
+	/// machine and answers how it went, `Ports`, `Inspect`, `History` and
+	/// `FileLocks` answer on-demand inspection queries, and `Close` ends the
+	/// session.
 	pub(super) fn procs_request(&mut self, from: u64, id: u64, json: &str) {
 		use crate::daemon::procs::{ProcsReply, ProcsRequest, Refusal};
 
@@ -1238,6 +1240,43 @@ impl Daemon {
 				if let Some(feed) = client.sessions.procs.get(&id) {
 					feed.sampler.refresh();
 				}
+			},
+			ProcsRequest::History { window_secs } => {
+				let series = if stencil_procs::synthetic() {
+					stencil_procs::synthetic_series(1, window_secs)
+				} else {
+					stencil_procs::Hub::shared().history_series(window_secs)
+				};
+				let reply = ProcsReply::History(series);
+				send_procs(&client.conn.tx, id, serde_json::to_string(&reply));
+			},
+			ProcsRequest::Ports => {
+				let tx = client.conn.tx.clone();
+				stencil_thread::pool(stencil_thread::Qos::User).spawn(move || {
+					let reply = ProcsReply::Ports(stencil_procs::list_ports());
+					send_procs(&tx, id, serde_json::to_string(&reply));
+				});
+			},
+			ProcsRequest::Inspect { pid, born, max_files } => {
+				let max_files = if max_files == 0 {
+					128
+				} else {
+					max_files.min(512)
+				};
+				let tx = client.conn.tx.clone();
+				stencil_thread::pool(stencil_thread::Qos::User).spawn(move || {
+					let detail = stencil_procs::inspect_process(pid, born, max_files);
+					let reply = ProcsReply::Detail(detail);
+					send_procs(&tx, id, serde_json::to_string(&reply));
+				});
+			},
+			ProcsRequest::FileLocks { path } => {
+				let tx = client.conn.tx.clone();
+				stencil_thread::pool(stencil_thread::Qos::User).spawn(move || {
+					let locks = stencil_procs::find_file_locks(Path::new(&path));
+					let reply = ProcsReply::FileLocks { path, locks };
+					send_procs(&tx, id, serde_json::to_string(&reply));
+				});
 			},
 			ProcsRequest::Close => retire(client.sessions.procs.remove(&id).into_iter().collect()),
 		}

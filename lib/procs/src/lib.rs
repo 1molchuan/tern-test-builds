@@ -49,9 +49,11 @@ mod i18n;
 
 #[cfg(desktop)]
 mod gpu;
+mod history;
 #[cfg(desktop)]
 mod hub;
 mod icon;
+mod inspect;
 #[cfg(desktop)]
 mod monitor;
 #[cfg(desktop)]
@@ -65,9 +67,19 @@ mod vitals;
 #[cfg(target_os = "macos")]
 mod vm;
 
+pub use history::{
+	EventKind, History, HistoryEvent, HistoryPoint, HistorySeries, ProcAnomaly, TopProc,
+	synthetic_series,
+};
 #[cfg(desktop)]
 pub use hub::{Hub, Lease};
 pub use icon::{AppIcon, executable_icon};
+pub use inspect::{
+	FileKind, FileLock, OpenFile, PortEntry, ProcDetail, SocketProto, SocketState,
+	synthetic_find_file_locks, synthetic_inspect_process, synthetic_ports,
+};
+#[cfg(desktop)]
+pub use inspect::{find_file_locks, inspect_process, list_ports};
 #[cfg(desktop)]
 pub use monitor::Monitor;
 #[cfg(desktop)]
@@ -250,12 +262,33 @@ pub struct Totals {
 	pub memory_used:  u64,
 	/// Physical memory in bytes.
 	pub memory_total: u64,
+	/// What the used memory holds and the file cache beside it, where the OS
+	/// tells (macOS).
+	#[serde(default)]
+	pub memory_parts: Option<MemoryParts>,
+	/// How hard the OS works to find memory, where it tells (macOS).
+	#[serde(default)]
+	pub pressure:     Option<Pressure>,
 	/// Used swap in bytes.
 	pub swap_used:    u64,
 	/// Swap size in bytes.
 	pub swap_total:   u64,
 	/// GPU device utilization 0..=100, when known.
 	pub gpu:          Option<f32>,
+	/// Bytes of memory the GPU has in use, when known.
+	#[serde(default)]
+	pub gpu_memory:   Option<u64>,
+	/// The GPU's core count, when known.
+	#[serde(default)]
+	pub gpu_cores:    Option<u32>,
+	/// Bytes per second received on non-loopback interfaces since the previous
+	/// sample (0 on the first).
+	#[serde(default)]
+	pub net_rx:       u64,
+	/// Bytes per second sent on non-loopback interfaces since the previous
+	/// sample (0 on the first).
+	#[serde(default)]
+	pub net_tx:       u64,
 	/// Unix load averages over 1, 5 and 15 minutes; `None` on Windows or
 	/// when the system doesn't report them.
 	pub load:         Option<[f64; 3]>,

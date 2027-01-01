@@ -45269,3 +45269,165 @@ ur = "کمانڈ"
 vi = "lệnh"
 zh-Hans = "命令"
 zh-Hant = "指令"
+
+[widgets.procs.tab_processes]
+en = "Processes"
+
+[widgets.procs.tab_ports]
+en = "Ports"
+
+[widgets.procs.tab_perf]
+en = "Performance"
+
+[widgets.procs.group]
+en = "Group"
+
+[widgets.procs.scope_all]
+en = "All"
+
+[widgets.procs.scope_tern]
+en = "Tern"
+
+[widgets.procs.scope_listening]
+en = "Listening"
+
+[widgets.procs.inspect_overview]
+en = "Overview"
+
+[widgets.procs.inspect_ports]
+en = "Ports"
+
+[widgets.procs.inspect_files]
+en = "Files"
+
+[widgets.procs.inspect_toggle]
+en = "Inspector"
+
+[widgets.procs.quit_tree]
+en = "Quit Tree…"
+
+[widgets.procs.quit_tree_title]
+en = "Quit process and its children"
+
+[widgets.procs.quit_tree_confirm]
+en = "{verb} “{name}” ({pid}) and {helpers, plural, one {# child process} other {# child processes}}{on}?"
+
+[widgets.procs.ask_carly]
+en = "Ask Carly"
+
+[widgets.procs.jump_pane]
+en = "Jump to Pane"
+
+[widgets.procs.open_terminal]
+en = "Open Terminal Here"
+
+[widgets.procs.reveal_dir]
+en = "Reveal Folder"
+
+[widgets.procs.cwd]
+en = "Working Directory"
+
+[widgets.procs.executable]
+en = "Executable"
+
+[widgets.procs.listening]
+en = "Listening"
+
+[widgets.procs.nice]
+en = "Nice"
+
+[widgets.procs.mem_rising]
+en = "Memory rising"
+
+[widgets.procs.n_procs]
+en = "{n} processes"
+
+[widgets.procs.no_ports]
+en = "No open ports"
+
+[widgets.procs.no_files]
+en = "No open files"
+
+[widgets.procs.open_files_more]
+en = "+{n} more"
+
+[widgets.procs.file_locks_placeholder]
+en = "Check which process holds a file or folder…"
+
+[widgets.procs.file_locks_check]
+en = "Check Locks"
+
+[widgets.procs.no_locks]
+en = "No process holds this path"
+
+[widgets.procs.perf_cpu]
+en = "CPU"
+
+[widgets.procs.perf_cores]
+en = "Per-Core"
+
+[widgets.procs.perf_memory]
+en = "Memory"
+
+[widgets.procs.perf_mem_app]
+en = "App"
+
+[widgets.procs.perf_mem_wired]
+en = "Wired"
+
+[widgets.procs.perf_mem_compressed]
+en = "Compressed"
+
+[widgets.procs.perf_mem_cached]
+en = "Cached"
+
+[widgets.procs.perf_swap]
+en = "Swap"
+
+[widgets.procs.perf_pressure_normal]
+en = "Normal"
+
+[widgets.procs.perf_pressure_elevated]
+en = "Elevated"
+
+[widgets.procs.perf_pressure_critical]
+en = "Critical"
+
+[widgets.procs.perf_gpu]
+en = "GPU"
+
+[widgets.procs.perf_network]
+en = "Network"
+
+[widgets.procs.perf_disk]
+en = "Disk I/O"
+
+[widgets.procs.perf_spikes]
+en = "Notable Events"
+
+[widgets.procs.perf_no_spikes]
+en = "No notable spikes in this window"
+
+[widgets.procs.ports_col_port]
+en = "Port"
+
+[widgets.procs.ports_col_proto]
+en = "Proto"
+
+[widgets.procs.ports_col_addr]
+en = "Address"
+
+[widgets.procs.ports_col_state]
+en = "State"
+
+[widgets.procs.ports_col_proc]
+en = "Process"
+
+[widgets.procs.filter_placeholder]
+en = "Filter processes…"
+
+[widgets.procs.refresh]
+en = "Refresh"
+
+[widgets.procs.close]
+en = "Close"

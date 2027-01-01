@@ -78,6 +78,37 @@ pub enum ProcsRequest {
 		#[serde(default)]
 		born:    Vec<u64>,
 	},
+	/// List active TCP and UDP ports across processes on the host, answered by
+	/// [`ProcsReply::Ports`] ([`super::wire::PROCS_INSPECT_LEVEL`]).
+	Ports,
+	/// Inspect one process's ports, open files and nice value on the host,
+	/// answered by [`ProcsReply::Detail`]
+	/// ([`super::wire::PROCS_INSPECT_LEVEL`]).
+	Inspect {
+		/// The process id.
+		pid:       u32,
+		/// The process's birth token (`0` when unverified).
+		#[serde(default)]
+		born:      u64,
+		/// Maximum open file descriptors to return (`0` uses the daemon's
+		/// default cap).
+		#[serde(default)]
+		max_files: usize,
+	},
+	/// Read tiered utilization history over the last `window_secs` seconds,
+	/// answered by [`ProcsReply::History`]
+	/// ([`super::wire::PROCS_INSPECT_LEVEL`]).
+	History {
+		/// Look-back window in seconds.
+		window_secs: u64,
+	},
+	/// Find processes holding open descriptors matching `path` on the host,
+	/// answered by [`ProcsReply::FileLocks`]
+	/// ([`super::wire::PROCS_INSPECT_LEVEL`]).
+	FileLocks {
+		/// File or directory path to inspect.
+		path: String,
+	},
 	/// End the session (its sampler stops).
 	Close,
 }
@@ -98,6 +129,23 @@ pub enum ProcsReply {
 		signal:  Signal,
 		/// Each target, with why it could not be signaled.
 		results: Vec<(u32, String, Option<Refusal>)>,
+	},
+	/// Active network ports across processes on the host
+	/// ([`ProcsRequest::Ports`]).
+	Ports(Vec<stencil_procs::PortEntry>),
+	/// Detailed inspection of one process, or `None` if gone or unverified
+	/// ([`ProcsRequest::Inspect`]).
+	Detail(Option<stencil_procs::ProcDetail>),
+	/// Tiered utilization history and extracted events
+	/// ([`ProcsRequest::History`]).
+	History(stencil_procs::HistorySeries),
+	/// Processes holding open descriptors matching `path`
+	/// ([`ProcsRequest::FileLocks`]).
+	FileLocks {
+		/// The queried path.
+		path:  String,
+		/// Matching open-file holders.
+		locks: Vec<stencil_procs::FileLock>,
 	},
 	/// The host samples nothing for this session (a machine without a
 	/// process table, too many sessions), and why.
@@ -295,5 +343,63 @@ mod tests {
 			panic!("not a sample: {json}");
 		};
 		assert_eq!((back.seq, back.procs, back.totals), (3, vec![proc], snapshot.totals));
+	}
+
+	#[test]
+	fn inspect_ports_history_and_file_locks_wire_messages_round_trip() {
+		let requests = [
+			ProcsRequest::Ports,
+			ProcsRequest::Inspect { pid: 1302, born: 42, max_files: 64 },
+			ProcsRequest::History { window_secs: 3600 },
+			ProcsRequest::FileLocks { path: String::from("/Users/ada/stencil/Cargo.lock") },
+		];
+		for request in requests {
+			let json = serde_json::to_string(&request).expect("encodes request");
+			let back: ProcsRequest = serde_json::from_str(&json).expect("decodes request");
+			assert_eq!(back, request);
+		}
+		// Optional Inspect fields default to 0 when omitted.
+		let minimal: ProcsRequest =
+			serde_json::from_str(r#"{"Inspect":{"pid":1302}}"#).expect("decodes minimal inspect");
+		assert_eq!(minimal, ProcsRequest::Inspect { pid: 1302, born: 0, max_files: 0 });
+
+		let ports = stencil_procs::synthetic_ports();
+		let json = serde_json::to_string(&ProcsReply::Ports(ports.clone())).expect("encodes ports");
+		let Ok(ProcsReply::Ports(back)) = serde_json::from_str::<ProcsReply>(&json) else {
+			panic!("expected Ports reply: {json}");
+		};
+		assert_eq!(back, ports);
+
+		let detail = stencil_procs::synthetic_inspect_process(1302, 16);
+		assert!(detail.is_some());
+		let json =
+			serde_json::to_string(&ProcsReply::Detail(detail.clone())).expect("encodes detail");
+		let Ok(ProcsReply::Detail(back)) = serde_json::from_str::<ProcsReply>(&json) else {
+			panic!("expected Detail reply: {json}");
+		};
+		assert_eq!(back, detail);
+
+		let series = stencil_procs::synthetic_series(1, 3600);
+		let json =
+			serde_json::to_string(&ProcsReply::History(series.clone())).expect("encodes history");
+		let Ok(ProcsReply::History(back)) = serde_json::from_str::<ProcsReply>(&json) else {
+			panic!("expected History reply: {json}");
+		};
+		assert_eq!(back, series);
+
+		let path = String::from("/Users/ada/stencil/Cargo.lock");
+		let locks = stencil_procs::synthetic_find_file_locks(std::path::Path::new(&path));
+		assert!(!locks.is_empty());
+		let json = serde_json::to_string(&ProcsReply::FileLocks {
+			path:  path.clone(),
+			locks: locks.clone(),
+		})
+		.expect("encodes file locks");
+		let Ok(ProcsReply::FileLocks { path: back_path, locks: back_locks }) =
+			serde_json::from_str::<ProcsReply>(&json)
+		else {
+			panic!("expected FileLocks reply: {json}");
+		};
+		assert_eq!((back_path, back_locks), (path, locks));
 	}
 }

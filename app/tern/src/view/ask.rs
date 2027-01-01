@@ -467,14 +467,25 @@ pub fn quit(app: &mut Tern, host: HostId, targets: super::procs::Targets, force:
 		.host(host)
 		.filter(|h| !h.is_local())
 		.map_or_default(|h| tr!("stage.ask.on", h_name = AsRef::<str>::as_ref(&h.name)));
-	let message = match targets.one() {
-		Some((pid, name)) => format!("{verb} “{name}” ({pid}){on}?"),
-		None => tr!(
-			"stage.ask.quit_processes",
+	let message = if let Some((pid, name, helpers)) = targets.tree_root() {
+		tr!(
+			"widgets.procs.quit_tree_confirm",
 			verb = AsRef::<str>::as_ref(&verb),
-			many_len = targets.count(),
+			name = name,
+			pid = stencil_i18n::Arg::display(&pid),
+			helpers = helpers,
 			on = AsRef::<str>::as_ref(&on),
-		),
+		)
+	} else {
+		match targets.one() {
+			Some((pid, name)) => format!("{verb} “{name}” ({pid}){on}?"),
+			None => tr!(
+				"stage.ask.quit_processes",
+				verb = AsRef::<str>::as_ref(&verb),
+				many_len = targets.count(),
+				on = AsRef::<str>::as_ref(&on),
+			),
+		}
 	};
 	let own = hosts::on_this_machine(host).then(std::process::id);
 	let detail = if own.is_some_and(|own| targets.holds(own)) {

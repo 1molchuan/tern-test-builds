@@ -61,9 +61,14 @@ pub(crate) mod units;
 
 #[cfg(all(native, windows))]
 use std::collections::HashSet;
-#[cfg(all(native, windows))]
-use std::path::{Path, PathBuf};
-use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc, time::Duration};
+use std::{
+	cell::RefCell,
+	collections::HashMap,
+	path::{Path, PathBuf},
+	rc::Rc,
+	sync::Arc,
+	time::Duration,
+};
 
 use serde_json::{Value as Json, json};
 #[cfg(native)]
@@ -133,6 +138,25 @@ const PHONE_ROW: f32 = 50.0;
 /// or Carly last asked for its processes ([`request`]).
 const KEEP: Duration = Duration::from_secs(30);
 
+/// How many samples elapse between periodic background port refreshes on a live
+/// local host.
+const PORTS_REFRESH_EVERY: u64 = 5;
+
+/// An off-thread reply from a local inspection call (`list_ports`,
+/// `inspect_process`, `find_file_locks`).
+#[cfg(desktop)]
+struct LocalReply {
+	host:    HostId,
+	payload: LocalPayload,
+}
+
+#[cfg(desktop)]
+enum LocalPayload {
+	Ports(Vec<stencil_procs::PortEntry>),
+	Detail { pid: u32, detail: Option<stencil_procs::ProcDetail> },
+	FileLocks { path: String, locks: Vec<stencil_procs::FileLock> },
+}
+
 /// The window's samplers and what they last sampled, one per machine whose
 /// processes its blocks show, shared by that machine's blocks.
 pub struct Procs {
@@ -157,6 +181,12 @@ pub struct Procs {
 	/// changed.
 	signal:       tern_plugins::replica::cap::Signal,
 	expiry_armed: bool,
+	/// Off-thread local inspection sender (ports, process detail, file locks).
+	#[cfg(desktop)]
+	local_tx:     flume::Sender<LocalReply>,
+	/// Off-thread local inspection receiver drained on the UI thread.
+	#[cfg(desktop)]
+	local_rx:     flume::Receiver<LocalReply>,
 	/// The sample `procs sample` waits for the focused block to show.
 	#[cfg(native)]
 	awaited:      u64,
@@ -167,6 +197,8 @@ pub struct Procs {
 
 impl Default for Procs {
 	fn default() -> Self {
+		#[cfg(desktop)]
+		let (local_tx, local_rx) = flume::unbounded();
 		Self {
 			wake: stencil_thread::Wake::Noop,
 			feeds: HashMap::new(),
@@ -178,6 +210,10 @@ impl Default for Procs {
 			standalones: cap::Standalones::default(),
 			signal: tern_plugins::replica::cap::Signal::default(),
 			expiry_armed: false,
+			#[cfg(desktop)]
+			local_tx,
+			#[cfg(desktop)]
+			local_rx,
 			#[cfg(native)]
 			awaited: 0,
 			#[cfg(all(native, windows))]
@@ -277,17 +313,60 @@ impl Procs {
 }
 
 /// One machine's sampler and what it sampled.
-#[derive(Default)]
 struct Feed {
 	/// Where its samples come from.
-	source:    Source,
+	source:          Source,
 	/// A pull must receive its requested sample even if a pane closes meanwhile.
-	requested: Option<u64>,
+	requested:       Option<u64>,
 	/// The snapshot its blocks show.
-	snapshot:  Option<Arc<Snapshot>>,
+	snapshot:        Option<Arc<Snapshot>>,
 	/// Why its blocks show no processes (the host can't sample them, or
 	/// can't be reached), in place of `tr!("widgets.procs.reading_processes`").
-	note:      Option<String>,
+	note:            Option<String>,
+	/// Active network ports on this host.
+	ports:           Vec<stencil_procs::PortEntry>,
+	/// Whether ports have been loaded at least once for the current source.
+	ports_loaded:    bool,
+	/// Whether an initial port fetch has been requested for the current source.
+	ports_requested: bool,
+	/// Whether a local background port scan is currently in flight.
+	ports_in_flight: bool,
+	/// Sample sequence when ports were last auto-refreshed.
+	ports_seq:       u64,
+	/// Latest inspected process detail.
+	detail:          Option<stencil_procs::ProcDetail>,
+	/// PID currently requested for inspection.
+	detail_pid:      Option<u32>,
+	/// Latest file-lock query `(path, locks)`.
+	file_locks:      Option<(String, Vec<stencil_procs::FileLock>)>,
+	/// Latest time-series history for this host.
+	history_series:  Option<stencil_procs::HistorySeries>,
+	/// Look-back window in seconds for history queries (default 1 hour).
+	history_window:  u64,
+	/// Live processes flagged for sustained memory growth.
+	anomalies:       Vec<stencil_procs::ProcAnomaly>,
+}
+
+impl Default for Feed {
+	fn default() -> Self {
+		Self {
+			source:          Source::None,
+			requested:       None,
+			snapshot:        None,
+			note:            None,
+			ports:           Vec::new(),
+			ports_loaded:    false,
+			ports_requested: false,
+			ports_in_flight: false,
+			ports_seq:       0,
+			detail:          None,
+			detail_pid:      None,
+			file_locks:      None,
+			history_series:  None,
+			history_window:  3600,
+			anomalies:       Vec::new(),
+		}
+	}
 }
 
 /// Where a feed's samples come from.
@@ -309,6 +388,16 @@ impl Feed {
 		self.source = source;
 		self.requested = None;
 		self.snapshot = None;
+		self.ports.clear();
+		self.ports_loaded = false;
+		self.ports_requested = false;
+		self.ports_in_flight = false;
+		self.ports_seq = 0;
+		self.detail = None;
+		self.detail_pid = None;
+		self.file_locks = None;
+		self.history_series = None;
+		self.anomalies.clear();
 	}
 
 	/// Samples every `every` while `on`, else pauses.
@@ -422,6 +511,19 @@ mod live {
 				lease.refresh();
 			}
 		}
+
+		/// Live processes flagged for sustained memory growth.
+		pub fn anomalies(&self) -> Vec<stencil_procs::ProcAnomaly> {
+			self.lease.as_ref().map_or_default(Lease::anomalies)
+		}
+
+		/// Time-series history recorded over the last `window_secs` seconds.
+		pub fn history_series(&self, window_secs: u64) -> stencil_procs::HistorySeries {
+			self
+				.lease
+				.as_ref()
+				.map_or_else(Default::default, |lease| lease.history_series(window_secs))
+		}
 	}
 
 	/// Sends `signal` to `who` while its id still names it
@@ -463,6 +565,16 @@ mod live {
 
 		/// Nothing samples here.
 		pub const fn refresh(&self) {}
+
+		/// No anomalies on this platform.
+		pub const fn anomalies(&self) -> Vec<stencil_procs::ProcAnomaly> {
+			Vec::new()
+		}
+
+		/// No history on this platform.
+		pub const fn history_series(&self, window_secs: u64) -> stencil_procs::HistorySeries {
+			stencil_procs::HistorySeries { window_secs, points: Vec::new(), events: Vec::new() }
+		}
 	}
 
 	/// This platform signals nothing.
@@ -834,7 +946,7 @@ fn labels() -> Json {
 			})
 		})
 		.collect();
-	json!({
+	let mut out = json!({
 		"columns": columns,
 		"keys": {
 			"quit": shortcut_caps("backspace"),
@@ -966,7 +1078,68 @@ fn labels() -> Json {
 			"biggestFirst": tr!("widgets.procs_phone.biggest_first"),
 			"smallestFirst": tr!("widgets.procs_phone.smallest_first"),
 		},
-	})
+	});
+	if let Some(map) = out.get_mut("labels").and_then(Json::as_object_mut) {
+		let extra = json!({
+			"tabProcesses": tr!("widgets.procs.tab_processes"),
+			"tabPorts": tr!("widgets.procs.tab_ports"),
+			"tabPerf": tr!("widgets.procs.tab_perf"),
+			"group": tr!("widgets.procs.group"),
+			"scopeAll": tr!("widgets.procs.scope_all"),
+			"scopeTern": tr!("widgets.procs.scope_tern"),
+			"scopeListening": tr!("widgets.procs.scope_listening"),
+			"inspectOverview": tr!("widgets.procs.inspect_overview"),
+			"inspectPorts": tr!("widgets.procs.inspect_ports"),
+			"inspectFiles": tr!("widgets.procs.inspect_files"),
+			"inspectToggle": tr!("widgets.procs.inspect_toggle"),
+			"quitTree": tr!("widgets.procs.quit_tree"),
+			"quitTreeTitle": tr!("widgets.procs.quit_tree_title"),
+			"askCarly": tr!("widgets.procs.ask_carly"),
+			"jumpPane": tr!("widgets.procs.jump_pane"),
+			"openTerminal": tr!("widgets.procs.open_terminal"),
+			"revealDir": tr!("widgets.procs.reveal_dir"),
+			"cwd": tr!("widgets.procs.cwd"),
+			"executable": tr!("widgets.procs.executable"),
+			"listening": tr!("widgets.procs.listening"),
+			"nice": tr!("widgets.procs.nice"),
+			"memRising": tr!("widgets.procs.mem_rising"),
+			"nProcs": tr!("widgets.procs.n_procs", n = stencil_i18n::Arg::display(&d("__N__"))),
+			"noPorts": tr!("widgets.procs.no_ports"),
+			"noFiles": tr!("widgets.procs.no_files"),
+			"openFilesMore": tr!("widgets.procs.open_files_more", n = stencil_i18n::Arg::display(&d("__N__"))),
+			"fileLocksPlaceholder": tr!("widgets.procs.file_locks_placeholder"),
+			"fileLocksCheck": tr!("widgets.procs.file_locks_check"),
+			"noLocks": tr!("widgets.procs.no_locks"),
+			"perfCpu": tr!("widgets.procs.perf_cpu"),
+			"perfCores": tr!("widgets.procs.perf_cores"),
+			"perfMemory": tr!("widgets.procs.perf_memory"),
+			"perfMemApp": tr!("widgets.procs.perf_mem_app"),
+			"perfMemWired": tr!("widgets.procs.perf_mem_wired"),
+			"perfMemCompressed": tr!("widgets.procs.perf_mem_compressed"),
+			"perfMemCached": tr!("widgets.procs.perf_mem_cached"),
+			"perfSwap": tr!("widgets.procs.perf_swap"),
+			"perfPressureNormal": tr!("widgets.procs.perf_pressure_normal"),
+			"perfPressureElevated": tr!("widgets.procs.perf_pressure_elevated"),
+			"perfPressureCritical": tr!("widgets.procs.perf_pressure_critical"),
+			"perfGpu": tr!("widgets.procs.perf_gpu"),
+			"perfNetwork": tr!("widgets.procs.perf_network"),
+			"perfDisk": tr!("widgets.procs.perf_disk"),
+			"perfSpikes": tr!("widgets.procs.perf_spikes"),
+			"perfNoSpikes": tr!("widgets.procs.perf_no_spikes"),
+			"portsColPort": tr!("widgets.procs.ports_col_port"),
+			"portsColProto": tr!("widgets.procs.ports_col_proto"),
+			"portsColAddr": tr!("widgets.procs.ports_col_addr"),
+			"portsColState": tr!("widgets.procs.ports_col_state"),
+			"portsColProc": tr!("widgets.procs.ports_col_proc"),
+			"filterPlaceholder": tr!("widgets.procs.filter_placeholder"),
+			"refresh": tr!("widgets.procs.refresh"),
+			"close": tr!("widgets.procs.close"),
+		});
+		if let Some(extra) = extra.as_object() {
+			map.extend(extra.iter().map(|(k, v)| (k.clone(), v.clone())));
+		}
+	}
+	out
 }
 
 /// What the window says about block `id` to its renderer (`shown`: it is in
@@ -978,6 +1151,17 @@ fn settings(app: &Tern, view: &ProcsView, shown: bool) -> cap::Settings {
 		.and_then(Pane::procs)
 		.copied()
 		.unwrap_or_default();
+	let host = hosts::host_of(view.id);
+	let can_inspect = if cfg!(wasm) {
+		true
+	} else if hosts::on_this_machine(host) {
+		stencil_procs::SUPPORTED
+	} else {
+		matches!(
+			app.procs.feeds.get(&host).map(|f| &f.source),
+			Some(Source::Daemon(session)) if session.supports_inspect()
+		)
+	};
 	cap::Settings {
 		block,
 		paused: app.procs.paused,
@@ -986,6 +1170,7 @@ fn settings(app: &Tern, view: &ProcsView, shown: bool) -> cap::Settings {
 		phone: super::phone::on(app),
 		profile: profiles(view.id),
 		stoppable: !cfg!(windows),
+		can_inspect,
 		page_rows: page_rows(app, view),
 		pops: view.pops,
 		filter: view.filter.clone(),
@@ -998,6 +1183,7 @@ fn settings(app: &Tern, view: &ProcsView, shown: bool) -> cap::Settings {
 /// samples).
 fn sync_view(app: &mut Tern, id: u64) {
 	let shown = app.session.tab().is_some_and(|t| t.visible().contains(&id));
+	let carly_offered = super::carly::offered(app);
 	let Some(view) = app.stage.registered::<ProcsView>(id) else {
 		return;
 	};
@@ -1018,9 +1204,15 @@ fn sync_view(app: &mut Tern, id: u64) {
 		}
 		return;
 	}
-	let feed = procs.feeds.get(&hosts::host_of(id));
+	let host = hosts::host_of(id);
+	let feed_host = if hosts::on_this_machine(host) {
+		hosts::LOCAL
+	} else {
+		host
+	};
+	let feed = procs.feeds.get(&feed_host);
 	#[cfg(all(native, windows))]
-	if hosts::on_this_machine(hosts::host_of(id)) {
+	if hosts::on_this_machine(host) {
 		if let Some(renderer) = &view.renderer {
 			sync_view_app_icons(
 				ui,
@@ -1035,16 +1227,51 @@ fn sync_view(app: &mut Tern, id: u64) {
 			procs.icons.poll(ui);
 		}
 	}
+	let pane_roots: Vec<cap::PaneRoot> = session
+		.panes
+		.iter()
+		.filter(|pane| hosts::host_of(pane.id) == host)
+		.filter_map(|pane| {
+			let pid = session.local_child_pid(pane)?;
+			let tab = session
+				.tab_of(pane.id)
+				.map(|i| session.tab_title(&session.tabs[i]))
+				.unwrap_or_default();
+			Some(cap::PaneRoot { pane: pane.id, pid, title: pane.label(), tab })
+		})
+		.collect();
+	let is_remote = !hosts::on_this_machine(host);
+	let host_name = if !is_remote && stencil_procs::synthetic() {
+		String::from("Local")
+	} else {
+		session
+			.host(host)
+			.map(|h| h.name.clone())
+			.filter(|name| !name.is_empty())
+			.unwrap_or_else(|| String::from("Local"))
+	};
 	let revisions = {
 		let mut s = view.shared.borrow_mut();
 		s.apply(settings.clone());
 		s.note = feed.and_then(|f| f.note.clone()).or_else(|| {
-			(hosts::on_this_machine(hosts::host_of(id)) && !stencil_procs::SUPPORTED).then(|| {
+			(hosts::on_this_machine(host) && !stencil_procs::SUPPORTED).then(|| {
 				tr!("widgets.procs.this_window_can_t_see_the_processes_of_the_machine_it_s")
 					.into_owned()
 			})
 		});
 		s.sample(feed.and_then(|f| f.snapshot.as_ref()));
+		if let Some(feed) = feed {
+			if feed.ports_loaded {
+				s.set_ports(feed.ports.clone());
+			} else {
+				s.reset_ports();
+			}
+			s.set_detail(feed.detail_pid, feed.detail.clone());
+			s.set_file_locks(feed.file_locks.clone());
+			s.set_history_series(feed.history_series.clone());
+			s.set_anomalies(feed.anomalies.clone());
+		}
+		s.set_context(pane_roots, host_name, is_remote, carly_offered);
 		s.refresh();
 		s.revisions()
 	};
@@ -1135,10 +1362,18 @@ fn dispatch_event(app: &mut Tern, id: u64, key: &str, name: &str, value: Json) {
 	land(app, id);
 }
 
+fn json_u64(v: &Json) -> Option<u64> {
+	v.as_u64().or_else(|| {
+		v.as_f64()
+			.filter(|n| n.is_finite() && *n >= 0.0)
+			.map(|n| n as u64)
+	})
+}
+
 fn parse_target(v: &Json) -> Option<Target> {
-	let pid = u32::try_from(v.get("pid")?.as_u64()?).ok()?;
+	let pid = u32::try_from(json_u64(v.get("pid")?)?).ok()?;
 	let name = v.get("name")?.as_str()?.to_owned();
-	let born = v.get("born").and_then(Json::as_u64).unwrap_or(0);
+	let born = v.get("born").and_then(json_u64).unwrap_or(0);
 	Some(Target { pid, name, born })
 }
 
@@ -1156,9 +1391,9 @@ fn parse_helpers(v: &Json) -> Vec<Target> {
 			arr.iter()
 				.filter_map(|item| {
 					let tuple = item.as_array()?;
-					let pid = u32::try_from(tuple.first()?.as_u64()?).ok()?;
+					let pid = u32::try_from(json_u64(tuple.first()?)?).ok()?;
 					let name = tuple.get(1)?.as_str()?.to_owned();
-					let born = tuple.get(2).and_then(Json::as_u64).unwrap_or(0);
+					let born = tuple.get(2).and_then(json_u64).unwrap_or(0);
 					Some(Target { pid, name, born })
 				})
 				.collect()
@@ -1253,7 +1488,80 @@ fn effect(app: &mut Tern, id: u64, op: &str, value: &str) {
 			let targets = parse_targets(&v);
 			let helpers = parse_helpers(&v);
 			let force = v.get("force").and_then(Json::as_bool).unwrap_or_default();
-			ask_quit(app, id, targets, helpers, force);
+			let tree = v.get("tree").and_then(Json::as_bool).unwrap_or(false);
+			ask_quit(app, id, targets, helpers, force, tree);
+		},
+		"inspect" => {
+			let pid = v
+				.get("pid")
+				.and_then(json_u64)
+				.and_then(|n| u32::try_from(n).ok())
+				.unwrap_or(0);
+			let born = v.get("born").and_then(json_u64).unwrap_or(0);
+			request_inspect(app, id, pid, born);
+		},
+		"refreshPorts" => {
+			request_ports(app, hosts::host_of(id));
+			resync(app, id);
+		},
+		"requestHistory" => {
+			let window_secs = v
+				.get("windowSecs")
+				.and_then(json_u64)
+				.unwrap_or(3600)
+				.clamp(60, 604_800);
+			request_history(app, id, window_secs);
+		},
+		"fileLocks" => {
+			let path = v
+				.get("path")
+				.and_then(Json::as_str)
+				.unwrap_or_default()
+				.trim()
+				.to_owned();
+			request_file_locks(app, id, path);
+		},
+		"openCwd" => {
+			if let Some(path) = v
+				.get("path")
+				.and_then(Json::as_str)
+				.filter(|s| !s.is_empty())
+			{
+				app.session
+					.split_at(id, crate::layout::Dir::Right, crate::session::Launch {
+						cwd: Some(PathBuf::from(path)),
+						role: crate::session::LaunchRole::Terminal,
+						..Default::default()
+					});
+				app.render();
+			}
+		},
+		"revealPath" => {
+			if hosts::on_this_machine(hosts::host_of(id))
+				&& let Some(path) = v
+					.get("path")
+					.and_then(Json::as_str)
+					.filter(|s| !s.is_empty())
+			{
+				app.system.reveal_path(PathBuf::from(path));
+			}
+		},
+		"jumpPane" => {
+			if let Some(pane) = v.get("pane").and_then(json_u64) {
+				app.session.focus(pane);
+				super::stage::focus_grid(app);
+				app.render();
+			}
+		},
+		"askCarly" => {
+			if super::carly::offered(app)
+				&& let Some(text) = v
+					.get("text")
+					.and_then(Json::as_str)
+					.filter(|s| !s.is_empty())
+			{
+				super::carly::ask_about(app, id, text);
+			}
 		},
 		"stop" => {
 			let targets = parse_targets(&v);
@@ -1398,19 +1706,86 @@ fn sync_feeds(app: &mut Tern) {
 			feed.run(seen && !paused, every);
 		}
 	}
-	let mut signaled = Vec::new();
-	for feed in app.procs.feeds.values_mut() {
-		feed.take();
-		let Source::Daemon(session) = &feed.source else {
+	#[cfg(desktop)]
+	while let Ok(reply) = app.procs.local_rx.try_recv() {
+		let Some(feed) = app.procs.feeds.get_mut(&reply.host) else {
 			continue;
 		};
-		for news in session.take_news() {
-			match news {
-				ProcsReply::Signaled { signal, results } => signaled.push((signal, results)),
-				ProcsReply::Failed(why) => feed.note = Some(why),
-				ProcsReply::Sample(_) | ProcsReply::Vitals(_) | ProcsReply::Load(_) => {},
-			}
+		match reply.payload {
+			LocalPayload::Ports(ports) => {
+				feed.ports = ports;
+				feed.ports_loaded = true;
+				feed.ports_in_flight = false;
+			},
+			LocalPayload::Detail { pid, detail } => {
+				if feed.detail_pid == Some(pid) {
+					feed.detail = detail;
+				}
+			},
+			LocalPayload::FileLocks { path, locks } => {
+				feed.file_locks = Some((path, locks));
+			},
 		}
+	}
+	let mut signaled = Vec::new();
+	let mut refresh_local_ports = false;
+	for feed in app.procs.feeds.values_mut() {
+		let landed = feed.take();
+		match &feed.source {
+			Source::None => {},
+			Source::Here(live) => {
+				if landed {
+					let seq = feed.snapshot.as_ref().map_or(0, |s| s.seq);
+					feed.anomalies = live.anomalies();
+					if stencil_procs::synthetic() {
+						feed.history_series =
+							Some(stencil_procs::synthetic_series(seq.max(1), feed.history_window));
+					} else if feed.history_series.is_some() {
+						feed.history_series = Some(live.history_series(feed.history_window));
+					}
+					let periodic = seq.saturating_sub(feed.ports_seq) >= PORTS_REFRESH_EVERY;
+					if !feed.ports_requested || (!stencil_procs::synthetic() && periodic) {
+						feed.ports_requested = true;
+						feed.ports_seq = seq;
+						refresh_local_ports = true;
+					}
+				}
+			},
+			Source::Daemon(session) => {
+				if landed && !feed.ports_requested && session.supports_inspect() {
+					feed.ports_requested = true;
+					session.ports();
+				}
+				for news in session.take_news() {
+					match news {
+						ProcsReply::Signaled { signal, results } => signaled.push((signal, results)),
+						ProcsReply::Failed(why) => feed.note = Some(why),
+						ProcsReply::Ports(ports) => {
+							feed.ports = ports;
+							feed.ports_loaded = true;
+						},
+						ProcsReply::Detail(detail) => {
+							if detail
+								.as_ref()
+								.is_none_or(|d| feed.detail_pid == Some(d.pid))
+							{
+								feed.detail = detail;
+							}
+						},
+						ProcsReply::History(series) => {
+							feed.history_series = Some(series);
+						},
+						ProcsReply::FileLocks { path, locks } => {
+							feed.file_locks = Some((path, locks));
+						},
+						ProcsReply::Sample(_) | ProcsReply::Vitals(_) | ProcsReply::Load(_) => {},
+					}
+				}
+			},
+		}
+	}
+	if refresh_local_ports {
+		spawn_local_ports(app);
 	}
 	for (sig, results) in signaled {
 		let results: Vec<_> = results
@@ -1673,6 +2048,198 @@ pub(in crate::view::procs) fn sync_view_app_icons(
 	}
 }
 
+/// Requests active network ports for `host` (synchronously in synthetic mode,
+/// off-thread locally, or through its daemon session remotely).
+fn request_ports(app: &mut Tern, host: HostId) {
+	if hosts::on_this_machine(host) {
+		let feed = app.procs.here();
+		feed.ports_requested = true;
+		spawn_local_ports(app);
+		return;
+	}
+	connect(app, host);
+	if let Some(feed) = app.procs.feeds.get_mut(&host) {
+		feed.ports_requested = true;
+		if let Source::Daemon(session) = &feed.source
+			&& session.supports_inspect()
+		{
+			session.ports();
+		}
+	}
+}
+
+/// Requests detailed inspection of process `(pid, born)` on block `id`'s host
+/// (`pid == 0` clears the current detail).
+fn request_inspect(app: &mut Tern, id: u64, pid: u32, born: u64) {
+	let host = hosts::host_of(id);
+	let feed_host = if hosts::on_this_machine(host) {
+		hosts::LOCAL
+	} else {
+		host
+	};
+	if pid == 0 {
+		if let Some(feed) = app.procs.feeds.get_mut(&feed_host) {
+			feed.detail_pid = None;
+			feed.detail = None;
+		}
+		resync(app, id);
+		return;
+	}
+	if hosts::on_this_machine(host) {
+		let feed = app.procs.here();
+		if feed.detail_pid != Some(pid) {
+			feed.detail = None;
+		}
+		feed.detail_pid = Some(pid);
+		spawn_local_inspect(app, pid, born);
+		resync(app, id);
+		return;
+	}
+	connect(app, host);
+	if let Some(feed) = app.procs.feeds.get_mut(&host) {
+		if feed.detail_pid != Some(pid) {
+			feed.detail = None;
+		}
+		feed.detail_pid = Some(pid);
+		if let Source::Daemon(session) = &feed.source
+			&& session.supports_inspect()
+		{
+			session.inspect(pid, born, 128);
+		}
+	}
+	resync(app, id);
+}
+
+/// Requests historical performance metrics over `window_secs` on block `id`'s
+/// host.
+fn request_history(app: &mut Tern, id: u64, window_secs: u64) {
+	let host = hosts::host_of(id);
+	if hosts::on_this_machine(host) {
+		let feed = app.procs.here();
+		feed.history_window = window_secs;
+		if stencil_procs::synthetic() {
+			let seq = feed.snapshot.as_ref().map_or(1, |s| s.seq);
+			feed.history_series = Some(stencil_procs::synthetic_series(seq, window_secs));
+		} else if let Source::Here(live) = &feed.source {
+			feed.history_series = Some(live.history_series(window_secs));
+		}
+		resync(app, id);
+		return;
+	}
+	connect(app, host);
+	if let Some(feed) = app.procs.feeds.get_mut(&host) {
+		feed.history_window = window_secs;
+		if let Source::Daemon(session) = &feed.source
+			&& session.supports_inspect()
+		{
+			session.history(window_secs);
+		}
+	}
+}
+
+/// Requests file-lock holders matching `path` on block `id`'s host (empty
+/// clears the current lookup).
+fn request_file_locks(app: &mut Tern, id: u64, path: String) {
+	let host = hosts::host_of(id);
+	let feed_host = if hosts::on_this_machine(host) {
+		hosts::LOCAL
+	} else {
+		host
+	};
+	if path.is_empty() {
+		if let Some(feed) = app.procs.feeds.get_mut(&feed_host) {
+			feed.file_locks = None;
+		}
+		resync(app, id);
+		return;
+	}
+	if hosts::on_this_machine(host) {
+		spawn_local_file_locks(app, path);
+		resync(app, id);
+		return;
+	}
+	connect(app, host);
+	if let Some(Source::Daemon(session)) = app.procs.feeds.get(&host).map(|f| &f.source)
+		&& session.supports_inspect()
+	{
+		session.file_locks(path);
+	}
+}
+
+fn spawn_local_ports(app: &mut Tern) {
+	if stencil_procs::synthetic() {
+		let feed = app.procs.here();
+		feed.ports = stencil_procs::synthetic_ports();
+		feed.ports_loaded = true;
+		feed.ports_in_flight = false;
+		return;
+	}
+	#[cfg(desktop)]
+	{
+		let tx = app.procs.local_tx.clone();
+		let wake = app.procs.wake.clone();
+		let feed = app.procs.here();
+		if feed.ports_in_flight {
+			return;
+		}
+		feed.ports_in_flight = true;
+		stencil_thread::pool(stencil_thread::Qos::User).spawn(move || {
+			let ports = stencil_procs::list_ports();
+			let _ = tx.send(LocalReply { host: hosts::LOCAL, payload: LocalPayload::Ports(ports) });
+			wake.wake();
+		});
+	}
+}
+
+fn spawn_local_inspect(app: &mut Tern, pid: u32, born: u64) {
+	if stencil_procs::synthetic() {
+		let mut detail = stencil_procs::synthetic_inspect_process(pid, 128);
+		if let Some(d) = &mut detail {
+			d.born = born;
+		}
+		let feed = app.procs.here();
+		if feed.detail_pid == Some(pid) {
+			feed.detail = detail;
+		}
+		return;
+	}
+	#[cfg(desktop)]
+	{
+		let tx = app.procs.local_tx.clone();
+		let wake = app.procs.wake.clone();
+		stencil_thread::pool(stencil_thread::Qos::User).spawn(move || {
+			let detail = stencil_procs::inspect_process(pid, born, 128);
+			let _ = tx.send(LocalReply {
+				host:    hosts::LOCAL,
+				payload: LocalPayload::Detail { pid, detail },
+			});
+			wake.wake();
+		});
+	}
+}
+
+fn spawn_local_file_locks(app: &mut Tern, path: String) {
+	if stencil_procs::synthetic() {
+		let locks = stencil_procs::synthetic_find_file_locks(Path::new(&path));
+		let feed = app.procs.here();
+		feed.file_locks = Some((path, locks));
+		return;
+	}
+	#[cfg(desktop)]
+	{
+		let tx = app.procs.local_tx.clone();
+		let wake = app.procs.wake.clone();
+		stencil_thread::pool(stencil_thread::Qos::User).spawn(move || {
+			let locks = stencil_procs::find_file_locks(Path::new(&path));
+			let _ = tx.send(LocalReply {
+				host:    hosts::LOCAL,
+				payload: LocalPayload::FileLocks { path, locks },
+			});
+			wake.wake();
+		});
+	}
+}
+
 /// A sample or signal result, or a standalone lease opening or closing.
 pub(super) fn subscribe(app: &mut Tern, owner: NodeId) {
 	app.subscribe(owner, &[Capability::Procs], |app| {
@@ -1680,13 +2247,17 @@ pub(super) fn subscribe(app: &mut Tern, owner: NodeId) {
 		let icons_fresh = app.procs.icons.poll(&mut app.ui);
 		#[cfg(not(all(native, windows)))]
 		let icons_fresh = false;
+		#[cfg(desktop)]
+		let local_fresh = !app.procs.local_rx.is_empty();
+		#[cfg(not(desktop))]
+		let local_fresh = false;
 		let standalone = app
 			.procs
 			.standalones
 			.borrow()
 			.iter()
 			.any(|s| s.model.strong_count() == 0 || !app.procs.feeds.contains_key(&s.host));
-		if standalone || icons_fresh || app.procs.feeds.values().any(Feed::fresh) {
+		if standalone || icons_fresh || local_fresh || app.procs.feeds.values().any(Feed::fresh) {
 			sync(app);
 		}
 	});
@@ -1781,6 +2352,14 @@ impl Target {
 pub enum Targets {
 	/// These processes.
 	Known(Vec<Target>),
+	/// A process and its descendant helpers (killed deepest-first, excluding
+	/// Tern's own pid unless root is own).
+	Tree {
+		/// Root process of the tree.
+		root:    Target,
+		/// Descendant helpers (nearest first).
+		helpers: Vec<Target>,
+	},
 }
 
 impl Targets {
@@ -1788,6 +2367,7 @@ impl Targets {
 	pub fn count(&self) -> usize {
 		match self {
 			Self::Known(targets) => targets.len(),
+			Self::Tree { helpers, .. } => 1 + helpers.len(),
 		}
 	}
 
@@ -1798,6 +2378,15 @@ impl Targets {
 				[t] => Some((t.pid, t.name.as_str())),
 				_ => None,
 			},
+			Self::Tree { .. } => None,
+		}
+	}
+
+	/// The root process's id, name and helper count when ending a process tree.
+	pub fn tree_root(&self) -> Option<(u32, &str, usize)> {
+		match self {
+			Self::Known(_) => None,
+			Self::Tree { root, helpers } => Some((root.pid, root.name.as_str(), helpers.len())),
 		}
 	}
 
@@ -1805,6 +2394,7 @@ impl Targets {
 	pub fn holds(&self, pid: u32) -> bool {
 		match self {
 			Self::Known(targets) => targets.iter().any(|t| t.pid == pid),
+			Self::Tree { root, helpers } => root.pid == pid || helpers.iter().any(|t| t.pid == pid),
 		}
 	}
 }
@@ -1813,12 +2403,30 @@ impl Targets {
 pub fn confirmed(app: &mut Tern, host: HostId, targets: Targets, sig: Signal) {
 	match targets {
 		Targets::Known(targets) => signal(app, host, targets, sig),
+		Targets::Tree { root, helpers } => {
+			let own = hosts::on_this_machine(host).then(std::process::id);
+			let mut ordered: Vec<Target> =
+				helpers.into_iter().filter(|h| Some(h.pid) != own).collect();
+			// Deepest descendants first so none disappears before its signal
+			// arrives.
+			ordered.reverse();
+			ordered.push(root);
+			signal(app, host, ordered, sig);
+		},
 	}
 }
 
-/// Asks whether to quit (`force`: force quit) `targets` in block `id`
-/// ([`super::ask::quit`]; the phone's sheet for one, with its helpers).
-fn ask_quit(app: &mut Tern, id: u64, targets: Vec<Target>, helpers: Vec<Target>, force: bool) {
+/// Asks whether to quit (`force`: force quit; `tree`: include descendant
+/// helpers) `targets` in block `id` ([`super::ask::quit`]; the phone's sheet
+/// for one, with its helpers).
+fn ask_quit(
+	app: &mut Tern,
+	id: u64,
+	targets: Vec<Target>,
+	helpers: Vec<Target>,
+	force: bool,
+	tree: bool,
+) {
 	if targets.is_empty() {
 		return;
 	}
@@ -1828,7 +2436,18 @@ fn ask_quit(app: &mut Tern, id: u64, targets: Vec<Target>, helpers: Vec<Target>,
 		confirm_quit(app, id, first, &helpers, force);
 		return;
 	}
-	super::ask::quit(app, hosts::host_of(id), Targets::Known(targets), force);
+	let host = hosts::host_of(id);
+	let own = own(id);
+	let filtered_helpers: Vec<Target> = helpers.into_iter().filter(|h| Some(h.pid) != own).collect();
+	let ask_targets = if tree && targets.len() == 1 && !filtered_helpers.is_empty() {
+		let Some(root) = targets.into_iter().next() else {
+			return;
+		};
+		Targets::Tree { root, helpers: filtered_helpers }
+	} else {
+		Targets::Known(targets)
+	};
+	super::ask::quit(app, host, ask_targets, force);
 }
 
 /// Sends `sig` to each of `targets` on host `host`, each only while its id
@@ -1964,7 +2583,7 @@ fn row_menu(app: &mut Tern, id: u64, v: &Json, x: f32, y: f32) {
 	};
 	let Some(pid) = first
 		.get("pid")
-		.and_then(Json::as_u64)
+		.and_then(json_u64)
 		.and_then(|n| u32::try_from(n).ok())
 	else {
 		return;
@@ -1972,7 +2591,7 @@ fn row_menu(app: &mut Tern, id: u64, v: &Json, x: f32, y: f32) {
 	let Some(name) = first.get("name").and_then(Json::as_str).map(str::to_owned) else {
 		return;
 	};
-	let count = v.get("count").and_then(Json::as_u64).unwrap_or(0);
+	let count = v.get("count").and_then(json_u64).unwrap_or(0);
 	if count == 0 {
 		return;
 	}
@@ -1983,7 +2602,21 @@ fn row_menu(app: &mut Tern, id: u64, v: &Json, x: f32, y: f32) {
 		.get("exe")
 		.and_then(Json::as_str)
 		.filter(|_| one && hosts::on_this_machine(hosts::host_of(id)))
-		.map(std::path::PathBuf::from);
+		.map(PathBuf::from);
+	let cwd = first
+		.get("cwd")
+		.and_then(Json::as_str)
+		.or_else(|| v.get("cwd").and_then(Json::as_str))
+		.filter(|s| one && !s.is_empty())
+		.map(PathBuf::from);
+	let pane_id = one
+		.then(|| {
+			first
+				.get("paneId")
+				.or_else(|| v.get("paneId"))
+				.and_then(json_u64)
+		})
+		.flatten();
 	let cmd = first
 		.get("cmd")
 		.and_then(Json::as_str)
@@ -1991,6 +2624,8 @@ fn row_menu(app: &mut Tern, id: u64, v: &Json, x: f32, y: f32) {
 		.to_owned();
 	let targets = parse_targets(v);
 	let helpers = parse_helpers(v);
+	let own_pid = own(id);
+	let tree_helper_count = helpers.iter().filter(|h| Some(h.pid) != own_pid).count();
 	let mut items = Vec::new();
 	if one && profiles(id) {
 		let p_name = name.clone();
@@ -2032,8 +2667,8 @@ fn row_menu(app: &mut Tern, id: u64, v: &Json, x: f32, y: f32) {
 	if !items.is_empty() {
 		items.push(MenuItem::separator());
 	}
-	// Quit and Force Quit end the menu, as their own group.
-	let quits = [
+	// Quit, Quit Tree and Force Quit end the menu, as their own group.
+	let mut quits = vec![
 		MenuItem::new(if one {
 			tr!("widgets.procs.quit_2")
 		} else {
@@ -2047,9 +2682,34 @@ fn row_menu(app: &mut Tern, id: u64, v: &Json, x: f32, y: f32) {
 			move |doc| {
 				let targets = targets.clone();
 				let helpers = helpers.clone();
-				super::defer(doc, move |app| ask_quit(app, id, targets, helpers, false));
+				super::defer(doc, move |app| ask_quit(app, id, targets, helpers, false, false));
 			}
 		}),
+	];
+	if one && tree_helper_count > 0 {
+		let sub = if tree_helper_count == 1 {
+			tr!("widgets.procs_table.label_1_helper").into_owned()
+		} else {
+			tr!("widgets.procs_table.helpers", n = stencil_i18n::Arg::display(&tree_helper_count),)
+		};
+		quits.push(
+			MenuItem::new(tr!("widgets.procs.quit_tree"))
+				.lead(Icon::Tree)
+				.sub(sub)
+				.on_click({
+					let targets = targets.clone();
+					let helpers = helpers.clone();
+					move |doc| {
+						let targets = targets.clone();
+						let helpers = helpers.clone();
+						super::defer(doc, move |app| {
+							ask_quit(app, id, targets, helpers, false, true);
+						});
+					}
+				}),
+		);
+	}
+	quits.push(
 		MenuItem::new(if one {
 			tr!("widgets.procs.force_quit_2")
 		} else {
@@ -2062,10 +2722,45 @@ fn row_menu(app: &mut Tern, id: u64, v: &Json, x: f32, y: f32) {
 			move |doc| {
 				let targets = targets.clone();
 				let helpers = helpers.clone();
-				super::defer(doc, move |app| ask_quit(app, id, targets, helpers, true));
+				super::defer(doc, move |app| ask_quit(app, id, targets, helpers, true, false));
 			}
 		}),
-	];
+	);
+	let has_nav = pane_id.is_some() || cwd.is_some();
+	if let Some(pane) = pane_id {
+		items.push(
+			MenuItem::new(tr!("widgets.procs.jump_pane"))
+				.lead(Icon::ArrowRight)
+				.on_click(move |doc| {
+					super::defer(doc, move |app| {
+						app.session.focus(pane);
+						super::stage::focus_grid(app);
+						app.render();
+					});
+				}),
+		);
+	}
+	if let Some(cwd) = cwd {
+		items.push(
+			MenuItem::new(tr!("widgets.procs.open_terminal"))
+				.lead(Icon::Terminal)
+				.on_click(move |doc| {
+					let cwd = cwd.clone();
+					super::defer(doc, move |app| {
+						app.session
+							.split_at(id, crate::layout::Dir::Right, crate::session::Launch {
+								cwd: Some(cwd),
+								role: crate::session::LaunchRole::Terminal,
+								..Default::default()
+							});
+						app.render();
+					});
+				}),
+		);
+	}
+	if has_nav {
+		items.push(MenuItem::separator());
+	}
 	items.push(
 		MenuItem::new(if one {
 			tr!("widgets.procs.copy_row")
@@ -2413,6 +3108,25 @@ pub enum Script {
 	/// command, whatever the interval.
 	#[op("procs sample")]
 	Sample,
+	/// Switches the focused task-manager block's active tab (`processes`,
+	/// `ports`, `perf`).
+	#[op("procs tab {tab}")]
+	Tab(String),
+	/// Switches the focused task-manager block between grouped and flat list
+	/// mode.
+	#[op("procs group {on}")]
+	Group(OnOff),
+	/// Filters the focused task-manager block's scope (`all`, `tern`,
+	/// `listening`).
+	#[op("procs scope {scope}")]
+	Scope(String),
+	/// Opens or closes the focused task-manager block's process inspector
+	/// drawer.
+	#[op("procs inspect {on}")]
+	Inspect(OnOff),
+	/// Looks up which processes hold an open descriptor matching `path`.
+	#[op("procs locks {path...}")]
+	Locks(String),
 }
 
 impl Script {
@@ -2523,6 +3237,43 @@ impl Script {
 				feed.refresh();
 				app.procs.awaited = awaited;
 				return Ok(Settle::Until { done: resampled, then: SETTLED_MS });
+			},
+			Self::Tab(tab) => {
+				if tab == "ports" {
+					request_ports(app, hosts::host_of(id));
+					resync(app, id);
+				} else if tab == "perf" {
+					request_history(app, id, 3600);
+				}
+				dispatch_event(app, id, "procs", "click", json!({ "cmd": "tab", "tab": tab }));
+			},
+			Self::Group(on) => {
+				let mode = if on.on() { "group" } else { "list" };
+				dispatch_event(app, id, "procs", "click", json!({ "cmd": "mode", "mode": mode }));
+			},
+			Self::Scope(scope) => {
+				dispatch_event(app, id, "procs", "click", json!({ "cmd": "scope", "scope": scope }));
+			},
+			Self::Inspect(on) => {
+				if on.on()
+					&& let Some(target) = app
+						.stage
+						.registered::<ProcsView>(id)
+						.and_then(ProcsView::picked_one)
+				{
+					request_inspect(app, id, target.pid, target.born);
+				}
+				dispatch_event(
+					app,
+					id,
+					"procs",
+					"click",
+					json!({ "cmd": "inspector", "open": on.on() }),
+				);
+			},
+			Self::Locks(path) => {
+				request_file_locks(app, id, path.clone());
+				dispatch_event(app, id, "procs", "click", json!({ "cmd": "fileLocks", "path": path }));
 			},
 		}
 		app.render();
@@ -2856,6 +3607,12 @@ mod tests {
 			"procs page",
 			"procs swipe",
 			"procs interval 500",
+			"procs tab ports",
+			"procs group on",
+			"procs scope tern",
+			"procs inspect on",
+			"procs locks /tmp/test.db",
+			"procs locks",
 		] {
 			let script: Script = text.parse().expect(text);
 			assert_eq!(script.to_string(), text);

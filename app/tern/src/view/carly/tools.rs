@@ -288,10 +288,19 @@ fn build_registry() -> Vec<Builtin> {
 			},
 		},
 		Builtin {
-			access:     Access::ByArgs(|args| !matches!(arg_str(args, "operation"), "" | "list")),
+			access:     Access::ByArgs(|args| {
+				!matches!(
+					arg_str(args, "operation"),
+					"" | "list" | "ports" | "detail" | "file_locks" | "history"
+				)
+			}),
 			visibility: Visibility::Shared,
 			run:        |app, call, _| match arg(call, "operation") {
 				"" | "list" => processes(app, &call.args),
+				"ports" => ops::procs::ports(&call.args).into(),
+				"detail" => ops::procs::detail(&call.args).into(),
+				"file_locks" => ops::procs::file_locks(&call.args).into(),
+				"history" => ops::procs::history(&call.args).into(),
 				"signal" => process_signal(app, hosts::LOCAL, &call.args).into(),
 				operation => Answer::err(
 					process_error(
@@ -308,17 +317,26 @@ fn build_registry() -> Vec<Builtin> {
 				name:        "processes".into(),
 				label:       "Manage processes".into(),
 				description: String::from(
-					"List this machine's processes (PID, name, command and usage) through the cached \
-					 background sampler, or signal one positive PID directly. Remote hosts are not \
-					 targeted. Signal operations report ordinary OS errors; Windows supports only \
-					 terminate and kill. List waits up to 10 seconds for an initial sample.",
+					"Inspect or signal this machine's processes: list processes (PID, name, command \
+					 and usage) through the cached background sampler, list open network ports \
+					 (ports), inspect one PID's ports, open files and nice priority (detail), find \
+					 processes holding a file or directory open (file_locks), read tiered CPU/memory \
+					 history, spike events and memory-growth anomalies (history), or signal one \
+					 positive PID directly (signal). Remote hosts are not targeted. Signal operations \
+					 report ordinary OS errors; Windows supports only terminate and kill. List waits \
+					 up to 10 seconds for an initial sample.",
 				),
 				parameters:  json!({
 					"type": "object",
 					"properties": {
-						"operation": { "type": "string", "enum": ["list","signal"], "default": "list" },
-						"pid": { "type": "integer", "minimum": 1, "maximum": u32::MAX, "description": "The process id to signal." },
+						"operation": { "type": "string", "enum": ["list","ports","detail","file_locks","history","signal"], "default": "list" },
+						"pid": { "type": "integer", "minimum": 1, "maximum": u32::MAX, "description": "Process id to signal, inspect (detail), or filter (ports)." },
 						"signal": { "type": "string", "enum": ["terminate","kill","interrupt","hangup","stop","continue"] },
+						"port": { "type": "integer", "minimum": 0, "maximum": u16::MAX, "description": "ports: filter sockets by local or remote port number." },
+						"proto": { "type": "string", "enum": ["tcp","tcp6","udp","udp6"], "description": "ports: filter sockets by transport protocol." },
+						"state": { "type": "string", "enum": ["listen","established","close_wait","time_wait","syn_sent","fin_wait","other"], "description": "ports: filter sockets by lifecycle state." },
+						"path": { "type": "string", "description": "file_locks: file or directory path to check for open descriptors." },
+						"window_secs": { "type": "integer", "minimum": 60, "maximum": 604800, "description": "history: look-back window in seconds (default 3600)." },
 						"rows": { "type": "integer", "minimum": 1, "maximum": 500 },
 						"from": { "type": "integer", "minimum": 1 },
 						"max_chars": { "type": "integer", "minimum": 1, "maximum": 64000 }
@@ -1696,6 +1714,87 @@ mod tests {
 			.wake();
 		app.deliver_services();
 		assert!(app.carly.waits.is_empty(), "the sample should settle the tool call");
+	}
+
+	#[test]
+	fn process_inspection_operations_are_read_only_and_return_json() {
+		let builtin = BUILTINS
+			.iter()
+			.find(|builtin| builtin.tool.name == "processes")
+			.expect("processes builtin");
+		assert!(!builtin.writes(&json!({})));
+		for op in ["", "list", "ports", "detail", "file_locks", "history"] {
+			assert!(!builtin.writes(&json!({ "operation": op })), "{op} must be read-only");
+		}
+		assert!(
+			builtin.writes(&json!({ "operation": "signal", "pid": 1, "signal": "terminate" })),
+			"signal must require write access"
+		);
+
+		if !stencil_procs::SUPPORTED {
+			return;
+		}
+		stencil_procs::force_synthetic();
+		let mut app = command_app();
+		let invoke = |app: &mut Tern, args: Value| -> Value {
+			let call = Call {
+				id: String::from("procs"),
+				name: String::from("processes"),
+				args,
+				origin: tern_carly::Origin::User,
+			};
+			let caller = caller(app, &call);
+			let Outcome::Now(answer) = run_builtin(app, builtin, &call, &caller) else {
+				panic!("inspection operation must answer immediately");
+			};
+			assert!(!answer.error, "{}", answer.text);
+			serde_json::from_str(&answer.text).expect("valid JSON")
+		};
+
+		let ports = invoke(&mut app, json!({ "operation": "ports", "port": 3000, "proto": "tcp" }));
+		let port_rows = ports["ports"].as_array().expect("ports array");
+		assert!(
+			port_rows
+				.iter()
+				.any(|row| row["pid"] == 1302 && row["local_port"] == 3000 && row["state"] == "listen"),
+			"{ports}"
+		);
+
+		let detail = invoke(&mut app, json!({ "operation": "detail", "pid": 1302, "rows": 10 }));
+		assert_eq!(detail["pid"], 1302);
+		assert!(!detail["ports"].as_array().expect("detail ports").is_empty());
+		assert!(
+			!detail["open_files"]
+				.as_array()
+				.expect("open_files")
+				.is_empty()
+		);
+		assert!(
+			detail["open_files_total"]
+				.as_u64()
+				.expect("open_files_total")
+				> 0
+		);
+		assert!(detail["nice"].is_i64());
+
+		let locks = invoke(
+			&mut app,
+			json!({ "operation": "file_locks", "path": "/Users/ada/stencil/Cargo.lock" }),
+		);
+		assert!(
+			locks["locks"]
+				.as_array()
+				.expect("locks array")
+				.iter()
+				.any(|row| row["pid"] == 1288 && row["proc_name"] == "cargo"),
+			"{locks}"
+		);
+
+		let history = invoke(&mut app, json!({ "operation": "history", "window_secs": 3600 }));
+		assert_eq!(history["window_secs"], 3600);
+		assert!(!history["points"].as_array().expect("points").is_empty());
+		assert!(!history["events"].as_array().expect("events").is_empty());
+		assert!(history["anomalies"].is_array());
 	}
 
 	#[test]

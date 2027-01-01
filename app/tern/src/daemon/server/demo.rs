@@ -178,6 +178,49 @@ impl Daemon {
 			}
 			return;
 		}
+		let request = match request {
+			ProcsRequest::Ports => {
+				let ended = blocks.ended.lock();
+				let ports = stencil_procs::synthetic_ports()
+					.into_iter()
+					.filter(|p| !ended.contains(&p.pid))
+					.collect();
+				send_procs(&tx, key.1, serde_json::to_string(&ProcsReply::Ports(ports)));
+				return;
+			},
+			ProcsRequest::Inspect { pid, born, max_files } => {
+				let max_files = if max_files == 0 {
+					128
+				} else {
+					max_files.min(512)
+				};
+				let detail = if blocks.ended.lock().contains(&pid) {
+					None
+				} else {
+					stencil_procs::synthetic_inspect_process(pid, max_files).map(|mut detail| {
+						detail.born = born;
+						detail
+					})
+				};
+				send_procs(&tx, key.1, serde_json::to_string(&ProcsReply::Detail(detail)));
+				return;
+			},
+			ProcsRequest::History { window_secs } => {
+				let series = stencil_procs::synthetic_series(1, window_secs);
+				send_procs(&tx, key.1, serde_json::to_string(&ProcsReply::History(series)));
+				return;
+			},
+			ProcsRequest::FileLocks { path } => {
+				let ended = blocks.ended.lock();
+				let locks = stencil_procs::synthetic_find_file_locks(Path::new(&path))
+					.into_iter()
+					.filter(|lock| !ended.contains(&lock.pid))
+					.collect();
+				send_procs(&tx, key.1, serde_json::to_string(&ProcsReply::FileLocks { path, locks }));
+				return;
+			},
+			other => other,
+		};
 		if let Some(session) = blocks.procs.get(&key) {
 			let _ = session.send(request);
 			return;

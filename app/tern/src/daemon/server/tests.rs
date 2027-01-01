@@ -4594,6 +4594,78 @@ fn a_load_session_measures_the_panes_programs_alone() {
 	daemon.note(Note::Gone(1));
 }
 
+#[cfg(hosts)]
+#[test]
+fn a_procs_session_answers_ports_inspect_history_and_file_locks() {
+	use super::super::procs::{ProcsReply, ProcsRequest};
+
+	stencil_procs::force_synthetic();
+	let (mut daemon, _wakeup, rx) = git_daemon();
+	let send = |daemon: &mut Daemon, request: &ProcsRequest| {
+		let json = serde_json::to_string(request).expect("encode");
+		daemon.note(Note::Request(1, Request::Procs { id: 3, json }));
+	};
+	let lock_path = String::from("/Users/ada/stencil/Cargo.lock");
+	send(&mut daemon, &ProcsRequest::Ports);
+	send(&mut daemon, &ProcsRequest::Inspect { pid: 1302, born: 0, max_files: 0 });
+	send(&mut daemon, &ProcsRequest::History { window_secs: 3600 });
+	send(&mut daemon, &ProcsRequest::FileLocks { path: lock_path.clone() });
+
+	let mut ports = None;
+	let mut detail = None;
+	let mut history = None;
+	let mut file_locks = None;
+	let deadline = Instant::now() + Duration::from_secs(10);
+	while (ports.is_none() || detail.is_none() || history.is_none() || file_locks.is_none())
+		&& Instant::now() < deadline
+	{
+		for reply in heard(&rx) {
+			let Reply::Procs { id: 3, json } = reply else {
+				continue;
+			};
+			match serde_json::from_str::<ProcsReply>(&json).expect("decode") {
+				ProcsReply::Ports(found) => ports = Some(found),
+				ProcsReply::Detail(found) => detail = Some(found),
+				ProcsReply::History(series) => history = Some(series),
+				ProcsReply::FileLocks { path, locks } => file_locks = Some((path, locks)),
+				other => panic!("unexpected process reply: {other:?}"),
+			}
+		}
+		if ports.is_none() || detail.is_none() || history.is_none() || file_locks.is_none() {
+			thread::sleep(Duration::from_millis(10));
+		}
+	}
+
+	let ports = ports.expect("ports reply arrives");
+	assert!(
+		ports
+			.iter()
+			.any(|p| p.pid == 1302 && p.local_port == 3000 && p.proc_name == "node"),
+		"{ports:?}"
+	);
+	let detail = detail
+		.expect("detail reply arrives")
+		.expect("synthetic pid 1302 inspected");
+	assert_eq!(detail.pid, 1302);
+	assert!(!detail.ports.is_empty(), "{detail:?}");
+	assert!(!detail.open_files.is_empty(), "{detail:?}");
+	let history = history.expect("history reply arrives");
+	assert_eq!(history.window_secs, 3600);
+	assert!(!history.points.is_empty(), "{history:?}");
+	assert!(!history.events.is_empty(), "{history:?}");
+	let (returned_path, locks) = file_locks.expect("file locks reply arrives");
+	assert_eq!(returned_path, lock_path);
+	assert!(
+		locks
+			.iter()
+			.any(|lock| lock.pid == 1288 && lock.proc_name == "cargo"),
+		"{locks:?}"
+	);
+
+	send(&mut daemon, &ProcsRequest::Close);
+	daemon.note(Note::Gone(1));
+}
+
 /// A daemon with window 1 joined, its notes' receiver and its frames.
 fn git_daemon() -> (Daemon, Wakeup, Frames) {
 	let (wakeup, notes) = channel().expect("channel");
