@@ -29,6 +29,9 @@ pub(super) struct Background {
 	next:       Option<Next>,
 	interval:   u32,
 	timer:      Option<TimerId>,
+	/// Runs while a video is paused, until it lets its decoder go
+	/// ([`playback::rest`]).
+	rest:       Option<TimerId>,
 }
 
 enum Next {
@@ -104,14 +107,24 @@ fn source(settings: &BackgroundSettings) -> Option<&BackgroundSource> {
 	settings.source.as_ref().filter(|_| settings.opacity != 0)
 }
 
-/// Whether a terminal shows: nothing decodes or plays behind other tabs'
-/// panes, or while the window is out of sight.
+/// Whether a terminal shows: nothing loads behind other tabs' panes, or
+/// while the window is out of sight.
 fn watched(app: &Tern) -> bool {
 	!app.ui.occluded()
 		&& app
 			.stage
 			.grid_handles()
 			.any(|(_, pane, _)| !app.ui.has_class(pane, "off"))
+}
+
+/// Whether the picture may move: a terminal shows whose program is not
+/// asleep. Panes drained to grey keep the picture they had.
+fn lively(app: &Tern) -> bool {
+	!app.ui.occluded()
+		&& app
+			.stage
+			.grid_handles()
+			.any(|(_, pane, _)| !app.ui.has_class(pane, "off") && !app.ui.has_class(pane, "asleep"))
 }
 
 /// Runs after the stage has mounted the active tab's grids.
@@ -169,9 +182,11 @@ pub(super) fn reload(app: &mut Tern) {
 }
 
 pub(super) fn tick(app: &mut Tern) {
-	let watched = watched(app);
+	let (watched, lively) = (watched(app), lively(app));
 	let background = &mut app.desktop.background;
+	// Sleeping panes get their first picture, and no other after it.
 	if watched
+		&& (lively || background.frame.is_none())
 		&& background.timer.is_none()
 		&& let Some(next) = background.next.take()
 	{
@@ -450,6 +465,101 @@ mod tests {
 		}
 		tick(&mut app);
 		assert!(app.desktop.background.next.is_none(), "its read started");
+	}
+
+	fn sleep(app: &mut Tern, asleep: bool) {
+		let (pane, ..) = app.stage.grid_handles().next().expect("shell");
+		app.session.pane_mut(pane).expect("shell").hibernated = asleep;
+		app.render();
+		app.ui.update(app.ui.now + 16.0);
+		tick(app);
+	}
+
+	fn pass(app: &mut Tern, ms: f64) {
+		app.ui.update(app.ui.now + ms);
+		app.ui.run_callbacks();
+		app.drain_deferred();
+		tick(app);
+	}
+
+	/// Draws frames until `ready`, as a window in sight does.
+	fn play_until(app: &mut Tern, ready: impl Fn(&Background) -> bool) {
+		let deadline = std::time::Instant::now() + Duration::from_secs(20);
+		while !ready(&app.desktop.background) {
+			assert!(std::time::Instant::now() < deadline, "the video plays");
+			std::thread::sleep(Duration::from_millis(10));
+			app.poll();
+			tick(app);
+		}
+	}
+
+	#[test]
+	fn sleeping_panes_get_one_picture_and_keep_it() {
+		let folder = tempfile::tempdir().unwrap();
+		for name in ["a.jpg", "b.jpg"] {
+			std::fs::copy(photo(), folder.path().join(name)).unwrap();
+		}
+		let source = BackgroundSource::Folder(folder.path().to_string_lossy().into_owned());
+		let (mut app, rx) = window(source);
+		sleep(&mut app, true);
+		wait_for(&mut app, &rx, |bg| bg.frame.is_some());
+		pass(&mut app, 3_000.0);
+		assert!(matches!(app.desktop.background.next, Some(Next::Draw(_))), "the slide waits");
+		sleep(&mut app, false);
+		assert!(app.desktop.background.next.is_none(), "its read started");
+	}
+
+	/// Synthesizes its clip with `ffmpeg`; passes without one.
+	#[test]
+	fn a_video_behind_sleeping_panes_lets_its_decoder_go_and_plays_on_from_there() {
+		let folder = tempfile::tempdir().unwrap();
+		let clip = folder.path().join("clip.mp4");
+		let made = std::process::Command::new("ffmpeg")
+			.args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=24:duration=20"])
+			.args(["-c:v", "mpeg4", "-pix_fmt", "yuv420p"])
+			.arg(&clip)
+			.status();
+		if !made.is_ok_and(|status| status.success()) {
+			return;
+		}
+		let (mut app, _rx) = window(BackgroundSource::File(clip.display().to_string()));
+		let position = |bg: &Background| match &bg.playback {
+			Some(Playback::Video(video)) if video.playing() => Some(video.position()),
+			_ => None,
+		};
+		play_until(&mut app, |bg| position(bg).is_some_and(|at| at > 0.3));
+		let root = app.stage.grid_handles().next().expect("shell").2.root();
+
+		sleep(&mut app, true);
+		assert!(position(&app.desktop.background).is_none(), "it stops at once");
+		// A short sleep keeps the decoder.
+		pass(&mut app, 1_000.0);
+		assert!(matches!(app.desktop.background.playback, Some(Playback::Video(_))));
+		pass(&mut app, 6_000.0);
+		let Some(Playback::Resting { at, .. }) = app.desktop.background.playback else {
+			panic!("the decoder is gone")
+		};
+		assert!(at > 0.3, "stopped at {at}");
+		let still = app
+			.ui
+			.painted::<Frame>(root)
+			.expect("last frame")
+			.current
+			.key;
+		pass(&mut app, 60_000.0);
+		assert_eq!(
+			app.ui
+				.painted::<Frame>(root)
+				.expect("last frame")
+				.current
+				.key,
+			still
+		);
+
+		sleep(&mut app, false);
+		play_until(&mut app, |bg| position(bg).is_some_and(|now| now > at));
+		let now = position(&app.desktop.background).expect("playing");
+		assert!(now < at + 5.0, "plays on from {at}, not {now}");
 	}
 
 	/// The default opacity over the harshest picture for each default theme.

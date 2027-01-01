@@ -22,7 +22,7 @@ const SOURCE_LIMITS: Limits = Limits { side: 16_384, pixels: 64 << 20 };
 pub(super) enum Media {
 	Still(PremulBitmap),
 	Animated { first: PremulBitmap, stream: Box<AnimationStream<Bytes>> },
-	Video { player: VideoPlayer, seq: u64, first: VideoFrame },
+	Video { path: PathBuf, player: VideoPlayer, seq: u64, first: VideoFrame },
 }
 
 /// The current path stays out of the draw until another slide succeeds.
@@ -214,17 +214,26 @@ fn video_container(head: &[u8]) -> bool {
 fn video(path: &Path, wake: &Wake) -> Result<Media, String> {
 	// A relative filename may look like a URL or a command-line option.
 	let path = std::path::absolute(path).map_err(|e| e.to_string())?;
-	let player = VideoPlayer::open(MediaSource::path(path), true, Some(wake.clone()))
-		.map_err(|e| e.to_string())?;
-	player.set_looping(true);
-	let (seq, first) = player.latest_frame().ok_or_else(unreadable)?;
+	let (player, seq, first) = open_video(&path, wake)?;
 	if first.width() == 0
 		|| first.height() == 0
 		|| !SOURCE_LIMITS.allow(first.width(), first.height())
 	{
 		return Err(unreadable());
 	}
-	Ok(Media::Video { player, seq, first })
+	Ok(Media::Video { path, player, seq, first })
+}
+
+/// A looping player for the video at `path`, paused on its first frame.
+pub(super) fn open_video(
+	path: &Path,
+	wake: &Wake,
+) -> Result<(VideoPlayer, u64, VideoFrame), String> {
+	let player = VideoPlayer::open(MediaSource::path(path), true, Some(wake.clone()))
+		.map_err(|e| e.to_string())?;
+	player.set_looping(true);
+	let (seq, first) = player.latest_frame().ok_or_else(unreadable)?;
+	Ok((player, seq, first))
 }
 
 #[cfg(test)]
