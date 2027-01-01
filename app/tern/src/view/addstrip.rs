@@ -27,7 +27,7 @@ use stencil_i18n::tr;
 use stencil_icons::IconHandle;
 use stencil_math::Vec2;
 use stencil_ui::{
-	Document, Event, EventKind, Key, NodeId, PointerButton, Tag, TimerId,
+	Document, Event, EventKind, Key, NodeId, PointerButton, ScrollBlock, Tag, TimerId,
 	input::HoverWatch,
 	placement::Side,
 	top_layer::{Anchor, AnchorGeometry, AnchorPlacement, AnchorSizing, InputTrap, LayerTier},
@@ -608,14 +608,18 @@ fn open_agents_focus(app: &mut Tern) {
 	} else {
 		open_agents(app, true);
 	}
-	if let Some(first) = app
-		.tabbar
-		.add
-		.agents_list
-		.and_then(|list| app.ui.children(list).first().copied())
+	if app.tabbar.add.agents_open
+		&& let Some(list) = app.tabbar.add.agents_list
+		&& let Some(&first) = app.ui.children(list).first()
 	{
-		app.ui.focus(first);
+		focus_agent(&mut app.ui, list, first);
 	}
+}
+
+/// Keep the focused row visible without scrolling the surrounding tab strip.
+fn focus_agent(doc: &mut Document, list: NodeId, row: NodeId) {
+	doc.focus(row);
+	doc.scroll_into_view_within(row, list, ScrollBlock::Nearest);
 }
 
 /// Tracks the anchored placement side and flush edges so CSS squares the
@@ -868,41 +872,24 @@ fn key_agents(
 	if !doc.has_class(agents_menu, "open") {
 		return;
 	}
-	let rows: Vec<NodeId> = doc.children(agents_list).to_vec();
+	let rows = doc.children(agents_list);
 	if rows.is_empty() {
 		return;
 	}
 	let at = doc
 		.focused()
 		.and_then(|f| rows.iter().position(|&n| n == f));
-	match ev.key {
+	let next = match ev.key {
 		Some(Key::Escape) => {
 			ev.prevent();
 			ev.stop();
 			super::defer_tracked(doc, |app| close_agents(app, true));
+			return;
 		},
-		Some(Key::Down) => {
-			ev.prevent();
-			ev.stop();
-			let next = at.map_or(0, |i| (i + 1) % rows.len());
-			doc.focus(rows[next]);
-		},
-		Some(Key::Up) => {
-			ev.prevent();
-			ev.stop();
-			let next = at.map_or(rows.len() - 1, |i| (i + rows.len() - 1) % rows.len());
-			doc.focus(rows[next]);
-		},
-		Some(Key::Home) => {
-			ev.prevent();
-			ev.stop();
-			doc.focus(rows[0]);
-		},
-		Some(Key::End) => {
-			ev.prevent();
-			ev.stop();
-			doc.focus(rows[rows.len() - 1]);
-		},
+		Some(Key::Down) => at.map_or(0, |i| (i + 1) % rows.len()),
+		Some(Key::Up) => at.map_or(rows.len() - 1, |i| (i + rows.len() - 1) % rows.len()),
+		Some(Key::Home) => 0,
+		Some(Key::End) => rows.len() - 1,
 		Some(Key::Left | Key::Right) => {
 			ev.prevent();
 			ev.stop();
@@ -921,9 +908,14 @@ fn key_agents(
 					app.ui.focus(target);
 				}
 			});
+			return;
 		},
-		_ => {},
-	}
+		_ => return,
+	};
+	ev.prevent();
+	ev.stop();
+	let row = rows[next];
+	focus_agent(doc, agents_list, row);
 }
 
 /// Keys on + and in the strip: ↓ or → on + opens it, focus staying on +
@@ -1154,13 +1146,16 @@ mod tests {
 
 	#[cfg(desktop)]
 	#[test]
-	fn dragging_an_agent_row_starts_a_block_drag_and_folds_the_list() {
+	fn dragging_an_agent_row_folds_the_list_and_splits_the_target_pane() {
+		use stencil_ui::{DragData, DragOps, DropOp};
+
 		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
 		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
 		app.session.set_wake(stencil_thread::Wake::Noop);
 		app.ui.set_viewport(1280.0, 800.0, 1.0);
 		app.session.agents.offer(&["claude", "codex"]);
 		app.render();
+		let shell = app.session.focus_id().expect("shell");
 
 		open(&mut app, false);
 		app.ui.update(0.0);
@@ -1192,6 +1187,65 @@ mod tests {
 
 		assert_eq!(app.pane_drag.dragging(), Some(&Dragged::Block(Block::Agent("claude".into()))));
 		assert!(!app.tabbar.add.agents_open, "dropdown folds out of the way once drag starts");
+
+		let pane = app.stage.pane_root(shell).expect("shell view");
+		let bounds = app.ui.rect(pane).raw();
+		let (x, y) = (bounds.x + bounds.w * 0.1, bounds.center().y);
+		let data = DragData { text: Some("tern-block:agent:claude".into()), ..Default::default() };
+		app.ui.handle_input(InputEvent::DragEnter {
+			x,
+			y,
+			kinds: data.kinds(),
+			allowed: DragOps::COPY,
+			mods,
+		});
+		app.drain_deferred();
+		app.ui
+			.handle_input(InputEvent::Drop { x, y, data, op: DropOp::Copy });
+		app.drain_deferred();
+		let split = app.session.focused().expect("new split");
+		assert_eq!(split.agent.command.as_deref(), Some("tern acp claude"));
+		assert_eq!(app.session.tabs[0].root.leaves(), [split.id, shell]);
+	}
+
+	#[cfg(desktop)]
+	#[test]
+	fn keyboard_navigation_keeps_the_focused_agent_visible_in_a_long_list() {
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let ids: Vec<_> = (0..30).map(|i| format!("agent-{i}")).collect();
+		app.session
+			.agents
+			.offer(&ids.iter().map(String::as_str).collect::<Vec<_>>());
+		app.render();
+		open(&mut app, false);
+		app.ui.update(0.0);
+		app.ui.update(500.0);
+		open_agents_focus(&mut app);
+		app.ui.update(500.0);
+		app.ui.update(1600.0);
+		let list = app.tabbar.add.agents_list.expect("agents list");
+		let rows = app.ui.children(list);
+		let (first, last) = (rows[0], rows[rows.len() - 1]);
+		let visible = |app: &Tern, row| {
+			app.ui
+				.rect_now(list)
+				.raw()
+				.contains(app.ui.rect_now(row).raw().center())
+		};
+		assert!(!visible(&app, last));
+		for (key, row) in [(Key::End, last), (Key::Down, first), (Key::Up, last), (Key::Home, first)]
+		{
+			app.ui.handle_input(InputEvent::KeyDown {
+				key,
+				mods: Modifiers::default(),
+				repeat: false,
+				physical: Default::default(),
+			});
+			app.drain_deferred();
+			assert_eq!(app.ui.focused(), Some(row));
+			assert!(visible(&app, row));
+		}
 	}
 
 	#[cfg(desktop)]

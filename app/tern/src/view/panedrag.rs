@@ -282,13 +282,21 @@ pub fn attach_pane(ui: &mut Document, root: NodeId, pane: u64) {
 		super::defer(doc, move |app| leave(app, pane));
 	});
 	ui.on_capture_event(root, EventKind::Drop, move |doc, ev| {
-		if dropped(ev).is_none() {
+		// An editor or browser inside the pane can accept external text,
+		// including text that happens to look like a block or pane id.
+		let Some(active) = doc
+			.state::<ActiveDrag>(doc.body())
+			.and_then(|d| d.0.as_ref())
+		else {
 			return;
-		}
+		};
+		let Some(dragged) = dropped(ev).filter(|payload| payload == active) else {
+			return;
+		};
 		ev.stop();
 		let _ = doc.take_state::<DropAnswer>(root);
-		let mut ev = ev.clone();
-		super::defer(doc, move |app| drop_on_pane(app, pane, &mut ev));
+		let at = Vec2::new(ev.x, ev.y);
+		super::defer(doc, move |app| drop_on_pane(app, pane, dragged, at));
 	});
 }
 
@@ -715,13 +723,9 @@ fn leave(app: &mut Tern, pane: u64) {
 
 /// A drop on pane `pane`: moves the dragged pane, or opens the dragged
 /// block, where the overlay showed.
-fn drop_on_pane(app: &mut Tern, pane: u64, ev: &mut Event) {
-	let Some(dropped) = dropped(ev) else {
-		return;
-	};
-	ev.stop();
+fn drop_on_pane(app: &mut Tern, pane: u64, dropped: Dragged, at: Vec2) {
 	if let Some(plane) = app.session.workplane_of(pane) {
-		let landing = workplane::drop::landing(app, plane, pane, &dropped, Vec2::new(ev.x, ev.y));
+		let landing = workplane::drop::landing(app, plane, pane, &dropped, at);
 		clear(app);
 		if let Some(landing) = landing {
 			workplane::drop::commit(app, plane, dropped, landing);
@@ -732,7 +736,7 @@ fn drop_on_pane(app: &mut Tern, pane: u64, ev: &mut Event) {
 	let r = app.stage.pane_root(pane).map(|n| app.ui.rect(n).raw());
 	let place = hover.map(|h| h.place).or_else(|| {
 		r.filter(|r| r.w > 0.0 && r.h > 0.0)
-			.map(|r| dropped.place((ev.x - r.x) / r.w, (ev.y - r.y) / r.h))
+			.map(|r| dropped.place((at.x - r.x) / r.w, (at.y - r.y) / r.h))
 	});
 	let outcome = match place {
 		Some(place) => drag::Finish::Commit(Some((dropped, pane, place))),

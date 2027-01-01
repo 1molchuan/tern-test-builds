@@ -1515,9 +1515,11 @@ mod tests {
 			app.drain_deferred();
 			accepted
 		};
-		let subject = DragData { text: Some(String::from("Message subject")), ..Default::default() };
-		assert!(!drop_on(&mut app, page, subject, DragOps::COPY, DropOp::Copy));
-		assert_eq!(app.session.focus_id(), Some(other));
+		for text in ["Message subject", "tern-block:agent:claude"] {
+			let data = DragData { text: Some(text.to_owned()), ..Default::default() };
+			assert!(!drop_on(&mut app, page, data, DragOps::COPY, DropOp::Copy));
+			assert_eq!(app.session.focus_id(), Some(other));
+		}
 		let url = "https://example.com/mail?a=1&b=2#section";
 		let link = DragData {
 			urls: vec![url.to_owned()],
