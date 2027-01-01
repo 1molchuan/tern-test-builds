@@ -6852,3 +6852,184 @@ fn a_component_sheets_layers_keep_the_pages_order() {
 	let (outside, _) = page(&mut doc);
 	assert_eq!(top(&doc, outside), 2.0, "the component's order of a and b comes first now");
 }
+
+/// Installing a sheet in one scope leaves the size queries watched elsewhere
+/// in place.
+#[test]
+fn a_scoped_sheets_change_keeps_other_container_queries_watched() {
+	let mut doc = doc_with(
+		".pane{container-type:inline-size;width:200px}
+		@container (width > 150px) { .leaf { margin-top: 5px } }",
+	);
+	scoped_tree(&mut doc);
+	let body = doc.body();
+	let pane = el(&mut doc, body, Tag::Div, "pane");
+	let leaf = el(&mut doc, pane, Tag::Div, "leaf");
+	doc.flush();
+	let top = |doc: &Document| px(&doc.nodes[leaf].style.computed, Property::MarginTop);
+	assert_eq!(top(&doc), 5.0);
+	assert!(
+		doc.replace_scoped_sheet("p", ".x{margin-left:7px}", "s1")
+			.is_empty()
+	);
+	doc.flush();
+	doc.set_style(pane, "width:100px");
+	doc.flush();
+	assert_eq!(top(&doc), 0.0);
+}
+
+/// The first scoped sheet to test an element's place, and the first to test a
+/// feature of a sibling, follow later changes among their root's children.
+#[test]
+fn a_scoped_sheet_first_to_test_siblings_follows_its_roots_children() {
+	let mut doc = Document::new();
+	doc.remove_sheet("ua.css");
+	let body = doc.body();
+	let root = el(&mut doc, body, Tag::Div, "");
+	doc.set_attr(root, crate::SCOPE_ATTR, "s1");
+	let first = el(&mut doc, root, Tag::Div, "row");
+	let second = el(&mut doc, root, Tag::Div, "row");
+	restyle(&mut doc);
+	assert!(
+		doc.replace_scoped_sheet("last", ".row:last-child{margin-left:4px}", "s1")
+			.is_empty()
+	);
+	restyle(&mut doc);
+	let left = |doc: &Document, n: NodeId| px(&doc.nodes[n].style.computed, Property::MarginLeft);
+	assert_eq!([first, second].map(|n| left(&doc, n)), [0.0, 4.0]);
+	let third = el(&mut doc, root, Tag::Div, "row");
+	restyle(&mut doc);
+	assert_eq!([first, second, third].map(|n| left(&doc, n)), [0.0, 0.0, 4.0]);
+}
+
+/// As above, where other sheets counted siblings all along.
+#[test]
+fn a_scoped_sheet_first_to_test_a_siblings_class_follows_it() {
+	for link in ["+", "~"] {
+		let mut doc = doc_with(".p + .q, .p ~ .q { margin-top: 1px }");
+		let body = doc.body();
+		let root = el(&mut doc, body, Tag::Div, "");
+		doc.set_attr(root, crate::SCOPE_ATTR, "s1");
+		let first = el(&mut doc, root, Tag::Div, "on");
+		let second = el(&mut doc, root, Tag::Div, "row");
+		restyle(&mut doc);
+		let css = format!(".on {link} .row{{margin-left:4px}}");
+		assert!(doc.replace_scoped_sheet("on", &css, "s1").is_empty());
+		restyle(&mut doc);
+		let left = |doc: &Document| px(&doc.nodes[second].style.computed, Property::MarginLeft);
+		assert_eq!(left(&doc), 4.0);
+		doc.remove_class(first, "on");
+		restyle(&mut doc);
+		assert_eq!(left(&doc), 0.0, "{link}");
+	}
+}
+
+/// A component's sheet may be the first to test a feature an element outside
+/// its hosts took on before: losing it still reaches the hosts.
+#[test]
+fn a_component_sheet_first_to_test_an_ancestor_follows_it() {
+	const HOST: crate::Sheet = crate::css! { "late.css" => .late :host { margin-top: 7px } };
+	const CLASS: crate::Sheet = crate::css! { "late.css" => .late .x { margin-top: 7px } };
+	const ATTR: crate::Sheet = crate::css! { "late.css" => [data-late] .x { margin-top: 7px } };
+	const STATE: crate::Sheet = crate::css! { "late.css" => .page:active .x { margin-top: 7px } };
+	let set = |doc: &mut Document, page: NodeId, sheet: &crate::Sheet, on: bool| {
+		if *sheet.css == *ATTR.css {
+			doc.set_attr(page, "data-late", on);
+		} else if *sheet.css == *STATE.css {
+			doc.node_mut(page)
+				.element_state
+				.set(ElementState::ACTIVE, on);
+			if doc.styles.tests_state(doc.node(page), ElementState::ACTIVE) {
+				doc.mark_style(page);
+			}
+		} else {
+			doc.toggle_class(page, "late", on);
+		}
+	};
+	for sheet in [HOST, CLASS, ATTR, STATE] {
+		// Whether the host stands when the sheet comes, or mounts with it.
+		for stands in [true, false] {
+			let mut doc = doc_with("[data-component]{display:block}");
+			let body = doc.body();
+			let page = el(&mut doc, body, Tag::Div, "page");
+			let host = el(&mut doc, page, Tag::Div, "");
+			let inside = el(&mut doc, host, Tag::Div, "x");
+			let subject = if *sheet.css == *HOST.css {
+				host
+			} else {
+				inside
+			};
+			if stands {
+				doc.set_attr(host, "data-component", "late");
+			}
+			restyle(&mut doc);
+			set(&mut doc, page, &sheet, true);
+			restyle(&mut doc);
+			doc.attach_component_sheets(host, "late", std::slice::from_ref(&sheet));
+			restyle(&mut doc);
+			let top = |doc: &Document| px(&doc.nodes[subject].style.computed, Property::MarginTop);
+			assert_eq!(top(&doc), 7.0, "{}", sheet.css);
+			set(&mut doc, page, &sheet, false);
+			restyle(&mut doc);
+			assert_eq!(top(&doc), 0.0, "{}, host stood: {stands}", sheet.css);
+		}
+	}
+}
+
+/// As above, for a feature tested on a sibling of an element around the
+/// hosts.
+#[test]
+fn a_component_sheet_first_to_test_an_outer_sibling_follows_it() {
+	const AFTER: crate::Sheet = crate::css! { "after.css" => .late + .pane .x { margin-top: 9px } };
+	let mut doc = doc_with("[data-component]{display:block} .p + .q{margin-left:1px}");
+	let body = doc.body();
+	let before = el(&mut doc, body, Tag::Div, "late");
+	let pane = el(&mut doc, body, Tag::Div, "pane");
+	let host = el(&mut doc, pane, Tag::Div, "");
+	let x = el(&mut doc, host, Tag::Div, "x");
+	doc.set_attr(host, "data-component", "after");
+	restyle(&mut doc);
+	doc.attach_component_sheets(host, "after", &[AFTER]);
+	restyle(&mut doc);
+	let top = |doc: &Document| px(&doc.nodes[x].style.computed, Property::MarginTop);
+	assert_eq!(top(&doc), 9.0);
+	doc.remove_class(before, "late");
+	restyle(&mut doc);
+	assert_eq!(top(&doc), 0.0);
+}
+
+/// A root that left its scope before the flush loses the scope's rules, also
+/// when the sheet's change has the attributes selectors test filed again or
+/// drops the last selector that told of them.
+#[test]
+fn a_scoped_sheets_change_reaches_a_root_that_just_left() {
+	let old = ".x{margin-left:7px} .y:has(.z){margin-top:1px}";
+	for (sheet, css) in [
+		("p", Some("[data-new]{margin-left:9px}")),
+		("p", None),
+		("q", Some("[data-new]{margin-left:9px}")),
+	] {
+		for old in [".x{margin-left:7px}", old] {
+			let mut doc = Document::new();
+			let (root, inside, ..) = scoped_tree(&mut doc);
+			assert!(doc.replace_scoped_sheet("p", old, "s1").is_empty());
+			assert!(
+				doc.replace_scoped_sheet("q", ".w{margin-left:1px}", "s2")
+					.is_empty()
+			);
+			restyle(&mut doc);
+			let left = |doc: &Document| px(&doc.nodes[inside].style.computed, Property::MarginLeft);
+			assert_eq!(left(&doc), 7.0);
+			doc.remove_attr(root, crate::SCOPE_ATTR);
+			match css {
+				Some(css) => {
+					let scope = if sheet == "p" { "s1" } else { "s2" };
+					assert!(doc.replace_scoped_sheet(sheet, css, scope).is_empty());
+				},
+				None => assert_eq!(doc.remove_sheet(sheet), 1),
+			}
+			restyle(&mut doc);
+			assert_eq!(left(&doc), 0.0, "{sheet} became {css:?}, was {old}");
+		}
+	}
+}

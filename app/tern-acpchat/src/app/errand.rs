@@ -12,7 +12,7 @@
 //! precise mode's look at a reply ([`super::precise`]), the Git page's commit
 //! message ([`super::git`]).
 
-use std::collections::VecDeque;
+use std::{borrow::Cow, collections::VecDeque};
 
 use serde_json::Value;
 use stencil_acp::{
@@ -65,7 +65,7 @@ pub(super) struct Ask {
 	pub(super) question: String,
 	/// The agent's instructions for the session asked in, where it takes
 	/// them. The model reads them, so they aren't translated.
-	pub(super) system:   &'static str,
+	pub(super) system:   Cow<'static, str>,
 	/// The model to ask, by what it may be listed as (its id, its name): the
 	/// first the agent offers. None, or none it offers: its cheapest.
 	pub(super) model:    Vec<String>,
@@ -301,7 +301,8 @@ impl App {
 			.and_then(|prompt| prompt.mode.as_ref())
 			.is_some_and(|mode| mode.override_.is_some());
 		let own = own.then(|| {
-			acp::SystemPrompt::new(vec![ask.system.into()]).mode(acp::SystemPromptMode::Override)
+			acp::SystemPrompt::new(vec![ask.system.into_owned().into()])
+				.mode(acp::SystemPromptMode::Override)
 		});
 		let request = acp::NewSessionRequest::new(self.launch.cwd.clone())
 			.system_prompt(own)

@@ -21,6 +21,10 @@ use std::{
 	collections::{BTreeMap, HashMap, VecDeque},
 	hash::Hash,
 	rc::{Rc, Weak},
+	sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+	},
 	time::{Duration, Instant},
 };
 
@@ -36,7 +40,7 @@ use stencil_ui::Document;
 use tern_plugins::{
 	catalog::{Entry, Problem, Status},
 	clock::Clock,
-	manifest::{Package, Paths},
+	manifest::{Installed, Package, Paths},
 	sources::Sources,
 	vm::{self, Children, Context, Failure, Setup, Vm},
 	watch::Watcher,
@@ -302,6 +306,9 @@ struct Host {
 	actions:    Vec<String>,
 	/// Watches the plugins directory (none for ephemeral sessions).
 	watcher:    Option<Watcher>,
+	/// Set when the packages changed before `watcher` saw them
+	/// ([`reads::recheck`]).
+	stale:      Arc<AtomicBool>,
 	/// The packages a reload asked for, while a worker reads them.
 	reading:    Option<Reading>,
 	/// The window's wake, once it exists: timers, processes and the
@@ -1911,19 +1918,28 @@ fn invoke<R>(
 /// entries and the watch on their directory. Failures become toasts.
 ///
 /// Reads them here: the window has no frame to hold up yet, and its first
-/// one needs their keys and routes.
-pub fn load(app: &mut Tern) {
+/// one needs their keys and routes. `installed`: what the directory holds,
+/// when the launch read it already ([`crate::syntaxes::install`]).
+pub fn load(app: &mut Tern, installed: Option<Installed>) {
 	let wake = app.plugins.host.wake.clone();
 	let version = app.plugins.registry.version;
 	// Headless runs stay deterministic: their windows start without
 	// plugins, and load them only when asked (world command `plugins
 	// fixtures`).
-	let found = if app.session.ephemeral() {
+	let read_before = installed.is_some();
+	let mut found = if app.session.ephemeral() {
 		None
 	} else {
-		job(app, Asked::All).map(Job::read)
+		// The window's settings were read for it: they are the saved ones.
+		let switches = Some(super::switches(&app.session.settings));
+		job(app, Asked::All).map(|job| Job { switches, installed, ..job }.read())
 	};
-	app.plugins = start(app, found, wake, version, &[], HashMap::new());
+	app.plugins = start(app, found.as_mut(), wake, version, &[], HashMap::new());
+	if read_before && let Some(Found { installed, paths, .. }) = found {
+		let host = &app.plugins.host;
+		let wake = stencil_thread::Wake::Later(host.wake.clone());
+		reads::recheck(installed, paths.plugins, Arc::clone(&host.stale), wake);
+	}
 	settle(app);
 }
 
@@ -1985,6 +2001,7 @@ fn job(app: &Tern, asked: Asked) -> Option<Job> {
 		watch: (!ephemeral && asked == Asked::All)
 			.then(|| stencil_thread::Wake::Later(app.plugins.host.wake.clone())),
 		asked,
+		installed: None,
 	})
 }
 
@@ -2023,7 +2040,7 @@ fn land(app: &mut Tern, asked: Asked, found: Option<Found>) {
 }
 
 /// Replaces every plugin with those `found`.
-fn land_all(app: &mut Tern, found: Option<Found>) {
+fn land_all(app: &mut Tern, mut found: Option<Found>) {
 	let mut old = std::mem::take(&mut app.plugins);
 	for p in &old.registry.plugins {
 		unload(p, app);
@@ -2044,7 +2061,7 @@ fn land_all(app: &mut Tern, found: Option<Found>) {
 		let _ = stencil_thread::blocking::run(stencil_thread::Qos::Background, move || drop(watcher));
 	}
 	drop(old);
-	app.plugins = start(app, found, wake, version, &failed, children);
+	app.plugins = start(app, found.as_mut(), wake, version, &failed, children);
 	app.plugins.registry.settled = settled;
 	app.plugins.registry.started = started;
 	app.plugins
@@ -2058,7 +2075,7 @@ fn land_all(app: &mut Tern, found: Option<Found>) {
 /// `prior`'s.
 fn start(
 	app: &mut Tern,
-	found: Option<Found>,
+	found: Option<&mut Found>,
 	wake: stencil_thread::Later,
 	version: u64,
 	prior: &[(String, String)],
@@ -2070,7 +2087,7 @@ fn start(
 		host: Host { wake, children, ..Host::default() },
 		..Window::default()
 	};
-	let Some(mut found) = found else {
+	let Some(found) = found else {
 		window.rebuild();
 		return window;
 	};
@@ -2087,8 +2104,11 @@ fn start(
 		app.session.out.toast_all(toasts);
 	}
 	tracing::debug!(count = window.registry.plugins.len(), "plugin window halves loaded");
-	window.registry.problems = found.installed.problems;
-	window.host.watcher = found.watcher;
+	window
+		.registry
+		.problems
+		.clone_from(&found.installed.problems);
+	window.host.watcher = found.watcher.take();
 	window.rebuild();
 	window
 }
@@ -2543,6 +2563,13 @@ fn git_table(lua: &Lua, git: &GitInput) -> mlua::Result<Table> {
 		t.set("to", lines.end)?;
 	}
 	Ok(t)
+}
+
+/// Runs built-in `command` as a handler's `cx:command` does: past the
+/// plugins' overrides of it.
+#[cfg(desktop)]
+pub fn run_builtin(app: &mut Tern, command: crate::view::commands::Command) {
+	with(app, true, |_, app| command.run(app));
 }
 
 /// Runs the plugins' overrides of built-in command `id` (top of
@@ -3291,7 +3318,8 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 		.host
 		.watcher
 		.as_ref()
-		.is_some_and(Watcher::dirty);
+		.is_some_and(Watcher::dirty)
+		| app.plugins.host.stale.swap(false, Ordering::AcqRel);
 	if app.plugins.registry.live && (std::mem::take(&mut app.plugins.registry.reload_asked) || dirty)
 	{
 		reload(app);

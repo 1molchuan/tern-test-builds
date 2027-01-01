@@ -599,7 +599,7 @@ impl App {
 		}
 		let ask = Ask {
 			question: question(request, &earlier, &reply, &facts),
-			system:   SYSTEM,
+			system:   SYSTEM.into(),
 			model:    self
 				.precise
 				.model()

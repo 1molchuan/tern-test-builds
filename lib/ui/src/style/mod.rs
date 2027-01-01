@@ -387,6 +387,32 @@ impl MatchSig {
 			.collect()
 	}
 
+	/// Whether element `node` changed since its last match in a feature some
+	/// selector tests.
+	fn outdated(&self, doc: &Document, node: NodeId) -> bool {
+		let n = &doc.nodes[node];
+		let deps = &doc.styles.deps;
+		let classes = |a: &[Atom], b: &[Atom]| {
+			a.iter()
+				.any(|class| !b.contains(class) && deps.tests_class(*class))
+		};
+		classes(&n.classes, &self.classes)
+			|| classes(&self.classes, &n.classes)
+			|| STATES.into_iter().any(|flag| {
+				self.state.contains(flag) != n.element_state.contains(flag) && deps.tests_state(n, flag)
+			})
+			|| n.attrs.iter().any(|(name, value)| {
+				deps.tests_attr(doc, node, *name)
+					&& value
+						.text()
+						.is_some_and(|value| !self.attrs.contains(&(*name, value_hash(&value))))
+			})
+			|| self.attrs.iter().any(|(name, _)| {
+				deps.tests_attr(doc, node, *name)
+					&& n.attr(*name).is_none_or(|value| value.text().is_none())
+			})
+	}
+
 	/// Pushes onto `out` the subjects of the descendant invalidation sets
 	/// of every feature that changed since the node's last match. False
 	/// when every descendant may match differently.
@@ -1116,6 +1142,8 @@ impl Styles {
 			return;
 		}
 		self.deps_stale = false;
+		// The remaining sheets test nothing the old tables did not.
+		let grown = self.deps.grown;
 		self.deps = self.deps.cleared_for_rebuild();
 		self.uses_position = false;
 		self.uses_siblings = false;
@@ -1135,6 +1163,7 @@ impl Styles {
 			}
 		}
 		self.sheets = sheets;
+		self.deps.grown = grown;
 	}
 }
 
@@ -1615,6 +1644,14 @@ pub(crate) fn extension_hook<R>(doc: &mut Document, hook: impl FnOnce(&mut Docum
 	reason = "`shared_viewport` caches `doc.viewport`; the names differ on purpose"
 )]
 fn begin_walk(doc: &mut Document, full: bool) -> Walk {
+	let styles = &mut doc.styles;
+	styles
+		.elements
+		.sync(&mut doc.nodes, styles.deps.tested_attrs());
+	let grown = std::mem::take(&mut styles.deps.grown);
+	if !full {
+		catch_up(doc, grown);
+	}
 	// Longhands registered since the last restyle: styles computed from now
 	// on start from groups that hold them ([`groups`]).
 	let initial = initial_style();
@@ -1638,14 +1675,43 @@ fn begin_walk(doc: &mut Document, full: bool) -> Walk {
 		walk.forget_viewport_shared();
 		walk.shared_viewport = doc.viewport;
 	}
-	let styles = &mut doc.styles;
-	styles
-		.elements
-		.sync(&mut doc.nodes, styles.deps.tested_attrs());
-	walk.bloom.ensure(styles.deps.bloom_values);
+	walk.bloom.ensure(doc.styles.deps.bloom_values);
 	walk.subjects.clear();
 	walk.subject_classes = 0;
 	walk
+}
+
+/// Brings what the elements last matched with up to date in the features
+/// selectors began to test (`grown`) without a full restyle: the next change
+/// of one is told by comparing with it.
+fn catch_up(doc: &mut Document, grown: matching::Grown) {
+	if grown.siblings {
+		// As if never hashed: the next change among them counts for all.
+		for (_, n) in doc.nodes.iter_mut() {
+			if let Some(cache) = n.style.cache.held_mut() {
+				cache.place = 0;
+				cache.prev = 0;
+				cache.siblings = 0;
+			}
+		}
+	}
+	if grown.any {
+		let outdated: Vec<NodeId> = doc
+			.nodes
+			.iter()
+			.filter(|(id, n)| {
+				n.style.styled
+					&& n.pseudo.is_none()
+					&& !n.is_text()
+					&& !n.dirty.contains(Dirty::STYLE)
+					&& n.style.cache.sig.outdated(doc, *id)
+			})
+			.map(|(id, _)| id)
+			.collect();
+		for node in outdated {
+			doc.mark_own_style(node);
+		}
+	}
 }
 
 fn restyle_for(doc: &mut Document, resolve: Option<NodeId>) {

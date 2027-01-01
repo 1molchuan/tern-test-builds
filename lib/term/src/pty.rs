@@ -658,6 +658,8 @@ pub struct ScreenSummary<S> {
 	pub live:            bool,
 	/// That live surface is a chat (not just one kept in history).
 	pub live_chat:       bool,
+	/// That live surface speaks omp's dialect ([`crate::Surface::speaks_omp`]).
+	pub live_omp:        bool,
 	/// The handle of the live surface, if any.
 	pub live_id:         Option<crate::SurfaceId>,
 	/// The title `o` gave the live surface, if any.
@@ -711,6 +713,7 @@ impl<'a> ScreenSummary<&'a str> {
 			at_prompt: listening || screen.cursor_on_content(),
 			live: live.is_some(),
 			live_chat: live.is_some_and(crate::Surface::chat),
+			live_omp: live.is_some_and(crate::Surface::speaks_omp),
 			live_id,
 			live_title: live.and_then(crate::Surface::title),
 			live_flows,
@@ -745,6 +748,7 @@ impl<S> ScreenSummary<S> {
 			at_prompt: self.at_prompt,
 			live: self.live,
 			live_chat: self.live_chat,
+			live_omp: self.live_omp,
 			live_id: self.live_id,
 			live_title,
 			live_flows: self.live_flows,

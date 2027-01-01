@@ -14,7 +14,7 @@ use std::{
 
 use stencil_git::{
 	ai::{self, AiReply, AiTask},
-	model::{Change, DiffDoc, DiffRequest},
+	model::{Change, DiffDoc, DiffRequest, RefVisibility},
 	notes::{Level, Notes},
 	ops::Op,
 	repo::{AiState, OpenMode, Quiet, RepoSession},
@@ -187,7 +187,10 @@ impl GitPage {
 	/// Takes what the repository's worker did; the patch to have a message
 	/// written for, when one was asked for.
 	fn poll(&mut self) -> Option<String> {
+		self.hand_over();
 		let patches = self.repo.poll(&mut self.notes, Quiet::default());
+		// The page has no field for a password.
+		self.repo.refuse_auth_prompt(&mut self.notes);
 		for note in self.notes.take_fresh() {
 			let tone = match note.level {
 				Level::Success => Tone::Success,
@@ -210,6 +213,17 @@ impl GitPage {
 			self.settle();
 		}
 		patches.into_iter().last().map(|patch| patch.text)
+	}
+
+	/// Tells the repository what the commit form says: it fills an empty one in
+	/// by itself (a merge's message, the last commit's to amend).
+	fn hand_over(&mut self) {
+		if self.repo.composer.summary != self.summary.text {
+			self.repo.set_summary(&self.summary.text);
+		}
+		if self.repo.composer.body != self.body.text {
+			self.repo.set_body(&self.body.text);
+		}
 	}
 
 	/// Follows the repository: its lists, the row selected, the file shown
@@ -543,7 +557,7 @@ impl GitPage {
 		self.draw_patch();
 	}
 
-	const fn field(&mut self, field: Field) -> &mut Composer {
+	pub(super) const fn field(&mut self, field: Field) -> &mut Composer {
 		match field {
 			Field::Summary => &mut self.summary,
 			Field::Body => &mut self.body,
@@ -552,8 +566,7 @@ impl GitPage {
 
 	/// Commits what the form says.
 	fn commit(&mut self) {
-		self.repo.set_summary(&self.summary.text);
-		self.repo.set_body(&self.body.text);
+		self.hand_over();
 		if self.repo.can_commit() {
 			self.focus = Focus::Changes;
 			self.repo.commit(false, &mut self.notes);
@@ -669,7 +682,7 @@ impl App {
 			Err(why) => return self.hint(why),
 		};
 		self.close_git(ui);
-		let repo = RepoSession::open(root, config, None, &self.tsp.waker);
+		let repo = RepoSession::open(root, config, None, &self.tsp.waker, RefVisibility::default());
 		let look = store::read(&self.look_file());
 		self.screen.git = Some(Box::new(GitPage::new(repo, look)));
 		self.screen.dirty = true;
@@ -767,13 +780,14 @@ impl App {
 	/// Has the agent write a message for the staged changes `patch`, in a
 	/// session of its own.
 	fn write_message(&mut self, patch: String) {
-		let (system, question) = ai::prompt(&AiTask::Compose { patch });
+		let task = AiTask::Compose { patch };
+		let (system, question) = ai::prompt_with(&task, &self.launch.git_prompts);
 		let asked = self.errand(What::Commit, Ask {
 			// Not every agent takes instructions of the chat's.
 			question: format!("{}{system}\n\n{question}", crate::model::OURS),
-			system,
-			model: Vec::new(),
-			capped: false,
+			system:   system.into(),
+			model:    Vec::new(),
+			capped:   false,
 		});
 		if !asked {
 			let why = tr!("git.no_agent", agent = self.name());
@@ -802,7 +816,7 @@ impl App {
 					self.screen.dirty = true;
 				}
 			},
-			Ok(AiReply::Explanation(_)) => {},
+			Ok(AiReply::Explanation(_) | AiReply::ConflictResolutions(_)) => {},
 			Err(why) => self.message_failed(&why.to_string()),
 		}
 	}
@@ -924,6 +938,7 @@ impl App {
 				page.discard(Doomed::Hunk(at));
 			},
 			Act::Amend => {
+				page.hand_over();
 				page.repo.toggle_amend();
 				page.settle();
 			},

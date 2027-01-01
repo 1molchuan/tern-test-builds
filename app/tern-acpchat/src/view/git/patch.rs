@@ -155,10 +155,7 @@ pub fn lines(doc: &DiffDoc, hunk: usize) -> Vec<LineSel> {
 	doc.rows[hunk_rows(doc, hunk.row)]
 		.iter()
 		.filter(|row| matches!(row.kind, RowKind::Changed | RowKind::Added | RowKind::Deleted))
-		.map(|row| LineSel {
-			old: row.old.as_ref().map(|line| line.no),
-			new: row.new.as_ref().map(|line| line.no),
-		})
+		.map(DiffRow::pick)
 		.collect()
 }
 
@@ -191,6 +188,8 @@ mod tests {
 			dels: 0,
 			patchable: true,
 			assets: None,
+			mode_change: None,
+			submodule: None,
 		}
 	}
 
@@ -207,7 +206,11 @@ mod tests {
 		assert_eq!(patch.text, expected);
 		assert_eq!(patch.changes, 2);
 		assert_eq!(hunk(&doc, 1).changes, 1);
-		assert_eq!(lines(&doc, 1), [LineSel { old: Some(10), new: None }]);
+		assert_eq!(lines(&doc, 1), [LineSel {
+			old:  Some(10),
+			new:  None,
+			text: Some("ten".to_owned()),
+		}]);
 	}
 
 	#[test]

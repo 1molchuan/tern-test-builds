@@ -2512,3 +2512,46 @@ fn repositories_are_not_compared_while_no_plugin_listens() {
 	refresh(&mut app, &place);
 	assert!(app.plugins.repos.is_none());
 }
+
+/// A plugin edited after the launch read it, before the window watched it.
+#[test]
+fn a_launch_picks_up_an_edit_made_before_its_watch() {
+	let dir = tempfile::tempdir().expect("tmp");
+	// SAFETY: nextest runs each test in a process of its own; nothing else
+	// reads the environment here.
+	unsafe { std::env::set_var(crate::settings::CONFIG_DIR_ENV, dir.path()) };
+	let plugins = dir.path().join("plugins");
+	let package = plugins.join("probe");
+	std::fs::create_dir_all(&package).expect("a package");
+	std::fs::write(
+		package.join("plugin.toml"),
+		"schema = 1\nid = \"probe\"\nname = \"Probe\"\nversion = \"1\"\nwindow = \
+		 \"window.luau\"\nstyles = [\"probe.css\"]\n",
+	)
+	.expect("a manifest");
+	std::fs::write(package.join("window.luau"), "").expect("an entry");
+	let style = |color: &str| {
+		std::fs::write(package.join("probe.css"), format!("html {{ --probe: {color} }}"))
+			.expect("a sheet");
+	};
+	style("red");
+	let read = manifest::load(&plugins);
+	assert_eq!(read.packages.len(), 1, "{:?}", read.problems);
+	style("blue");
+
+	let session = Session::new(Settings::default(), dir.path().into(), false);
+	let mut app = Tern::unrendered(session, Some(read));
+	let blue = Some(stencil_color::Rgba::from_u32(0x0000ff));
+	let deadline = Instant::now() + std::time::Duration::from_secs(5);
+	loop {
+		poll(&mut app);
+		stencil_window::update(&mut app, 0.0);
+		let root = app.ui.node(app.ui.root());
+		let color = root.style().computed.var_color("--probe");
+		if color == blue {
+			break;
+		}
+		assert!(Instant::now() < deadline, "still {color:?}");
+		std::thread::sleep(std::time::Duration::from_millis(5));
+	}
+}

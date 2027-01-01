@@ -213,8 +213,50 @@ fn moving_on_takes_back_the_first_press_of_a_discard() {
 }
 
 #[test]
+fn a_commit_git_cannot_sign_says_so() {
+	let (mut chat, repo) = repository(&[("a.rs", "a\n")]);
+	repo
+		.git(&["config", "commit.gpgsign", "true"])
+		.expect("signed commits");
+	repo
+		.git(&["config", "gpg.program", "no-such-gpg"])
+		.expect("no way to sign");
+	write(&repo, &[("a.rs", "A\n")]);
+	open(&mut chat);
+	press(&mut chat, "s");
+	wait(&mut chat, |page| page.lists.count(Area::Staged) == 1);
+	press(&mut chat, "c");
+	typed(&mut chat, "capitals");
+	press(&mut chat, "enter");
+	wait(&mut chat, |page| page.said().is_some_and(|said| said.contains("no-such-gpg")));
+}
+
+#[test]
+fn a_merge_begun_meanwhile_leaves_the_message_being_written() {
+	let (mut chat, repo) = repository(&[("a.rs", "a\n")]);
+	repo.git(&["checkout", "-qb", "side"]).expect("a branch");
+	write(&repo, &[("b.rs", "b\n")]);
+	repo.git(&["add", "-A"]).expect("staged");
+	repo.git(&["commit", "-qm", "second"]).expect("committed");
+	repo.git(&["checkout", "-q", "main"]).expect("back");
+	write(&repo, &[("c.rs", "c\n")]);
+	open(&mut chat);
+	press(&mut chat, "c");
+	typed(&mut chat, "mine");
+	repo
+		.git(&["merge", "-q", "--no-ff", "--no-commit", "side"])
+		.expect("a merge to commit");
+	let page = chat.app.screen.git.as_mut().expect("the page");
+	page.repo.refresh();
+	wait(&mut chat, |page| page.repo.snap.commit_template.is_some());
+	let page = chat.app.screen.git.as_mut().expect("the page");
+	assert_eq!(page.field(Field::Summary).text, "mine");
+}
+
+#[test]
 fn the_agent_writes_the_message_when_there_is_none() {
 	let (mut chat, repo) = repository(&[("a.rs", "a\n")]);
+	chat.app.launch.git_prompts.commit = "Write it in Latin.".to_owned();
 	write(&repo, &[("a.rs", "A\n")]);
 	open(&mut chat);
 	press(&mut chat, "s");
@@ -226,6 +268,12 @@ fn the_agent_writes_the_message_when_there_is_none() {
 		chat.app.poll_git();
 		std::thread::sleep(Duration::from_millis(5));
 	}
+	chat
+		.app
+		.errand_opened(What::Commit, json!({"sessionId": "s2"}));
+	let sent = chat.wire_until(|sent| sent.iter().any(|m| m["method"] == "session/prompt"));
+	let question = sent.last().expect("the question").to_string();
+	assert!(question.contains("Write it in Latin."), "{question}");
 	chat
 		.app
 		.message_written("# feat(a): made it loud\n\n- Raised the letter.\n");

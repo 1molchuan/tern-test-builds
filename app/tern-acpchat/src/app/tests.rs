@@ -1400,6 +1400,7 @@ impl Chat {
 			fork: None,
 			open_sessions: None,
 			git: stencil_git::GitConfig::default(),
+			git_prompts: stencil_git::ai::AiPrompts::default(),
 			open_git: None,
 			open_file: None,
 			tern_version: "1.0.0".to_owned(),

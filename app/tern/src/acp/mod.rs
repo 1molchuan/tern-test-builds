@@ -518,6 +518,7 @@ fn run_chat(
 		host_tools,
 		"acp chat starting"
 	);
+	let git = Settings::saved_git();
 	tern_acpchat::run(Launch {
 		agent,
 		agents: agents.into_iter().filter(|agent| agent.available).collect(),
@@ -535,7 +536,8 @@ fn run_chat(
 		path,
 		fork,
 		open_sessions: in_pane.then(|| std::sync::Arc::new(open::sessions) as _),
-		git: Settings::saved_git().git_config(),
+		git: git.git_config(),
+		git_prompts: git.ai().prompts,
 		open_git: in_pane.then(|| std::sync::Arc::new(open::git) as _),
 		open_file: (in_pane
 			|| std::env::var_os(crate::daemon::open::WINDOW_SOCKET_ENV)

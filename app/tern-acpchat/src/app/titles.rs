@@ -205,7 +205,7 @@ impl App {
 		};
 		if !self.errand(What::Title, Ask {
 			question,
-			system: SYSTEM,
+			system: SYSTEM.into(),
 			model: Vec::new(),
 			capped: true,
 		}) {

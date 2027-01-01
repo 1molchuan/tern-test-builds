@@ -3195,6 +3195,73 @@ fn a_long_shell_command_copies_and_presses_lines_never_seen() {
 	);
 }
 
+#[test]
+fn a_shell_selection_outlives_the_command_growing_long() {
+	let mut pane = long_shell_pane(&long_shell(32).0);
+	let segment = all(&pane, "[data-row='visual/r3'] .sf-shell-segment")[0];
+	let rect = pane.app.ui.rect(segment).raw();
+	drag_select(
+		&mut pane,
+		Vec2::new(rect.x + 0.5, rect.center().y),
+		Vec2::new(rect.max().x - 0.5, rect.center().y),
+	);
+	assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), "echo line 3");
+	pane.frame(json!([["set", "cmd", {"presentation": long_shell(33).0}]]));
+	pane.sync();
+	assert_eq!(with_class(&pane, "sf-shell-row").len(), 33);
+	assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), "echo line 3");
+}
+
+#[test]
+fn a_shell_line_keeps_its_indentation_as_the_command_grows_long() {
+	let indented = |lines: usize| {
+		let mut presentation = long_shell(lines).0;
+		presentation["rows"][3]["depth"] = json!(2);
+		presentation
+	};
+	let mut pane = long_shell_pane(&indented(32));
+	let left = |pane: &mut Pane| {
+		let segment = all(pane, "[data-row='visual/r3'] .sf-shell-segment")[0];
+		pane.app.ui.rect(segment).raw().x
+	};
+	let short = left(&mut pane);
+	pane.frame(json!([["set", "cmd", {"presentation": indented(33)}]]));
+	pane.sync();
+	assert_eq!(left(&mut pane), short);
+}
+
+#[test]
+fn a_live_long_shell_command_trails_what_just_completed_in_view_alone() {
+	let mut presentation = long_shell(600).0;
+	presentation["timeline"]["elapsedNs"] = json!(1e9);
+	for i in [1, 500] {
+		let row = &mut presentation["rows"][i];
+		row["segments"][0]["tip"] = json!("a command");
+		row["executionSeq"] = json!(i);
+		row["executedAtNs"] = json!(1e9);
+	}
+	let mut pane = Pane::new();
+	pane.clip(600.0);
+	pane.main(&[json!({"id": "cmd", "k": "shell", "p": {
+		"presentation": presentation, "steps": true, "liveOrigin": true,
+	}})]);
+	pane.sync();
+	assert_eq!(all(&pane, "[data-row='visual/r1'] .sf-shell-trail").len(), 1);
+
+	// Drawn as it scrolls near, a line that completed before is no news.
+	elapse(&mut pane, 100.0);
+	let line = pane
+		.app
+		.ui
+		.rect(all(&pane, "[data-row='visual/r1']")[0])
+		.raw()
+		.h;
+	scroll_host(&mut pane, 500.0 * line - 200.0);
+	let far = "[data-row='visual/r500'] .sf-shell-segment";
+	assert_eq!(all(&pane, far).len(), 1, "drawn");
+	assert!(all(&pane, "[data-row='visual/r500'] .sf-shell-trail").is_empty());
+}
+
 /// What `el` looks like.
 fn pixels(pane: &mut Pane, el: NodeId) -> Vec<stencil_ui::color::Rgba8> {
 	let gpu = gfx::Gpu::new().expect("GPU");
@@ -17454,6 +17521,40 @@ fn a_partial_path_leads_to_the_file_an_edited_node_names() {
 	pane.sync();
 	answer(&mut pane);
 	assert_eq!(attr(&pane, link_text(&pane, "src/view/peek.rs"), "data-href").as_deref(), Some(new));
+}
+
+#[test]
+fn a_partial_path_in_a_paragraph_already_written_follows_the_history() {
+	let old = "file:///work/a/src/view/peek.rs";
+	let new = "file:///work/b/src/view/peek.rs";
+	let read = |href: &str| json!([{"t": "Read "}, {"t": "peek", "s": "path", "href": href}]);
+	let mut pane = Pane::new();
+	pane.main(&[
+		json!({"id": "t", "k": "text", "p": {"spans": read(old)}}),
+		json!({"id": "a", "k": "md", "p": {"text": "In `view/peek.rs:5`.\n\nNext"}}),
+	]);
+	let answer = |pane: &mut Pane| {
+		for (id, path) in stats(pane) {
+			let kind = if path.starts_with("file:") {
+				tern_surface::FileKind::File
+			} else {
+				tern_surface::FileKind::Missing
+			};
+			pane.view.file_stat(id, kind);
+		}
+		pane.sync();
+	};
+	answer(&mut pane);
+	let link = link_text(&pane, "view/peek.rs:5");
+	assert_eq!(attr(&pane, link, "data-href"), Some(format!("{old}#L5")));
+	pane.frame(json!([
+		["set", "t", {"spans": read(new)}],
+		["set", "a", {"text": "In `view/peek.rs:5`.\n\nNext word"}],
+	]));
+	pane.sync();
+	answer(&mut pane);
+	let link = link_text(&pane, "view/peek.rs:5");
+	assert_eq!(attr(&pane, link, "data-href"), Some(format!("{new}#L5")));
 }
 
 #[test]
