@@ -1022,7 +1022,7 @@ impl Stats {
 		if node.subtree_tools() == 0 {
 			return Stat::default();
 		}
-		if node.kind() != Kind::Tool && part::omp_tool(node).is_none() {
+		if !is_call(node) {
 			return self.nested(doc, node);
 		}
 		let epoch = doc.subtree_epoch(node);
@@ -1050,13 +1050,18 @@ impl Stats {
 			.fold(Stat::default(), |acc, kid| acc + self.of(doc, kid))
 	}
 
-	/// Forgets tools no longer in `doc` once they outnumber the ones that
-	/// are, so a scan never walks what it remembers for nothing.
+	/// Forgets nodes that are no tool in `doc` any more once they outnumber
+	/// the ones that are, so a scan never walks what it remembers for nothing.
 	fn prune(&mut self, doc: &Document) {
 		if self.0.len() > 2 * doc.root().subtree_tools() as usize {
-			self.0.retain(|id, _| doc.get(id).is_some());
+			self.0.retain(|id, _| doc.get(id).is_some_and(is_call));
 		}
 	}
+}
+
+/// Whether `node` itself counts in [`Node::subtree_tools`].
+fn is_call(node: &Node) -> bool {
+	node.kind() == Kind::Tool || part::omp_tool(node).is_some()
 }
 
 impl Stat {
@@ -4132,6 +4137,31 @@ mod tests {
 		feed(&mut screen, 2, &json!([["del", "a"], ["del", "b2"]]));
 		stats.prune(doc(&screen));
 		assert_eq!(stats.0.len(), 3, "the run, b and b1 are left");
+	}
+
+	#[test]
+	fn stats_of_cards_that_stop_being_calls_are_forgotten() {
+		let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
+		screen.feed(b"\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"inline\"}\x1b\\");
+		let ids = ["a", "b", "c", "d"];
+		let cards = ids.map(|id| json!({"id": id, "k": "col", "p": {"role": "omp.tool.edit"}}));
+		let main = json!({"id": "main", "k": "col", "c": cards});
+		feed(&mut screen, 1, &json!([["add", "main", "s1", null, main]]));
+		let mut stats = Stats::default();
+		stats.of(doc(&screen), doc(&screen).get("main").expect("main"));
+		assert_eq!(stats.0.len(), 4);
+		feed(
+			&mut screen,
+			2,
+			&json!(
+				ids[1..]
+					.iter()
+					.map(|id| json!(["set", id, {"role": null}]))
+					.collect::<Vec<_>>()
+			),
+		);
+		stats.prune(doc(&screen));
+		assert_eq!(stats.0.len(), 1, "the card still a call is left");
 	}
 
 	#[test]

@@ -4,10 +4,10 @@
 //! only formatting as context, so the text is written from its rows rather
 //! than taken from git.
 
-use std::fmt::Write as _;
+use std::{collections::BTreeSet, fmt::Write as _};
 
 use stencil_git::{
-	model::{DiffDoc, DiffRow, LineSel, RowKind},
+	model::{DiffDoc, DiffRow, Line, LineSel, RowKind},
 	repo::hunk_rows,
 };
 
@@ -155,11 +155,90 @@ pub fn lines(doc: &DiffDoc, hunk: usize) -> Vec<LineSel> {
 	doc.rows[hunk_rows(doc, hunk.row)]
 		.iter()
 		.filter(|row| matches!(row.kind, RowKind::Changed | RowKind::Added | RowKind::Deleted))
-		.map(|row| LineSel {
-			old: row.old.as_ref().map(|line| line.no),
-			new: row.new.as_ref().map(|line| line.no),
-		})
+		.map(DiffRow::pick)
 		.collect()
+}
+
+/// The row of `doc` that shows line `old` of the old side or `new` of the new
+/// one; a context line goes by its new number, as `diff` reports both.
+pub fn row_of(doc: &DiffDoc, old: Option<u32>, new: Option<u32>) -> Option<usize> {
+	let number = |line: &Option<Line>| line.as_ref().map(|line| line.no);
+	doc.rows.iter().position(|row| match (row.kind, old, new) {
+		(RowKind::Hunk, ..) => false,
+		(RowKind::Context, Some(_), Some(_)) => number(&row.new) == new,
+		(RowKind::Context, ..) => false,
+		(_, Some(_), None) => number(&row.old) == old,
+		(_, None, Some(_)) => number(&row.new) == new,
+		_ => false,
+	})
+}
+
+/// Whether row `at` of `doc` changes something.
+pub fn changes(doc: &DiffDoc, at: usize) -> bool {
+	let row = doc.rows.get(at);
+	row.is_some_and(|row| !matches!(row.kind, RowKind::Hunk | RowKind::Context))
+}
+
+/// The lines of `rows`, by side and number: the removed ones, then the
+/// others. A changed line is both it and the one it replaces.
+pub fn numbers(doc: &DiffDoc, rows: &BTreeSet<usize>) -> [Vec<u32>; 2] {
+	let mut numbers = [Vec::new(), Vec::new()];
+	for row in rows.iter().filter_map(|&at| doc.rows.get(at)) {
+		let old = row.old.as_ref().filter(|_| row.kind != RowKind::Context);
+		numbers[0].extend(old.map(|line| line.no));
+		numbers[1].extend(row.new.as_ref().map(|line| line.no));
+	}
+	numbers
+}
+
+/// The rows of `now` that show what `rows` did in `was`: the same change, the
+/// nearest to where it was. One that is no more is left out.
+pub fn carry(was: &DiffDoc, now: &DiffDoc, rows: &BTreeSet<usize>) -> BTreeSet<usize> {
+	let same = |a: &DiffRow, b: &DiffRow| {
+		let text = |line: &Option<Line>| line.as_ref().map(|line| line.source().to_owned());
+		a.kind == b.kind && text(&a.old) == text(&b.old) && text(&a.new) == text(&b.new)
+	};
+	let found = rows.iter().filter_map(|&at| {
+		let row = was.rows.get(at)?;
+		let alike = now
+			.rows
+			.iter()
+			.enumerate()
+			.filter(|(_, other)| same(row, other));
+		alike.map(|(to, _)| to).min_by_key(|to| to.abs_diff(at))
+	});
+	found.collect()
+}
+
+/// The changed lines of `rows`, for staging them.
+pub fn picked_lines(doc: &DiffDoc, rows: &BTreeSet<usize>) -> Vec<LineSel> {
+	let changed = rows.iter().filter(|&&at| changes(doc, at));
+	changed.map(|&at| doc.rows[at].pick()).collect()
+}
+
+/// `rows` of `doc` as unified hunks, one for each run of them.
+pub fn quote(doc: &DiffDoc, rows: &BTreeSet<usize>) -> String {
+	let mut patch = Patch::default();
+	// The lines of each side before the row at hand.
+	let (mut old, mut new) = (0, 0);
+	let mut run: Option<(Body, u32, u32)> = None;
+	for (at, row) in doc.rows.iter().enumerate() {
+		if rows.contains(&at) && row.kind != RowKind::Hunk {
+			let (body, ..) = run.get_or_insert_with(|| {
+				let start = |line: Option<&Line>, before: u32| line.map_or(before, |line| line.no);
+				(Body::default(), start(row.old.as_ref(), old), start(row.new.as_ref(), new))
+			});
+			body.rows(std::slice::from_ref(row));
+		} else if let Some((body, old, new)) = run.take() {
+			body.finish(&mut patch, old, new, "");
+		}
+		old = row.old.as_ref().map_or(old, |line| line.no);
+		new = row.new.as_ref().map_or(new, |line| line.no);
+	}
+	if let Some((body, old, new)) = run {
+		body.finish(&mut patch, old, new, "");
+	}
+	patch.text
 }
 
 #[cfg(test)]
@@ -191,6 +270,8 @@ mod tests {
 			dels: 0,
 			patchable: true,
 			assets: None,
+			mode_change: None,
+			submodule: None,
 		}
 	}
 
@@ -207,7 +288,11 @@ mod tests {
 		assert_eq!(patch.text, expected);
 		assert_eq!(patch.changes, 2);
 		assert_eq!(hunk(&doc, 1).changes, 1);
-		assert_eq!(lines(&doc, 1), [LineSel { old: Some(10), new: None }]);
+		assert_eq!(lines(&doc, 1), [LineSel {
+			old:  Some(10),
+			new:  None,
+			text: Some("ten".to_owned()),
+		}]);
 	}
 
 	#[test]
@@ -218,6 +303,21 @@ mod tests {
 		                six\n seven\n eight\n nine\n-ten\n eleven\n";
 		assert_eq!(patch.text, expected);
 		assert_eq!(patch.changes, 2);
+	}
+
+	#[test]
+	fn a_line_picked_takes_the_one_it_replaces_along() {
+		let doc = doc(PATCH);
+		let three = row_of(&doc, Some(3), None).expect("the removed line");
+		assert_eq!(row_of(&doc, None, Some(3)), Some(three), "the line in its place");
+		let five = row_of(&doc, Some(5), Some(6)).expect("a context line");
+		let rows = BTreeSet::from([three, five]);
+		assert_eq!(numbers(&doc, &rows), [vec![3], vec![3, 6]]);
+		assert_eq!(picked_lines(&doc, &rows).len(), 1, "only a change is staged");
+		assert_eq!(quote(&doc, &rows), "@@ -3,1 +3,1 @@\n-three\n+THREE\n@@ -5,1 +6,1 @@\n five\n");
+		let more = row_of(&doc, None, Some(5)).expect("an added line");
+		assert_eq!(quote(&doc, &BTreeSet::from([more])), "@@ -4,0 +5,1 @@\n+more\n");
+		assert_eq!(row_of(&doc, None, Some(40)), None);
 	}
 
 	#[test]

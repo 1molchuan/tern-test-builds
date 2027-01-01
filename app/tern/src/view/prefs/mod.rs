@@ -70,7 +70,7 @@ pub(super) mod git;
 pub(crate) mod host;
 mod host_delegate;
 mod hosts;
-mod keyboard;
+pub(crate) mod keyboard;
 mod keywords;
 mod lenses;
 mod notebooks;

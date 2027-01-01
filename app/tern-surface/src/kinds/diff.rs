@@ -21,7 +21,9 @@
 //! while the numbers and markers stay. `jump` (`{change, n}`): scrolls
 //! change number `change` (a run of removed and added lines, 0-based) to the
 //! top of the diff's scroller, [`JUMP_CONTEXT`] rows above it in view, once
-//! per new `n`.
+//! per new `n`. `picked` (`{old?, new?}`, line numbers per side) draws those
+//! lines as picked, for a program that keeps a selection of the lines
+//! `actions.line` reports; a context line is picked by its new number.
 //!
 //! [`Env::split_diffs`]: crate::Env::split_diffs
 //!
@@ -62,7 +64,7 @@ use std::{
 };
 
 use serde_json::{Map, Value};
-use stencil_hash::HashMap;
+use stencil_hash::{HashMap, HashSet};
 use stencil_highlight::{Grammar, Spans};
 use stencil_i18n::tr;
 use stencil_term::{
@@ -562,6 +564,8 @@ struct DiffState {
 	rows:     Vec<(Line, NodeId)>,
 	/// The node's `actions.line`; `None`: lines are not clickable.
 	line_act: Option<String>,
+	/// The lines drawn as picked, by side and number.
+	picked:   [HashSet<usize>; 2],
 	/// The last `jump`'s `n`.
 	jump:     Option<f64>,
 	/// The change it goes to, until the rows are laid out.
@@ -832,6 +836,33 @@ impl DiffState {
 		}
 		self.rows = wanted().zip(els).collect();
 		self.window = window;
+		if self.picked.iter().any(|side| !side.is_empty()) {
+			self.mark_picked(ui);
+		}
+	}
+
+	/// Marks the mounted rows (split, the halves) of the lines picked.
+	fn mark_picked(&self, ui: &mut Document) {
+		let has = |side: usize, i: usize| self.picked[side].contains(&self.model.sides[side][i].num);
+		for &(line, row) in &self.rows {
+			match line {
+				Line::One(_, side, i) => ui.toggle_class(row, "pk", has(side, i)),
+				Line::Ctx(_, n) | Line::ReviewCtx(_, n) => ui.toggle_class(row, "pk", has(1, n)),
+				Line::Pair(change, old, new) => {
+					let new_on = new.is_some_and(|n| has(1, n));
+					let old_on = if change {
+						old.is_some_and(|o| has(0, o))
+					} else {
+						new_on
+					};
+					let halves = ui.children(row).to_vec();
+					for (half, on) in halves.into_iter().zip([old_on, new_on]) {
+						ui.toggle_class(half, "pk", on);
+					}
+				},
+				Line::Empty | Line::Sep(_) | Line::Header(_) => {},
+			}
+		}
 	}
 }
 
@@ -1388,9 +1419,25 @@ fn sync(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	// Auto keeps a diff still arriving unified (content.css): its lines so
 	// far cannot tell whether side by side will fit.
 	ui.toggle_class(root, "streaming", p.flag("stream"));
+	let picked = ["old", "new"].map(|side| {
+		let lines = p
+			.obj("picked")
+			.and_then(|picked| picked.get(side)?.as_array());
+		lines.map_or_default(|lines| {
+			lines
+				.iter()
+				.filter_map(|line| usize::try_from(line.as_u64()?).ok())
+				.collect::<HashSet<_>>()
+		})
+	});
+	let repick = s.picked != picked;
+	s.picked = picked;
 	// Auto needs the body's resolved style, not the previous row layout.
 	if let Some(split) = s.mode {
 		draw(ui, s, dom, split);
+	}
+	if repick {
+		s.mark_picked(ui);
 	}
 	// Follow the engine's wanted rows, their extents and the wrap width.
 	m.fit =

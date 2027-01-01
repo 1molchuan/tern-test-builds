@@ -1894,12 +1894,16 @@ impl Document {
 			Binding::Program(scope) => Some(scope.clone()),
 			_ => None,
 		};
+		let places = (self.styles.uses_position, self.styles.uses_siblings);
 		self.styles.remove_sheets(name);
 		let source = source.to_owned().into();
 		let clean = errors.is_empty();
 		add_parsed(&mut self.styles, name, source, sheet, origin, slot, file, binding, clean);
+		// The first selector to test an element's place needs every element's
+		// recorded.
 		if scoped_only
 			&& !new_layered
+			&& places == (self.styles.uses_position, self.styles.uses_siblings)
 			&& let Some(scope) = new_scope
 		{
 			self.style_dirty_scope(&scope);
@@ -2074,15 +2078,21 @@ impl Document {
 	}
 
 	/// Schedules a full re-match and recompute strictly below every
-	/// `[data-scope="<scope>"]` root after a confined program sheet changed.
+	/// `[data-scope="<scope>"]` root after a confined program sheet changed,
+	/// and below those that left the scope since the last restyle.
 	fn style_dirty_scope(&mut self, scope: &str) {
 		if self.styles.full {
 			return;
 		}
-		self.styles.container_sizes.get_mut().clear();
 		self.styles.selection_cache.clear();
 		self.styles.walk.forget_shared();
-		let roots: SmallVec<[NodeId; 4]> = self.scope_roots(scope).into();
+		let mut roots: SmallVec<[NodeId; 4]> = self.scope_roots(scope).into();
+		roots.extend(
+			self
+				.styles
+				.elements
+				.matched(&self.nodes, Atom::SCOPE, scope),
+		);
 		for root in roots {
 			self.nodes[root].style.cache.full_below = true;
 			self.mark_own_style(root);

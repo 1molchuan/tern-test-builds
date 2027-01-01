@@ -1821,6 +1821,13 @@
 	.sf-diff.sf-line-act .sf-dl:not(.nil) {
 		cursor: pointer;
 	}
+	/* `picked`: a neutral plate over the line's own tint, its number in ink */
+	.sf-dl.pk {
+		background-image: linear-gradient(var(--fill-3), var(--fill-3));
+		> .sf-dg {
+			color: var(--t1);
+		}
+	}
 	/* unwrapped (`wrap: false`): a line per row; each text box clips its line, and every row's text (both
 	   halves) shifts by the block's one sideways offset while the numbers and markers stay */
 	.sf-diff.nowrap .sf-dl {

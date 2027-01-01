@@ -1704,8 +1704,7 @@ fn quote_ask_aside_and_find_bring_a_peeked_chat_out() {
 	}
 }
 
-/// A chat in a tmux pane, drawn over its tmux client, has the same menu, and
-/// what it sends reaches the program in that tmux pane.
+/// A chat in a tmux pane, drawn over its tmux client, has the same menu.
 #[test]
 fn a_chat_in_a_tmux_pane_has_the_menu_too() {
 	let (mut chat, _) = Chat::in_tmux();
@@ -1719,8 +1718,12 @@ fn a_chat_in_a_tmux_pane_has_the_menu_too() {
 	chat.hold(at);
 	chat.tap(".ts-more");
 	assert_eq!(chat.count(".sf-hold"), 1);
+}
 
-	// Out of sight, it leaves no menu to take the next tap.
+/// A chat whose tmux pane goes out of sight leaves no menu to take the next
+/// tap.
+#[test]
+fn a_chat_leaving_sight_in_tmux_takes_its_menu_along() {
 	let (mut chat, _) = Chat::in_tmux();
 	let at = chat.word("r2", "merge");
 	chat.hold(at);
@@ -1732,7 +1735,11 @@ fn a_chat_in_a_tmux_pane_has_the_menu_too() {
 	app.render();
 	chat.run("wait 100");
 	assert_eq!((chat.selected(), chat.count(".ts-menu")), (String::new(), 0));
+}
 
+/// What the menu of a chat in a tmux pane sends reaches the program there.
+#[test]
+fn a_menu_over_tmux_sends_to_the_program_in_that_pane() {
 	for (item, gets) in [("Copy reply", "copy-answer"), ("Ask Aside", "/btw > merge")] {
 		let (mut chat, sent) = Chat::in_tmux();
 		let at = chat.word("r2", "merge");

@@ -265,13 +265,13 @@ fn tee_surface_frame(tee: &mut Tee, frame: &crate::surface::Frame) {
 /// can give its allocation to a mirror or a pending upload.
 pub(super) fn feed(screen: &mut Screen, mut bytes: Feed<'_>, tee: Option<&mut Tee>) {
 	let Some(tee) = tee else {
-		screen.feed(&bytes);
+		screen.feed_tee(bytes, None, None);
 		return;
 	};
 	tee.parsed += bytes.len();
 	if let Some(raw) = &mut tee.raw {
 		if tee.blobless.is_none() && tee.imageless.is_none() {
-			screen.feed(&bytes);
+			screen.feed_tee(&*bytes, None, None);
 			bytes.forward(raw);
 			return;
 		}

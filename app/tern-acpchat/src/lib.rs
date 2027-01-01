@@ -187,6 +187,11 @@ pub struct Launch {
 	/// How git runs for the Git page (`/git`): the user's executable,
 	/// identity and signing.
 	pub git:           stencil_git::GitConfig,
+	/// What the user adds to what an agent is told when it writes a commit
+	/// message (Settings › Git).
+	pub git_prompts:   stencil_git::ai::AiPrompts,
+	/// How the Git page's Pull takes the upstream in (Settings › Git).
+	pub git_pull:      stencil_git::model::PullMode,
 	/// Opens a repository in Tern's Git block (from the Git page); `None`
 	/// outside a daemon pane.
 	pub open_git:      Option<PathHook>,

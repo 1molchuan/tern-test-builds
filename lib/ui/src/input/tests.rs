@@ -3766,6 +3766,43 @@ fn a_drag_selection_follows_its_endpoints_when_paragraphs_trade_places() {
 	assert_eq!(selection_text(&app.ui), "rst\nsec");
 }
 
+/// A chip's text sits in a paragraph of its own inside the one around it: a
+/// range over both covers what each of its texts covers alone.
+#[test]
+fn a_range_covers_the_text_before_in_and_after_an_inline_block() {
+	let mut app = app();
+	let body = app.ui.body();
+	let p = el(&mut app, body, Tag::P);
+	let mut texts = vec![app.ui.append_text(p, "one ")];
+	for word in ["two", "three"] {
+		let chip = el(&mut app, p, Tag::Span);
+		app.ui.set_style(chip, "display:inline-block");
+		texts.push(app.ui.append_text(chip, word));
+		let bold = el(&mut app, p, Tag::B);
+		texts.push(app.ui.append_text(bold, " and "));
+	}
+	let below = el(&mut app, body, Tag::P);
+	texts.push(app.ui.append_text(below, "below"));
+	app.ui.update(0.0);
+	let ends = |app: &App, text: NodeId| {
+		[0, app.ui.text_content(text).len()].map(|at| TextPos::new(&app.ui, text, at))
+	};
+	let covered = |rects: &[crate::gfx::Rect]| rects.iter().map(|r| r.w).sum::<f32>();
+	let each: f32 = texts
+		.iter()
+		.map(|&text| {
+			let [from, to] = ends(&app, text);
+			covered(&app.ui.text_rects(from, to))
+		})
+		.sum();
+	let [from, _] = ends(&app, texts[0]);
+	let [_, to] = ends(&app, texts[texts.len() - 1]);
+	let whole = app.ui.text_rects(from, to);
+	assert!((covered(&whole) - each).abs() < 0.5, "{whole:?} covers {each}");
+	app.ui.select_text(from, to);
+	assert!((covered(&selection_rects(&app.ui)) - each).abs() < 0.5);
+}
+
 #[test]
 fn detaching_an_endpoint_clears_the_selection_even_if_the_subtree_returns() {
 	let (mut app, first, second) = paragraphs_app();

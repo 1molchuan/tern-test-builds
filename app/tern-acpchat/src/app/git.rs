@@ -6,7 +6,11 @@
 //! reads the repository again every [`REFRESH`], so what the agent does
 //! meanwhile shows. The chat goes on under it.
 
+mod ask;
+mod remote;
+
 use std::{
+	collections::BTreeSet,
 	path::PathBuf,
 	sync::Arc,
 	time::{Duration, Instant},
@@ -14,7 +18,7 @@ use std::{
 
 use stencil_git::{
 	ai::{self, AiReply, AiTask},
-	model::{Change, DiffDoc, DiffRequest},
+	model::{Change, DiffDoc, DiffRequest, Oid, RefVisibility},
 	notes::{Level, Notes},
 	ops::Op,
 	repo::{AiState, OpenMode, Quiet, RepoSession},
@@ -23,6 +27,7 @@ use stencil_hash::HashSet;
 use stencil_i18n::tr;
 use tern_sdk::{Key, Surface, SurfaceOptions, View as Sheet, wire};
 
+use self::remote::{SignIn, Watch};
 use super::{
 	App, Ui,
 	errand::{Ask, What},
@@ -30,11 +35,12 @@ use super::{
 use crate::{
 	composer::Composer,
 	history::History,
+	secrets::detect,
 	store,
 	view::git::{
-		self as view, Act, Action, Field, Focus, Look, Tone, View,
+		self as view, Act, Action, Field, Focus, Look, Tab, Tone, View,
 		patch::{self, Patch},
-		rows::{Area, File, Lists, Row},
+		rows::{self, Area, File, Lists, Row},
 	},
 };
 
@@ -46,6 +52,9 @@ const STATUS_STAY: Duration = Duration::from_secs(6);
 
 /// Where the page's look is kept, in the chats' state directory.
 const LOOK: &str = "git-page.json";
+
+/// How many commits are listed at first, and how many more at a time.
+const COMMITS: usize = 50;
 
 /// The change to go to once a file's diff is read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +70,10 @@ enum Doomed {
 	Row(Row),
 	/// A hunk of the file shown.
 	Hunk(usize),
+	/// The lines picked.
+	Lines,
+	/// Nothing: the agent's peace, by a pull under its work.
+	Pull,
 }
 
 /// A line about what happened.
@@ -81,41 +94,59 @@ struct Drawn {
 
 /// The Git page.
 pub(super) struct GitPage {
-	pub(super) repo:  RepoSession,
-	notes:            Notes,
+	pub(super) repo:     RepoSession,
+	notes:               Notes,
 	/// The page's surface, once drawn.
-	page:             Option<Surface>,
+	page:                Option<Surface>,
 	/// The field holding the caret, as last sent.
-	caret:            Option<String>,
+	caret:               Option<String>,
 	/// It changed since it was drawn.
-	dirty:            bool,
+	dirty:               bool,
 	/// The agent waited on the user when it was drawn.
-	waiting:          bool,
+	waiting:             bool,
 	/// The [`RepoSession::version`] the lists are of.
-	seen:             u64,
-	pub(super) lists: Lists,
-	folded:           HashSet<Row>,
+	seen:                u64,
+	pub(super) lists:    Lists,
+	folded:              HashSet<Row>,
 	/// The selected row.
-	at:               Row,
+	at:                  Row,
 	/// The file shown: the last one selected.
-	pub(super) shown: Option<Row>,
-	pub(super) focus: Focus,
-	look:             Look,
-	drawn:            Option<Drawn>,
+	pub(super) shown:    Option<Row>,
+	pub(super) focus:    Focus,
+	look:                Look,
+	drawn:               Option<Drawn>,
 	/// The change, or in the hunks view the hunk, last gone to.
-	change:           Option<usize>,
-	jumps:            u64,
-	land:             Option<Land>,
+	change:              Option<usize>,
+	jumps:               u64,
+	land:                Option<Land>,
 	/// The hunk to bring into view with the next drawing.
-	reveal:           Option<usize>,
-	doomed:           Option<Doomed>,
-	status:           Option<Status>,
-	summary:          Composer,
-	body:             Composer,
+	reveal:              Option<usize>,
+	doomed:              Option<Doomed>,
+	status:              Option<Status>,
+	summary:             Composer,
+	body:                Composer,
 	/// The [`stencil_git::repo::Composer::stamp`] the fields are of.
-	stamp:            u64,
-	help:             bool,
-	refreshed:        Instant,
+	stamp:               u64,
+	help:                bool,
+	refreshed:           Instant,
+	pub(super) tab:      Tab,
+	/// The commit picked; the last one while none is.
+	commit:              Option<Oid>,
+	/// Where the branch's commits are in the graph, newest first.
+	pub(super) past:     Vec<usize>,
+	/// How many of them are listed.
+	listed:              usize,
+	/// The rows of the diff picked.
+	pub(super) picked:   BTreeSet<usize>,
+	/// The last one picked by itself.
+	anchor:              Option<usize>,
+	/// The field for the agent is open without any line picked.
+	asking:              bool,
+	ask:                 Composer,
+	watch:               Option<Watch>,
+	pub(super) sign_in:  Option<SignIn>,
+	/// The push the remote rejected: it has commits of its own.
+	pub(super) rejected: Option<Op>,
 }
 
 impl GitPage {
@@ -149,7 +180,114 @@ impl GitPage {
 			body: field(),
 			help: false,
 			refreshed: Instant::now(),
+			tab: Tab::Changes,
+			commit: None,
+			past: Vec::new(),
+			listed: COMMITS,
+			picked: BTreeSet::new(),
+			anchor: None,
+			asking: false,
+			ask: field(),
+			watch: None,
+			sign_in: None,
+			rejected: None,
 		}
+	}
+
+	/// The page as it opens again: what was written and can be undone stays.
+	fn rested(mut self: Box<Self>) -> Box<Self> {
+		self.page = None;
+		self.caret = None;
+		self.status = None;
+		self.help = false;
+		self.unpick();
+		self.turn_to(Tab::Changes);
+		self.focus = match &self.sign_in {
+			Some(_) => Focus::Field(Field::Secret),
+			None => Focus::Changes,
+		};
+		self.refreshed = Instant::now();
+		self.repo.refresh();
+		self
+	}
+
+	/// The commit shown: the one picked among the commits, else the last one
+	/// there or while the working tree is clean.
+	fn viewed(&self) -> Option<Oid> {
+		let head = self.repo.snap.head.oid().map(|id| id.to_owned());
+		match self.tab {
+			Tab::Commits => self.commit.clone().or(head),
+			Tab::Changes if self.repo.snap.working.is_dirty() => None,
+			Tab::Changes => head,
+		}
+	}
+
+	/// Shows the changes or the commits.
+	fn turn_to(&mut self, tab: Tab) {
+		if self.tab != tab {
+			self.tab = tab;
+			self.focus = match tab {
+				Tab::Changes => Focus::Changes,
+				Tab::Commits => Focus::Commits,
+			};
+			self.afresh();
+		}
+	}
+
+	/// Shows `commit`.
+	fn pick_commit(&mut self, commit: Oid) {
+		self.focus = Focus::Commits;
+		if self.viewed().as_ref() != Some(&commit) {
+			self.commit = Some(commit);
+			self.afresh();
+		}
+	}
+
+	/// Shows the tab the commit form is on; whether the form was in sight.
+	fn show_form(&mut self) -> bool {
+		let there = self.tab == Tab::Changes && self.sign_in.is_none();
+		self.turn_to(Tab::Changes);
+		there
+	}
+
+	/// Starts at the first file of what is shown now.
+	fn afresh(&mut self) {
+		self.at = Row::Head(match self.tab {
+			Tab::Changes => Area::Unstaged,
+			Tab::Commits => Area::Commit,
+		});
+		self.shown = None;
+		self.unpick();
+		self.settle();
+	}
+
+	/// Goes `by` commits on in the list.
+	fn walk_commits(&mut self, by: isize) {
+		let commits = &self.repo.snap.commits;
+		let viewed = self.viewed();
+		let at = self
+			.past
+			.iter()
+			.position(|&at| Some(&commits[at].id) == viewed.as_ref())
+			.unwrap_or(0);
+		let last = self.past.len().saturating_sub(1);
+		let to = at.saturating_add_signed(by).min(last);
+		if to >= self.listed {
+			self.list_more();
+		}
+		if let Some(&at) = self.past.get(to) {
+			let commit = self.repo.snap.commits[at].id.clone();
+			self.pick_commit(commit);
+		}
+	}
+
+	/// Lists older commits.
+	fn list_more(&mut self) {
+		self.listed = self.listed.saturating_add(COMMITS);
+		if self.listed > self.past.len() {
+			self.repo.load_more();
+		}
+		self.dirty = true;
 	}
 
 	/// The file shown.
@@ -187,7 +325,9 @@ impl GitPage {
 	/// Takes what the repository's worker did; the patch to have a message
 	/// written for, when one was asked for.
 	fn poll(&mut self) -> Option<String> {
+		self.hand_over();
 		let patches = self.repo.poll(&mut self.notes, Quiet::default());
+		self.follow_up();
 		for note in self.notes.take_fresh() {
 			let tone = match note.level {
 				Level::Success => Tone::Success,
@@ -212,6 +352,17 @@ impl GitPage {
 		patches.into_iter().last().map(|patch| patch.text)
 	}
 
+	/// Tells the repository what the commit form says: it fills an empty one in
+	/// by itself (a merge's message, the last commit's to amend).
+	fn hand_over(&mut self) {
+		if self.repo.composer.summary != self.summary.text {
+			self.repo.set_summary(&self.summary.text);
+		}
+		if self.repo.composer.body != self.body.text {
+			self.repo.set_body(&self.body.text);
+		}
+	}
+
 	/// Follows the repository: its lists, the row selected, the file shown
 	/// and the commit form.
 	fn settle(&mut self) {
@@ -222,17 +373,27 @@ impl GitPage {
 			self.body.set(self.repo.composer.body.clone(), None);
 		}
 		if self.repo.ready {
-			let head = self.repo.snap.head.oid().map(|id| id.to_owned());
-			let commit = self.repo.sel.commit().map(str::to_owned);
-			if self.repo.snap.working.is_dirty() {
-				if commit.is_some() {
-					self.repo.select_wip();
-				}
-			} else if let Some(head) = head.filter(|head| commit.as_ref() != Some(head)) {
-				self.repo.select_commit(&head, false, false);
+			if self.tab == Tab::Commits {
+				self.past = rows::history(&self.repo.snap);
+				let commits = &self.repo.snap.commits;
+				// One amended or undone is the branch's no more.
+				self
+					.commit
+					.take_if(|commit| !self.past.iter().any(|&at| commits[at].id == *commit));
+			}
+			let selected = self.repo.sel.commit().map(str::to_owned);
+			match self.viewed() {
+				Some(commit) if selected.as_ref() != Some(&commit) => {
+					self.repo.select_commit(&commit, false, false);
+				},
+				None if selected.is_some() => self.repo.select_wip(),
+				_ => {},
 			}
 			self.relist();
 			self.show();
+			if self.focus == Focus::Field(Field::Ask) && self.file().is_none() {
+				self.focus = Focus::Changes;
+			}
 		}
 		self.draw_patch();
 		self.seen = self.repo.version;
@@ -241,7 +402,7 @@ impl GitPage {
 	/// Takes the lists again, keeping a row that is gone near its place.
 	fn relist(&mut self) {
 		let was = self.lists.position(&self.at);
-		self.lists = Lists::of(&self.repo, self.look.tree, &self.folded);
+		self.lists = Lists::of(&self.repo, self.viewed().as_ref(), self.look.tree, &self.folded);
 		if self.lists.position(&self.at).is_none()
 			// Nothing was selected yet: the first file, not its head.
 			|| self.shown.is_none() && matches!(self.at, Row::Head(_)) && self.focus == Focus::Changes
@@ -280,8 +441,7 @@ impl GitPage {
 		let Some(file) = self.lists.file(&row) else {
 			return;
 		};
-		let head = self.repo.snap.head.oid().map_or_default(|id| id.to_owned());
-		let scope = file.area.scope(&head);
+		let scope = file.area.scope(&self.viewed().unwrap_or_default());
 		let request = DiffRequest {
 			path: file.path.clone(),
 			old_path: file.old_path.clone(),
@@ -294,7 +454,7 @@ impl GitPage {
 		if self.shown.as_ref() != Some(&row) {
 			self.shown = Some(row);
 			self.change = None;
-			self.doomed = None;
+			self.pass_on();
 			self.land.get_or_insert(Land::First);
 		}
 		if !same {
@@ -323,6 +483,15 @@ impl GitPage {
 			.filter(|_| file)
 			.and_then(|open| open.whole.as_ref()?.as_ref().ok());
 		let read = whole.is_some();
+		if fresh {
+			if let Some(drawn) = &self.drawn {
+				self.picked = patch::carry(&drawn.doc, &doc, &self.picked);
+			} else {
+				self.picked.clear();
+			}
+			self.anchor = None;
+			self.doomed.take_if(|doomed| *doomed == Doomed::Lines);
+		}
 		if fresh || self.drawn.as_ref().is_some_and(|drawn| drawn.whole != read) {
 			let patch = match whole {
 				Some(whole) => patch::whole(&doc, &whole.text.to_string()),
@@ -479,7 +648,8 @@ impl GitPage {
 	fn discard(&mut self, what: Doomed) {
 		let area = match &what {
 			Doomed::Row(row) => Some(row.area()),
-			Doomed::Hunk(_) => self.file().map(|file| file.area),
+			Doomed::Hunk(_) | Doomed::Lines => self.file().map(|file| file.area),
+			Doomed::Pull => None,
 		};
 		match area {
 			Some(Area::Unstaged) => {},
@@ -521,6 +691,18 @@ impl GitPage {
 				}
 				self.say(Tone::Warning, tr!("git.discard_hunk_again"));
 			},
+			Doomed::Lines => {
+				let Some((file, doc)) = self.picked_changes() else {
+					return;
+				};
+				let (path, lines) = (file.path.clone(), patch::picked_lines(doc, &self.picked));
+				if sure {
+					self.picked.clear();
+					return self.run(Op::DiscardLines { path, lines });
+				}
+				self.say(Tone::Warning, tr!("git.discard_lines_again"));
+			},
+			Doomed::Pull => return,
 		}
 		self.doomed = Some(what);
 	}
@@ -543,34 +725,26 @@ impl GitPage {
 		self.draw_patch();
 	}
 
-	const fn field(&mut self, field: Field) -> &mut Composer {
+	/// The text of `field`; `None` for one that is not there.
+	pub(super) fn field(&mut self, field: Field) -> Option<&mut Composer> {
 		match field {
-			Field::Summary => &mut self.summary,
-			Field::Body => &mut self.body,
-		}
-	}
-
-	/// Commits what the form says.
-	fn commit(&mut self) {
-		self.repo.set_summary(&self.summary.text);
-		self.repo.set_body(&self.body.text);
-		if self.repo.can_commit() {
-			self.focus = Focus::Changes;
-			self.repo.commit(false, &mut self.notes);
-		} else {
-			self.say(Tone::Muted, tr!("git.stage_first"));
+			Field::Summary => Some(&mut self.summary),
+			Field::Body => Some(&mut self.body),
+			Field::Ask => Some(&mut self.ask),
+			Field::Username => self.sign_in.as_mut().map(|sign_in| &mut sign_in.username),
+			Field::Secret => self.sign_in.as_mut().map(|sign_in| &mut sign_in.secret),
 		}
 	}
 
 	/// Draws the page; `false` once Tern closed it.
-	fn draw(&mut self, ui: &mut Ui, title: &str, blocks: bool, writing: bool) -> bool {
+	fn draw(&mut self, ui: &mut Ui, agent: &str, blocks: bool, writing: bool) -> bool {
 		let page = match self.page {
 			Some(page) if ui.tern.is_open(page) => page,
 			Some(_) => return false,
 			None => {
 				let options = SurfaceOptions::screen()
 					.role("omp.session")
-					.title(title)
+					.title(agent)
 					.keep(false);
 				match ui.tern.open(options) {
 					Ok(page) => *self.page.insert(page),
@@ -583,7 +757,34 @@ impl GitPage {
 		};
 		self.dirty = false;
 		let caps = ui.tern.caps();
+		let picks = view::Picks {
+			rows: &self.picked,
+			changes: self.picked_changes().is_some(),
+			doomed: self.doomed == Some(Doomed::Lines),
+			asking: self.asking,
+			ask: &self.ask,
+			agent,
+		};
+		let commit = self.viewed();
+		let remote = view::Remote {
+			branch:   self.branch(),
+			busy:     self.watch.as_ref().map(|watch| watch.busy.as_str()),
+			sure:     self.doomed == Some(Doomed::Pull),
+			sign_in:  self.sign_in.as_ref().map(|sign_in| view::SignIn {
+				kind:     &sign_in.prompt.kind,
+				detail:   &sign_in.prompt.detail,
+				username: sign_in.names().then_some(&sign_in.username),
+				secret:   &sign_in.secret,
+			}),
+			rejected: self.rejected.is_some(),
+		};
 		let shown = view::Page {
+			tab: self.tab,
+			commit: commit.as_ref(),
+			past: &self.past[..self.past.len().min(self.listed)],
+			more: self.past.len() > self.listed || self.repo.can_load_more(),
+			picks,
+			remote,
 			narrow: caps.cols < view::NARROW,
 			media: caps.has_kind("media"),
 			blocks,
@@ -669,9 +870,15 @@ impl App {
 			Err(why) => return self.hint(why),
 		};
 		self.close_git(ui);
-		let repo = RepoSession::open(root, config, None, &self.tsp.waker);
-		let look = store::read(&self.look_file());
-		self.screen.git = Some(Box::new(GitPage::new(repo, look)));
+		let rested = self.screen.git_rest.take_if(|page| page.repo.root == root);
+		self.screen.git = Some(rested.map_or_else(
+			|| {
+				let visible = RefVisibility::default();
+				let repo = RepoSession::open(root, config, None, &self.tsp.waker, visible);
+				Box::new(GitPage::new(repo, store::read(&self.look_file())))
+			},
+			GitPage::rested,
+		));
 		self.screen.dirty = true;
 	}
 
@@ -696,18 +903,21 @@ impl App {
 		}
 	}
 
-	/// Closes the page.
+	/// Closes the page, keeping it at hand: what it started goes on, and a
+	/// message begun and what can be undone are there when it opens again.
 	pub(super) fn close_git(&mut self, ui: &mut Ui) {
-		let Some(page) = self.screen.git.take() else {
+		let Some(mut page) = self.screen.git.take() else {
 			return;
 		};
+		page.repo.dismiss_ai();
 		// The message being written has nowhere to go.
 		self.errand_drop(What::Commit);
-		if let Some(page) = page.page.filter(|&page| ui.tern.is_open(page))
+		if let Some(page) = page.page.take().filter(|&page| ui.tern.is_open(page))
 			&& let Err(err) = ui.tern.close_surface(page, false)
 		{
 			tracing::warn!(%err, "closing the Git page failed");
 		}
+		self.screen.git_rest = Some(page);
 		// The caret goes back to the composer.
 		ui.focus = None;
 		self.screen.dirty = true;
@@ -715,6 +925,17 @@ impl App {
 
 	/// Takes what the page's repository did since.
 	pub(super) fn poll_git(&mut self) {
+		if let Some(page) = self.screen.git_rest.as_mut().filter(|page| page.busy()) {
+			page.status = None;
+			page.poll();
+			let said = page.status.take().map(|status| status.text);
+			let needs = page.sign_in.is_some() || page.rejected.is_some();
+			if let Some(said) = said.filter(|_| !needs) {
+				self.hint(said);
+			} else if needs {
+				self.hint(tr!("git.needs_you"));
+			}
+		}
 		let waiting = self.requests.blocker().is_some();
 		let Some(page) = &mut self.screen.git else {
 			return;
@@ -767,13 +988,14 @@ impl App {
 	/// Has the agent write a message for the staged changes `patch`, in a
 	/// session of its own.
 	fn write_message(&mut self, patch: String) {
-		let (system, question) = ai::prompt(&AiTask::Compose { patch });
+		let task = AiTask::Compose { patch };
+		let (system, question) = ai::prompt_with(&task, &self.launch.git_prompts);
 		let asked = self.errand(What::Commit, Ask {
 			// Not every agent takes instructions of the chat's.
 			question: format!("{}{system}\n\n{question}", crate::model::OURS),
-			system,
-			model: Vec::new(),
-			capped: false,
+			system:   system.into(),
+			model:    Vec::new(),
+			capped:   false,
 		});
 		if !asked {
 			let why = tr!("git.no_agent", agent = self.name());
@@ -798,11 +1020,13 @@ impl App {
 				if let Some(page) = &mut self.screen.git {
 					page.repo.ai_result(AiState::Message { summary, body });
 					page.settle();
-					page.focus = Focus::Field(Field::Summary);
+					if !matches!(page.focus, Focus::Field(_)) {
+						page.focus = Focus::Field(Field::Summary);
+					}
 					self.screen.dirty = true;
 				}
 			},
-			Ok(AiReply::Explanation(_)) => {},
+			Ok(AiReply::Explanation(_) | AiReply::ConflictResolutions(_)) => {},
 			Err(why) => self.message_failed(&why.to_string()),
 		}
 	}
@@ -816,33 +1040,44 @@ impl App {
 		}
 	}
 
-	/// Commits, or has the message written while there is none.
-	fn submit_git(&mut self) {
+	/// Commits (and pushes, when `push`), or has the message written while
+	/// there is none.
+	fn submit_git(&mut self, push: bool) {
 		let writing = self.writes_message();
 		let Some(page) = self.screen.git.as_mut().filter(|_| !writing) else {
 			return;
 		};
+		// Not what isn't in sight.
+		if !page.show_form() {
+			return;
+		}
 		if page.summary.text.trim().is_empty() {
 			page.repo.ask_ai_compose(&mut page.notes);
 			page.dirty = true;
 		} else {
-			page.commit();
+			page.commit(push);
 		}
 	}
 
 	/// Text pasted while the page is open.
 	pub(super) fn paste_git(&mut self, text: &str) {
+		let guards = self.secrets.guards();
 		if let Some(page) = &mut self.screen.git
 			&& let Focus::Field(field) = page.focus
 		{
-			let text = if field == Field::Summary {
-				text.split_whitespace().collect::<Vec<_>>().join(" ")
-			} else {
-				text.to_owned()
+			let text = match field {
+				Field::Body => text.to_owned(),
+				Field::Username | Field::Secret => text.trim().to_owned(),
+				Field::Summary | Field::Ask => text.split_whitespace().collect::<Vec<_>>().join(" "),
 			};
-			let composer = page.field(field);
-			let at = composer.cursor;
-			composer.splice(at, at, &text);
+			// The chat asks about one first, and has the sheet for it.
+			if field == Field::Ask && guards && !detect::find(&text).is_empty() {
+				return page.say(Tone::Warning, tr!("git.secret_in_chat"));
+			}
+			if let Some(composer) = page.field(field) {
+				let at = composer.cursor;
+				composer.splice(at, at, &text);
+			}
 			page.dirty = true;
 		}
 	}
@@ -874,13 +1109,25 @@ impl App {
 					self.relook(|page| page.set_view(view));
 				}
 			},
-			Action::Style(id) => self.relook(|page| {
-				page.look.tree = id == "tree";
-				page.settle();
-			}),
+			Action::Focus(Field::Ask) => page.ask(),
 			Action::Focus(field) => page.focus = Focus::Field(field),
-			Action::Edit(field, edit) => page.field(field).edit(&edit),
-			Action::Undo(field) => page.field(field).undo(),
+			Action::Edit(field, edit) => {
+				if let Some(field) = page.field(field) {
+					field.edit(&edit);
+				}
+			},
+			Action::Undo(field) => {
+				if let Some(field) = page.field(field) {
+					field.undo();
+				}
+			},
+			Action::Tab(tab) => page.turn_to(tab),
+			Action::Commit(id) => page.pick_commit(id),
+			Action::Files(id) => {
+				page.pick_commit(id);
+				page.focus = Focus::Changes;
+			},
+			Action::Line(hit) => page.pick_line(hit),
 		}
 	}
 
@@ -924,10 +1171,31 @@ impl App {
 				page.discard(Doomed::Hunk(at));
 			},
 			Act::Amend => {
+				page.show_form();
+				page.hand_over();
 				page.repo.toggle_amend();
 				page.settle();
 			},
-			Act::Commit => self.submit_git(),
+			Act::Commit => self.submit_git(false),
+			Act::CommitPush => self.submit_git(true),
+			Act::Tree => self.relook(|page| {
+				page.look.tree = !page.look.tree;
+				page.settle();
+			}),
+			Act::Undo => page.travel(false),
+			Act::Redo => page.travel(true),
+			Act::Pull => self.pull_git(),
+			Act::Push => page.push(),
+			Act::Fetch => page.fetch(),
+			Act::MoreCommits => page.list_more(),
+			Act::Ask => page.ask(),
+			Act::Send => self.ask_agent(ui),
+			Act::StagePicked => page.stage_picked(),
+			Act::DiscardPicked => page.discard_picked(),
+			Act::Unpick => page.unpick(),
+			Act::SignIn => page.enter_sign_in(Field::Secret),
+			Act::RefuseSignIn => page.refuse_sign_in(),
+			Act::LeaveRejected => page.rejected = None,
 		}
 	}
 
@@ -954,23 +1222,37 @@ impl App {
 			}
 			return;
 		}
+		if let Focus::Field(field @ (Field::Ask | Field::Username | Field::Secret)) = page.focus {
+			return self.git_field_key(ui, field, key);
+		}
 		if key.is("ctrl+enter") || key.is("meta+enter") {
-			return self.submit_git();
+			return self.submit_git(false);
+		}
+		if key.is("ctrl+shift+enter") || key.is("meta+shift+enter") {
+			return self.submit_git(true);
 		}
 		if let Focus::Field(field) = page.focus {
-			return self.git_field_key(field, key);
+			return self.git_field_key(ui, field, key);
 		}
 		let act = match key.name.as_str() {
 			_ if key.is("alt+down") => Act::Next,
 			_ if key.is("alt+up") => Act::Previous,
 			"tab" => {
-				page.focus = if page.focus == Focus::Diff {
-					Focus::Changes
-				} else {
-					Focus::Diff
+				page.focus = match page.focus {
+					Focus::Diff if page.tab == Tab::Commits => Focus::Commits,
+					Focus::Commits | Focus::Diff => Focus::Changes,
+					Focus::Changes | Focus::Field(_) => Focus::Diff,
 				};
 				return;
 			},
+			_ if key.is("ctrl+z") || key.is("meta+z") => Act::Undo,
+			_ if ["ctrl+shift+z", "meta+shift+z", "ctrl+y"]
+				.iter()
+				.any(|k| key.is(k)) =>
+			{
+				Act::Redo
+			},
+			_ if key.is("escape") && !page.picked.is_empty() => Act::Unpick,
 			_ if key.is("escape") || key.is("q") => Act::Close,
 			_ => match key.typed() {
 				Some("]") => return page.step_file(true, Land::First),
@@ -982,16 +1264,24 @@ impl App {
 				Some("a") => Act::Amend,
 				Some("c") => {
 					// A clean tree has no form, unless to amend.
-					if page.repo.snap.working.is_dirty() {
+					page.show_form();
+					if page.repo.snap.working.is_dirty() && page.sign_in.is_none() {
 						page.focus = Focus::Field(Field::Summary);
 					}
 					return;
 				},
 				Some("v") => return self.relook(|page| page.set_view(page.look.view.next())),
-				Some("t") => {
-					return self.relook(|page| {
-						page.look.tree = !page.look.tree;
-						page.settle();
+				Some("t") => Act::Tree,
+				Some("z") => Act::Undo,
+				Some("Z") => Act::Redo,
+				Some("p") => Act::Pull,
+				Some("P") => Act::Push,
+				Some("f") => Act::Fetch,
+				Some("m") => Act::Ask,
+				Some("y") => {
+					return page.turn_to(match page.tab {
+						Tab::Changes => Tab::Commits,
+						Tab::Commits => Tab::Changes,
 					});
 				},
 				Some("r") => {
@@ -1003,6 +1293,7 @@ impl App {
 					return self.relook(|page| page.set_view(View::ALL[at]));
 				},
 				_ if page.focus == Focus::Diff => return page.diff_key(ui, key),
+				_ if page.focus == Focus::Commits => return page.commits_key(key),
 				_ => return page.changes_key(key),
 			},
 		};
@@ -1010,32 +1301,60 @@ impl App {
 	}
 
 	/// A key in `field` of the commit form.
-	fn git_field_key(&mut self, field: Field, key: &Key) {
+	fn git_field_key(&mut self, ui: &mut Ui, field: Field, key: &Key) {
 		let Some(page) = &mut self.screen.git else {
 			return;
 		};
 		if key.is("escape") {
-			page.focus = Focus::Changes;
+			match field {
+				Field::Summary | Field::Body => page.focus = Focus::Changes,
+				// The lines stay picked, what was written too.
+				Field::Ask => {
+					page.asking = false;
+					page.focus = Focus::Diff;
+				},
+				Field::Username | Field::Secret => page.refuse_sign_in(),
+			}
 		} else if key.is("tab") || key.is("shift+tab") {
 			page.focus = match field {
 				Field::Summary => Focus::Field(Field::Body),
 				Field::Body => Focus::Field(Field::Summary),
+				Field::Ask => Focus::Diff,
+				Field::Secret if page.sign_in.as_ref().is_some_and(SignIn::names) => {
+					Focus::Field(Field::Username)
+				},
+				Field::Username | Field::Secret => Focus::Field(Field::Secret),
 			};
 		} else if key.name == "paste" {
 			let text = key.text.clone().unwrap_or_default();
 			self.paste_git(&text);
 		} else if key.name == "enter" {
 			match field {
-				Field::Summary => self.submit_git(),
+				Field::Summary => self.submit_git(false),
 				Field::Body => page.body.insert("\n"),
+				Field::Ask => self.ask_agent(ui),
+				Field::Username | Field::Secret => page.enter_sign_in(field),
 			}
-		} else {
-			page.field(field).key(key);
+		} else if let Some(composer) = page.field(field) {
+			composer.key(key);
 		}
 	}
 }
 
 impl GitPage {
+	/// A key while the commits hold them.
+	fn commits_key(&mut self, key: &Key) {
+		match key.name.as_str() {
+			"up" | "k" => self.walk_commits(-1),
+			"down" | "j" => self.walk_commits(1),
+			"pageup" => self.walk_commits(-10),
+			"pagedown" => self.walk_commits(10),
+			"home" => self.walk_commits(isize::MIN),
+			"enter" | "right" | "l" => self.focus = Focus::Changes,
+			_ => {},
+		}
+	}
+
 	/// A key while the changes hold them.
 	fn changes_key(&mut self, key: &Key) {
 		let row = self.at.clone();
@@ -1091,6 +1410,8 @@ impl GitPage {
 			"g" if key.shift || key.typed() == Some("G") => wire::ScrollBy::End,
 			"g" => wire::ScrollBy::Start,
 			"enter" => return self.step(true),
+			"space" | "s" | "u" if self.picked_changes().is_some() => return self.stage_picked(),
+			"x" if self.picked_changes().is_some() => return self.discard_picked(),
 			"space" | "s" | "u" => {
 				match (self.hunk(), self.shown.clone()) {
 					(Some(at), _) => self.stage_hunk(at),

@@ -783,15 +783,17 @@ struct RelaxedSet {
 }
 
 impl RelaxedSet {
-	/// Adds `relaxed` (once).
-	fn insert(&mut self, relaxed: Relaxed) {
+	/// Adds `relaxed` (once); whether it is new.
+	fn insert(&mut self, relaxed: Relaxed) -> bool {
 		let list = match relaxed.classes.first() {
 			Some(&class) => self.by_class.entry(class).or_default(),
 			None => &mut self.rest,
 		};
-		if !list.contains(&relaxed) {
+		let new = !list.contains(&relaxed);
+		if new {
 			list.push(relaxed);
 		}
+		new
 	}
 
 	/// Whether no compounds are stored.
@@ -1958,6 +1960,19 @@ pub(super) struct AncestorDeps {
 	/// The compounds that test each flag on a sibling. A hovered pane is
 	/// not a different sibling just because `.cy-pill:hover + …` exists.
 	sibling_state_tests:    [RelaxedSet; STATES.len()],
+	/// What selectors began to test since the last walk.
+	pub grown:              Grown,
+}
+
+/// Features no selector tested at the last walk but one does now: a change
+/// of them before left the elements unmarked, with what they last matched
+/// with out of date ([`super::catch_up`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Grown {
+	/// On any compound.
+	pub any:      bool,
+	/// On an element's siblings.
+	pub siblings: bool,
 }
 
 impl AncestorDeps {
@@ -2757,7 +2772,7 @@ impl CompiledSelector {
 		for (_, compiled) in &self.parts {
 			compiled.record_names(compiled, deps);
 			compiled.each_state(&Relaxed::default(), &mut |i, source| {
-				deps.state_compounds[i].insert(source);
+				deps.grown.any |= deps.state_compounds[i].insert(source);
 			});
 		}
 		let scope = if self.parts.iter().any(|(_, c)| c.has_context_pseudo()) {
@@ -3386,19 +3401,23 @@ impl CompiledCompound {
 	/// Context compounds, relative arguments and `of S` filters may test a
 	/// different element and must not require anything of the outer host.
 	fn record_names(&self, host: &Self, deps: &mut AncestorDeps) {
-		deps.classes.extend(self.classes.iter().copied());
+		for &class in &self.classes {
+			deps.grown.any |= deps.classes.insert(class);
+		}
 		let id = self.id.is_some().then_some(Atom::ID);
 		for name in self.attrs.iter().map(|(name, _)| *name).chain(id) {
 			let guards = deps
 				.selector_attrs
 				.entry(name)
 				.or_insert_with(|| Some(SmallVec::new()));
+			let before = guards.as_ref().map(SmallVec::len);
 			if let Some(keys) = guards
 				&& !host.buckets(keys, Some(name))
 				&& (std::ptr::eq(host, self) || !self.buckets(keys, Some(name)))
 			{
 				*guards = None;
 			}
+			deps.grown.any |= guards.as_ref().map(SmallVec::len) != before;
 		}
 		for pseudo in &self.pseudo {
 			match pseudo {
@@ -3439,7 +3458,7 @@ impl CompiledCompound {
 						&& let Some(parent) = parent
 					{
 						parent.each_alternative(&Relaxed::default().with(parent), |p| {
-							tests.parents.insert(p)
+							tests.parents.insert(p);
 						});
 					} else {
 						tests.subjects.insert(source);
@@ -3576,19 +3595,19 @@ impl CompiledCompound {
 	fn record_sibling(&self, deps: &mut AncestorDeps) {
 		self.each_state(&Relaxed::default(), &mut |i, source| {
 			deps.sibling_states.set(STATES[i], true);
-			deps.sibling_state_tests[i].insert(source);
+			deps.grown.siblings |= deps.sibling_state_tests[i].insert(source);
 		});
 		self.record_sibling_names(deps);
 	}
 
 	/// Adds every class and attribute tested here to the sibling signature.
 	fn record_sibling_names(&self, deps: &mut AncestorDeps) {
-		deps.sibling_classes.extend(self.classes.iter().copied());
-		deps
-			.sibling_attrs
-			.extend(self.attrs.iter().map(|(name, _)| *name));
-		if self.id.is_some() {
-			deps.sibling_attrs.insert(Atom::ID);
+		for &class in &self.classes {
+			deps.grown.siblings |= deps.sibling_classes.insert(class);
+		}
+		let id = self.id.is_some().then_some(Atom::ID);
+		for name in self.attrs.iter().map(|(name, _)| *name).chain(id) {
+			deps.grown.siblings |= deps.sibling_attrs.insert(name);
 		}
 		for pseudo in &self.pseudo {
 			match pseudo {

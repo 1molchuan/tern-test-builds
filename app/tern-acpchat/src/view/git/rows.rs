@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use stencil_git::{
-	model::{Change, Oid, Scope, WorkingFile},
+	model::{Change, Oid, Scope, Snapshot, WorkingFile},
 	repo::RepoSession,
 };
 use stencil_hash::HashSet;
@@ -17,7 +17,7 @@ pub enum Area {
 	Unstaged,
 	/// The index against `HEAD`.
 	Staged,
-	/// The last commit, shown while the working tree is clean.
+	/// A commit: the one picked, or the last while the working tree is clean.
 	Commit,
 }
 
@@ -31,12 +31,12 @@ impl Area {
 		}
 	}
 
-	/// The trees its diffs compare; `head` is the last commit.
-	pub fn scope(self, head: &Oid) -> Scope {
+	/// The trees its diffs compare; `commit` is the one shown.
+	pub fn scope(self, commit: &Oid) -> Scope {
 		match self {
 			Self::Unstaged => Scope::Unstaged,
 			Self::Staged => Scope::Staged,
-			Self::Commit => Scope::Commit(head.clone()),
+			Self::Commit => Scope::Commit(commit.clone()),
 		}
 	}
 }
@@ -116,10 +116,10 @@ pub struct Lists {
 }
 
 impl Lists {
-	/// What `repo` has changed (its last commit while the working tree is
-	/// clean), as a `tree` or as paths, without what `folded` holds.
-	pub fn of(repo: &RepoSession, tree: bool, folded: &HashSet<Row>) -> Self {
-		Self::with(files(repo), tree, folded)
+	/// What the working tree of `repo` has changed, or what `commit` did, as a
+	/// `tree` or as paths, without what `folded` holds.
+	pub fn of(repo: &RepoSession, commit: Option<&Oid>, tree: bool, folded: &HashSet<Row>) -> Self {
+		Self::with(files(repo, commit), tree, folded)
 	}
 
 	/// The rows of `files`.
@@ -222,16 +222,26 @@ impl Lists {
 	}
 }
 
-/// What `repo` has changed: the working tree's files, or its last commit's
-/// while there are none.
-fn files(repo: &RepoSession) -> Vec<File> {
+/// Where the commits `HEAD` holds are in the graph of `snap`, newest first.
+/// The graph has every branch's.
+pub fn history(snap: &Snapshot) -> Vec<usize> {
+	let mut wanted: HashSet<&str> = snap.head.oid().into_iter().collect();
+	// Children come before their parents.
+	let held = snap.commits.iter().enumerate().filter(|(_, commit)| {
+		let held = wanted.remove(commit.id.as_str());
+		if held {
+			wanted.extend(commit.parents.iter().map(String::as_str));
+		}
+		held
+	});
+	held.map(|(at, _)| at).collect()
+}
+
+/// The files the working tree of `repo` has changed, or `commit` did.
+fn files(repo: &RepoSession, commit: Option<&Oid>) -> Vec<File> {
 	let working = &repo.snap.working;
-	if !working.is_dirty() {
-		let head = repo.snap.head.oid();
-		let detail = repo
-			.detail
-			.as_ref()
-			.filter(|detail| Some(detail.id.as_str()) == head);
+	if let Some(commit) = commit {
+		let detail = repo.detail.as_ref().filter(|detail| detail.id == *commit);
 		return detail.map_or_default(|detail| {
 			let mut files: Vec<File> = detail
 				.files

@@ -1121,6 +1121,7 @@ diff with no changes shows "No changes".
 | `stream` | bool | `false` | The diff is still arriving: under the Edits setting it stays unified until `stream` goes off, then takes side by side if it fits, so a long line arriving late never flips it. Like `md`'s `stream` |
 | `wrap` | bool | `true` | `true`: a long line wraps inside its row (or its half) under its text. `false`: every row stays one line tall and the lines scroll sideways together (a sideways wheel or Shift+wheel over the diff): one offset moves the text of every row, both halves of a split included, while the numbers and markers stay. The scroll stops at the widest line's end |
 | `jump` | `{change, n}` | none | Scrolls change number `change` (a run of removed and added lines, 0-based, in document order) to the top of whatever scrolls the diff, a few lines above it staying in view. `n` counts requests: each new `n` scrolls again |
+| `picked` | `{old?, new?}` | none | Draws lines as picked, for a program that keeps a selection of them: lists of line numbers, removed lines by their old number, the others by their new one |
 | `actions.line` | string | none | Makes the lines clickable: a click on one sends this act with the line (see Events). `act=value` sends `value` apart, as any action |
 
 **The Edits setting.** For any `mode` but `unified` and `split`, Tern's "Edits" setting decides: Inline (the
@@ -1158,6 +1159,7 @@ the diff holds a caret it sends nothing: a range gesture needs another modifier 
 ```html
 <!-- `wrap = false` adds .nowrap and --sf-dx (the sideways offset); each .sf-dt then holds its text in a span.sf-dx -->
 <!-- `actions.line` adds .sf-line-act (lines take a pointer cursor) -->
+<!-- `picked` adds .pk to the picked .sf-dl -->
 <div class="sf sf-diff split" data-id="…" style="--sf-gw:…">
 	<div class="sf-diff-body">
 		<div class="sf-dsep">⋯ 12 unchanged lines<span class="fn">fn main()</span></div>

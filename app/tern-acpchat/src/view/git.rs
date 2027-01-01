@@ -6,18 +6,21 @@
 pub mod patch;
 pub mod rows;
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use stencil_git::{
 	asset::Side,
-	model::{Change, CommitDetail, DiffDoc, Whitespace, short},
+	model::{Branch, Change, CommitDetail, DiffDoc, Oid, Whitespace, short},
+	ops::AuthPromptKind,
 	repo::RepoSession,
 };
 use stencil_i18n::tr;
 use tern_sdk::{
 	Node,
 	ui::{self, Actions, Span},
-	wire::Edit,
+	wire::{self, Edit},
 };
 
 use self::{
@@ -108,20 +111,58 @@ impl Default for Look {
 	}
 }
 
-/// A field of the commit form.
+/// What the sheet lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+	/// What the working tree has changed.
+	Changes,
+	/// The branch's commits, and what the one picked changed.
+	Commits,
+}
+
+/// A field of the page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
-	/// The subject line.
+	/// The commit's subject line.
 	Summary,
-	/// The rest of the message.
+	/// The rest of its message.
 	Body,
+	/// What to tell the agent.
+	Ask,
+	/// The name to sign in with.
+	Username,
+	/// The password, token or passphrase.
+	Secret,
+}
+
+/// A line of the diff that was clicked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineHit {
+	/// Its number in the file before, unless it was added.
+	pub old:   Option<u32>,
+	/// Its number in the file after, unless it was removed.
+	pub new:   Option<u32>,
+	/// Everything from the line before is meant too.
+	pub range: bool,
+}
+
+impl LineHit {
+	fn of(action: &wire::Action) -> Self {
+		let line = |side: &str| {
+			let number = action.raw.get(side)?.as_u64()?;
+			u32::try_from(number).ok()
+		};
+		Self { old: line("old"), new: line("new"), range: !action.mods.is_empty() }
+	}
 }
 
 /// What holds the keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Focus {
-	/// The changes sheet.
+	/// The files of the sheet.
 	Changes,
+	/// Its commits.
+	Commits,
 	/// The diff.
 	Diff,
 	/// A field.
@@ -161,6 +202,38 @@ pub enum Act {
 	Amend,
 	/// Commits, or has the message written while there is none.
 	Commit,
+	/// Commits, then pushes.
+	CommitPush,
+	/// The files as a folder tree or as paths.
+	Tree,
+	/// Takes back the last thing done here.
+	Undo,
+	/// Does again what was taken back.
+	Redo,
+	/// Takes the upstream's commits in.
+	Pull,
+	/// Pushes the branch.
+	Push,
+	/// Reads what the remotes have.
+	Fetch,
+	/// Lists older commits.
+	MoreCommits,
+	/// Opens the field for the agent.
+	Ask,
+	/// Sends the agent what it says.
+	Send,
+	/// Stages the lines picked, or takes them out of the index.
+	StagePicked,
+	/// Discards the lines picked, once asked twice.
+	DiscardPicked,
+	/// Lets the lines picked go.
+	Unpick,
+	/// Runs what asked for a password again with it.
+	SignIn,
+	/// Gives that up.
+	RefuseSignIn,
+	/// Leaves a rejected push be.
+	LeaveRejected,
 }
 
 /// What a node of the page reported.
@@ -174,8 +247,14 @@ pub enum Action {
 	Open(String),
 	/// The view with this id was picked.
 	View(String),
-	/// The file list with this id was picked (`tree`, `path`).
-	Style(String),
+	/// A tab was picked.
+	Tab(Tab),
+	/// This commit was picked.
+	Commit(Oid),
+	/// This commit was double-clicked: on to its files.
+	Files(Oid),
+	/// A line of the diff was clicked.
+	Line(LineHit),
 	/// A field asked for the keys.
 	Focus(Field),
 	/// A field was edited.
@@ -208,8 +287,65 @@ impl Tone {
 	}
 }
 
+/// The lines picked in the diff, and what is said about them.
+#[derive(Clone, Copy)]
+pub struct Picks<'a> {
+	/// The rows of the diff picked.
+	pub rows:    &'a BTreeSet<usize>,
+	/// Some of them can be staged and discarded.
+	pub changes: bool,
+	/// A second press discards them.
+	pub doomed:  bool,
+	/// The field for the agent is open.
+	pub asking:  bool,
+	/// Its text.
+	pub ask:     &'a Composer,
+	/// The agent's name.
+	pub agent:   &'a str,
+}
+
+/// A password git asks for.
+#[derive(Clone, Copy)]
+pub struct SignIn<'a> {
+	/// What for.
+	pub kind:     &'a AuthPromptKind,
+	/// What git said.
+	pub detail:   &'a str,
+	/// The name's field, where one is asked for.
+	pub username: Option<&'a Composer>,
+	/// The password's.
+	pub secret:   &'a Composer,
+}
+
+/// The branch and its remote.
+#[derive(Clone, Copy)]
+pub struct Remote<'a> {
+	/// The branch checked out.
+	pub branch:   Option<&'a Branch>,
+	/// What is under way.
+	pub busy:     Option<&'a str>,
+	/// A second press pulls though the agent works.
+	pub sure:     bool,
+	/// The password asked for.
+	pub sign_in:  Option<SignIn<'a>>,
+	/// The remote rejected the push.
+	pub rejected: bool,
+}
+
 /// What the page shows.
 pub struct Page<'a> {
+	/// What the sheet lists.
+	pub tab:     Tab,
+	/// The commit shown, if not the working tree.
+	pub commit:  Option<&'a Oid>,
+	/// The commits listed, in the graph.
+	pub past:    &'a [usize],
+	/// There are older ones.
+	pub more:    bool,
+	/// The lines picked.
+	pub picks:   Picks<'a>,
+	/// The branch and its remote.
+	pub remote:  Remote<'a>,
 	/// The sheet goes under the diff.
 	pub narrow:  bool,
 	/// Tern shows files itself (`media`).
@@ -285,6 +421,48 @@ fn quiet(key: &str, label: &str, title: &str, what: Act) -> ui::Row<Msg> {
 		.child(ui::text(label).key("label"))
 }
 
+/// A button that is a word.
+fn button(key: &str, label: &str, title: &str, what: Act) -> ui::Row<Msg> {
+	ui::row()
+		.key(key)
+		.gap("xs")
+		.align("center")
+		.role("omp.btn")
+		.title(title)
+		.on_click(act(what))
+		.child(ui::text(label).key("label"))
+}
+
+/// What git said as it asked for a password, without one that is in an address.
+pub fn why(detail: &str) -> String {
+	let lines: Vec<String> = detail
+		.lines()
+		.filter_map(stencil_git::ops::auth_detail)
+		.take(4)
+		.collect();
+	lines.join(" · ")
+}
+
+/// A line about the repository with what can be done about it.
+fn notice(key: &str, text: &str, acts: Vec<ui::Row<Msg>>) -> Node<Msg> {
+	ui::row()
+		.key(key)
+		.gap("sm")
+		.align("center")
+		.justify("between")
+		.role("omp.app.git.notice")
+		.child(ui::text(text).key("text").wrap("word"))
+		.child(
+			ui::row()
+				.key("acts")
+				.gap("xs")
+				.align("center")
+				.role("omp.app.git.notice-acts")
+				.children(acts),
+		)
+		.into()
+}
+
 /// `+a −d`.
 fn stat(adds: u32, dels: u32) -> Vec<Span> {
 	let mut spans = Vec::new();
@@ -329,6 +507,9 @@ pub fn field_id(field: Field) -> String {
 	match field {
 		Field::Summary => format!("{ROOT}.side.commit.summary.field"),
 		Field::Body => format!("{ROOT}.side.commit.body"),
+		Field::Ask => format!("{ROOT}.main.picks.ask"),
+		Field::Username => format!("{ROOT}.side.signin.username"),
+		Field::Secret => format!("{ROOT}.side.signin.secret"),
 	}
 }
 
@@ -339,6 +520,8 @@ impl Page<'_> {
 			.key("main")
 			.role("omp.app.git.main")
 			.child(self.bar())
+			// Under the diff: the sheet has it so, for the diff to stay last.
+			.children(self.picks())
 			.children(self.status.map(|(tone, text)| {
 				ui::text(ui::span(text).style(tone.style()))
 					.key("status")
@@ -410,8 +593,8 @@ impl Page<'_> {
 		let (scope, tone) = match (file.area, file.change) {
 			(Area::Staged, _) => (tr!("git.staged").into_owned(), "success"),
 			(Area::Commit, _) => {
-				let id = self.repo.snap.head.oid();
-				(short(id.unwrap_or_default()).to_owned(), "accent")
+				let id = self.commit.map_or("", String::as_str);
+				(short(id).to_owned(), "accent")
 			},
 			(Area::Unstaged, change @ (Change::Untracked | Change::Conflicted)) => {
 				(change.label().into_owned(), "warning")
@@ -525,6 +708,10 @@ impl Page<'_> {
 					.into(),
 			);
 		}
+		if self.file.is_some() {
+			let about = tr!("git.ask", agent = self.picks.agent);
+			tools.push(icon("ask", "message", tip(&about, "m"), false, Act::Ask));
+		}
 		if self.blocks {
 			tools.push(icon("block", "git", tip(&tr!("git.open_block"), "o"), false, Act::Block));
 		}
@@ -590,11 +777,93 @@ impl Page<'_> {
 		} else {
 			"unified"
 		};
-		ui::node("diff")
+		let node = ui::node("diff")
 			.prop("text", text)
 			.prop("path", &file.path)
 			.prop("mode", mode)
 			.prop("wrap", self.look.wrap)
+			.prop("actions", json!({"line": "line"}))
+			.on_action_with("line", |action| Msg::Git(Action::Line(LineHit::of(action))));
+		let doc = self.repo.open.as_ref().and_then(|open| open.diff());
+		match doc.filter(|_| !self.picks.rows.is_empty()) {
+			Some(doc) => {
+				let [old, new] = patch::numbers(doc, self.picks.rows);
+				node.prop("picked", json!({"old": old, "new": new}))
+			},
+			None => node,
+		}
+	}
+
+	/// What can be done with the lines picked, and the field for the agent.
+	fn picks(&self) -> Option<Node<Msg>> {
+		let Picks { rows, changes, doomed, asking, ask, agent } = self.picks;
+		let file = self.file?;
+		if rows.is_empty() && !asking {
+			return None;
+		}
+		let about = if rows.is_empty() {
+			let name = file.path.rsplit('/').next().unwrap_or(&file.path);
+			name.to_owned()
+		} else {
+			tr!("git.picked", count = rows.len())
+		};
+		let mut acts = Vec::new();
+		if changes {
+			let stage = if file.area == Area::Staged {
+				tr!("git.unstage_hunk")
+			} else {
+				tr!("git.stage_hunk")
+			};
+			acts.push(quiet("stage", &stage, &tip(&stage, "s"), Act::StagePicked));
+			if file.area == Area::Unstaged {
+				let label = if doomed {
+					tr!("git.discard_really")
+				} else {
+					tr!("git.discard_hunk")
+				};
+				let discard = quiet("discard", &label, &tip(&label, "x"), Act::DiscardPicked);
+				acts.push(if doomed {
+					discard.tone("error")
+				} else {
+					discard
+				});
+			}
+		}
+		let hint = tr!("git.ask_hint", agent = agent);
+		let field: Node<Msg> = if self.focus == Focus::Field(Field::Ask) {
+			ui::input()
+				.key("ask")
+				.text(ask.text.as_str())
+				.cursor(ask.cursor)
+				.placeholder(hint)
+				.grow(1.0)
+				.role("omp.app.git.field.on")
+				.on_edit(|edit| Msg::Git(Action::Edit(Field::Ask, edit.clone())))
+				.on_undo(Msg::Git(Action::Undo(Field::Ask)))
+				.into()
+		} else {
+			still("ask", &ask.text, &hint, Field::Ask)
+		};
+		let send = (!ask.text.trim().is_empty())
+			.then(|| icon("send", "send", tip(&tr!("git.ask_send"), "enter"), false, Act::Send));
+		Some(
+			ui::row()
+				.key("picks")
+				.gap("sm")
+				.align("center")
+				.role("omp.app.git.picks")
+				.child(
+					ui::text(about)
+						.key("about")
+						.role("omp.app.git.picks-about")
+						.truncate("middle"),
+				)
+				.children(acts)
+				.child(field)
+				.children(send)
+				.child(icon("leave", "x", tip(&tr!("git.unpick"), "esc"), false, Act::Unpick))
+				.into(),
+		)
 	}
 
 	/// The hunks one by one, each under its range and buttons.
@@ -674,14 +943,13 @@ impl Page<'_> {
 	fn assets(&self, doc: &DiffDoc, file: &File) -> Node<Msg> {
 		let path = self.repo.root.join(&file.path);
 		let old_path = file.old_path.as_ref().map(|old| self.repo.root.join(old));
-		let head = self.repo.snap.head.oid();
 		// Where each side is stored; the worktree has no revision.
 		let (old_rev, new_rev) = match file.area {
 			Area::Unstaged => (Some(":0".to_owned()), None),
 			Area::Staged => (Some("HEAD".to_owned()), Some(":0".to_owned())),
 			Area::Commit => {
-				let head = head.unwrap_or("HEAD");
-				(Some(format!("{head}^")), Some(head.to_owned()))
+				let commit = self.commit.map_or("HEAD", String::as_str);
+				(Some(format!("{commit}^")), Some(commit.to_owned()))
 			},
 		};
 		let side = |key: &str, title: &str, side: Option<&Side>, path: &std::path::Path, rev| {
@@ -723,53 +991,202 @@ impl Page<'_> {
 			.into()
 	}
 
-	/// The changes sheet.
+	/// The sheet: the branch, then the changes or the commits.
 	fn side(&self) -> Node<Msg> {
 		let side = ui::col().key("side").role("omp.app.git.side");
-		let snap = &self.repo.snap;
 		if !self.repo.ready {
 			return side.into();
 		}
-		if snap.working.is_dirty() {
-			let title = ui::row()
-				.key("title")
-				.gap("xs")
-				.align("center")
-				.role("omp.app.git.title")
-				.child(ui::text(tr!("git.changes", count = snap.working.files.len())).key("count"))
-				.children(snap.head.branch().map(|branch| {
-					ui::text(ui::span(branch).style("mono"))
-						.key("branch")
-						.role("omp.app.git.branch")
-						.truncate("middle")
-				}));
-			return side
-				.child(self.side_head(title.into()))
-				.child(
-					ui::col()
-						.key("changes")
-						.gap("sm")
-						.role("omp.app.git.changes")
-						.children(self.section(Area::Unstaged))
-						.children(self.section(Area::Staged)),
-				)
-				.child(self.form())
-				.into();
-		}
-		let head = snap.head.oid();
-		let Some(head) = head else {
-			let none = ui::text(ui::span(tr!("git.no_commits")).style("muted"));
-			return side
-				.child(none.key("empty").role("omp.app.git.empty"))
-				.into();
+		let side = side.child(self.remote()).child(self.tabs());
+		let side = match self.commit {
+			None if self.repo.snap.working.is_dirty() => side.child(
+				ui::col()
+					.key("changes")
+					.gap("sm")
+					.role("omp.app.git.changes")
+					.children(self.section(Area::Unstaged))
+					.children(self.section(Area::Staged)),
+			),
+			None => {
+				let none = ui::text(ui::span(tr!("git.no_commits")).style("muted"));
+				side.child(none.key("empty").role("omp.app.git.empty"))
+			},
+			Some(commit) => side
+				.children((self.tab == Tab::Commits).then(|| self.commits(commit)))
+				.children(self.commit(commit)),
 		};
-		let detail = self
-			.repo
-			.detail
-			.as_deref()
-			.filter(|detail| detail.id == *head);
-		let Some(detail) = detail else {
-			return side.child(loading(&tr!("git.reading"))).into();
+		side.children(self.foot()).into()
+	}
+
+	/// The branch, what its remote is ahead and behind by, and undo.
+	fn remote(&self) -> Node<Msg> {
+		let snap = &self.repo.snap;
+		let Remote { branch, busy, sure, .. } = self.remote;
+		let name = snap
+			.head
+			.branch()
+			.map_or_else(|| tr!("git.detached").into_owned(), str::to_owned);
+		let mut acts: Vec<Node<Msg>> = Vec::new();
+		let counted = |label: &str, arrow: char, count: u32| {
+			if count > 0 {
+				format!("{label} {arrow}{count}")
+			} else {
+				label.to_owned()
+			}
+		};
+		if let Some(busy) = busy {
+			acts.push(
+				ui::row()
+					.key("busy")
+					.gap("xs")
+					.align("center")
+					.role("omp.app.git.busy")
+					.child(ui::spinner().key("spinner").style("dots"))
+					.child(ui::text(busy).key("text"))
+					.into(),
+			);
+		} else if let Some(branch) = branch.filter(|_| !snap.remotes.is_empty()) {
+			let upstream = branch.upstream.as_deref().filter(|_| !branch.gone);
+			if let Some(upstream) = upstream {
+				let label = if sure {
+					tr!("git.pull_really").into_owned()
+				} else {
+					counted(&tr!("git.pull"), '↓', branch.behind)
+				};
+				let about = tr!("git.pull_about", upstream = upstream);
+				let pull = quiet("pull", &label, &tip(&about, "p"), Act::Pull);
+				acts.push(if sure { pull.tone("warning") } else { pull }.into());
+			}
+			let (label, about) = match upstream {
+				Some(upstream) => (
+					counted(&tr!("git.push"), '↑', branch.ahead),
+					tr!("git.push_about", upstream = upstream),
+				),
+				None => (tr!("git.publish").into_owned(), tr!("git.publish_about").into_owned()),
+			};
+			acts.push(quiet("push", &label, &tip(&about, "shift+p"), Act::Push).into());
+		}
+		if busy.is_none() {
+			if self.repo.can_undo() {
+				let about = self.repo.undo_preview().unwrap_or_default();
+				acts.push(icon("undo", "undo", tip(&about, "z"), false, Act::Undo));
+			}
+			if self.repo.can_redo() {
+				let about = self.repo.redo_preview().unwrap_or_default();
+				acts.push(icon("redo", "redo", tip(&about, "shift+z"), false, Act::Redo));
+			}
+		}
+		ui::row()
+			.key("remote")
+			.justify("between")
+			.align("center")
+			.role("omp.app.git.remote")
+			.child(
+				ui::text(ui::span(name).style("strong"))
+					.key("branch")
+					.truncate("middle")
+					.role("omp.app.git.remote-name"),
+			)
+			.child(
+				ui::row()
+					.key("acts")
+					.gap("xs")
+					.align("center")
+					.role("omp.app.git.remote-acts")
+					.children(acts),
+			)
+			.into()
+	}
+
+	/// Changes or commits, and the files as a tree or as paths.
+	fn tabs(&self) -> Node<Msg> {
+		let changed = self.repo.snap.working.files.len();
+		let changes = if changed > 0 {
+			format!("{} {changed}", tr!("git.changes"))
+		} else {
+			tr!("git.changes").into_owned()
+		};
+		ui::row()
+			.key("head")
+			.justify("between")
+			.align("center")
+			.role("omp.app.git.head")
+			.child(
+				ui::tabs()
+					.key("tabs")
+					.tab("changes", changes)
+					.tab("commits", tr!("git.commits").into_owned())
+					.active(if self.tab == Tab::Commits {
+						"commits"
+					} else {
+						"changes"
+					})
+					.role("omp.app.seg")
+					.on_select(|id| {
+						Msg::Git(Action::Tab(if id == "commits" {
+							Tab::Commits
+						} else {
+							Tab::Changes
+						}))
+					}),
+			)
+			.child(icon(
+				"tree",
+				"list-tree",
+				tip(&tr!("git.key_tree"), "t"),
+				self.look.tree,
+				Act::Tree,
+			))
+			.into()
+	}
+
+	/// The branch's commits, newest first, `picked` among them.
+	fn commits(&self, picked: &Oid) -> Node<Msg> {
+		let snap = &self.repo.snap;
+		let now = jiff::Timestamp::now().as_second();
+		let key = |id: &str| format!("c{id}");
+		let items = self.past.iter().filter_map(|&at| snap.commits.get(at));
+		let items = items.map(|commit| {
+			let when = stencil_time::ago(now, commit.time, stencil_time::Format::COMPACT);
+			let unpushed = commit.local && !snap.remotes.is_empty();
+			let title = if unpushed {
+				format!("{} · {} · {}", commit.short(), commit.author, tr!("git.unpushed"))
+			} else {
+				format!("{} · {}", commit.short(), commit.author)
+			};
+			ui::item(commit.subject.as_str())
+				.key(key(&commit.id))
+				.icon(if unpushed { "push" } else { "commit" })
+				.value(vec![ui::span(when).style("dim")])
+				.title(title)
+				.role("omp.app.git.commit-row")
+		});
+		let of = |item: &str| item_key(item).trim_start_matches('c').to_owned();
+		ui::col()
+			.key("commits")
+			.gap("none")
+			.role("omp.app.git.commits")
+			.child(
+				ui::list()
+					.key("list")
+					.role("omp.app.git.files")
+					.on_select(move |item| Msg::Git(Action::Commit(of(item))))
+					.on_activate(move |item| Msg::Git(Action::Files(of(item))))
+					.selected(format!("{ROOT}.side.commits.list.{}", key(picked)))
+					.children(items),
+			)
+			.children(self.more.then(|| {
+				let label = tr!("git.more_commits");
+				quiet("more", &label, &label, Act::MoreCommits)
+			}))
+			.into()
+	}
+
+	/// What commit `id` says and the files it changed.
+	fn commit(&self, id: &Oid) -> Vec<Node<Msg>> {
+		let detail = self.repo.detail.as_deref();
+		let Some(detail) = detail.filter(|detail| detail.id == *id) else {
+			return vec![loading(&tr!("git.reading"))];
 		};
 		let (adds, dels) = detail
 			.files
@@ -777,44 +1194,52 @@ impl Page<'_> {
 			.fold((0, 0), |(adds, dels), file| (adds + file.adds, dels + file.dels));
 		let mut title = vec![ui::span(tr!("git.files", count = detail.files.len())), ui::span("  ")];
 		title.extend(stat(adds, dels));
-		side
-			.child(commit(detail))
-			.child(
-				self.side_head(
-					ui::text(title)
-						.key("title")
-						.role("omp.app.git.title")
-						.into(),
-				),
-			)
-			.child(
-				ui::col()
-					.key("changes")
-					.gap("sm")
-					.role("omp.app.git.changes")
-					.child(self.list(Area::Commit)),
-			)
-			.into()
+		let title = ui::text(title).key("title").role("omp.app.git.title");
+		let files = ui::col()
+			.key("changes")
+			.gap("sm")
+			.role("omp.app.git.changes")
+			.child(self.list(Area::Commit));
+		// Little height is left under the diff, and the list has its subject.
+		let listed = self.narrow && self.tab == Tab::Commits;
+		let mut nodes = Vec::new();
+		if !listed {
+			nodes.push(commit(detail));
+		}
+		nodes.extend([title.into(), files.into()]);
+		nodes
 	}
 
-	/// The sheet's title beside the switch between a tree and paths.
-	fn side_head(&self, title: Node<Msg>) -> Node<Msg> {
-		ui::row()
-			.key("head")
-			.justify("between")
-			.align("center")
-			.role("omp.app.git.head")
-			.child(title)
-			.child(
-				ui::tabs()
-					.key("style")
-					.tab("path", tr!("git.paths").into_owned())
-					.tab("tree", tr!("git.tree").into_owned())
-					.active(if self.look.tree { "tree" } else { "path" })
-					.role("omp.app.seg")
-					.on_select(|id| Msg::Git(Action::Style(id.to_owned()))),
-			)
-			.into()
+	/// Under the lists: what git waits for, and the commit form.
+	fn foot(&self) -> Vec<Node<Msg>> {
+		if let Some(sign_in) = &self.remote.sign_in {
+			return vec![sign_in_form(sign_in)];
+		}
+		let mut foot = Vec::new();
+		if self.remote.rejected {
+			let pull = tr!("git.pull_and_push");
+			foot.push(notice("rejected", &tr!("git.rejected"), vec![
+				quiet("leave", &tr!("git.not_now"), &tr!("git.not_now"), Act::LeaveRejected),
+				quiet("pull", &pull, &tip(&pull, "p"), Act::Pull),
+			]));
+		}
+		if let Some(operation) = &self.repo.snap.operation {
+			let kind = operation.kind.label();
+			let text = if operation.conflicts.is_empty() {
+				tr!("git.operation", kind = kind)
+			} else {
+				tr!("git.conflicts", kind = kind, count = operation.conflicts.len())
+			};
+			let open = tr!("git.open_block");
+			let acts = self
+				.blocks
+				.then(|| quiet("open", &open, &tip(&open, "o"), Act::Block));
+			foot.push(notice("operation", &text, acts.into_iter().collect()));
+		}
+		if self.tab == Tab::Changes && self.repo.snap.working.is_dirty() {
+			foot.push(self.form());
+		}
+		foot
 	}
 
 	/// A section: its head, and its files unless folded.
@@ -956,15 +1381,24 @@ impl Page<'_> {
 			};
 			(tr!("git.commit"), about, staged)
 		};
-		let commit = ui::row()
-			.key("submit")
-			.gap("xs")
-			.align("center")
-			.role("omp.btn")
-			.title(tip(&about, "ctrl+enter"))
-			.on_click(act(Act::Commit))
-			.child(ui::text(label.into_owned()).key("label"));
-		let commit = if ready { commit } else { commit.tone("muted") };
+		let shade = |button: ui::Row<Msg>| if ready { button } else { button.tone("muted") };
+		let commit = shade(button("submit", &label, &tip(&about, "ctrl+enter"), Act::Commit));
+		// An amended commit that was pushed is rejected: that is for the user to
+		// push by itself.
+		let pushes = summary
+			&& !self.writing
+			&& !amend
+			&& !self.repo.snap.remotes.is_empty()
+			&& self.remote.branch.is_some();
+		let push = pushes.then(|| {
+			let label = tr!("git.commit_push");
+			let about = if staged {
+				tr!("git.commit_push_about")
+			} else {
+				tr!("git.stage_first")
+			};
+			shade(button("push", &label, &tip(&about, "ctrl+shift+enter"), Act::CommitPush))
+		});
 		ui::col()
 			.key("commit")
 			.gap("sm")
@@ -992,7 +1426,14 @@ impl Page<'_> {
 							.child(ui::icon(if amend { "check" } else { "commit" }).key("icon"))
 							.child(ui::text(tr!("git.amend").into_owned()).key("label")),
 					)
-					.child(commit),
+					.child(
+						ui::row()
+							.key("acts")
+							.gap("xs")
+							.align("center")
+							.child(commit)
+							.children(push),
+					),
 			)
 			.into()
 	}
@@ -1054,11 +1495,95 @@ impl Page<'_> {
 	}
 }
 
+/// The form for the password git asks for.
+fn sign_in_form(sign_in: &SignIn<'_>) -> Node<Msg> {
+	let (title, hint) = match sign_in.kind {
+		AuthPromptKind::Credentials { host, .. } => {
+			let title = match host {
+				Some(host) => tr!("git.sign_in_to", host = host),
+				None => tr!("git.sign_in").into_owned(),
+			};
+			(title, tr!("git.password"))
+		},
+		AuthPromptKind::SshPassphrase { key } => {
+			let title = match key {
+				Some(key) => tr!("git.ssh_key", key = key),
+				None => tr!("git.ssh").into_owned(),
+			};
+			(title, tr!("git.passphrase"))
+		},
+		AuthPromptKind::GpgPassphrase => (tr!("git.signing").into_owned(), tr!("git.passphrase")),
+	};
+	let field = |key: &str, text: &Composer, hint: &str, field: Field, secret: bool| -> Node<Msg> {
+		ui::input()
+			.key(key)
+			.text(text.text.as_str())
+			.cursor(text.cursor)
+			.placeholder(hint)
+			.secret(secret)
+			.role("omp.app.git.signin-field")
+			.actions(Actions::new().click("edit"))
+			.on_click(Msg::Git(Action::Focus(field)))
+			.on_edit(move |edit| Msg::Git(Action::Edit(field, edit.clone())))
+			.on_undo(Msg::Git(Action::Undo(field)))
+			.into()
+	};
+	let why = why(sign_in.detail);
+	ui::col()
+		.key("signin")
+		.gap("sm")
+		.role("omp.app.git.commit")
+		.child(
+			ui::text(ui::span(title).style("strong"))
+				.key("title")
+				.wrap("word"),
+		)
+		.child(
+			ui::text(ui::span(why).style("muted"))
+				.key("why")
+				.wrap("word")
+				.prop("lines", 3),
+		)
+		.children(
+			sign_in
+				.username
+				.map(|name| field("username", name, &tr!("git.username"), Field::Username, false)),
+		)
+		.child(field("secret", sign_in.secret, &hint, Field::Secret, true))
+		.child(
+			ui::text(ui::span(tr!("git.used_once")).style("dim"))
+				.key("once")
+				.wrap("word"),
+		)
+		.child(
+			ui::row()
+				.key("foot")
+				.gap("sm")
+				.justify("end")
+				.align("center")
+				.role("omp.app.git.foot")
+				.child(button(
+					"refuse",
+					&tr!("git.cancel"),
+					&tip(&tr!("git.cancel"), "esc"),
+					Act::RefuseSignIn,
+				))
+				.child(button(
+					"submit",
+					&tr!("git.continue"),
+					&tip(&tr!("git.continue"), "enter"),
+					Act::SignIn,
+				)),
+		)
+		.into()
+}
+
 /// A field without the caret: its `text`, or `hint` while it has none.
 fn still(key: &str, text: &str, hint: &str, field: Field) -> Node<Msg> {
 	let role = match field {
 		Field::Summary => "omp.app.git.summary",
 		Field::Body => "omp.app.git.body",
+		Field::Ask | Field::Username | Field::Secret => "omp.app.git.field",
 	};
 	let text = if text.is_empty() {
 		ui::text(ui::span(hint).style("dim"))
@@ -1178,12 +1703,15 @@ const SHORTCUTS: &[Group] = &[
 		(&["tab", "enter"], "git.key_switch"),
 		(&["]", "["], "git.key_file"),
 		(&["alt+down", "alt+up"], "git.key_change"),
+		(&["y"], "git.key_tab"),
+		(&["m"], "git.key_ask"),
 	]),
 	("git.help_stage", &[
 		(&["space"], "git.key_stage_row"),
 		(&["s"], "git.key_stage"),
 		(&["x"], "git.key_discard_hunk"),
 		(&["delete"], "git.key_discard"),
+		(&["z", "shift+z"], "git.key_undo"),
 	]),
 	("git.help_view", &[
 		(&["v"], "git.key_view"),
@@ -1197,6 +1725,9 @@ const SHORTCUTS: &[Group] = &[
 		(&["c"], "git.key_message"),
 		(&["a"], "git.key_amend"),
 		(&["ctrl+enter"], "git.key_commit"),
+		(&["ctrl+shift+enter"], "git.key_commit_push"),
+		(&["p", "shift+p"], "git.key_remote"),
+		(&["f"], "git.key_fetch"),
 		(&["q", "escape"], "git.key_close"),
 	]),
 ];

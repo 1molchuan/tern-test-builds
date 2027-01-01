@@ -2917,6 +2917,12 @@ fn a_hovercard_prop_becomes_a_card_kept_out_of_the_tree_and_diffed_on_replace() 
 	assert_eq!(meter.prop("value"), Some(&json!(55)));
 	assert!(doc.get("pill").expect("pill").subtree() >= meter.subtree());
 
+	// A child of another kind under an unchanged parent is counted as such.
+	let mut other = card(55);
+	other["c"][0] = json!({"k": "image", "p": {"alt": "bench"}});
+	s.feed(&msg("f", &json!({"sf": "s1", "s": 4, "ops": [["set", "pill", {"hovercard": other}]]})));
+	doc_of(&s).check();
+
 	// A snapshot rebuilds it.
 	let saved = s.save();
 	let copy = Screen::restore(&saved, Config::default()).expect("restores");
@@ -2931,16 +2937,16 @@ fn a_hovercard_prop_becomes_a_card_kept_out_of_the_tree_and_diffed_on_replace() 
 	);
 
 	// `null` takes it away, and so does deleting its host.
-	s.feed(&msg("f", &json!({"sf": "s1", "s": 4, "ops": [["set", "pill", {"hovercard": null}]]})));
+	s.feed(&msg("f", &json!({"sf": "s1", "s": 5, "ops": [["set", "pill", {"hovercard": null}]]})));
 	let doc = doc_of(&s);
 	doc.check();
 	assert_eq!(doc.get("pill").expect("pill").card(), None);
 	assert!(doc.get("pill::hovercard").is_none());
 	s.feed(&msg(
 		"f",
-		&json!({"sf": "s1", "s": 5, "ops": [["set", "pill", {"hovercard": card(1)}]]}),
+		&json!({"sf": "s1", "s": 6, "ops": [["set", "pill", {"hovercard": card(1)}]]}),
 	));
-	s.feed(&msg("f", &json!({"sf": "s1", "s": 6, "ops": [["del", "pill"]]})));
+	s.feed(&msg("f", &json!({"sf": "s1", "s": 7, "ops": [["del", "pill"]]})));
 	let doc = doc_of(&s);
 	doc.check();
 	assert!(doc.get("pill::hovercard/2").is_none());
