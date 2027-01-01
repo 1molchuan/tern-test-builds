@@ -360,7 +360,7 @@ fn the_sliders_release_moves_it_and_config_opens_the_switcher() {
 	picker.action(Action::Level("high".into()));
 	assert_eq!(level_set(picker.key_press(&Key::named("enter"))).as_deref(), Some("high"));
 	// `/config` → Model: the same switcher.
-	let mut config = Picker::config(&config);
+	let mut config = Picker::config(&config, false);
 	assert!(matches!(config.key_press(&Key::named("enter")), Step::Run(Effect::PickModel)));
 }
 
@@ -619,7 +619,7 @@ fn the_slider_follows_the_persistent_switch() {
 	let mut picker = toggled(&codex_levels("high"));
 	picker.action(Action::Level("ultra".into()));
 	picker.action(Action::Toggle("effort=persistent".into()));
-	picker.feed(Feed::Config(codex_levels("persistent")));
+	picker.feed(Feed::Config(codex_levels("persistent"), false));
 	assert_eq!(slider(&picker).1, "persistent");
 	assert!(matches!(picker.key_press(&Key::named("escape")), Step::Close));
 	// One made after it counts, back to where the sheet opened too.
@@ -627,7 +627,7 @@ fn the_slider_follows_the_persistent_switch() {
 	assert_eq!(level_set(picker.key_press(&Key::named("enter"))).as_deref(), Some("high"));
 	// Off, the slider has no such step any more, whatever the model names.
 	let mut picker = toggled(&codex_levels("persistent"));
-	picker.feed(Feed::Config(codex_levels("high")));
+	picker.feed(Feed::Config(codex_levels("high"), false));
 	assert_eq!(slider(&picker), (vec!["high".into(), "ultra".into()], "high".into()));
 	picker.key_press(&Key::named("down"));
 	assert_eq!(slider(&picker).0, ["low", "high"]);
@@ -667,7 +667,7 @@ fn a_switch_beside_the_slider_is_set_at_once_and_leaves_the_sheet_open() {
 	config[2] = serde_json::from_value(json!({"id": "fast", "name": "Fast mode",
 		"category": "speed", "type": "boolean", "currentValue": true}))
 	.expect("an option");
-	picker.feed(Feed::Config(config));
+	picker.feed(Feed::Config(config, false));
 	assert_eq!(
 		pressed(picker.action(Action::Toggle("fast".into()))),
 		Some(("fast".into(), json!(false)))
@@ -701,7 +701,7 @@ fn a_press_on_a_model_or_the_slider_takes_the_keys_from_a_switch() {
 #[test]
 fn every_option_shows_as_the_session_has_it() {
 	let mut config = claude_config();
-	let mut picker = Picker::config(&config);
+	let mut picker = Picker::config(&config, false);
 	let fast = |picker: &Picker| picker.row(Some("fast")).expect("a row").facts["value"].clone();
 	assert_eq!(fast(&picker), "off");
 	let press = pressed(picker.action(Action::Activate("fast".into())));
@@ -710,10 +710,10 @@ fn every_option_shows_as_the_session_has_it() {
 		unreachable!("a switch")
 	};
 	state.current_value = true;
-	picker.feed(Feed::Config(config));
+	picker.feed(Feed::Config(config, false));
 	assert_eq!(fast(&picker), "on");
 	// The agent refused: the same press asks for the same again.
-	picker.feed(Feed::Config(claude_config()));
+	picker.feed(Feed::Config(claude_config(), false));
 	assert_eq!(fast(&picker), "off");
 	let press = pressed(picker.action(Action::Activate("fast".into())));
 	assert_eq!(press, Some(("fast".into(), json!(true))));

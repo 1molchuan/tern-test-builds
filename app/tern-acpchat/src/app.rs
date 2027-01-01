@@ -535,8 +535,8 @@ struct SessionState {
 	index:         Option<Index>,
 	/// The session's modes (the current one is the transcript's).
 	modes:         Option<acp::SessionModeState>,
-	/// Tern's synthetic Bypass mode is active for Antigravity (`auto` mode
-	/// plus client-side auto-approval of tool permission prompts).
+	/// The user selected Bypass. Approval waits for the agent to confirm
+	/// the underlying execution mode.
 	bypass:        bool,
 	/// The legacy `models` state (Gemini, Qwen, Antigravity; Grok's
 	/// `initialize._meta.modelState`), used when no model option exists.
@@ -901,8 +901,9 @@ impl App {
 
 	/// Whether the chat answers tool permission requests itself: from its
 	/// launch (`opencode --auto`) or Antigravity's synthetic Bypass mode.
-	pub(super) const fn auto_approve(&self) -> bool {
-		self.launch.auto_approve || self.session.bypass
+	pub(super) fn auto_approve(&self) -> bool {
+		self.launch.auto_approve
+			|| (self.session.bypass && self.session.id.is_some() && !self.setting_mode())
 	}
 
 	/// Whether the chat was launched with `agy --dangerously-skip-permissions`.

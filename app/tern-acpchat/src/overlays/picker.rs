@@ -856,9 +856,9 @@ impl Overlay for Picker {
 	fn feed(&mut self, feed: Feed) {
 		match feed {
 			Feed::Models(known) => self.inform(&known),
-			Feed::Config(config) => match &mut self.kind {
+			Feed::Config(config, bypass) => match &mut self.kind {
 				Kind::Models(models) => models.refresh(&config),
-				_ => self.rows = Self::config(&config).rows,
+				_ => self.rows = Self::config(&config, bypass).rows,
 			},
 			feed => self.session_feed(feed),
 		}

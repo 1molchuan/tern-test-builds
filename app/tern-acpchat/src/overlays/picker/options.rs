@@ -129,7 +129,7 @@ impl Picker {
 	}
 
 	/// Every config option: a boolean flips, a select opens its values.
-	pub fn config(options: &[acp::SessionConfigOption]) -> Self {
+	pub fn config(options: &[acp::SessionConfigOption], bypass: bool) -> Self {
 		let mut picker = Self::new(
 			CONFIG,
 			stencil_i18n::tr!("overlays_picker.title_config").into_owned(),
@@ -151,7 +151,12 @@ impl Picker {
 						} else {
 							Pick::Values(Box::new(o.clone()))
 						};
-						(current_name(s).unwrap_or_default().to_owned(), pick)
+						let label = if bypass && matches!(pick, Pick::Modes) {
+							crate::app::BYPASS_LABEL
+						} else {
+							current_name(s).unwrap_or_default()
+						};
+						(label.to_owned(), pick)
 					},
 					acp::SessionConfigKind::Boolean(b) => {
 						(toggle(b.current_value), Pick::Flip(o.id.clone(), b.current_value))

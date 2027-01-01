@@ -50,7 +50,15 @@ impl App {
 	pub(super) fn answer(&mut self, ui: &mut Ui, request: Request, result: Result<Value, RpcError>) {
 		let result = match result {
 			Ok(value) => value,
-			Err(err) => return self.refused(ui, request, err),
+			Err(err) => {
+				if self.session.bypass && self.changes_mode(&request.what) {
+					self.session.bypass = false;
+					if let Some(modes) = &self.session.modes {
+						self.transcript.session.mode = Some(modes.current_mode_id.0.to_string());
+					}
+				}
+				return self.refused(ui, request, err);
+			},
 		};
 		// Gemini, Qwen, OpenCode and Antigravity answer with the legacy `models`
 		// state.
@@ -293,6 +301,7 @@ impl App {
 				if let Some(modes) = &mut self.session.modes {
 					modes.current_mode_id = mode;
 				}
+				self.sync_bypass();
 				self.pay_options();
 				self.drain_queue(ui);
 			},

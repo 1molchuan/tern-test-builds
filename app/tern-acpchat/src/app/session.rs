@@ -1091,7 +1091,7 @@ impl App {
 		}
 		let old = self.session.id.take_if(|old| *old != id);
 		let switched = old.is_some();
-		if switched {
+		if !same {
 			self.session.bypass = false;
 		}
 		if !std::mem::take(&mut self.session.was.1) && old.is_some() {
@@ -1165,6 +1165,7 @@ impl App {
 			self.transcript.session.config = config;
 		}
 		self.session.id = Some(id);
+		self.sync_bypass();
 		self.report_session(ui);
 		self.sign_in.signed_out = false;
 		self.agent.failure = None;
@@ -1647,61 +1648,73 @@ impl App {
 	/// (`auto` mode plus client-side auto-approval), because `agy acp` does not
 	/// expose a bypass mode of its own.
 	pub(super) fn has_synthetic_bypass(&self) -> bool {
-		if !self.antigravity() {
-			return false;
-		}
-		let is_native_bypass = |id: &str| {
-			id.eq_ignore_ascii_case(BYPASS_MODE) || id.eq_ignore_ascii_case("bypassPermissions")
-		};
-		if let Some(modes) = &self.session.modes {
-			return !modes.available_modes.is_empty()
-				&& !modes
-					.available_modes
-					.iter()
-					.any(|m| is_native_bypass(&m.id.0));
-		}
-		select_of(&self.transcript.session.config, &acp::SessionConfigOptionCategory::Mode)
-			.is_some_and(|(_, select)| {
-				let list = choices(select);
-				!list.is_empty() && !list.iter().any(|o| is_native_bypass(&o.value.0))
-			})
+		self.bypass_target().is_some()
 	}
 
 	/// The real Antigravity execution mode that backs Tern's synthetic Bypass
 	/// mode: `auto` when offered, else `accept-edits`, else `default`, else the
 	/// first non-plan mode.
-	fn bypass_target(&self) -> Option<String> {
-		let pick = |ids: &[&str]| -> Option<String> {
-			for wanted in ["auto", "accept-edits", "default"] {
-				if let Some(&id) = ids.iter().find(|&&id| id.eq_ignore_ascii_case(wanted)) {
-					return Some(id.to_owned());
-				}
-			}
-			ids.iter()
-				.copied()
-				.find(|id| !id.eq_ignore_ascii_case("plan"))
-				.map(str::to_owned)
-		};
-		if let Some(modes) = &self.session.modes {
-			let ids: Vec<&str> = modes.available_modes.iter().map(|m| &*m.id.0).collect();
-			return pick(&ids);
+	fn bypass_target(&self) -> Option<&str> {
+		if !self.antigravity() {
+			return None;
 		}
-		let (_, select) =
-			select_of(&self.transcript.session.config, &acp::SessionConfigOptionCategory::Mode)?;
-		let ids: Vec<&str> = choices(select).into_iter().map(|o| &*o.value.0).collect();
-		pick(&ids)
+		let ids: Vec<&str> = if let Some(modes) = &self.session.modes {
+			modes.available_modes.iter().map(|m| &*m.id.0).collect()
+		} else {
+			let (_, select) =
+				select_of(&self.told_of().config, &acp::SessionConfigOptionCategory::Mode)?;
+			choices(select).into_iter().map(|o| &*o.value.0).collect()
+		};
+		if ids.iter().any(|id| {
+			id.eq_ignore_ascii_case(BYPASS_MODE) || id.eq_ignore_ascii_case("bypassPermissions")
+		}) {
+			return None;
+		}
+		for wanted in ["auto", "accept-edits", "default"] {
+			if let Some(&id) = ids.iter().find(|id| id.eq_ignore_ascii_case(wanted)) {
+				return Some(id);
+			}
+		}
+		ids.into_iter().find(|id| !super::plans::plans(id))
+	}
+
+	/// Whether this request changes the open session's mode.
+	pub(super) fn changes_mode(&self, pending: &Pending) -> bool {
+		match pending {
+			Pending::SetMode(_) => true,
+			Pending::SetConfig { session, before: Some(was), .. }
+				if self.session.id.as_ref() == Some(session) =>
+			{
+				select_of(&self.told_of().config, &acp::SessionConfigOptionCategory::Mode)
+					.is_some_and(|(option, _)| option.id == was.id)
+			},
+			_ => false,
+		}
 	}
 
 	/// Whether a mode change request is currently in flight.
 	pub(super) fn setting_mode(&self) -> bool {
-		let mode_id =
-			select_of(&self.transcript.session.config, &acp::SessionConfigOptionCategory::Mode)
-				.map(|(option, _)| option.id.clone());
-		self.requests.in_flight(|p| match p {
-			Pending::SetMode(_) => true,
-			Pending::SetConfig { before: Some(was), .. } => mode_id.as_ref() == Some(&was.id),
-			_ => false,
-		})
+		self.requests.in_flight(|p| self.changes_mode(p))
+	}
+
+	/// Both notifications and option replies can change the underlying mode.
+	/// A local, optimistic selection alone never authorizes a permission.
+	pub(super) fn sync_bypass(&mut self) {
+		if !self.session.bypass || self.setting_mode() {
+			return;
+		}
+		let session = self.told_of();
+		let current = if let Some(modes) = &self.session.modes {
+			session.mode.as_deref().unwrap_or(&modes.current_mode_id.0)
+		} else {
+			let mode = select_of(&session.config, &acp::SessionConfigOptionCategory::Mode);
+			mode.map_or("", |(_, select)| &*select.current_value.0)
+		};
+		if self.planning() || self.bypass_target() != Some(current) {
+			self.session.bypass = false;
+			return;
+		}
+		self.approve_pending_permissions();
 	}
 
 	/// Immediately approves any open or queued non-plan tool permission prompts
@@ -1735,32 +1748,32 @@ impl App {
 	/// in `auto` (or its closest working mode) and auto-approves tool
 	/// permission requests in Tern.
 	pub(super) fn enable_bypass(&mut self) {
-		if !self.has_synthetic_bypass() {
+		let Some(target) = self.bypass_target() else {
+			return;
+		};
+		if self.session.id.is_none() || self.agent.client.is_none() {
 			return;
 		}
-		if let Some(target) = self.bypass_target() {
-			if let Some(modes) = &self.session.modes {
-				let current = self
-					.transcript
-					.session
-					.mode
-					.as_deref()
-					.unwrap_or(&modes.current_mode_id.0);
-				if current != target {
-					self.set_mode(acp::SessionModeId::new(target));
-				}
-			} else if let Some((option, select)) =
-				select_of(&self.transcript.session.config, &acp::SessionConfigOptionCategory::Mode)
-				&& *select.current_value.0 != target
-			{
-				let id = option.id.clone();
-				let value =
-					acp::SessionConfigOptionValue::value_id(acp::SessionConfigValueId::new(target));
-				self.set_config(id, value, By::User);
+		if let Some(modes) = &self.session.modes {
+			let current = self
+				.told_of()
+				.mode
+				.as_deref()
+				.unwrap_or(&modes.current_mode_id.0);
+			if current != target {
+				self.set_mode(acp::SessionModeId::new(target));
 			}
+		} else if let Some((option, select)) =
+			select_of(&self.told_of().config, &acp::SessionConfigOptionCategory::Mode)
+			&& &*select.current_value.0 != target
+		{
+			let id = option.id.clone();
+			let value =
+				acp::SessionConfigOptionValue::value_id(acp::SessionConfigValueId::new(target));
+			self.set_config(id, value, By::User);
 		}
 		self.session.bypass = true;
-		self.approve_pending_permissions();
+		self.sync_bypass();
 	}
 
 	/// `--mode`: a session mode by id or name, else the mode option's value.
@@ -1937,6 +1950,7 @@ impl App {
 		if let Some(picked) = picked.filter(|_| agreed) {
 			self.keep_pick(picked);
 		}
+		self.sync_bypass();
 		self.level_follows(effort, agreed);
 		self.pay_options();
 		self.keep_choice();

@@ -132,6 +132,24 @@ fn settings_search_changes_a_custom_agents_options_and_tracks_its_reply() {
 }
 
 #[test]
+fn antigravity_settings_distinguish_bypass_from_auto() {
+	let mut chat = Chat::agy();
+	chat.app.launch.agent.id = "agy".to_owned();
+	chat.app.transcript.session.config = serde_json::from_value(agy_modes("auto")).unwrap();
+	assert!(chat.app.apply_mode("bypass"));
+	chat.submit("/config", Delivery::FollowUp);
+	chat.app.render(&mut chat.ui);
+	assert_eq!(chat.app.overlays.nodes()[0].props()["items"][0]["facts"]["value"], "Bypass");
+	chat.hit("escape");
+	chat.submit("/settings", Delivery::FollowUp);
+	assert_eq!(chat.setting("mode").unwrap()["control"]["value"], "Bypass");
+	chat.event(json!({"ev":"activate", "id":"layer.settings", "item":"mode"}));
+	chat.event(json!({"ev":"activate", "id":"layer.modes", "item":"auto"}));
+	assert_eq!(chat.setting("mode").unwrap()["control"]["value"], "Auto");
+	assert!(!chat.app.auto_approve());
+}
+
+#[test]
 fn controls_write_the_file_of_the_picked_scope_and_reset_takes_the_setting_out() {
 	let mut chat = open("codex", "permissions");
 	chat.set("scope", json!("project"));

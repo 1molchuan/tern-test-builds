@@ -5507,20 +5507,69 @@ fn the_command_list_shows_each_commands_own_icon() {
 	assert_ne!(new, rewind);
 }
 
+fn agy_modes(current: &str) -> Value {
+	json!([{
+		"id": "mode", "name": "Mode", "category": "mode", "type": "select",
+		"currentValue": current,
+		"options": [
+			{"value": "default", "name": "Default"},
+			{"value": "accept-edits", "name": "Accept edits"},
+			{"value": "auto", "name": "Auto"},
+			{"value": "plan", "name": "Plan"},
+		],
+	}])
+}
+
+#[test]
+fn antigravity_bypass_waits_for_an_execution_mode() {
+	let mut chat = Chat::agy();
+	for result in [
+		Err(RpcError::new(RpcError::INTERNAL, "Mode unavailable")),
+		Err(withdrawn_error()),
+		Ok(json!({"configOptions": agy_modes("plan")})),
+	] {
+		chat.app.transcript.session.config = serde_json::from_value(agy_modes("plan")).unwrap();
+		assert!(chat.app.apply_mode("bypass"));
+		assert!(!chat.app.auto_approve());
+		chat.reply(|p| matches!(p, Pending::SetConfig { .. }), result);
+		assert_eq!(chat.app.active_mode(), Some("Plan"));
+		assert!(!chat.app.auto_approve());
+	}
+
+	let mut only_plan = agy_modes("plan");
+	only_plan[0]["options"] = json!([{"value": "plan", "name": "Plan"}]);
+	chat.app.transcript.session.config = serde_json::from_value(only_plan).unwrap();
+	assert!(!chat.app.apply_mode("bypass"));
+	assert!(!chat.app.auto_approve());
+}
+
+#[test]
+fn antigravity_bypass_keeps_permission_open_when_the_agent_refuses_the_mode() {
+	let mut chat = Chat::agy();
+	chat.app.session.modes = Some(
+		serde_json::from_value(json!({
+			"currentModeId": "plan", "availableModes": [
+				{"id":"auto", "name":"Auto"}, {"id":"plan", "name":"Plan"},
+			]
+		}))
+		.unwrap(),
+	);
+	chat.asks(10, "call", "Run");
+	chat.app.show_waiting();
+	assert!(chat.app.apply_mode("bypass"));
+	assert!(chat.app.requests.blocker().is_some());
+	chat.reply(|p| matches!(p, Pending::SetMode(_)), Err(withdrawn_error()));
+	assert_eq!(chat.app.active_mode(), Some("Plan"));
+	assert!(!chat.app.auto_approve());
+	assert!(chat.app.requests.blocker().is_some());
+	assert!(chat.app.apply_mode("bypass"));
+	chat.reply(|p| matches!(p, Pending::SetMode(_)), Ok(json!({})));
+	assert!(chat.app.requests.blocker().is_none());
+	assert_eq!(chat.wire(3)[2]["result"]["outcome"]["optionId"], "allow");
+}
+
 #[test]
 fn antigravity_synthetic_bypass_mode_uses_auto_and_auto_approves_permissions() {
-	let agy_modes = |current: &str| {
-		json!([{
-			"id": "mode", "name": "Mode", "category": "mode", "type": "select",
-			"currentValue": current,
-			"options": [
-				{"value": "default", "name": "Default"},
-				{"value": "accept-edits", "name": "Accept edits"},
-				{"value": "auto", "name": "Auto"},
-				{"value": "plan", "name": "Plan"},
-			],
-		}])
-	};
 	let permission = |id: u64, kind: &str| Event::Permission {
 		id:      json!(id),
 		request: serde_json::from_value(json!({
@@ -5586,6 +5635,10 @@ fn antigravity_synthetic_bypass_mode_uses_auto_and_auto_approves_permissions() {
 	assert_eq!(chat.app.overlays.nodes()[0].props().get("current"), Some(&json!(["bypass"])));
 	activate_mode(&mut chat, "auto");
 	assert_eq!(chat.app.active_mode(), Some("Auto"));
+	chat.reply(
+		|p| matches!(p, Pending::SetConfig { .. }),
+		Ok(json!({"configOptions": agy_modes("auto")})),
+	);
 	chat.app.event(&mut chat.ui, permission(12, "execute"));
 	assert!(chat.app.requests.next_waiting(&chat.app.overlays).is_some());
 
@@ -5612,16 +5665,6 @@ fn antigravity_synthetic_bypass_mode_uses_auto_and_auto_approves_permissions() {
 
 #[test]
 fn agy_launched_with_dangerously_skip_permissions_opens_in_bypass_mode() {
-	let agy_modes = json!([{
-		"id": "mode", "name": "Mode", "category": "mode", "type": "select",
-		"currentValue": "default",
-		"options": [
-			{"value": "default", "name": "Default"},
-			{"value": "accept-edits", "name": "Accept edits"},
-			{"value": "auto", "name": "Auto"},
-			{"value": "plan", "name": "Plan"},
-		],
-	}]);
 	let mut chat = Chat::opening();
 	chat.app.launch.forward.args = vec!["--dangerously-skip-permissions".to_owned()];
 	chat.app.answer(
@@ -5636,9 +5679,14 @@ fn agy_launched_with_dangerously_skip_permissions_opens_in_bypass_mode() {
 	assert_eq!(chat.sent(1), ["session/new"]);
 	chat.reply(
 		|p| matches!(p, Pending::New(..)),
-		Ok(json!({"sessionId": "s1", "configOptions": agy_modes})),
+		Ok(json!({"sessionId": "s1", "configOptions": agy_modes("default")})),
 	);
 	assert_eq!(chat.app.active_mode(), Some("Bypass"));
+	assert!(!chat.app.auto_approve());
+	chat.reply(
+		|p| matches!(p, Pending::SetConfig { .. }),
+		Ok(json!({"configOptions": agy_modes("auto")})),
+	);
 	assert!(chat.app.auto_approve());
 	let sent = chat.wire_until(|sent| {
 		sent
@@ -5666,7 +5714,7 @@ fn agy_launched_with_dangerously_skip_permissions_opens_in_bypass_mode() {
 	assert_eq!(other.sent(1), ["session/new"]);
 	other.reply(
 		|p| matches!(p, Pending::New(..)),
-		Ok(json!({"sessionId": "s1", "configOptions": agy_modes})),
+		Ok(json!({"sessionId": "s1", "configOptions": agy_modes("default")})),
 	);
 	assert!(!other.app.has_synthetic_bypass());
 }

@@ -287,7 +287,9 @@ impl App {
 					));
 				} else {
 					let config = &self.transcript.session.config;
-					self.overlays.open(Picker::config(config));
+					self
+						.overlays
+						.open(Picker::config(config, self.session.bypass));
 				}
 			},
 			"sessions" if self.agent.can_list() || self.session.index.is_some() => {
@@ -984,6 +986,7 @@ impl App {
 			&self.transcript.session.config,
 			self.active_model(),
 			self.active_mode(),
+			self.has_synthetic_bypass(),
 		)
 	}
 

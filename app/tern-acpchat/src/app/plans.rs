@@ -24,7 +24,7 @@ fn mode_name(id: &str) -> &str {
 }
 
 /// Whether mode `id` only plans.
-fn plans(id: &str) -> bool {
+pub(super) fn plans(id: &str) -> bool {
 	mode_name(id).eq_ignore_ascii_case("plan")
 }
 

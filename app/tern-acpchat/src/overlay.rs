@@ -321,9 +321,8 @@ pub enum Feed {
 	Open(HashMap<String, bool>),
 	/// More is known about the agent's models.
 	Models(Known),
-	/// The session's options as they stand now, for the sheets that stay open
-	/// over a change of one.
-	Config(Vec<acp::SessionConfigOption>),
+	/// The session's options and whether Tern's synthetic Bypass is selected.
+	Config(Vec<acp::SessionConfigOption>, bool),
 	/// The subagent roster changed.
 	Agents(Vec<crate::overlays::roster::Row>),
 	/// ACP traffic recorded since the last feed, oldest first.

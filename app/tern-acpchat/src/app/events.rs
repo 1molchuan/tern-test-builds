@@ -163,12 +163,8 @@ impl App {
 					);
 					self.keep_choice();
 				}
-				if matches!(effect, transcript::Effect::Config | transcript::Effect::Mode)
-					&& self.session.bypass
-					&& self.planning()
-					&& !self.setting_mode()
-				{
-					self.session.bypass = false;
+				if matches!(effect, transcript::Effect::Config | transcript::Effect::Mode) {
+					self.sync_bypass();
 				}
 				if effect == transcript::Effect::Commands {
 					self.draft.completion.commands_changed();

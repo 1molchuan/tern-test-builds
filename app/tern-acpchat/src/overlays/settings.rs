@@ -194,6 +194,7 @@ pub fn session_rows(
 	config: &[acp::SessionConfigOption],
 	model: Option<&str>,
 	mode: Option<&str>,
+	synthetic_mode: bool,
 ) -> Vec<PrefsRow> {
 	use acp::SessionConfigOptionCategory::{Mode, Model};
 	let mut rows = Vec::new();
@@ -213,7 +214,23 @@ pub fn session_rows(
 		}
 	}
 	let primary_model = select_of(config, &Model).map(|(option, _)| &option.id);
+	// A synthetic mode needs the same picker as the composer. The agent's
+	// own values alone would present Bypass as Auto.
+	let primary_mode = select_of(config, &Mode).map(|(option, _)| &option.id);
 	for option in config {
+		if synthetic_mode
+			&& primary_mode == Some(&option.id)
+			&& let Some(value) = mode
+		{
+			rows.push(PrefsRow {
+				id: "mode".to_owned(),
+				label: Some(option.name.clone()),
+				hint: option.description.clone(),
+				control: Some(choice(value, Vec::new())),
+				..PrefsRow::default()
+			});
+			continue;
+		}
 		let is_model = primary_model == Some(&option.id);
 		let control = match &option.kind {
 			acp::SessionConfigKind::Boolean(b) => Control::Switch { on: b.current_value },

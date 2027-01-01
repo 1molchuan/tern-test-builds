@@ -70,7 +70,7 @@ impl App {
 			.session
 			.modes
 			.as_ref()
-			.filter(|m| m.available_modes.len() > 1)
+			.filter(|m| m.available_modes.len() > 1 || self.has_synthetic_bypass())
 		{
 			Some(modes) => {
 				let current = self.transcript.session.mode.as_deref();
@@ -81,7 +81,7 @@ impl App {
 					.map(|m| m.name.as_str())
 			},
 			None => select_of(config, &acp::SessionConfigOptionCategory::Mode)
-				.filter(|(_, s)| choices(s).len() > 1)
+				.filter(|(_, s)| choices(s).len() > 1 || self.has_synthetic_bypass())
 				.and_then(|(_, s)| current_name(s)),
 		}
 	}
@@ -138,7 +138,9 @@ impl App {
 		for sheet in [picker::MODELS, picker::CONFIG] {
 			if self.overlays.contains(sheet) {
 				let config = self.transcript.session.config.clone();
-				self.overlays.feed(sheet, Feed::Config(config));
+				self
+					.overlays
+					.feed(sheet, Feed::Config(config, self.session.bypass));
 			}
 		}
 		let child = self
