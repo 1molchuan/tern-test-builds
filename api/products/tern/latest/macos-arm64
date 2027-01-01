@@ -1,0 +1,14 @@
+{
+  "build": {
+    "id": "20270101-160117-fbf7cf6",
+    "version": "1.0.8-orch.1",
+    "commit": "fbf7cf662bc58424799f6f53143d58989679c4d8",
+    "created_at": "2027-01-01T16:01:17Z"
+  },
+  "file": {
+    "name": "Tern-1.0.8-orch.1-macos-arm64.zip",
+    "size": 145055232,
+    "sha256": "376e4086287b25275e370fbfe397d40d4f2d511d3541804522712332401557e9"
+  },
+  "download": "https://github.com/1molchuan/tern-test-builds/releases/download/v1.0.8-orch.1/Tern-1.0.8-orch.1-macos-arm64.zip"
+}

@@ -1,0 +1,30 @@
+product tern
+version 1.0.3-orch.1
+channel stable
+source 1molchuan/tern-test-builds@663ca98030ac470cc3627bf6f2572e6242ec0100
+file c3db36db95d13e3fc088f094997675a196ee170ce45380fe95627f09bd7a83af 297944373 android-arm64 Tern-1.0.3-orch.1-android-arm64.apk
+file cebb04e26096755ebb29834fb0a4aa652eee7db9c1da83db0af82287b03249d1 311579951 android-x86_64 Tern-1.0.3-orch.1-android-x86_64.apk
+file 0f1122169139a06263ad4a5c427ca895f551cf7bc27f4d07e982b77015adde15 127516852 linux-arm64 Tern-1.0.3-orch.1-linux-arm64.tar.gz
+file 9befe6719b0cf20e83ed2e252f886bafb6b2d99c72ee0000b51280b2ae87b85c 127475952 linux-musl-arm64 Tern-1.0.3-orch.1-linux-musl-arm64.tar.gz
+file f76ed5666408a3eccc287688761192f6a8451eda0d6dfe83a5b1014d9bb5f760 134721255 linux-musl-x86_64 Tern-1.0.3-orch.1-linux-musl-x86_64.tar.gz
+file 3a03fecff78b464ab23ce24d780942878ff727524622cde2285a91ed8fa9b623 134907618 linux-x86_64 Tern-1.0.3-orch.1-linux-x86_64.tar.gz
+file 829352b22d20041c70a7fb33d14c42b5ca41d813b2a028f1f227324c1ada835b 132162636 macos-arm64 Tern-1.0.3-orch.1-macos-arm64.dmg
+file 675acf2d75a2bc3af70ab19d55c2983e456c0aee65cc97c9322c0a5374db24e0 140677879 macos-arm64 Tern-1.0.3-orch.1-macos-arm64.zip
+file 033c7a30d023671d945adc5456bd247335f43cb4d73fbffe610606e9faaf1171 138945196 macos-x86_64 Tern-1.0.3-orch.1-macos-x86_64.dmg
+file 4cd630a23a03814199278c205d00dd48e92c4ed19b482e71db7568b49f4bcb33 149897720 macos-x86_64 Tern-1.0.3-orch.1-macos-x86_64.zip
+file 7088109a00179c4566da38e1b3ead51abf6d9d65b333fccc90df09c786bd2449 83219306 windows-arm64 Tern-1.0.3-orch.1-windows-arm64-setup.exe
+file 5cdbe9a2889b8f33e62cf7800737b9388f9f737eeaca51b58976b4176a4fd47f 128286050 windows-arm64 Tern-1.0.3-orch.1-windows-arm64.zip
+file 31388ff2e109377b21cdf8504b64858b4686f50bb83e05b4aa0cf01492d63bf0 92169563 windows-x86_64 Tern-1.0.3-orch.1-windows-x86_64-setup.exe
+file fcb46dbc7c7e6fab1cdd0859db2fbed7ddffeb26348354d946bc720d1f55986e 135520189 windows-x86_64 Tern-1.0.3-orch.1-windows-x86_64.zip
+file 5bcd838d80e51869a80a6d207f4cca7d5d4551756c980593a1ca635b7c031147 127624 web-wasm32 stencil_tern_web.js
+file a1be18e3a4e96a22800eb4b1b9e13dd574672a1502f3ce7d26e9ddc7e523037b 121088165 web-wasm32 stencil_tern_web_bg.wasm
+file 7b42945d075996cfe5478b85a26143786942daf4e096dadeede98237fdad2c29 102739 web-wasm32 tern_player.js
+file 8d918018b2b4f56e248d0bdcf97443d4c5aae7fca1a809cb78a9fbdf338faf4f 47118617 web-wasm32 tern_player_bg.wasm
+tree 85febc0042de3faccf01c85399dc2ff5af0ff537331e72cebe5748b14e074ad2 linux-arm64
+tree 6c19532f2d526c53e68fa4f38b81f7078ce9b32e19af82b7c96c86e65a6f8e57 linux-musl-arm64
+tree e1b9f8ac1636956253881563d03f450bccd79c26d619e6f196534da69a11c5bc linux-musl-x86_64
+tree 60e7f3edd8bcc77b783ec9b6345519fa77eba5ab0b7b5e38128d23dc98913ed2 linux-x86_64
+tree f395204106db065bb1a13e004052716ed7252e2e03ec4e6ce610126af58e51d1 macos-arm64
+tree cf487d4513caaa554cc8c5ce7c9b75fed90dc80444dc260bdee90473ca0792df macos-x86_64
+tree 67a105c0b0128985a9bd43ee31582d67509c32f9356cf974a987cc98d377cf46 windows-arm64
+tree 951e83118b23ab72b64a1d21f3d6a5deb9e69b77adf233f788138e257212b65e windows-x86_64

@@ -1,0 +1,14 @@
+{
+  "build": {
+    "id": "20261228-080733-1428636",
+    "version": "1.0.6-orch.1",
+    "commit": "142863622eea7797267797f1f1376dc074264e0c",
+    "created_at": "2026-12-28T08:07:33Z"
+  },
+  "file": {
+    "name": "Tern-1.0.6-orch.1-linux-arm64.tar.gz",
+    "size": 124396413,
+    "sha256": "30900654b8099321cf164f63d774f8cab2a9942aa20c722e507b4a9d9dbb208f"
+  },
+  "download": "https://github.com/1molchuan/tern-test-builds/releases/download/v1.0.6-orch.1/Tern-1.0.6-orch.1-linux-arm64.tar.gz"
+}

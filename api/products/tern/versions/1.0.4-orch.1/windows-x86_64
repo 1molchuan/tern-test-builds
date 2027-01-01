@@ -1,0 +1,14 @@
+{
+  "build": {
+    "id": "20261224-125136-ff3060c",
+    "version": "1.0.4-orch.1",
+    "commit": "ff3060ca2d1480418341920d27fefd41e1e6ec81",
+    "created_at": "2026-12-24T12:51:36Z"
+  },
+  "file": {
+    "name": "Tern-1.0.4-orch.1-windows-x86_64.zip",
+    "size": 136574036,
+    "sha256": "433c32d0372e286bb5d10cdfa0013ba69c149dda66143e1549e9065f7f6af292"
+  },
+  "download": "https://github.com/1molchuan/tern-test-builds/releases/download/v1.0.4-orch.1/Tern-1.0.4-orch.1-windows-x86_64.zip"
+}

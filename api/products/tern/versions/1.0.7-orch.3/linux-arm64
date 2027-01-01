@@ -1,0 +1,14 @@
+{
+  "build": {
+    "id": "20261231-191244-d1890de",
+    "version": "1.0.7-orch.3",
+    "commit": "d1890dee7f2d324f97329028f0a096ffbf7e9a11",
+    "created_at": "2026-12-31T19:12:44Z"
+  },
+  "file": {
+    "name": "Tern-1.0.7-orch.3-linux-arm64.tar.gz",
+    "size": 128963790,
+    "sha256": "fc1100ee56a2454e5fab173aaeac288131186b4a49e1d54244649272b28c7165"
+  },
+  "download": "https://github.com/1molchuan/tern-test-builds/releases/download/v1.0.7-orch.3/Tern-1.0.7-orch.3-linux-arm64.tar.gz"
+}
