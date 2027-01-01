@@ -3759,6 +3759,36 @@ fn only_a_diff_with_actions_line_sends_line_clicks() {
 	assert_eq!(line_click(&mut pane, row, Modifiers::default()), Vec::<Value>::new());
 }
 
+/// `picked` marks lines by their number on their side, split and unified, and
+/// a later one takes its place without drawing the rows again.
+#[test]
+fn a_diff_marks_the_lines_picked() {
+	let marked = |pane: &Pane| -> Vec<bool> {
+		let rows = all(pane, "[data-id='d'] .sf-dl");
+		rows
+			.iter()
+			.map(|&row| pane.app.ui.has_class(row, "pk"))
+			.collect()
+	};
+	for (mode, before, after) in [
+		("unified", [0, 1, 1, 0, 0].as_slice(), [1, 0, 0, 1, 0].as_slice()),
+		// Old and new halves in turn.
+		("split", &[0, 0, 1, 1, 0, 0, 0, 0], &[1, 1, 0, 0, 0, 1, 0, 0]),
+	] {
+		let mut pane = Pane::new();
+		let on = |list: &[u8]| list.iter().map(|&on| on == 1).collect::<Vec<_>>();
+		let node = |picked: Value| json!({"id": "d", "k": "diff", "p": {"text": LINE_DIFF, "mode": mode, "picked": picked}});
+		pane.main(&[node(json!({"old": [11], "new": [21]}))]);
+		pane.sync();
+		assert_eq!(marked(&pane), on(before), "{mode}");
+		let rows = all(&pane, "[data-id='d'] .sf-dl");
+		pane.frame(json!([["set", "d", {"picked": {"new": [20, 22]}}]]));
+		pane.sync();
+		assert_eq!(marked(&pane), on(after), "{mode}");
+		assert_eq!(all(&pane, "[data-id='d'] .sf-dl"), rows, "{mode}: the same rows");
+	}
+}
+
 /// A line's click gives way to the text selection it ends and the link it
 /// opens, and fold rows send no line; the diff's own `click` runs only off
 /// the lines.
