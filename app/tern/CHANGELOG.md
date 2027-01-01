@@ -276,6 +276,7 @@ versions (`src/changelog.rs`).
 - Open file… (⌘P, Ctrl+F12) and the phone's file search kept listing deleted files and missed new ones; they now scan the folder each time they open
 - The Files filter now finds files created while you are filtering and drops deleted ones, without retyping or moving your selection
 - A background picture repeated in every pane of a split tab; the panes now show the parts of one picture
+- With a background picture, a block brought to the middle looked see-through between its white header and foot; it is now one solid card
 - Video backgrounds kept playing behind hibernated panes; they now hold still there, and give back their memory when paused for a few seconds
 - Video backgrounds stuttered as they played, each time they looped, and after a still stretch in a screen recording
 - Videos played at a fraction of their frame rate on Windows, 1080p at 60 fps and 4K most of all, and some showed a strip of padding at the bottom; the graphics card now decodes them

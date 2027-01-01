@@ -20,7 +20,7 @@
 @layer defaults;
 
 @scope (html) {
-	:scope:is(.lay-tiles, .dense-islands) .tn-stage .tn-pane:not(.pip, .glimpse) {
+	:scope:is(.lay-tiles, .dense-islands) .tn-stage .tn-pane:not(.pip, .glimpse, .summoned) {
 		/* the card's hairline is stronger in the dark, where a faint line is what parts a card from the
 	   gutter at all (a shadow hardly shows on near-black) */
 		--tn-card-edge: 0 0 0 1px light-dark(var(--l1), var(--l3)), 0 1px 2px rgb(0 0 0/6%);
@@ -203,7 +203,7 @@
 		#panel {
 			background: transparent;
 		}
-		.tn-stage .tn-pane:not(.pip, .glimpse) {
+		.tn-stage .tn-pane:not(.pip, .glimpse, .summoned) {
 			--bg-3: rgb(from var(--tv-bg) r g b/var(--tn-pane-a, 1));
 			.tn-body {
 				background: var(--bg-3);

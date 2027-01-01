@@ -1,7 +1,8 @@
 //! One slideshow per window. Grids paint the same uploaded images behind
 //! their children, leaving cursor, selection and program colors alone. The
 //! panes tiled over the stage each show their part of one picture filling
-//! it; a pane floating over them ([`FLOATING`]) shows a whole one.
+//! it; a pane floating over them ([`FLOATING`]) shows a whole one, and one
+//! that came up as a card over the dim ([`CARDS`]) none.
 
 mod deck;
 mod playback;
@@ -62,6 +63,11 @@ struct Frame {
 /// The classes of panes that lie over the tiled ones: pictures in picture
 /// and the sheets and tiles of a workplane.
 const FLOATING: [&str; 3] = ["pip", "sheet", "tile"];
+
+/// The classes of panes shown as a solid card over the dimmed stage. A
+/// picture between the card's header and foot would pass for the one behind
+/// it, as if the card had a hole.
+const CARDS: [&str; 2] = ["glimpse", "summoned"];
 
 impl Slide {
 	fn draw(self, cx: &mut PaintCx<'_>, over: Option<gfx::Rect>, opacity: f32) {
@@ -322,7 +328,10 @@ fn publish(app: &mut Tern) {
 	let stage = app.stage.root();
 	for (_, pane, grid) in app.stage.grid_handles() {
 		let root = grid.root();
-		let wanted = frame.map(|frame| Frame { over: over(&app.ui, stage, pane, root), ..frame });
+		let card = CARDS.iter().any(|class| app.ui.has_class(pane, class));
+		let wanted = frame
+			.filter(|_| !card)
+			.map(|frame| Frame { over: over(&app.ui, stage, pane, root), ..frame });
 		apply(&mut app.ui, root, wanted);
 	}
 }
@@ -621,6 +630,30 @@ mod tests {
 		settle(&mut app);
 		let floating = app.ui.painted::<Frame>(grid.root()).expect("picture").over;
 		assert_eq!(floating, None, "a floating pane shows a whole picture");
+	}
+
+	#[test]
+	fn a_pane_brought_to_the_middle_is_solid_until_it_goes_back() {
+		let (mut app, rx) = window(BackgroundSource::File(photo().display().to_string()));
+		wait_for(&mut app, &rx, |bg| bg.frame.is_some());
+		let (asks, _, grid) = app.stage.grid_handles().next().expect("shell");
+		let root = grid.root();
+		app.session.new_tab();
+		app.render();
+		crate::view::summon::peek(&mut app, asks);
+		app.render();
+		assert!(app.session.is_summoned(asks));
+		assert!(app.ui.painted::<Frame>(root).is_none(), "no picture in the card");
+		let behind = app.stage.grid_handles().filter(|(id, ..)| *id != asks);
+		assert!(
+			behind
+				.map(|(_, _, grid)| grid.root())
+				.all(|grid| app.ui.painted::<Frame>(grid).is_some()),
+			"the tab behind it keeps its own"
+		);
+		crate::view::summon::visit(&mut app);
+		assert!(app.session.tab().is_some_and(|tab| tab.holds(asks)));
+		assert!(app.ui.painted::<Frame>(root).is_some(), "back in its tab");
 	}
 
 	#[test]
