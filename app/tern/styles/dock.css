@@ -302,6 +302,22 @@
 				margin-left: 5px;
 			}
 		}
+		/* the block strip's bridged agents menu stands above the dock in its own ink */
+		#tabbar .tb-blocks {
+			&.open .tb-blk.tb-agents-btn.agents-open {
+				background: var(--dock-ink);
+				border-radius: 0 0 8px 8px;
+				&:hover,
+				&:focus-visible,
+				&:active {
+					background: var(--dock-ink);
+				}
+			}
+			.tb-agents {
+				background: var(--dock-ink);
+				box-shadow: var(--dock-shadow);
+			}
+		}
 		#tabbar :is(.tn-up, .tn-kick) {
 			height: 24px;
 			margin: 0 2px 0 6px;

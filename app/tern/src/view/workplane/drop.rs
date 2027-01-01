@@ -49,14 +49,14 @@ pub enum Landing {
 /// Where `dragged` would land, held at window point `at` over pane `over`
 /// of Workplane `id` (the Workplane itself, or a card on its plane);
 /// `None` when it has no place there.
-pub fn landing(app: &Tern, id: u64, over: u64, dragged: Dragged, at: Vec2) -> Option<Landing> {
+pub fn landing(app: &Tern, id: u64, over: u64, dragged: &Dragged, at: Vec2) -> Option<Landing> {
 	let tab = tab_of(app, id)?;
 	if let Some(sheet) = tab.sheet_of(over) {
 		let hangs = match dragged {
 			Dragged::Pane(pane) => {
-				!sheet.holds(pane)
-					&& !app.session.indivisible(pane)
-					&& host_of(pane) == host_of(sheet.pane)
+				!sheet.holds(*pane)
+					&& !app.session.indivisible(*pane)
+					&& host_of(*pane) == host_of(sheet.pane)
 			},
 			Dragged::Block(_) => true,
 		};
@@ -64,9 +64,11 @@ pub fn landing(app: &Tern, id: u64, over: u64, dragged: Dragged, at: Vec2) -> Op
 	}
 	let lies = match dragged {
 		Dragged::Pane(pane) => {
-			app.session.can_lie(pane) && host_of(pane) == host_of(id) && tab.sheet(pane).is_none()
+			app.session.can_lie(*pane) && host_of(*pane) == host_of(id) && tab.sheet(*pane).is_none()
 		},
-		Dragged::Block(block) => block == Block::Command(Command::NewShellBlock),
+		Dragged::Block(block) => {
+			matches!(block, Block::Command(Command::NewShellBlock) | Block::Agent(_))
+		},
 	};
 	if !lies {
 		return None;
@@ -120,7 +122,7 @@ pub fn commit(app: &mut Tern, id: u64, dragged: Dragged, landing: Landing) -> bo
 			.session
 			.move_pane(pane, sheet, Place::Float(Corner::TopRight))
 			.then_some(pane),
-		(Dragged::Block(_), Landing::Sheet(at)) => addstrip::lay(app, id, at),
+		(Dragged::Block(block), Landing::Sheet(at)) => addstrip::lay(app, id, at, block),
 		(Dragged::Block(block), Landing::Tile(sheet)) => addstrip::hang(app, block, sheet),
 	};
 	let Some(came) = came else {
@@ -244,8 +246,8 @@ mod tests {
 			.raw();
 		let at = Vec2::new(r.x + r.w * 0.4, r.y + r.h * 0.3);
 		let terminal = Dragged::Block(Block::Command(Command::NewShellBlock));
-		let on_plane = landing(&app, plane, plane, terminal, at).expect("a place");
-		assert!(commit(&mut app, plane, terminal, on_plane));
+		let on_plane = landing(&app, plane, plane, &terminal, at).expect("a place");
+		assert!(commit(&mut app, plane, terminal.clone(), on_plane));
 		let sheets: Vec<u64> = tab_of(&app, plane)
 			.expect("the Workplane's tab")
 			.sheets
@@ -257,7 +259,7 @@ mod tests {
 		};
 		assert!(app.session.can_lie(sheet), "a shell");
 
-		let on_sheet = landing(&app, plane, sheet, terminal, at).expect("the sheet");
+		let on_sheet = landing(&app, plane, sheet, &terminal, at).expect("the sheet");
 		assert_eq!(on_sheet, Landing::Tile(sheet));
 		assert!(commit(&mut app, plane, terminal, on_sheet));
 		let tab = tab_of(&app, plane).expect("the Workplane's tab");
@@ -279,18 +281,22 @@ mod tests {
 			.raw();
 		let at = Vec2::new(r.x + r.w * 0.5, r.y + r.h * 0.5);
 		let browser = Dragged::Block(Block::Command(Command::NewBrowserBlock));
-		let on_plane = |app: &Tern, dragged| landing(app, plane, plane, dragged, at);
-		assert_eq!(on_plane(&app, browser), None, "a page is no sheet");
-		assert_eq!(on_plane(&app, Dragged::Pane(plane)), None, "nor is the Workplane");
+		let on_plane = |app: &Tern, dragged: &Dragged| landing(app, plane, plane, dragged, at);
+		assert_eq!(on_plane(&app, &browser), None, "a page is no sheet");
+		assert_eq!(on_plane(&app, &Dragged::Pane(plane)), None, "nor is the Workplane");
 		assert!(matches!(
-			on_plane(&app, Dragged::Block(Block::Command(Command::NewShellBlock))),
+			on_plane(&app, &Dragged::Block(Block::Command(Command::NewShellBlock))),
+			Some(Landing::Sheet(_))
+		));
+		assert!(matches!(
+			on_plane(&app, &Dragged::Block(Block::Agent("claude".into()))),
 			Some(Landing::Sheet(_))
 		));
 		assert!(app.session.lay(first, plane, None));
-		let on_sheet = |app: &Tern, dragged| landing(app, plane, first, dragged, at);
-		assert_eq!(on_sheet(&app, browser), Some(Landing::Tile(first)));
-		assert_eq!(on_sheet(&app, Dragged::Pane(second)), Some(Landing::Tile(first)));
-		assert_eq!(on_sheet(&app, Dragged::Pane(first)), None, "not off itself");
-		assert_eq!(on_plane(&app, Dragged::Pane(first)), None, "it lies there already");
+		let on_sheet = |app: &Tern, dragged: &Dragged| landing(app, plane, first, dragged, at);
+		assert_eq!(on_sheet(&app, &browser), Some(Landing::Tile(first)));
+		assert_eq!(on_sheet(&app, &Dragged::Pane(second)), Some(Landing::Tile(first)));
+		assert_eq!(on_sheet(&app, &Dragged::Pane(first)), None, "not off itself");
+		assert_eq!(on_plane(&app, &Dragged::Pane(first)), None, "it lies there already");
 	}
 }

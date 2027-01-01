@@ -65,7 +65,7 @@ use tern_icons::Icon;
 
 /// Current drag payload stored on `doc.body()` so dragover/drop listeners
 /// answer drop operations synchronously inside document callbacks.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct ActiveDrag(Option<Dragged>);
 
 use super::{Tern, addstrip::Block, workplane};
@@ -91,7 +91,7 @@ const SWAP_ZONE: f32 = 0.34;
 const CORNER_ZONE: f32 = 0.2;
 
 /// What a drag over the stage carries.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Dragged {
 	/// A pane, moving to a new place.
 	Pane(u64),
@@ -101,15 +101,15 @@ pub enum Dragged {
 
 impl Dragged {
 	/// The pane, when one moves.
-	pub const fn pane(self) -> Option<u64> {
+	pub const fn pane(&self) -> Option<u64> {
 		match self {
-			Self::Pane(pane) => Some(pane),
+			Self::Pane(pane) => Some(*pane),
 			Self::Block(_) => None,
 		}
 	}
 
 	/// What a drop does with it: a pane moves, a block is new.
-	const fn op(self) -> DropOp {
+	const fn op(&self) -> DropOp {
 		match self {
 			Self::Pane(_) => DropOp::Move,
 			Self::Block(_) => DropOp::Copy,
@@ -118,7 +118,7 @@ impl Dragged {
 
 	/// Where it lands dropped at (`fx`, `fy`), in fractions of a pane: a
 	/// pane where [`place_at`] says, a new block on the nearest edge.
-	fn place(self, fx: f32, fy: f32) -> Place {
+	fn place(&self, fx: f32, fy: f32) -> Place {
 		match self {
 			Self::Pane(_) => place_at(fx, fy),
 			Self::Block(_) => Place::Edge(nearest_edge(fx, fy)),
@@ -158,8 +158,8 @@ pub struct PaneDrag {
 
 impl PaneDrag {
 	/// What is being dragged.
-	pub const fn dragging(&self) -> Option<Dragged> {
-		self.dragging
+	pub const fn dragging(&self) -> Option<&Dragged> {
+		self.dragging.as_ref()
 	}
 
 	/// Where it would land.
@@ -258,7 +258,7 @@ pub fn attach_pane(ui: &mut Document, root: NodeId, pane: u64) {
 		ui.on_capture_event(root, kind, move |doc, ev| {
 			let Some(dragged) = doc
 				.state::<ActiveDrag>(doc.body())
-				.and_then(|d| d.0)
+				.and_then(|d| d.0.as_ref())
 				.filter(|_| ev.kinds.text)
 			else {
 				return;
@@ -269,9 +269,8 @@ pub fn attach_pane(ui: &mut Document, root: NodeId, pane: u64) {
 			// until its answer to this one ([`over_pane`]).
 			let op = match doc.state::<DropAnswer>(root) {
 				Some(&DropAnswer(op)) => op,
-				None => {
-					(dragged != Dragged::Pane(pane) && !doc.has_class(root, "pip")).then(|| dragged.op())
-				},
+				None => (*dragged != Dragged::Pane(pane) && !doc.has_class(root, "pip"))
+					.then(|| dragged.op()),
 			};
 			ev.set_drop_operation(op);
 			let ev = ev.clone();
@@ -329,7 +328,7 @@ pub fn attach_tab(ui: &mut Document, node: NodeId, tab: u64) {
 	let over = move |doc: &mut Document, ev: &mut Event| {
 		let dragged = doc
 			.state::<ActiveDrag>(doc.body())
-			.and_then(|d| d.0)
+			.and_then(|d| d.0.as_ref())
 			.and_then(Dragged::pane)
 			.filter(|_| ev.kinds.text);
 		if let Some(pane) = dragged {
@@ -400,7 +399,7 @@ struct Origin {
 /// Keeps [`Origin`] current while a pane is dragged: a tab the drag springs
 /// open can switch the session under it.
 pub fn track(app: &mut Tern) {
-	let Some(pane) = app.pane_drag.dragging.and_then(Dragged::pane) else {
+	let Some(pane) = app.pane_drag.dragging.as_ref().and_then(Dragged::pane) else {
 		return;
 	};
 	let s = &app.session;
@@ -481,7 +480,7 @@ fn attach_landing(
 	let over = move |doc: &mut Document, ev: &mut Event| {
 		let Some(pane) = doc
 			.state::<ActiveDrag>(doc.body())
-			.and_then(|d| d.0)
+			.and_then(|d| d.0.as_ref())
 			.and_then(Dragged::pane)
 			.filter(|_| ev.kinds.text)
 		else {
@@ -541,14 +540,15 @@ pub fn arm(app: &mut Tern, dragged: Dragged, ev: &Event) {
 /// Past the threshold, an armed press starts the system drag.
 fn pointermove_at(app: &mut Tern, x: f32, y: f32) {
 	let _span = tracing::trace_span!("pane_drag").entered();
-	let Some((dragged, arm)) = &mut app.pane_drag.press else {
+	let Some((_, arm)) = &mut app.pane_drag.press else {
 		return;
 	};
 	if !arm.advance(Vec2::new(x, y)) {
 		return;
 	}
-	let dragged = *dragged;
-	app.pane_drag.press = None;
+	let Some((dragged, _)) = app.pane_drag.press.take() else {
+		return;
+	};
 	app.edited();
 	start(app, dragged);
 }
@@ -556,19 +556,24 @@ fn pointermove_at(app: &mut Tern, x: f32, y: f32) {
 /// Starts the system drag of `dragged`, from a handle's press past the
 /// threshold (or a parked pane's card pulled out of the pile, `park`).
 pub fn start(app: &mut Tern, dragged: Dragged) {
-	begin(app, dragged);
-	let text = match dragged {
+	if matches!(&dragged, Dragged::Block(Block::Agent(_))) {
+		super::addstrip::close_agents_on_drag(app);
+	}
+	let op = dragged.op();
+	let text = match &dragged {
 		Dragged::Pane(pane) => format!("{PAYLOAD}{pane}"),
 		Dragged::Block(block) => format!("{BLOCK_PAYLOAD}{}", block.id()),
 	};
+	begin(app, dragged);
 	let data = DragData { text: Some(text), ..DragData::default() };
-	app.ui.start_drag(data, None, DragOps::from(dragged.op()));
+	app.ui.start_drag(data, None, DragOps::from(op));
 }
 
 /// Marks `dragged` as dragged (the drag started, or a scenario says so): a
 /// pane's view, or a parked pane's card, is lifted.
 pub fn begin(app: &mut Tern, dragged: Dragged) {
-	app.pane_drag.dragging = Some(dragged);
+	let pane = dragged.pane();
+	app.pane_drag.dragging = Some(dragged.clone());
 	let body = app.ui.body();
 	app.ui.set_state(body, ActiveDrag(Some(dragged)));
 	track(app);
@@ -580,7 +585,7 @@ pub fn begin(app: &mut Tern, dragged: Dragged) {
 	);
 	app.ui
 		.set_layer_key_scope(overlay, stencil_ui::top_layer::KeyScope::Back);
-	let Dragged::Pane(pane) = dragged else {
+	let Some(pane) = pane else {
 		return;
 	};
 	let html = app.ui.root();
@@ -598,13 +603,14 @@ pub fn begin(app: &mut Tern, dragged: Dragged) {
 pub fn accepts(app: &Tern, ev: &Event) -> Option<u64> {
 	app.pane_drag
 		.dragging
+		.as_ref()
 		.and_then(Dragged::pane)
 		.filter(|_| ev.kinds.text)
 }
 
 /// The pane a drop carries (`tern-pane:<id>`).
 pub fn payload(ev: &Event) -> Option<u64> {
-	dropped(ev).and_then(Dragged::pane)
+	dropped(ev).as_ref().and_then(Dragged::pane)
 }
 
 /// What a drop carries: a pane (`tern-pane:<id>`) or a strip's block
@@ -664,9 +670,14 @@ fn over_pane(app: &mut Tern, pane: u64, root: NodeId, ev: &Event) {
 
 /// [`over_pane`]'s showing; the operation it answers, if any.
 fn over_pane_op(app: &mut Tern, pane: u64, root: NodeId, ev: &Event) -> Option<Option<DropOp>> {
-	let dragged = app.pane_drag.dragging.filter(|_| ev.kinds.text)?;
+	let dragged = app
+		.pane_drag
+		.dragging
+		.as_ref()
+		.filter(|_| ev.kinds.text)?
+		.clone();
 	if let Some(plane) = app.session.workplane_of(pane) {
-		let landing = workplane::drop::landing(app, plane, pane, dragged, Vec2::new(ev.x, ev.y));
+		let landing = workplane::drop::landing(app, plane, pane, &dragged, Vec2::new(ev.x, ev.y));
 		set_hover(app, None);
 		workplane::drop::show(app, plane, landing);
 		app.pane_drag.on_plane = landing.map(|_| pane);
@@ -710,7 +721,7 @@ fn drop_on_pane(app: &mut Tern, pane: u64, ev: &mut Event) {
 	};
 	ev.stop();
 	if let Some(plane) = app.session.workplane_of(pane) {
-		let landing = workplane::drop::landing(app, plane, pane, dropped, Vec2::new(ev.x, ev.y));
+		let landing = workplane::drop::landing(app, plane, pane, &dropped, Vec2::new(ev.x, ev.y));
 		clear(app);
 		if let Some(landing) = landing {
 			workplane::drop::commit(app, plane, dropped, landing);
@@ -779,7 +790,7 @@ pub fn set_hover(app: &mut Tern, hover: Option<Hover>) {
 	app.pane_drag.hover = hover;
 	let (overlay, label) = (app.pane_drag.overlay, app.pane_drag.label);
 	let stage = app.ui.box_size(app.stage.root());
-	let moved = app.pane_drag.dragging.and_then(Dragged::pane);
+	let moved = app.pane_drag.dragging.as_ref().and_then(Dragged::pane);
 	let size = moved
 		.and_then(|p| app.session.pane(p))
 		.map_or(crate::session::pip::TERMINAL_SIZE, crate::session::pip::default_size);
@@ -921,7 +932,13 @@ pub fn clear(app: &mut Tern) {
 	}
 	app.pane_drag.resting = None;
 	super::glimpse::release_pull(app);
-	if let Some(pane) = app.pane_drag.dragging.take().and_then(Dragged::pane) {
+	if let Some(pane) = app
+		.pane_drag
+		.dragging
+		.take()
+		.as_ref()
+		.and_then(Dragged::pane)
+	{
 		if let Some(view) = app.stage.pane_root(pane) {
 			app.ui.remove_class(view, "lifted");
 		}
@@ -1073,7 +1090,7 @@ mod tests {
 		app.ui.run_callbacks();
 		app.drain_deferred();
 		assert_eq!(app.session.nav.active, 2);
-		assert_eq!(app.pane_drag.dragging(), Some(Dragged::Pane(pane)), "the drag goes on");
+		assert_eq!(app.pane_drag.dragging(), Some(&Dragged::Pane(pane)), "the drag goes on");
 	}
 
 	/// A window with two sessions of one tab each, the second current.
@@ -1293,7 +1310,7 @@ mod tests {
 		};
 		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
 		input(&mut app, InputEvent::PointerMove { x, y: y - 40.0, pointer, mods });
-		assert_eq!(app.pane_drag.dragging(), Some(Dragged::Pane(pane)));
+		assert_eq!(app.pane_drag.dragging(), Some(&Dragged::Pane(pane)));
 
 		let tab = app.ui.query_all(".tb-tabs .tt").expect("parses")[1];
 		let Vec2 { x, y } = app.ui.rect(tab).raw().center();
@@ -1305,7 +1322,7 @@ mod tests {
 		app.render();
 		assert_eq!(app.session.nav.active, 1);
 		assert!(app.ui.query_all(".pk-card").expect("parses").is_empty());
-		assert_eq!(app.pane_drag.dragging(), Some(Dragged::Pane(pane)));
+		assert_eq!(app.pane_drag.dragging(), Some(&Dragged::Pane(pane)));
 
 		input(&mut app, InputEvent::DragEnd(None));
 		assert!(app.pane_drag.dragging().is_none());

@@ -1876,7 +1876,7 @@ fn a_chat_dragged_from_the_list_splits_the_block_it_is_dropped_on() {
 	});
 	assert_eq!(app.pane_drag.dragging(), None, "a press alone drags nothing");
 	input(&mut app, InputEvent::PointerMove { x: from.x + 20.0, y: from.y, pointer, mods });
-	assert_eq!(app.pane_drag.dragging(), Some(panedrag::Dragged::Pane(dragged)));
+	assert_eq!(app.pane_drag.dragging(), Some(&panedrag::Dragged::Pane(dragged)));
 
 	let r = app
 		.ui

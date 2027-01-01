@@ -24,7 +24,7 @@ pub fn mount(app: &mut Tern) {
 	// skins.
 	stencil_kit::add_sheets(ui, &[
 		sheet!("../../styles/overlays.css"),
-		sheet!("../../styles/layouts.css"),
+		sheet!("../../styles/layouts.css", effects),
 		super::tabbar::LAYOUT,
 		sheet!("../../styles/style.css"),
 		sheet!("../../styles/studio.css"),

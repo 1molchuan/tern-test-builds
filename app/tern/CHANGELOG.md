@@ -124,7 +124,7 @@ versions (`src/changelog.rs`).
 - **Alerts** in a tab's menu, or in ⋯ on a phone, mutes the tab or lets its notifications through again, and a crossed bell marks a muted tab
 - **Parked panes per tab**: Settings › Appearance › Show parked panes can keep each parked pane's card in the tab it was parked from instead of every tab
 - Swipe left with two fingers to hide side tabs or right to show them (Settings › Terminal › Scrolling turns this off); swipes and ⌘B also work with Rail's own tab column
-- Hold or right-click **+** to open omp in a new tab, or drag its icon onto a pane to split it
+- Hold or right-click **+**, hover the Agents icon to list detected agents, click one for a new tab, or drag it onto a pane to split it
 - Right-click a session heading, a tab or empty space in the sidebar to start a new session
 - Drag a parked pane, or a block by its grip, onto empty space in the tab bar, or in side tabs grouped by session, to give it a new tab in that session
 

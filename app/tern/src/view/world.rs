@@ -448,6 +448,11 @@ pub enum World {
 	#[cfg(desktop)]
 	#[op(flatten)]
 	Carly(super::carly::world::Script),
+	/// Seeds the desktop agent catalog for headless scenarios
+	/// (`omp,claude,codex,…`).
+	#[cfg(desktop)]
+	#[op("agents-offer {ids}")]
+	AgentsOffer(String),
 	/// Plugins.
 	#[op(flatten)]
 	Plugins(Plugins),
@@ -1129,6 +1134,17 @@ impl scenario::World for World {
 			Self::Cloud(script) => return script.run(app),
 			#[cfg(desktop)]
 			Self::Carly(script) => return script.run(app),
+			#[cfg(desktop)]
+			Self::AgentsOffer(ids) => {
+				let list: Vec<&str> = ids
+					.split([',', ' '])
+					.map(str::trim)
+					.filter(|s| !s.is_empty())
+					.collect();
+				app.session.agents.offer_synthetic(&list);
+				app.render();
+				return Ok(Settle::NONE);
+			},
 			Self::Plugins(Plugins::Fixtures) => {
 				if app.session.attached() {
 					return Err(CommandError::Failed(

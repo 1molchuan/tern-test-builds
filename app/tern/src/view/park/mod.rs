@@ -806,7 +806,7 @@ mod tests {
 		input(&mut app, InputEvent::PointerMove { x, y: y - 40.0, pointer, mods });
 		assert_eq!(
 			app.pane_drag.dragging(),
-			Some(Dragged::Pane(right)),
+			Some(&Dragged::Pane(right)),
 			"the card left as a pane drag"
 		);
 		assert!(app.ui.has_class(card, "lifted"));

@@ -121,7 +121,7 @@ fn pull(app: &mut Tern, at: stencil_math::Vec2) {
 	let Some(g) = app.session.glimpse() else {
 		return;
 	};
-	if app.pane_drag.dragging() != Some(Dragged::Pane(g.pane)) {
+	if app.pane_drag.dragging() != Some(&Dragged::Pane(g.pane)) {
 		return;
 	}
 	let Some(root) = app.stage.pane_root(g.pane) else {

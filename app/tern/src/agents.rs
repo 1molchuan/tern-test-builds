@@ -262,6 +262,43 @@ impl Agents {
 		self.known = false;
 	}
 
+	/// Offers just the agents `ids` (with built-in display names when known),
+	/// whatever is installed here, and drops what a detection under way finds.
+	/// Used by headless scenarios so shots stay machine-independent.
+	pub(crate) fn offer_synthetic(&mut self, ids: &[&str]) {
+		self.generation += 1;
+		self.known = true;
+		self.omp = ids.contains(&"omp");
+		self.list = ids
+			.iter()
+			.filter(|&&id| id != "omp")
+			.map(|&id| {
+				let builtin = catalog::BUILTINS.iter().find(|b| b.id == id);
+				Agent {
+					id:         id.to_owned(),
+					name:       builtin.map_or_else(|| id.to_owned(), |b| b.name.to_owned()),
+					cli:        builtin.map(|b| b.id.to_owned()),
+					cli_path:   None,
+					launch:     catalog::Launch::Native { args: Vec::new() },
+					source:     if builtin.is_some() {
+						catalog::Source::BuiltIn
+					} else {
+						catalog::Source::Custom
+					},
+					version:    None,
+					icon:       builtin
+						.and_then(|b| b.icon)
+						.map_or(catalog::AgentIcon::None, catalog::AgentIcon::Named),
+					installed:  None,
+					available:  true,
+					typed:      builtin.is_some(),
+					host_tools: builtin.is_none_or(|b| b.host_tools),
+				}
+			})
+			.collect();
+		self.rev += 1;
+	}
+
 	/// Offers just the agents `ids`, whatever is installed here, and drops
 	/// what a detection under way finds.
 	#[cfg(test)]

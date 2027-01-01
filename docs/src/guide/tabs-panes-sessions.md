@@ -45,9 +45,9 @@ folder](#session-start-folder) first, then the computer's **Global start
 folder**. Set the latter in the desktop app or leave it empty to use your
 home folder. An explicitly chosen directory always takes precedence.
 
-Hold or right-click **+** to pick a block for a new tab. On desktop, **omp**
-appears next to Terminal when Tern detects it. Click the icon to open omp
-even if another agent is your default, or drag it onto a pane to open a split.
+Hold or right-click **+** to pick a block for a new tab. Hover the **Agents**
+icon next to Terminal to extend the list of agents detected on the machine:
+click one to open it in a new tab, or drag it onto a pane to open a split.
 
 With **Ask every time**, a new tab or split opens a block chooser where the
 block will stand: the terminal, the agent, the browser, note, database,
