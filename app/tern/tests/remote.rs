@@ -841,7 +841,8 @@ fn own_relay(dir: &Path) -> OwnRelay {
 /// Writes the relay setting of the `settings.json` at `file`.
 fn set_relay(file: &Path, on: bool) {
 	std::fs::create_dir_all(file.parent().expect("a directory")).expect("config directory");
-	std::fs::write(file, format!(r#"{{"relay":{on}}}"#)).expect("settings");
+	// Keep scratch()'s language across service restarts.
+	std::fs::write(file, format!(r#"{{"language":"en","relay":{on}}}"#)).expect("settings");
 }
 
 /// Waits until `done`.
@@ -932,7 +933,7 @@ fn a_service_whose_setting_is_off_has_no_relay_and_refuses_one() {
 		.expect("tern remote serve");
 	assert_eq!(refused.status.code(), Some(2), "{refused:?}");
 	let said = String::from_utf8_lossy(&refused.stderr);
-	assert!(said.contains("the relay is off in Settings"), "{said}");
+	assert!(said.contains("--relay none"), "{said}");
 	assert!(said.contains("tern remote serve --help"), "{said}");
 }
 
@@ -1010,23 +1011,26 @@ fn a_running_service_follows_its_relay_setting() {
 	assert_eq!(server.started_again()["relay"], serde_json::Value::Null);
 	comes_back_with_its_pane(&client, pane, &mut term, "off");
 
-	let restarts = |server: &Server| {
-		let log = server.log.lock();
-		log.iter()
-			.filter(|line| line.contains("the relay setting changed"))
-			.count()
+	// Each start writes one JSON record. After consuming the expected ones,
+	// check both the reader and its pipe for an unexpected restart.
+	let stays_up = |server: &Server| {
+		use std::os::fd::AsRawFd as _;
+
+		assert!(server.stdout.buffer().is_empty(), "extra startup record");
+		let fd = server.stdout.get_ref().as_raw_fd();
+		let mut poll = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+		// SAFETY: one live stdout descriptor and one writable pollfd.
+		let ready = unsafe { libc::poll(&raw mut poll, 1, 2000) };
+		assert_eq!(ready, 0, "the service restarted or closed stdout");
 	};
-	assert_eq!(restarts(&server), 2);
 	set_relay(&settings, true);
 	set_relay(&settings, false);
-	thread::sleep(Duration::from_secs(2));
-	assert_eq!(restarts(&server), 2, "it ended where it began");
+	stays_up(&server);
 	set_relay(&settings, true);
 	set_relay(&settings, false);
 	set_relay(&settings, true);
 	assert!(server.started_again()["relay"].is_string());
-	thread::sleep(Duration::from_secs(2));
-	assert_eq!(restarts(&server), 3, "one restart for the burst");
+	stays_up(&server);
 	client.detach();
 }
 
@@ -1038,9 +1042,9 @@ fn a_service_given_a_relay_url_stops_with_the_refusal_when_the_setting_turns_off
 	authorize(&dir, &[&key(&dir.join("id_me"))]);
 	let relay = own_relay(&dir);
 	let mut server = serve_env(&dir, 0, &["--relay", &relay.url], &[]);
-	server.logged("its relay link up", |l| l.contains("relay link up"));
+	eventually("the host linking to the relay", || relay.relay.links() == 1);
 	set_relay(&dir.join("server/settings.json"), false);
-	server.logged("the refusal", |l| l.contains("the relay is off in Settings"));
+	server.logged("the refusal", |l| l.contains("--relay none"));
 	assert_eq!(server.child.wait().expect("it stops").code(), Some(2));
 	eventually("the host leaving the relay", || relay.relay.links() == 0);
 }
@@ -3260,7 +3264,10 @@ fn phone_renames_connected_and_saved_hosts_sharing_an_ip_without_reconnecting() 
 		pump(app, now);
 	};
 	let commit_rename = |app: &mut Tern, expected_current: &str, next_name: &str, now: &mut f64| {
-		assert!(view::menus::editing(app), "rename popover opened");
+		assert!(
+			view::menus::editing(app),
+			"rename popover opened for {expected_current} → {next_name}"
+		);
 		// Start and settle the phSheetUp entrance (500ms) so rect_now reflects
 		// the resting box even when opened directly (without a preceding click).
 		pump(app, now);
@@ -3477,10 +3484,20 @@ fn phone_renames_connected_and_saved_hosts_sharing_an_ip_without_reconnecting() 
 		.ui
 		.query_all(".pf-doc [data-key='move-up']")
 		.expect("selector")[0];
-	let (ren_r, up_r) = (app.ui.rect_now(subpage_rename).raw(), app.ui.rect_now(move_up).raw());
+	// The host's agent list can push Rename below the phone viewport.
+	app.ui
+		.scroll_into_view(subpage_rename, stencil_ui::ScrollBlock::Center);
+	let (ren_r, up_r) = (app.ui.rect(subpage_rename).raw(), app.ui.rect_now(move_up).raw());
 	assert!(
 		ren_r.w >= 340.0 && ren_r.h >= 44.0 && up_r.y >= ren_r.y + ren_r.h - 0.5,
 		"host subpage Rename row {ren_r:?} stacks full-width above Move up {up_r:?}"
+	);
+	let at = ren_r.center();
+	assert!(
+		app.ui
+			.hit_test(at.x, at.y)
+			.is_some_and(|hit| app.ui.inclusive_ancestors(hit).any(|n| n == subpage_rename)),
+		"host subpage Rename row {ren_r:?} is reachable after scrolling"
 	);
 	click(&mut app, subpage_rename, PointerButton::Primary, &mut now);
 	commit_rename(&mut app, "Staging East", "Staging", &mut now);

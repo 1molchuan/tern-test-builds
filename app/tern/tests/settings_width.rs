@@ -389,9 +389,8 @@ fn agents_settings_load_the_panes_answer_while_a_save_is_stalled() {
 	// Stop the writer inside its failure wake, before it marks the save done.
 	std::fs::create_dir(dir.join("state.json")).expect("an unwritable state file");
 	let (writing_tx, writing_rx) = flume::bounded(1);
-	let (release_tx, release_rx) = flume::bounded(1);
-	let (released_tx, released_rx) = flume::bounded(1);
-	let timeout = Duration::from_secs(3);
+	let (release_tx, release_rx) = flume::bounded(0);
+	let timeout = Duration::from_secs(10);
 	// Only edits are written: one to a field the state file keeps.
 	let mut saved = settings::Preferences::from(&defaults);
 	let edited = Settings { prefs_width: defaults.prefs_width + 40, ..defaults };
@@ -400,9 +399,9 @@ fn agents_settings_load_the_panes_answer_while_a_save_is_stalled() {
 			&mut saved,
 			Wake::new(move || {
 				writing_tx.send(()).unwrap();
-				released_tx
-					.send(release_rx.recv_timeout(timeout).is_ok())
-					.unwrap();
+				// Allow time for both opening the page and reading the answer.
+				// A synchronous wait on the writer must still fail the test.
+				let _ = release_rx.recv_timeout(Duration::from_secs(30));
 			}),
 		)
 		.expect("queued settings save");
@@ -423,11 +422,10 @@ fn agents_settings_load_the_panes_answer_while_a_save_is_stalled() {
 		app.ui.drain_work();
 		app.render();
 	}
-	let _ = release_tx.try_send(());
-	assert!(
-		released_rx.recv_timeout(timeout).unwrap(),
-		"Agents waited for the settings writer before showing the pane's answer"
-	);
+	// A rendezvous succeeds only while the writer is still waiting.
+	release_tx
+		.send_timeout((), timeout)
+		.expect("Agents waited for the settings writer before showing the pane's answer");
 	settings::flush();
 }
 

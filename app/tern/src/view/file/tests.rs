@@ -2941,7 +2941,17 @@ fn note_with_caret(app: &mut Tern) -> (u64, String) {
 	let block = app.session.new_note().expect("a note block");
 	app.render();
 	loaded_in(app, block);
+	// The hub can finish before the note's Markdown view takes input.
+	// Focus the intended note after callbacks from the previous pane.
+	frames_until(app, "the note's editable Markdown view", |app| {
+		file_handle(app, block)
+			.and_then(|file| file.view(&app.ui)?.markdown())
+			.and_then(|md| md.view(&app.ui))
+			.is_some_and(|editor| editor.editable())
+	});
+	app.session.focus(block);
 	crate::view::stage::focus_grid(app);
+	assert!(takes_image(app), "the note has keyboard focus");
 	app.ui
 		.handle_input(stencil_ui::InputEvent::Text("Look".into()));
 	deliver(app);
