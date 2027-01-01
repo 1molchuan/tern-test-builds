@@ -109,7 +109,6 @@ impl App {
 			return;
 		}
 		self.look_at_draft(ui);
-		let shell_age = self.shell_age();
 		// A result that comes in on screen is no news.
 		if let Some((call, _)) = &self.screen.child {
 			self.transcript.saw_subagent(call);
@@ -186,44 +185,43 @@ impl App {
 			(Some(child), Some((_, cache))) => cache.child_nodes(child, &cx),
 			_ => self.screen.main.nodes(&self.transcript, &cx),
 		};
-		let age = self.prompts.turn.as_mut().map(|turn| {
-			*turn
-				.age
-				.get_or_insert_with(|| i64::try_from(turn.started.elapsed().as_millis()).unwrap_or(0))
-		});
+		let turn = self.prompts.turn.as_ref();
+		let since = turn.map(|turn| turn.started).or_else(|| self.shell_since());
 		let model = self.active_model().unwrap_or(&self.launch.agent.name);
 		let effort = self.active_effort();
 		let mode = self.active_mode();
-		let stopping = self.prompts.turn.as_ref().is_some_and(|turn| turn.stopping);
-		let retry = self.transcript.retrying().filter(|_| !stopping);
-		let doing = Doing::of(&self.transcript).filter(|_| !stopping);
-		let label = match (retry, doing) {
-			_ if stopping => stencil_i18n::tr!("app_render.stopping").into_owned(),
-			_ if let Some((kind, _)) = self.requests.blocker() => match kind {
+		let stopping = turn.is_some_and(|turn| turn.stopping);
+		let blocker = self.requests.blocker();
+		let retry = self
+			.transcript
+			.retrying()
+			.filter(|_| !stopping && blocker.is_none());
+		let mut wait = None;
+		let label = if turn.is_none() && since.is_some() {
+			stencil_i18n::tr!("app_render.running_your_command").into_owned()
+		} else if stopping {
+			stencil_i18n::tr!("app_render.stopping").into_owned()
+		} else if let Some((kind, _)) = blocker {
+			match kind {
 				osc::Kind::Permission => stencil_i18n::tr!("activity.approval"),
 				osc::Kind::Question => stencil_i18n::tr!("activity.answer"),
 				osc::Kind::Auth => stencil_i18n::tr!("activity.sign_in"),
 			}
-			.into_owned(),
-			(Some(retry), _) => view::transcript::retry_label(retry),
-			(None, Some(doing)) => doing.label(model),
-			(None, None) => stencil_i18n::tr!("app_render.working").into_owned(),
-		};
-		// The turn's own clock tells the first wait.
-		let wait = doing.and_then(|doing| match doing {
-			Doing::Model(since) if self.transcript.heard() => {
-				Some(i64::try_from(now.saturating_sub(since)).unwrap_or(i64::MAX))
-			},
-			_ => None,
-		});
-		// The user's own command has the row while no turn does.
-		let own = age.is_none() && shell_age.is_some();
-		let label = if own {
-			stencil_i18n::tr!("app_render.running_your_command").into_owned()
+			.into_owned()
+		} else if let Some(retry) = retry {
+			view::transcript::retry_label(retry)
+		} else if let Some(doing) = Doing::of(&self.transcript) {
+			// Only the model label gets a wait time. The turn clock already
+			// covers the first wait, before the agent has answered at all.
+			if let Doing::Model(asked) = doing
+				&& self.transcript.heard()
+			{
+				wait = Some(stencil_time::elapsed_millis(now, asked));
+			}
+			doing.label(model)
 		} else {
-			label
+			stencil_i18n::tr!("app_render.working").into_owned()
 		};
-		let age = age.or(shell_age);
 		let usage = self.transcript.session.usage.as_ref();
 		// Whatever is written before a session opens waits in the queue, so the
 		// composer takes edits all along: Tern reads and changes the draft of
@@ -250,7 +248,7 @@ impl App {
 				placeholder,
 				sendable,
 				failure: self.agent.failure.as_deref(),
-				busy: age.map(|age| dock::Busy { label: &label, age, wait, retry }),
+				busy: since.map(|since| dock::Busy { label: &label, since, wait, retry }),
 				queued: &self.prompts.queue,
 				steering: self
 					.prompts

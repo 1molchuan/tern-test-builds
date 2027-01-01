@@ -2,7 +2,7 @@
 //! regions, and the macros that give every kind's builder the common props
 //! and handlers.
 
-use std::{fmt, sync::Arc};
+use std::{fmt, sync::Arc, time::Instant};
 
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -56,6 +56,8 @@ pub struct Inner<M> {
 	/// Slot props (`head`, `end`, `foot`) given a node: the child keyed by
 	/// the slot's name, sent as that child's id.
 	pub(crate) slots:    Vec<&'static str>,
+	/// Start of a running timer whose age is measured when sent.
+	pub(crate) since:    Option<Instant>,
 }
 
 impl<M> Clone for Inner<M> {
@@ -66,6 +68,7 @@ impl<M> Clone for Inner<M> {
 			children: self.children.clone(),
 			handlers: self.handlers.clone(),
 			slots:    self.slots.clone(),
+			since:    self.since,
 		}
 	}
 }
@@ -97,6 +100,7 @@ impl<M> Node<M> {
 			children: Vec::new(),
 			handlers: Vec::new(),
 			slots:    Vec::new(),
+			since:    None,
 		})
 	}
 
@@ -149,17 +153,27 @@ impl<M> Node<M> {
 		}
 	}
 
-	/// Sets a prop; `null` removes it.
+	/// Sets a prop; `null` removes it. An `age` set here is sent as it is.
 	pub(crate) fn set(&mut self, key: &str, value: &impl Serialize) {
-		match serde_json::to_value(value) {
-			Ok(Value::Null) => {
-				self.inner_mut().props.remove(key);
-			},
-			Ok(value) => {
-				self.inner_mut().props.insert(key.to_owned(), value);
-			},
-			Err(err) => tracing::warn!(key, %err, "prop not serializable; left unset"),
+		let value = match serde_json::to_value(value) {
+			Ok(value) => value,
+			Err(err) => return tracing::warn!(key, %err, "prop not serializable; left unset"),
+		};
+		let inner = self.inner_mut();
+		if key == "age" {
+			inner.since = None;
 		}
+		if value.is_null() {
+			inner.props.remove(key);
+		} else {
+			inner.props.insert(key.to_owned(), value);
+		}
+	}
+
+	/// Counts the node's `age` from `start`.
+	pub(crate) fn set_since(&mut self, start: Instant) {
+		self.set("age", &age(start));
+		self.inner_mut().since = Some(start);
 	}
 
 	/// Puts `node` in slot `slot` (`head`, `end`, `foot`): the child keyed
@@ -236,6 +250,7 @@ impl<M> Node<M> {
 			children,
 			handlers: Vec::new(),
 			slots: Vec::new(),
+			since: None,
 		}))
 	}
 
@@ -252,6 +267,11 @@ impl<M> Node<M> {
 		}
 		Value::Object(obj)
 	}
+}
+
+/// The `age` (ms) of what began at `start`.
+pub fn age(start: Instant) -> i64 {
+	i64::try_from(start.elapsed().as_millis()).unwrap_or(i64::MAX)
 }
 
 /// Joins the `t` of spans (strings count as themselves).

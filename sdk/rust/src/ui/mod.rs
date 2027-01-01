@@ -1245,10 +1245,12 @@ impl<M> Elapsed<M> {
 		format(ElapsedFormat) = "format";
 	}
 
-	/// Sets `age` from when the timed work started.
-	pub fn since(self, start: Instant) -> Self {
-		let age = i64::try_from(start.elapsed().as_millis()).unwrap_or(i64::MAX);
-		self.age(age)
+	/// Counts from when the timed work started. Give every render the same
+	/// `start`: the `age` is measured when the timer is added, wherever that
+	/// is, and renders that keep it leave the count running.
+	pub fn since(mut self, start: Instant) -> Self {
+		self.0.set_since(start);
+		self
 	}
 }
 

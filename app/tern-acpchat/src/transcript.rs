@@ -701,8 +701,7 @@ pub struct Transcript {
 	/// The [`Block::Retry`] of the live turn while the agent waits to send its
 	/// request again: until the turn goes on or ends.
 	retrying:      Option<Loc>,
-	/// Since when the live turn has waited for the model: the prompt went
-	/// out, or the last call's result.
+	/// When the prompt, last tool result or user's answer went to the model.
 	asked:         u64,
 	/// What a Codex thread says it waits for.
 	waits:         ext::CodexWait,
@@ -1166,6 +1165,12 @@ impl Transcript {
 	/// the turn runs (wall-clock ms); `None` between turns.
 	pub fn asked_at(&self) -> Option<u64> {
 		self.live.map(|_| self.asked)
+	}
+
+	/// A blocking request ended. The model's next wait starts here, while
+	/// the turn's clock includes the time the user spent answering.
+	pub const fn unblocked(&mut self, now: u64) {
+		self.asked = now;
 	}
 
 	/// Whether anything of the live turn came yet.
@@ -2728,6 +2733,9 @@ impl Transcript {
 	/// a notice (`Retrying: …` as a warning when Codex retries) unless it
 	/// repeats the last one; a closed or archived thread is noticed once.
 	fn codex_status(&mut self, status: ext::CodexStatus, now: u64) {
+		if self.waits != ext::CodexWait::default() && status.waiting == ext::CodexWait::default() {
+			self.unblocked(now);
+		}
 		self.waits = status.waiting;
 		if let Some(error) = status.error {
 			if error.will_retry && self.live.is_some() {

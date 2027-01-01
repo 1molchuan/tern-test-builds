@@ -367,6 +367,7 @@ versions (`src/changelog.rs`).
 - An agent's approval, question or plan could be answered by a key or click meant for something else, such as your message's Enter or a second press on the request before it
 - An omp chat reopened after a compaction had lost most of what came before it; scroll up to read all of it
 - An answered question's tab showed its name twice
+- The turn timer could restart when a command finished, and Waiting for your answer showed how long the model had been idle
 - A subagent's row in the conversation opened empty, or emptied itself, once the subagent had finished
 - Retrying or editing a message in an agent chat lost its images and files
 - Pictures in a chat didn't open after their file changed, and stayed blank after the connection to their host dropped

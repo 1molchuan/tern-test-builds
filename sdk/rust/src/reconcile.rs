@@ -15,11 +15,16 @@
 //! [`Node`], not an equal copy) at the same id keeps that render's tree: it
 //! is neither rebuilt nor diffed, and its handlers stay routed. A view that
 //! keeps its unchanged subtrees as clones costs a render only its changes.
+//!
+//! For [`Elapsed::since`](crate::ui::Elapsed::since), send the current
+//! `age` when adding the timer or changing its start. Between those events
+//! the terminal advances the clock itself.
 
 use std::{
 	collections::{HashMap, HashSet},
 	fmt::{self, Write as _},
 	sync::Arc,
+	time::Instant,
 };
 
 use serde_json::{Map, Value};
@@ -28,7 +33,7 @@ use crate::{
 	Error,
 	ui::{
 		Node, View,
-		node::{Handler, Inner, Trigger},
+		node::{self, Handler, Inner, Trigger},
 	},
 	wire::{Event, Op, TextMode, WireNode, kind},
 };
@@ -55,6 +60,8 @@ struct Branch {
 	/// render that built it holds that node, so while it is the last render
 	/// a node at this address is that node, unchanged.
 	source:   usize,
+	/// Start of a running timer built with `Elapsed::since`.
+	since:    Option<Instant>,
 }
 
 impl fmt::Debug for Tree {
@@ -72,7 +79,11 @@ impl PartialEq for Tree {
 	fn eq(&self, other: &Self) -> bool {
 		let (a, b) = (&*self.0, &*other.0);
 		Arc::ptr_eq(&self.0, &other.0)
-			|| (a.id == b.id && a.kind == b.kind && a.props == b.props && a.children == b.children)
+			|| (a.id == b.id
+				&& a.kind == b.kind
+				&& a.since == b.since
+				&& a.props == b.props
+				&& a.children == b.children)
 	}
 }
 
@@ -99,10 +110,16 @@ impl Tree {
 
 	/// The node as an `add` op carries it, ids at every level.
 	pub fn wire(&self) -> WireNode {
+		// A subtree may have been built long before it is sent, for example
+		// when reusing a view or waiting for frame credits.
+		let mut props = self.0.props.clone();
+		if let Some(start) = self.0.since {
+			props.insert("age".into(), node::age(start).into());
+		}
 		WireNode {
 			id: self.0.id.clone(),
 			k:  self.0.kind.clone(),
-			p:  self.0.props.clone(),
+			p:  props,
 			c:  self.0.children.iter().map(Self::wire).collect(),
 		}
 	}
@@ -144,7 +161,14 @@ impl Tree {
 			}
 			children.push(Self::from_json(child_id, child)?);
 		}
-		Ok(Self(Arc::new(Branch { id, kind: kind.to_owned(), props, children, source: 0 })))
+		Ok(Self(Arc::new(Branch {
+			id,
+			kind: kind.to_owned(),
+			props,
+			children,
+			source: 0,
+			since: None,
+		})))
 	}
 }
 
@@ -197,7 +221,7 @@ impl<'a, M> Build<'a, M> {
 				(inner, at, true)
 			},
 		};
-		let Inner { kind, mut props, children: mut nodes, handlers, slots } = inner;
+		let Inner { kind, mut props, children: mut nodes, handlers, slots, since } = inner;
 		// Slotted children come after the body, as in every SDK, so a body
 		// child's index (and the id derived from it) doesn't depend on its
 		// slots.
@@ -265,7 +289,7 @@ impl<'a, M> Build<'a, M> {
 				.dropped
 				.extend(old.iter().filter(|t| !seen.contains(&t.0.id))),
 		}
-		Ok(Tree(Arc::new(Branch { id: id.to_owned(), kind, props, children, source })))
+		Ok(Tree(Arc::new(Branch { id: id.to_owned(), kind, props, children, source, since })))
 	}
 }
 
@@ -571,7 +595,16 @@ fn diff(old: &Tree, new: &Tree, ops: &mut Vec<Op>) {
 		if text && key == "text" {
 			continue;
 		}
-		if old.props.get(key) != Some(value) {
+		// Two successive turns can both start at age zero. The start, not
+		// the sampled millisecond value, identifies a running timer.
+		if key == "age" && (old.since.is_some() || new.since.is_some()) {
+			if old.since != new.since {
+				let age = new
+					.since
+					.map_or_else(|| value.clone(), |start| node::age(start).into());
+				set.insert(key.clone(), age);
+			}
+		} else if old.props.get(key) != Some(value) {
 			set.insert(key.clone(), value.clone());
 		}
 	}
@@ -956,6 +989,42 @@ mod tests {
 		assert!(ops.is_empty());
 		assert_eq!(visited, 0);
 		assert_eq!(rendered.route(&click("main.e3.1")), Some(3));
+	}
+
+	#[test]
+	fn a_timer_is_measured_when_sent_and_left_to_run_until_its_start_changes() {
+		use std::time::Duration;
+
+		let start = Instant::now().checked_sub(Duration::from_mins(1)).unwrap();
+		let timer = |start| ui::elapsed::<()>().key("t").since(start);
+		let view = |timer| Doc::from_view(View::new().main([timer])).unwrap();
+		let first = view(timer(start));
+		let added_age = |doc: &Doc| {
+			let ops = Doc::new().ops(doc, "s1");
+			let [Op::Add { node, .. }] = &ops[..] else {
+				panic!("expected an add")
+			};
+			node.c[0].p["age"].as_i64().unwrap()
+		};
+		let initial = added_age(&first);
+		assert!(initial >= 60_000);
+		std::thread::sleep(Duration::from_millis(20));
+		assert!(added_age(&first) > initial, "resending a subtree measures its age again");
+		let kept = view(timer(start));
+		assert!(first.ops(&kept, "s1").is_empty(), "the terminal advances the timer");
+
+		let next = view(timer(Instant::now()));
+		assert!(matches!(&kept.ops(&next, "s1")[..], [Op::Set { props, .. }]
+			if props["age"].as_i64().unwrap() < 60_000));
+		let next_start = Instant::now() + Duration::from_mins(1);
+		let a = view(timer(next_start));
+		let b = view(timer(next_start + Duration::from_secs(1)));
+		assert!(
+			matches!(&a.ops(&b, "s1")[..], [Op::Set { props, .. }] if props["age"] == 0),
+			"even two starts at age zero reset the terminal's clock"
+		);
+		let fixed = view(timer(start).age(5));
+		assert_eq!(added_age(&fixed), 5, "an explicit age overrides the start");
 	}
 
 	#[test]

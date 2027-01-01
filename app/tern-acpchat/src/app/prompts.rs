@@ -894,7 +894,6 @@ impl App {
 		self.model_used();
 		self.prompts.turn = Some(Turn {
 			started:   Instant::now(),
-			age:       None,
 			stopping:  false,
 			preempted: false,
 			agent:     false,

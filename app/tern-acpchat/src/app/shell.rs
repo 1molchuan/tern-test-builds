@@ -5,7 +5,10 @@
 //! is a prompt, whatever it starts with, and so is a draft typed under a
 //! question the agent asked.
 
-use std::{fmt::Write as _, time::Duration};
+use std::{
+	fmt::Write as _,
+	time::{Duration, Instant},
+};
 
 use serde_json::json;
 use stencil_acp::{ShellCommand, ShellLimits, acp};
@@ -41,11 +44,10 @@ struct Running {
 	line:    String,
 	/// Its transcript entry.
 	entry:   u64,
-	started: u64,
+	/// When the command started, on the working row's clock.
+	started: Instant,
 	/// Its output is the user's alone.
 	private: bool,
-	/// Its age when the working row first showed it.
-	age:     Option<i64>,
 }
 
 /// The command draft `text` runs and whether it stays private, when it is one.
@@ -142,8 +144,9 @@ impl App {
 				return;
 			},
 		};
-		let started = now_ms();
-		let mut tool = Tool::new(format!("shell-{started}"), started);
+		let started = Instant::now();
+		let now = now_ms();
+		let mut tool = Tool::new(format!("shell-{now}"), now);
 		"bash".clone_into(&mut tool.name);
 		tool.kind = acp::ToolKind::Execute;
 		tool.status = ToolStatus::Running;
@@ -155,7 +158,7 @@ impl App {
 		tool.raw_input = Some(input);
 		tool.term = Some(TermBuf { id: tool.id.clone(), ..TermBuf::default() });
 		let entry = self.transcript.push_shell(tool);
-		self.shell.running = Some(Running { command, line, entry, started, private, age: None });
+		self.shell.running = Some(Running { command, line, entry, started, private });
 	}
 
 	/// Takes what the running command printed, and its end.
@@ -202,7 +205,7 @@ impl App {
 			}
 			term.exit = view.exit;
 			term.ended = true;
-			tool.took = Some(now_ms().saturating_sub(run.started));
+			tool.took = Some(u64::try_from(run.started.elapsed().as_millis()).unwrap_or(u64::MAX));
 			tool.status = match view.exit {
 				Some(0) => ToolStatus::Done,
 				None if !timed_out => ToolStatus::Cancelled,
@@ -236,13 +239,9 @@ impl App {
 		running.is_some()
 	}
 
-	/// How long the running command had run when the working row first showed
-	/// it.
-	pub(super) fn shell_age(&mut self) -> Option<i64> {
-		let run = self.shell.running.as_mut()?;
-		Some(*run.age.get_or_insert_with(|| {
-			i64::try_from(now_ms().saturating_sub(run.started)).unwrap_or(i64::MAX)
-		}))
+	/// The running command's start time.
+	pub(super) fn shell_since(&self) -> Option<Instant> {
+		self.shell.running.as_ref().map(|run| run.started)
 	}
 
 	/// The commands run since the last prompt, for the agent alone, to go

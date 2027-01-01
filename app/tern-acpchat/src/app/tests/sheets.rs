@@ -792,3 +792,54 @@ fn a_completion_list_stays_open_as_a_request_comes_up() {
 	assert_eq!(chat.app.draft.composer.text.trim(), "/export");
 	assert_eq!(waiting(&chat), "make");
 }
+
+/// Time spent answering a question belongs to the turn, but not to either
+/// wait for the model.
+#[test]
+fn a_question_ends_the_count_of_the_models_silence() {
+	let mut chat = Chat::agy();
+	let tape = chat.taped();
+	chat.submit("go", Delivery::Interrupt);
+	let call = json!({"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "make",
+		"kind": "execute", "status": "in_progress"});
+	chat.update_in("s1", call);
+	let done =
+		json!({"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed"});
+	let earlier = crate::transcript::now_ms() - 60_000;
+	chat.app.transcript.apply(
+		serde_json::from_value(done).expect("a command result"),
+		earlier,
+		&mut |_, _| None,
+	);
+	chat.app.render(&mut chat.ui);
+	let wait = "dock.hud.working.wait";
+	assert!(timer_age(&tape.ops(), wait).is_some_and(|age| age >= 60_000));
+
+	chat.asks_a_question(91);
+	chat.app.render(&mut chat.ui);
+	let ops = tape.ops();
+	assert!(ops.contains(&json!(["del", wait])), "the question replaces the model wait");
+	assert_eq!(timer_age(&ops, wait), None);
+
+	chat.press(&["1"]);
+	chat.click("submit");
+	chat.app.render(&mut chat.ui);
+	let ops = tape.ops();
+	assert!(timer_age(&ops, wait).is_some_and(|age| age < 60_000), "a fresh wait");
+	assert_eq!(timer_age(&ops, "dock.hud.working.elapsed"), None, "same turn");
+
+	// Withdrawing a blocking request also starts the model's wait fresh.
+	chat.app.transcript.unblocked(earlier);
+	chat.app.render(&mut chat.ui);
+	assert!(timer_age(&tape.ops(), wait).is_some_and(|age| age >= 60_000));
+	chat.asks_a_question(92);
+	chat.app.render(&mut chat.ui);
+	let _ = tape.ops();
+	chat
+		.app
+		.event(&mut chat.ui, Event::CancelRequest { id: json!(92) });
+	chat.app.render(&mut chat.ui);
+	let ops = tape.ops();
+	assert!(timer_age(&ops, wait).is_some_and(|age| age < 60_000), "fresh after cancel");
+	assert_eq!(timer_age(&ops, "dock.hud.working.elapsed"), None, "same turn");
+}

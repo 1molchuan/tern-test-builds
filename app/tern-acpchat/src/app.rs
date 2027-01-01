@@ -707,8 +707,6 @@ struct Leave {
 struct Turn {
 	/// When it started.
 	started:   Instant,
-	/// The age the working row's timer was first sent with.
-	age:       Option<i64>,
 	/// Esc or a prompt that interrupts cancelled the turn.
 	stopping:  bool,
 	/// A prompt interrupted the turn to go next: it ends without an abort

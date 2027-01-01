@@ -795,6 +795,7 @@ impl App {
 
 	/// What an overlay asked for.
 	pub(super) fn effect(&mut self, ui: &mut Ui, effect: Effect) {
+		let blocked = self.requests.blocker().is_some();
 		match effect {
 			Effect::Permission { id, outcome } => {
 				self.transcript.answered();
@@ -956,6 +957,9 @@ impl App {
 					self.switch_model(model, effort, By::User);
 				}
 			},
+		}
+		if blocked && self.requests.blocker().is_none() {
+			self.transcript.unblocked(now_ms());
 		}
 	}
 

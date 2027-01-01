@@ -9,6 +9,7 @@
 use std::{
 	ops::Range,
 	path::{Path, PathBuf},
+	time::Instant,
 };
 
 use serde_json::{Value, json};
@@ -177,8 +178,8 @@ pub fn drawn(value: &Value) -> Option<(Vec<u8>, String)> {
 pub struct Busy<'a> {
 	/// What the agent is doing.
 	pub label: &'a str,
-	/// Ms the turn had run when the row first showed (Tern clocks it on).
-	pub age:   i64,
+	/// When the turn started.
+	pub since: Instant,
 	/// Ms the model has kept the turn waiting, once something came of it.
 	pub wait:  Option<i64>,
 	/// The failure the agent waits after to try again, in place of the rest.
@@ -602,7 +603,12 @@ fn working(busy: &Busy<'_>, now: u64) -> Node<Msg> {
 					.style("starburst")
 					.tone("accent"),
 			)
-			.child(ui::elapsed().key("elapsed").age(busy.age).format("short")),
+			.child(
+				ui::elapsed()
+					.key("elapsed")
+					.since(busy.since)
+					.format("short"),
+			),
 	};
 	row = row
 		.child(ui::text("·").key("sep").role("omp.working.sep"))
@@ -1876,7 +1882,8 @@ mod tests {
 
 	#[test]
 	fn working_row_orders_spinner_elapsed_sep_then_label() {
-		let row = working(&Busy { label: "Working", age: 2_400, wait: None, retry: None }, 0);
+		let row =
+			working(&Busy { label: "Working", since: Instant::now(), wait: None, retry: None }, 0);
 		let children: Vec<(&str, Option<&str>)> = row
 			.child_nodes()
 			.iter()

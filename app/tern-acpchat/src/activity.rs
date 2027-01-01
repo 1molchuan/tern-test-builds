@@ -253,7 +253,16 @@ mod tests {
 		assert_eq!(says(&t).as_deref(), Some("Waiting for 1 agent"));
 		apply(&mut t, done("a2"), 9_000);
 		assert!(matches!(Doing::of(&t), Some(Doing::Model(9_000))), "waiting since the last result");
-		t.end_turn(End::Response(json!({"stopReason": "end_turn"})), 9_500);
+		let status = |flags: &[&str]| {
+			json!({"sessionUpdate": "session_info_update",
+			"_meta": {"codex": {"threadStatus": {"type": "active", "activeFlags": flags}}}})
+		};
+		apply(&mut t, status(&["waitingOnUserInput"]), 9_500);
+		assert!(matches!(Doing::of(&t), Some(Doing::User(_))));
+		apply(&mut t, status(&[]), 15_000);
+		apply(&mut t, status(&[]), 15_300);
+		assert!(matches!(Doing::of(&t), Some(Doing::Model(15_000))), "waiting since the answer");
+		t.end_turn(End::Response(json!({"stopReason": "end_turn"})), 15_500);
 		assert_eq!(says(&t), None);
 	}
 

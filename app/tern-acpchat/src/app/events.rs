@@ -323,6 +323,7 @@ impl App {
 	/// closes (or its request leaves the queue), accepted first when the user
 	/// hadn't answered.
 	fn elicitation_complete(&mut self, elicitation: &str) {
+		let blocked = self.requests.blocker().is_some();
 		let accept = || {
 			params(&acp::CreateElicitationResponse::new(acp::ElicitationAction::Accept(
 				acp::ElicitationAcceptAction::new(),
@@ -336,6 +337,9 @@ impl App {
 					client.respond(id.clone(), Ok(accept()));
 				}
 			});
+		if blocked && self.requests.blocker().is_none() {
+			self.transcript.unblocked(now_ms());
+		}
 	}
 
 	/// `$/cancel_request`: the agent withdrew request `id`; its sheet closes
@@ -383,6 +387,7 @@ impl App {
 		ends: impl Fn(&Value, &Scope) -> bool,
 		answer: impl Fn(&Sheet) -> Option<Result<Value, RpcError>>,
 	) {
+		let blocked = self.requests.blocker().is_some();
 		self.transcript.answered();
 		let now = now_ms();
 		let client = self.agent.client.as_ref();
@@ -396,6 +401,9 @@ impl App {
 			}
 		};
 		self.requests.end(&mut self.overlays, ends, end);
+		if blocked && self.requests.blocker().is_none() {
+			self.transcript.unblocked(now);
+		}
 	}
 
 	/// An agent request the host doesn't serve: Cursor's blocking asks wait
@@ -599,7 +607,6 @@ impl App {
 		self.transcript.agent_turn(source, now_ms());
 		self.prompts.turn = Some(Turn {
 			started:   Instant::now(),
-			age:       None,
 			stopping:  false,
 			preempted: false,
 			agent:     true,

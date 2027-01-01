@@ -1821,6 +1821,97 @@ impl tern_sdk::term::Terminal for Taped {
 	}
 }
 
+impl Chat {
+	/// Shows the chat on a new terminal that takes every frame at once, and
+	/// returns what it writes there.
+	fn taped(&mut self) -> Tape {
+		let (input, typed) = flume::unbounded();
+		let hello = b"\x1b_tsp;r;{\"r\":\"hello\",\"v\":1,\"credits\":1000,\"apc\":16777216}\x1b\\";
+		input.send(hello.to_vec()).expect("the terminal");
+		let tape = Tape::default();
+		let terminal = Taped(Scripted(typed), std::sync::Arc::clone(&tape.0));
+		let mut tern = Session::with_terminal(terminal, Options::new().record(None))
+			.expect("the handshake")
+			.expect("a TSP session");
+		let sf = tern
+			.open(SurfaceOptions::inline().id(SURFACE))
+			.expect("the surface");
+		self.ui = Ui { tern, sf, focus: None };
+		self.input = input;
+		tape
+	}
+}
+
+/// What a chat wrote ([`Chat::taped`]).
+#[derive(Default)]
+struct Tape(std::sync::Arc<parking_lot::Mutex<Vec<u8>>>);
+
+impl Tape {
+	/// The frame ops written since the last look.
+	fn ops(&self) -> Vec<Value> {
+		let bytes = std::mem::take(&mut *self.0.lock());
+		let mut ops = Vec::new();
+		for frame in String::from_utf8_lossy(&bytes).split("\x1b_tsp;f;").skip(1) {
+			let (body, _) = frame.split_once("\x1b\\").expect("a complete frame");
+			let mut frame: Value = serde_json::from_str(body).expect("a JSON frame");
+			ops.append(frame["ops"].as_array_mut().expect("frame ops"));
+		}
+		ops
+	}
+}
+
+/// The age sent when a timer is added or reset.
+fn timer_age(ops: &[Value], id: &str) -> Option<i64> {
+	fn added(node: &Value, id: &str) -> Option<i64> {
+		if node["id"] == id {
+			return node["p"]["age"].as_i64();
+		}
+		node["c"]
+			.as_array()?
+			.iter()
+			.find_map(|child| added(child, id))
+	}
+	ops.iter().find_map(|op| match op[0].as_str()? {
+		"add" => added(&op[4], id),
+		"set" if op[1] == id => op[2]["age"].as_i64(),
+		_ => None,
+	})
+}
+
+/// A running command moves the working row into the activity bar. Finishing
+/// the command puts it back, still counting from the start of the turn.
+#[test]
+fn the_turns_clock_goes_on_as_its_row_moves() {
+	let mut chat = Chat::agy();
+	let tape = chat.taped();
+	chat.submit("go", Delivery::Interrupt);
+	chat.update_in(
+		"s1",
+		json!({"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "make",
+		"kind": "execute", "status": "in_progress", "rawInput": {"command": "make"}}),
+	);
+	chat.app.render(&mut chat.ui);
+	let first = timer_age(&tape.ops(), "dock.activity.hud.working.elapsed");
+	assert!(first.is_some_and(|age| age < 60_000), "{first:?}");
+
+	let turn = chat.app.prompts.turn.as_mut().expect("a turn");
+	turn.started = turn
+		.started
+		.checked_sub(Duration::from_mins(1))
+		.expect("a minute ago");
+	chat.update_in(
+		"s1",
+		json!({"sessionUpdate": "tool_call_update", "toolCallId": "t1",
+		"status": "completed"}),
+	);
+	chat.app.render(&mut chat.ui);
+	let moved = timer_age(&tape.ops(), "dock.hud.working.elapsed");
+	assert!(moved.is_some_and(|age| age >= 60_000), "{moved:?}");
+
+	chat.app.render(&mut chat.ui);
+	assert_eq!(timer_age(&tape.ops(), "dock.hud.working.elapsed"), None);
+}
+
 /// A chat its user quit takes its session back, so nothing takes the pane's
 /// next command for it; one cut off by a hangup leaves it for the daemon to
 /// reopen.

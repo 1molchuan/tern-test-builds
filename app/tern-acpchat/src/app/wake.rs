@@ -148,7 +148,6 @@ impl App {
 			started:   heard
 				.checked_sub(Duration::from_millis(ran.unwrap_or(0)))
 				.unwrap_or(heard),
-			age:       None,
 			stopping:  false,
 			preempted: false,
 			agent:     true,
