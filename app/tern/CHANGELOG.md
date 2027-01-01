@@ -250,6 +250,7 @@ versions (`src/changelog.rs`).
 - The Files filter now finds files created while you are filtering and drops deleted ones, without retyping or moving your selection
 - A background picture repeated in every pane of a split tab; the panes now show the parts of one picture
 - Video backgrounds stuttered as they played, each time they looped, and after a still stretch in a screen recording
+- Videos played at a fraction of their frame rate on Windows, 1080p at 60 fps and 4K most of all, and some showed a strip of padding at the bottom; the graphics card now decodes them
 - Background settings were mistranslated in Simplified Chinese (后台 instead of 背景)
 - Activating a Python virtual environment in fish or PowerShell made the prompt repeat without end and left the block unusable
 - Connections to remote hosts stayed on the relay when one side used IPv6 or sat behind a strict router, or the computer had just woken or changed networks

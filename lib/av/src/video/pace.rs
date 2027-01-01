@@ -19,8 +19,8 @@ const CMD_LATENCY: Duration = Duration::from_millis(20);
 /// clock. Past this they are shown from then on, not hurried through.
 const MAX_LAG: Duration = Duration::from_millis(100);
 /// Frames decoded ahead, and the most bytes they may hold beyond the first.
-const AHEAD: usize = 3;
-const AHEAD_BYTES: usize = 72 << 20;
+pub(super) const AHEAD: usize = 3;
+const AHEAD_BYTES: usize = 100 << 20;
 
 /// Frames to decode ahead for a clip without sound. One with sound writes it to
 /// the device as it decodes, and decodes one frame at a time to keep both
@@ -256,7 +256,7 @@ mod tests {
 	#[test]
 	fn large_frames_and_sound_are_not_decoded_far_ahead() {
 		assert_eq!(ahead_of(1920, 1080, false), 3);
-		assert_eq!(ahead_of(3840, 2160, false), 2);
+		assert_eq!(ahead_of(3840, 2160, false), 3);
 		assert_eq!(ahead_of(7680, 4320, false), 1);
 		assert_eq!(ahead_of(1920, 1080, true), 1);
 	}

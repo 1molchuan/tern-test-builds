@@ -470,7 +470,9 @@ fn multi_format_video_end_to_end() {
 	)
 	.is_ok()
 	{
-		assert_video_format("WebM (AV1)", &webm_av1, 64, 64, false, Some("Portable"));
+		// Windows decodes AV1 itself where its extension is installed.
+		let backend = (!cfg!(windows)).then_some("Portable");
+		assert_video_format("WebM (AV1)", &webm_av1, 64, 64, false, backend);
 	}
 }
 
@@ -519,17 +521,31 @@ fn assert_loops(label: &str, path: &Path, clip: &[f64], end: f64) {
 		}
 	}
 	// The poster and the first frame played may be one frame or two.
-	if (frames[1].1 - clip[0]).abs() < 0.005 {
+	if (frames[1].1 - frames[0].1).abs() < 0.005 {
 		frames.remove(0);
 	}
+	// Media Foundation counts from when the first frame is decoded, which for
+	// H.264 is some frames before it shows.
+	let offset = if cfg!(windows) {
+		frames[0].1 - clip[0]
+	} else {
+		0.0
+	};
 	for (&(_, pts, _), want) in frames.iter().zip(clip.iter().cycle()) {
-		assert!((pts - want).abs() < 0.005, "{label}: expected the frame at {want}, got {frames:?}");
+		assert!(
+			(pts - offset - want).abs() < 0.005,
+			"{label}: expected the frame at {want}, got {frames:?}"
+		);
 	}
 	for pair in frames.windows(2) {
 		let [(_, from, start), (_, to, next)] = pair else {
 			unreachable!()
 		};
-		let lasts = if to > from { to - from } else { end - from };
+		let lasts = if to > from {
+			to - from
+		} else {
+			end + offset - from
+		};
 		let took = next.duration_since(*start).as_secs_f64();
 		assert!(
 			took > lasts - LAG,
@@ -567,6 +583,43 @@ fn looping_mov_keeps_its_frames_and_their_times() {
 	)
 	.expect("generate H.264 .mov");
 	assert_loops("MOV (H.264)", &mov, &[0.0, 0.05, 0.1, 0.6, 0.65, 0.7, 0.75], 0.8);
+}
+
+/// H.264 codes whole blocks of 16 pixels: the rest of the last ones is not part
+/// of the picture.
+#[test]
+fn frames_leave_out_the_padding() {
+	if !ffmpeg_available() {
+		return;
+	}
+	let tmp = TempDir::new("padding");
+	let mp4 = tmp.file("clip.mp4");
+	run_ffmpeg(
+		&[
+			"-f",
+			"lavfi",
+			"-i",
+			"color=c=0x22CC44:s=200x90:d=0.2:r=20",
+			"-c:v",
+			"libx264",
+			"-pix_fmt",
+			"yuv420p",
+		],
+		&mp4,
+	)
+	.expect("generate H.264 .mp4");
+	let player = VideoPlayer::open(MediaSource::path(&mp4), true, None).expect("open");
+	let info = player.state().info;
+	let bitmap = player.copy_frame_rgba().expect("first frame");
+	assert_eq!((info.width, info.height), (200, 90));
+	assert_eq!((bitmap.width, bitmap.height), (200, 90));
+	for (x, y) in [(0, 0), (199, 0), (0, 89), (199, 89)] {
+		let [r, g, b, a] = bitmap.pixels[y * 200 + x].0;
+		assert!(
+			g > 150 && r < 100 && b < 120 && a == 255,
+			"not the clip's color at {x}, {y}: {r} {g} {b} {a}"
+		);
+	}
 }
 
 /// The backends for what the system does not decode.

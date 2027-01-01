@@ -2,10 +2,15 @@
 //!
 //! Dynamically loads `mfplat.dll` and `mfreadwrite.dll` at run time via
 //! `libloading` and drives `IMFSourceReader` through its documented COM vtable
-//! layout, requesting `MFVideoFormat_RGB32` video frames (with Media Foundation
-//! video processing enabled for GPU/YUV→RGB conversion) and
-//! optional `MFAudioFormat_Float` audio samples pushed to
+//! layout, requesting `MFVideoFormat_RGB32` video frames and optional
+//! `MFAudioFormat_Float` audio samples pushed to
 //! [`stencil_platform::audio::AudioSink`].
+//!
+//! The graphics device decodes and converts the frames ([`gpu`]). Without one,
+//! or once it fails, the processor does both, which keeps up with small clips
+//! only.
+
+mod gpu;
 
 use std::{
 	ffi::c_void,
@@ -21,11 +26,16 @@ use libloading::Library;
 use parking_lot::Mutex;
 use stencil_image::Bitmap;
 use stencil_platform::audio::{AudioSink, open_sink};
-use stencil_thread::{Builder, Qos, Wake};
+use stencil_thread::{Builder, Qos, Wake, blocking, fan_out};
+use windows::{
+	Win32::Foundation::E_NOTIMPL,
+	core::{GUID, HRESULT},
+};
 
+use self::gpu::{Gpu, texture_of};
 use super::{
 	VideoBackend, VideoFrame, VideoInfo, VideoState, materialize_path, notify_wake,
-	pace::{Pacer, ahead_of, next_cmd},
+	pace::{AHEAD, Pacer, ahead_of, next_cmd},
 	premul_rgba_bytes_to_bitmap,
 };
 use crate::{AvError, MediaSource, Result};
@@ -68,6 +78,28 @@ const GUID_NULL: Guid = Guid::new(0, 0, 0, [0; 8]);
 /// `MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING`.
 const MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING: Guid =
 	Guid::new(0xfb39_4f3d, 0xccf1, 0x42ee, [0xbb, 0xb3, 0xf9, 0xb8, 0x45, 0xd5, 0x68, 0x1d]);
+/// `MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING`: conversion on the
+/// graphics device. Excludes the one above.
+const MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING: Guid =
+	Guid::new(0x0f81_da2c, 0xb537, 0x4672, [0xa8, 0xb2, 0xa6, 0x81, 0xb1, 0x73, 0x07, 0xa3]);
+/// `MF_SOURCE_READER_D3D_MANAGER`.
+const MF_SOURCE_READER_D3D_MANAGER: Guid =
+	Guid::new(0xec82_2da2, 0xe1e9, 0x4b29, [0xa0, 0xd8, 0x56, 0x3c, 0x71, 0x9f, 0x52, 0x69]);
+/// `MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS`.
+const MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS: Guid =
+	Guid::new(0xa634_a91c, 0x822b, 0x41b9, [0xa4, 0x94, 0x4d, 0xe4, 0x64, 0x36, 0x12, 0xb0]);
+/// `MF_LOW_LATENCY`.
+const MF_LOW_LATENCY: Guid =
+	Guid::new(0x9c27_891a, 0xed7a, 0x40e1, [0x88, 0xe8, 0xb2, 0x27, 0x27, 0xa0, 0x24, 0xee]);
+/// `MF_XVP_DISABLE_FRC`.
+const MF_XVP_DISABLE_FRC: Guid =
+	Guid::new(0x2c0a_fa19, 0x7a97, 0x4d5a, [0x9e, 0xe8, 0x16, 0xd4, 0xfc, 0x51, 0x8d, 0x8c]);
+/// `MFT_CATEGORY_VIDEO_PROCESSOR`.
+const MFT_CATEGORY_VIDEO_PROCESSOR: Guid =
+	Guid::new(0x302e_a3fc, 0xaa5f, 0x47f9, [0x9f, 0x7a, 0xc2, 0x18, 0x8b, 0xb1, 0x63, 0x02]);
+/// `MF_MT_MINIMUM_DISPLAY_APERTURE`.
+const MF_MT_MINIMUM_DISPLAY_APERTURE: Guid =
+	Guid::new(0xd738_8766, 0x18fe, 0x48c6, [0xa1, 0x77, 0xee, 0x89, 0x48, 0x67, 0xc8, 0xc4]);
 /// `MF_MT_MAJOR_TYPE`.
 const MF_MT_MAJOR_TYPE: Guid =
 	Guid::new(0x48eb_a18e, 0xf8c9, 0x4687, [0xbf, 0x11, 0x0a, 0x74, 0xc9, 0xf9, 0x6a, 0x8f]);
@@ -157,6 +189,17 @@ impl ComPtr {
 		self.0
 	}
 
+	/// The object's interface `iid`, if it has it.
+	fn query(&self, iid: &GUID) -> Option<Self> {
+		// SAFETY: slot 0 of every COM vtable is `IUnknown::QueryInterface`.
+		let f: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> i32 =
+			unsafe { std::mem::transmute(self.vtable_entry(0)) };
+		let mut out: *mut c_void = ptr::null_mut();
+		// SAFETY: `self.0` is a live COM object and `out` is writable.
+		let hr = unsafe { f(self.0, iid, &raw mut out) };
+		(hr >= 0).then(|| Self::new(out)).flatten()
+	}
+
 	/// Reads slot `index` from the object's vtable.
 	///
 	/// # Safety
@@ -205,6 +248,47 @@ impl ComPtr {
 		// SAFETY: `self.0` is a valid `IMFAttributes` pointer and both GUIDs are
 		// valid.
 		unsafe { f(self.0, key, value) }
+	}
+
+	fn attr_set_unknown(&self, key: &Guid, value: &Self) -> i32 {
+		// SAFETY: slot 27 of `IMFAttributes` is `SetUnknown`.
+		let f: unsafe extern "system" fn(*mut c_void, *const Guid, *mut c_void) -> i32 =
+			unsafe { std::mem::transmute(self.vtable_entry(27)) };
+		// SAFETY: `self.0` is a valid `IMFAttributes` pointer, and `value` a
+		// live COM object, which it takes its own reference to.
+		unsafe { f(self.0, key, value.0) }
+	}
+
+	/// The part of a video type's frames to show; the rest pads them to whole
+	/// blocks.
+	fn attr_get_aperture(&self) -> Option<Area> {
+		/// `MFVideoArea`: each offset a fraction and a whole number.
+		#[repr(C)]
+		#[derive(Default)]
+		struct VideoArea {
+			x:    [i16; 2],
+			y:    [i16; 2],
+			size: [i32; 2],
+		}
+		// SAFETY: slot 15 of `IMFAttributes` is `GetBlob`.
+		let f: unsafe extern "system" fn(*mut c_void, *const Guid, *mut u8, u32, *mut u32) -> i32 =
+			unsafe { std::mem::transmute(self.vtable_entry(15)) };
+		let mut area = VideoArea::default();
+		let size = size_of::<VideoArea>() as u32;
+		let mut len = 0u32;
+		// SAFETY: `self.0` is a valid `IMFAttributes` pointer, and `area` has
+		// room for `size` bytes, any of which make valid integers.
+		let hr = unsafe {
+			f(self.0, &MF_MT_MINIMUM_DISPLAY_APERTURE, (&raw mut area).cast(), size, &raw mut len)
+		};
+		(hr >= 0 && len == size).then_some(())?;
+		let [width, height] = area.size.map(|side| u32::try_from(side).unwrap_or(0));
+		(width > 0 && height > 0).then_some(Area {
+			x: u32::try_from(area.x[1]).ok()?,
+			y: u32::try_from(area.y[1]).ok()?,
+			width,
+			height,
+		})
 	}
 
 	fn attr_get_u32(&self, key: &Guid) -> Option<u32> {
@@ -325,6 +409,42 @@ impl ComPtr {
 		}
 	}
 
+	/// Has the converter of a stream hand on each frame at its own time. It
+	/// would space them evenly, and leave some out, for the rate the clip
+	/// states.
+	fn reader_keep_frame_times(&self, stream_index: u32) -> Option<()> {
+		const IMF_SOURCE_READER_EX: GUID = GUID::from_u128(0x7b98_1cf0_560e_4116_9875_b099_895f_23d7);
+		let reader = self.query(&IMF_SOURCE_READER_EX)?;
+		// SAFETY: slot 16 of `IMFSourceReaderEx` is `GetTransformForStream`.
+		let transform_at: unsafe extern "system" fn(
+			*mut c_void,
+			u32,
+			u32,
+			*mut Guid,
+			*mut *mut c_void,
+		) -> i32 = unsafe { std::mem::transmute(reader.vtable_entry(16)) };
+		for at in 0.. {
+			let mut category = GUID_NULL;
+			let mut out: *mut c_void = ptr::null_mut();
+			// SAFETY: a live `IMFSourceReaderEx`, and writable out pointers.
+			let hr =
+				unsafe { transform_at(reader.0, stream_index, at, &raw mut category, &raw mut out) };
+			let transform = (hr >= 0).then(|| Self::new(out)).flatten()?;
+			if category != MFT_CATEGORY_VIDEO_PROCESSOR {
+				continue;
+			}
+			// SAFETY: slot 8 of `IMFTransform` is `GetAttributes`.
+			let attributes: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32 =
+				unsafe { std::mem::transmute(transform.vtable_entry(8)) };
+			let mut out: *mut c_void = ptr::null_mut();
+			// SAFETY: a live `IMFTransform`, and a writable out pointer.
+			let hr = unsafe { attributes(transform.0, &raw mut out) };
+			let attributes = (hr >= 0).then(|| Self::new(out)).flatten()?;
+			return (attributes.attr_set_u32(&MF_XVP_DISABLE_FRC, 1) >= 0).then_some(());
+		}
+		None
+	}
+
 	fn reader_get_presentation_duration_secs(&self) -> Option<f64> {
 		// SAFETY: slot 12 of `IMFSourceReader` is `GetPresentationAttribute`.
 		let f: unsafe extern "system" fn(*mut c_void, u32, *const Guid, *mut PropVariant) -> i32 =
@@ -347,6 +467,17 @@ impl ComPtr {
 		// SAFETY: `self.0` is a valid `IMFSample` and `buf` is writable.
 		let hr = unsafe { f(self.0, &raw mut buf) };
 		(hr >= 0).then(|| ComPtr::new(buf)).flatten()
+	}
+
+	/// The sample's only buffer.
+	fn sample_buffer(&self) -> Option<Self> {
+		// SAFETY: slot 40 of `IMFSample` is `GetBufferByIndex`.
+		let f: unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> i32 =
+			unsafe { std::mem::transmute(self.vtable_entry(40)) };
+		let mut buf: *mut c_void = ptr::null_mut();
+		// SAFETY: `self.0` is a valid `IMFSample` and `buf` is writable.
+		let hr = unsafe { f(self.0, 0, &raw mut buf) };
+		(hr >= 0).then(|| Self::new(buf)).flatten()
 	}
 
 	/// How long a sample lasts in seconds, if it says.
@@ -387,15 +518,26 @@ impl ComPtr {
 	}
 }
 
+/// A rectangle of a frame, in pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Area {
+	x:      u32,
+	y:      u32,
+	width:  u32,
+	height: u32,
+}
+
 /// Loaded Media Foundation DLLs and resolved entry points.
 struct MfLibs {
-	_mfplat:      Library,
-	_mfreadwrite: Library,
-	startup:      unsafe extern "system" fn(u32, u32) -> i32,
-	shutdown:     unsafe extern "system" fn() -> i32,
-	create_attrs: unsafe extern "system" fn(*mut *mut c_void, u32) -> i32,
-	create_type:  unsafe extern "system" fn(*mut *mut c_void) -> i32,
-	create_rdr:   unsafe extern "system" fn(*const u16, *mut c_void, *mut *mut c_void) -> i32,
+	_mfplat:        Library,
+	_mfreadwrite:   Library,
+	startup:        unsafe extern "system" fn(u32, u32) -> i32,
+	shutdown:       unsafe extern "system" fn() -> i32,
+	create_attrs:   unsafe extern "system" fn(*mut *mut c_void, u32) -> i32,
+	create_type:    unsafe extern "system" fn(*mut *mut c_void) -> i32,
+	create_rdr:     unsafe extern "system" fn(*const u16, *mut c_void, *mut *mut c_void) -> i32,
+	/// `MFCreateDXGIDeviceManager`, since Windows 8.
+	create_manager: Option<unsafe extern "system" fn(*mut u32, *mut *mut c_void) -> i32>,
 }
 
 impl MfLibs {
@@ -432,6 +574,11 @@ impl MfLibs {
 			(startup, shutdown, create_attrs, create_type, create_rdr)
 		};
 
+		// SAFETY: as above, in `mfapi.h`.
+		let create_manager = unsafe { mfplat.get(b"MFCreateDXGIDeviceManager\0") }
+			.ok()
+			.map(|f| *f);
+
 		Ok(Self {
 			_mfplat: mfplat,
 			_mfreadwrite: mfreadwrite,
@@ -440,7 +587,28 @@ impl MfLibs {
 			create_attrs,
 			create_type,
 			create_rdr,
+			create_manager,
 		})
+	}
+
+	/// An `IMFDXGIDeviceManager` handing out `device`, an `ID3D11Device`.
+	fn device_manager(&self, device: *mut c_void) -> windows::core::Result<ComPtr> {
+		let create = self
+			.create_manager
+			.ok_or_else(|| windows::core::Error::from_hresult(E_NOTIMPL))?;
+		let mut token = 0u32;
+		let mut out: *mut c_void = ptr::null_mut();
+		// SAFETY: both out pointers are writable.
+		HRESULT(unsafe { create(&raw mut token, &raw mut out) }).ok()?;
+		let manager =
+			ComPtr::new(out).ok_or_else(|| windows::core::Error::from_hresult(E_NOTIMPL))?;
+		// SAFETY: slot 7 of `IMFDXGIDeviceManager` is `ResetDevice`.
+		let reset: unsafe extern "system" fn(*mut c_void, *mut c_void, u32) -> i32 =
+			unsafe { std::mem::transmute(manager.vtable_entry(7)) };
+		// SAFETY: a live manager with the token it was made with, and a live
+		// device, which it takes its own reference to.
+		HRESULT(unsafe { reset(manager.as_ptr(), device, token) }).ok()?;
+		Ok(manager)
 	}
 }
 
@@ -646,13 +814,18 @@ struct MfContext {
 	video_stream:    u32,
 	/// Concrete zero-based stream index of the selected audio stream, if any.
 	audio_stream:    Option<u32>,
-	width:           u32,
-	height:          u32,
+	/// The part of each frame to show.
+	area:            Area,
+	/// Rows of a frame, those not shown included.
+	rows:            u32,
 	default_stride:  i32,
 	/// How long the last frame decoded stays, if the clip says.
 	last_frame_secs: Option<f64>,
 	info:            VideoInfo,
 	audio_sink:      Option<Box<dyn AudioSink>>,
+	/// Where frames are decoded; `None` on the processor.
+	gpu:             Option<Gpu>,
+	buffers:         Buffers,
 	/// Last: Media Foundation shuts down once the reader and the audio sink
 	/// are released.
 	_mf:             MfSession,
@@ -681,23 +854,50 @@ fn find_stream_indices(reader: &ComPtr) -> (Option<u32>, Option<u32>) {
 	(video, audio)
 }
 
+/// Opens `path` on the graphics device, or on the processor where that fails.
+fn open_mf(path: &Path, headless: bool) -> Result<(MfContext, Option<RgbaFrameData>)> {
+	match setup_mf(path, headless, true) {
+		Ok(opened @ (_, Some(_))) => return Ok(opened),
+		Ok(_) => {},
+		Err(err) => tracing::debug!(%err, "cannot decode video on the graphics device"),
+	}
+	setup_mf(path, headless, false)
+}
+
 /// Initializes Media Foundation, opens `path` in `IMFSourceReader`, configures
 /// RGB32 video and optional float PCM audio, and decodes the initial video
-/// frame.
-fn setup_mf(path: &Path, headless: bool) -> Result<(MfContext, Option<RgbaFrameData>)> {
+/// frame, on the graphics device if `hardware`.
+fn setup_mf(
+	path: &Path,
+	headless: bool,
+	hardware: bool,
+) -> Result<(MfContext, Option<RgbaFrameData>)> {
 	// Moved into the context, or dropped (shutting down) when a step fails.
 	let libs = MfSession::start(MfLibs::load()?)?;
+	let gpu = hardware
+		.then(|| Gpu::new(&libs))
+		.transpose()
+		.map_err(|err| AvError::Backend(format!("no video device: {err}")))?;
 	let mut attrs_ptr: *mut c_void = ptr::null_mut();
 	// SAFETY: creating an `IMFAttributes` container for source reader
 	// configuration.
-	let hr = unsafe { (libs.create_attrs)(&raw mut attrs_ptr, 1) };
+	let hr = unsafe { (libs.create_attrs)(&raw mut attrs_ptr, 4) };
 	let attrs = if hr >= 0 {
 		ComPtr::new(attrs_ptr)
 	} else {
 		None
 	};
 	if let Some(a) = &attrs {
-		a.attr_set_u32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1);
+		if let Some(gpu) = &gpu {
+			a.attr_set_unknown(&MF_SOURCE_READER_D3D_MANAGER, gpu.manager());
+			a.attr_set_u32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1);
+			a.attr_set_u32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1);
+			// The first frame after going back to the start comes a few times
+			// sooner: the decoder no longer fills up before handing it out.
+			a.attr_set_u32(&MF_LOW_LATENCY, 1);
+		} else {
+			a.attr_set_u32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1);
+		}
 	}
 
 	let wide: Vec<u16> = path
@@ -758,16 +958,17 @@ fn setup_mf(path: &Path, headless: bool) -> Result<(MfContext, Option<RgbaFrameD
 			"Media Foundation RGB32 negotiation failed (HRESULT {hr:#x})"
 		)));
 	}
+	if gpu.is_some() && reader.reader_keep_frame_times(video_stream).is_none() {
+		return Err(AvError::Backend("the video converter changes frame times".to_string()));
+	}
 	reader.reader_set_stream_selection(video_stream, true);
 
 	let current_video = reader
 		.reader_get_current_media_type(video_stream)
 		.ok_or_else(|| AvError::Backend("failed to query current video media type".to_string()))?;
-	let (width, height) =
-		unpack_u64_pair(current_video.attr_get_u64(&MF_MT_FRAME_SIZE).unwrap_or(0));
-	if width == 0 || height == 0 {
-		return Err(AvError::Backend("Media Foundation reported zero video dimensions".to_string()));
-	}
+	let (area, rows) = frame_area(&current_video).ok_or_else(|| {
+		AvError::Backend("Media Foundation reported zero video dimensions".to_string())
+	})?;
 	let (fps_num, fps_den) =
 		unpack_u64_pair(current_video.attr_get_u64(&MF_MT_FRAME_RATE).unwrap_or(0));
 	let fps = if fps_num > 0 && fps_den > 0 {
@@ -777,7 +978,7 @@ fn setup_mf(path: &Path, headless: bool) -> Result<(MfContext, Option<RgbaFrameD
 	};
 	let default_stride = current_video
 		.attr_get_u32(&MF_MT_DEFAULT_STRIDE)
-		.map_or((width * 4) as i32, |v| v as i32);
+		.map_or(0, |v| v as i32);
 
 	// Configure optional audio stream to 32-bit float PCM.
 	let mut has_audio = false;
@@ -820,8 +1021,8 @@ fn setup_mf(path: &Path, headless: bool) -> Result<(MfContext, Option<RgbaFrameD
 
 	let duration_secs = reader.reader_get_presentation_duration_secs();
 	let info = VideoInfo {
-		width,
-		height,
+		width: area.width,
+		height: area.height,
 		fps,
 		duration_secs,
 		codec: video_codec,
@@ -835,12 +1036,14 @@ fn setup_mf(path: &Path, headless: bool) -> Result<(MfContext, Option<RgbaFrameD
 		reader,
 		video_stream,
 		audio_stream,
-		width,
-		height,
+		area,
+		rows,
 		default_stride,
 		last_frame_secs: None,
 		info,
 		audio_sink,
+		gpu,
+		buffers: Buffers::default(),
 	};
 
 	// Decode frame 0 immediately so the viewer shows a crisp first frame
@@ -849,15 +1052,83 @@ fn setup_mf(path: &Path, headless: bool) -> Result<(MfContext, Option<RgbaFrameD
 	Ok((ctx, first_frame))
 }
 
+/// The part of a type's frames to show, and how many rows they have.
+fn frame_area(video: &ComPtr) -> Option<(Area, u32)> {
+	let (width, height) = unpack_u64_pair(video.attr_get_u64(&MF_MT_FRAME_SIZE)?);
+	(width > 0 && height > 0).then_some(())?;
+	let fits = |area: &Area| area.x + area.width <= width && area.y + area.height <= height;
+	let area = video
+		.attr_get_aperture()
+		.filter(fits)
+		.unwrap_or(Area { x: 0, y: 0, width, height });
+	Some((area, height))
+}
+
+/// The buffers of frames, used again once nobody holds the frame: memory fresh
+/// from the system costs several times what filling it does.
+#[derive(Default)]
+struct Buffers(Vec<Arc<[u8]>>);
+
+impl Buffers {
+	/// Frames may wait in the pacer, show, and be on their way to the screen.
+	const KEPT: usize = AHEAD + 2;
+
+	/// Copies `rows` rows of BGRX as opaque RGBA, row `y` from `start(y)` in
+	/// `src`. `None` when `src` is too short, so that a bad sample never shows
+	/// as a partly black frame.
+	fn rgba(
+		&mut self,
+		src: &[u8],
+		rows: usize,
+		row_bytes: usize,
+		start: impl Fn(usize) -> usize + Sync,
+	) -> Option<Arc<[u8]>> {
+		/// Bytes worth waking another thread for: more than a 1080p frame.
+		const BAND: usize = 12 << 20;
+
+		let fits = |y: usize| start(y) + row_bytes <= src.len();
+		(rows > 0 && row_bytes > 0 && fits(0) && fits(rows - 1)).then_some(())?;
+		let len = row_bytes * rows;
+		self.0.retain(|buffer| buffer.len() == len);
+		let free = self
+			.0
+			.iter_mut()
+			.position(|buffer| Arc::get_mut(buffer).is_some());
+		let mut pixels = match free {
+			Some(at) => self.0.swap_remove(at),
+			None => std::iter::repeat_n(0u8, len).collect(),
+		};
+		let band = BAND.div_ceil(row_bytes);
+		let bands = Arc::get_mut(&mut pixels)?
+			.chunks_mut(band * row_bytes)
+			.enumerate();
+		fan_out(Qos::User, bands, |(at, out)| {
+			for (y, out) in (at * band..).zip(out.chunks_exact_mut(row_bytes)) {
+				let from = start(y);
+				let src = src[from..from + row_bytes].as_chunks::<4>().0;
+				for (s, d) in src.iter().zip(out.as_chunks_mut::<4>().0) {
+					// On whole words, which the compiler does several at a time.
+					let bgrx = u32::from_le_bytes(*s);
+					let [b, g, r] = [bgrx & 0xff, bgrx & 0xff00, bgrx >> 16 & 0xff];
+					*d = (0xff00_0000 | b << 16 | g | r).to_le_bytes();
+				}
+			}
+		});
+		if self.0.len() < Self::KEPT {
+			self.0.push(Arc::clone(&pixels));
+		}
+		Some(pixels)
+	}
+}
+
 impl MfContext {
 	fn refresh_video_format(&mut self) {
 		if let Some(cur) = self.reader.reader_get_current_media_type(self.video_stream) {
-			let (w, h) = unpack_u64_pair(cur.attr_get_u64(&MF_MT_FRAME_SIZE).unwrap_or(0));
-			if w > 0 && h > 0 {
-				self.width = w;
-				self.height = h;
-				self.info.width = w;
-				self.info.height = h;
+			if let Some((area, rows)) = frame_area(&cur) {
+				self.area = area;
+				self.rows = rows;
+				self.info.width = area.width;
+				self.info.height = area.height;
 			}
 			if let Some(stride) = cur.attr_get_u32(&MF_MT_DEFAULT_STRIDE) {
 				self.default_stride = stride as i32;
@@ -887,56 +1158,44 @@ impl MfContext {
 	}
 
 	fn decode_video_sample(&mut self, sample: &ComPtr, ts_hns: i64) -> Option<RgbaFrameData> {
-		let buf = sample.sample_convert_to_contiguous_buffer()?;
-		let width = self.width as usize;
-		let height = self.height as usize;
-		let row_bytes = width.checked_mul(4)?;
-		let stride_abs = self.default_stride.unsigned_abs() as usize;
-		let stride = if stride_abs >= row_bytes {
-			stride_abs
-		} else {
-			row_bytes
+		let area = self.area;
+		let buffers = &mut self.buffers;
+		let pixels = match (&mut self.gpu, sample.sample_buffer().as_ref().and_then(texture_of)) {
+			(Some(gpu), Some((texture, index))) => {
+				let row_bytes = area.width as usize * 4;
+				// SAFETY: the reader decodes on `gpu`'s device, so its textures
+				// are of that device.
+				let read = unsafe {
+					gpu.read(&texture, index, area, |src, stride| {
+						buffers.rgba(src, area.height as usize, row_bytes, |y| y * stride)
+					})
+				};
+				read
+					.inspect_err(|err| tracing::debug!(%err, "cannot read a video frame back"))
+					.ok()??
+			},
+			_ => self.pixels_in_memory(sample)?,
 		};
-		let bottom_up = self.default_stride < 0;
-
-		let min_bytes = height
-			.checked_sub(1)
-			.and_then(|rows| rows.checked_mul(stride))
-			.and_then(|off| off.checked_add(row_bytes))?;
-		let pixels = buf.buffer_with_bytes(|src| {
-			// Guard against truncated or non-video buffers so a bad sample
-			// never publishes a partially zeroed (black-flashing) frame.
-			if src.len() < min_bytes {
-				return None;
-			}
-			// Built in place: a second copy of a large frame costs as much again.
-			let mut pixels: Arc<[u8]> = std::iter::repeat_n(0u8, row_bytes * height).collect();
-			let out = Arc::get_mut(&mut pixels)?;
-			for y in 0..height {
-				let src_y = if bottom_up { height - 1 - y } else { y };
-				let start = src_y * stride;
-				let src_row = &src[start..start + row_bytes];
-				let dst_row = &mut out[y * row_bytes..(y + 1) * row_bytes];
-				for (s, d) in src_row
-					.as_chunks::<4>()
-					.0
-					.iter()
-					.zip(dst_row.as_chunks_mut::<4>().0.iter_mut())
-				{
-					// MFVideoFormat_RGB32 is BGRX (alpha byte is undefined -> force
-					// opaque 255).
-					d[0] = s[2];
-					d[1] = s[1];
-					d[2] = s[0];
-					d[3] = 255;
-				}
-			}
-			Some(pixels)
-		})??;
 
 		let pts_secs = (ts_hns.max(0) as f64) / 10_000_000.0;
 		self.last_frame_secs = sample.sample_duration_secs();
-		Some(RgbaFrameData { width: self.width, height: self.height, pixels, pts_secs })
+		Some(RgbaFrameData { width: area.width, height: area.height, pixels, pts_secs })
+	}
+
+	fn pixels_in_memory(&mut self, sample: &ComPtr) -> Option<Arc<[u8]>> {
+		let Area { x, y, width, height } = self.area;
+		let [left, row_bytes] = [x, width].map(|side| side as usize * 4);
+		let stride = (self.default_stride.unsigned_abs() as usize).max(left + row_bytes);
+		let bottom_up = self.default_stride < 0;
+		let rows = self.rows as usize;
+		let buf = sample.sample_convert_to_contiguous_buffer()?;
+		buf.buffer_with_bytes(|src| {
+			self.buffers.rgba(src, height as usize, row_bytes, |at| {
+				let y = y as usize + at;
+				let row = if bottom_up { rows - 1 - y } else { y };
+				row * stride + left
+			})
+		})?
 	}
 
 	fn push_audio_sample(&mut self, sample: &ComPtr, gain: f32) {
@@ -960,6 +1219,54 @@ impl MfContext {
 	}
 }
 
+// SAFETY: the source reader, its samples and the device manager may be used
+// from any thread, the device's context is protected (`Gpu::new`), the audio
+// sink is `Send`, and the context is owned by one thread at a time.
+#[allow(clippy::non_send_fields_in_send_ty, reason = "COM objects, as argued above")]
+unsafe impl Send for MfContext {}
+
+/// A context back from [`rewind`], and the clip's first frame.
+type Rewound = (MfContext, Result<Option<RgbaFrameData>>);
+
+/// Goes back to the start of the clip on another thread. Until the first frame
+/// is decoded, which takes longer than a frame is shown, the worker shows those
+/// it has.
+fn rewind(mut ctx: MfContext) -> flume::Receiver<Rewound> {
+	let (tx, rx) = flume::bounded(1);
+	let job = move || {
+		let _ = ctx.reader.reader_set_current_position(0);
+		let frame = ctx.read_next_video_frame();
+		let _ = tx.send((ctx, frame));
+	};
+	if let Err(err) = blocking::run(Qos::User, job) {
+		// The worker finds the channel closed, and opens the clip again.
+		tracing::debug!(%err, "cannot rewind a video");
+	}
+	rx
+}
+
+/// Opens the clip on the processor, for when the graphics device fails (its
+/// driver was updated or reset), and decodes the first frame past `after`.
+fn reopen(
+	path: &Path,
+	headless: bool,
+	after: Option<f64>,
+) -> Result<(MfContext, Option<RgbaFrameData>)> {
+	let (mut ctx, mut frame) = setup_mf(path, headless, false)?;
+	if let Some(after) = after {
+		let hns = (after.max(0.0) * 10_000_000.0).round() as i64;
+		let _ = ctx.reader.reader_set_current_position(hns);
+		// It goes to the key frame before.
+		loop {
+			frame = ctx.read_next_video_frame()?;
+			if frame.as_ref().is_none_or(|frame| frame.pts_secs > after) {
+				break;
+			}
+		}
+	}
+	Ok((ctx, frame))
+}
+
 /// Worker loop driving Media Foundation sample reads, pacing, seeking, and
 /// audio output, until the backend closes `cmd_rx`.
 fn run_worker(
@@ -969,7 +1276,7 @@ fn run_worker(
 	init_tx: flume::Sender<Result<Arc<Mutex<SharedState>>>>,
 	cmd_rx: flume::Receiver<Cmd>,
 ) {
-	let (mut ctx, first_frame) = match setup_mf(&path, headless) {
+	let (ctx, first_frame) = match open_mf(&path, headless) {
 		Ok(pair) => pair,
 		Err(err) => {
 			let _ = init_tx.send(Err(err));
@@ -1003,17 +1310,21 @@ fn run_worker(
 	let mut muted = headless;
 	let mut looping = false;
 	let mut last_pts = first_pts;
-	let room = ahead_of(ctx.width, ctx.height, ctx.audio_stream.is_some());
+	let room = ahead_of(ctx.area.width, ctx.area.height, ctx.audio_stream.is_some());
 	let mut pacer: Pacer<RgbaFrameData> = Pacer::new(first_pts, room);
 	// The clip has no more frames than those waiting in `pacer`.
 	let mut over = false;
+	let mut here = Some(ctx);
+	// The context while it goes back to the start, and how long the last frame
+	// stays.
+	let mut away: Option<(flume::Receiver<Rewound>, Option<f64>)> = None;
 
 	while !cmd_rx.is_disconnected() {
 		let cmd = if !playing {
 			let Ok(cmd) = cmd_rx.recv() else { break };
 			Some(cmd)
 		} else if let Some(due) = pacer.due()
-			&& ((over && !looping) || !pacer.wants_frame())
+			&& (away.is_some() || (over && !looping) || !pacer.wants_frame())
 		{
 			match next_cmd(&cmd_rx, due) {
 				Ok(cmd) => Some(cmd),
@@ -1023,6 +1334,40 @@ fn run_worker(
 		} else {
 			cmd_rx.try_recv().ok()
 		};
+
+		if cmd.is_none() && playing && pacer.due().is_some_and(|due| due <= Instant::now()) {
+			if let Some(frame) = pacer.show() {
+				last_pts = frame.pts_secs;
+				publish_frame(&shared, frame, wake.as_ref());
+			}
+			continue;
+		}
+
+		if let Some((back, last)) = &away {
+			let rewound = if cmd.is_some() || pacer.due().is_none() {
+				back.recv().ok()
+			} else {
+				match back.try_recv() {
+					Ok(rewound) => Some(rewound),
+					Err(flume::TryRecvError::Empty) => continue,
+					Err(flume::TryRecvError::Disconnected) => None,
+				}
+			};
+			let rewound = match rewound {
+				Some((ctx, Ok(Some(frame)))) => Ok((ctx, Some(frame))),
+				_ => reopen(&path, headless, None),
+			};
+			match rewound {
+				Ok((ctx, Some(frame))) => {
+					pacer.push_first(frame.pts_secs, frame, *last, ctx.info.fps);
+					here = Some(ctx);
+					over = false;
+				},
+				_ => break,
+			}
+			away = None;
+		}
+		let Some(ctx) = &mut here else { break };
 
 		if let Some(cmd) = cmd {
 			match cmd {
@@ -1135,25 +1480,10 @@ fn run_worker(
 			continue;
 		}
 
-		if pacer.due().is_some_and(|due| due <= Instant::now()) {
-			if let Some(frame) = pacer.show() {
-				last_pts = frame.pts_secs;
-				publish_frame(&shared, frame, wake.as_ref());
-			}
-			continue;
-		}
 		if over {
 			if looping {
 				let last = ctx.last_frame_secs;
-				let _ = ctx.reader.reader_set_current_position(0);
-				if let Ok(Some(frame)) = ctx.read_next_video_frame() {
-					pacer.push_first(frame.pts_secs, frame, last, ctx.info.fps);
-					over = false;
-				} else {
-					playing = false;
-					shared.lock().playing = false;
-					notify_wake(wake.as_ref());
-				}
+				away = here.take().map(|ctx| (rewind(ctx), last));
 			} else if pacer.due().is_none() {
 				playing = false;
 				let mut s = shared.lock();
@@ -1200,12 +1530,34 @@ fn run_worker(
 					ctx.push_audio_sample(&sample, volume);
 				}
 			},
-			Err(_) => {
-				playing = false;
-				shared.lock().playing = false;
-				notify_wake(wake.as_ref());
+			Err(hr) => {
+				tracing::debug!("ReadSample failed (HRESULT {hr:#x})");
+				let reopened = ctx
+					.gpu
+					.is_some()
+					.then(|| reopen(&path, headless, Some(pacer.decoded())));
+				if let Some(Ok((reopened, frame))) = reopened {
+					*ctx = reopened;
+					over = frame.is_none();
+					if let Some(frame) = frame {
+						pacer.push(frame.pts_secs, frame, started.elapsed());
+					}
+				} else {
+					playing = false;
+					shared.lock().playing = false;
+					notify_wake(wake.as_ref());
+				}
 			},
 		}
+	}
+
+	// Its reader must be closed before the caller deletes the file.
+	if let Some((back, _)) = away {
+		let _ = back.recv();
+	}
+	let was_playing = std::mem::take(&mut shared.lock().playing);
+	if was_playing {
+		notify_wake(wake.as_ref());
 	}
 }
 
