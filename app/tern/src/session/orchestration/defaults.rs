@@ -110,6 +110,11 @@ impl Session {
 			return DelegateOptions::default();
 		};
 		if host.is_local() {
+			// A headless session has its own agents. The user's cached ACP
+			// choices cannot describe their models or permission modes.
+			if self.ephemeral {
+				return DelegateOptions::default();
+			}
 			local_options().remove(agent).unwrap_or_default()
 		} else {
 			host
