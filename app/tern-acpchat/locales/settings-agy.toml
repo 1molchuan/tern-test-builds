@@ -3,7 +3,7 @@ en = "Models & usage"
 zh-Hans = "模型与用量"
 zh-Hant = "模型與用量"
 
-[agy.page_sandbox]
+[agy.sec_sandbox]
 en = "Sandbox & files"
 zh-Hans = "沙盒与文件访问"
 zh-Hant = "沙盒與檔案存取"

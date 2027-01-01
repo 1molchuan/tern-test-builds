@@ -621,7 +621,10 @@ fn common(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	// addressee's `status`, a thread step's `state`.
 	// Other kinds keep these attributes their own.
 	if p.str("role").is_some_and(|r| {
-		r.starts_with("omp.fleet.") || r.starts_with("omp.agent.") || r == "omp.composer.to"
+		r.starts_with("omp.fleet.")
+			|| r.starts_with("omp.agent.")
+			|| r.starts_with("acp.settings.")
+			|| r == "omp.composer.to"
 	}) {
 		set_attr_opt(ui, el, "data-status", p.str("status"));
 		set_attr_opt(ui, el, "data-state", p.str("state"));

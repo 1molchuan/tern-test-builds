@@ -22129,6 +22129,161 @@ en = "Keep"
 zh-Hans = "保留"
 zh-Hant = "保留"
 
+[settings.page_overview]
+en = "Overview"
+zh-Hans = "概览"
+zh-Hant = "概覽"
+
+[settings.grp_core]
+en = "Core"
+zh-Hans = "核心"
+zh-Hant = "核心"
+
+[settings.grp_agent]
+en = "Agent"
+zh-Hans = "智能体"
+zh-Hant = "智慧代理"
+
+[settings.grp_security]
+en = "Security"
+zh-Hans = "安全"
+zh-Hant = "安全"
+
+[settings.grp_safety]
+en = "Safety"
+zh-Hans = "安全"
+zh-Hant = "安全"
+
+[settings.grp_capabilities]
+en = "Capabilities"
+zh-Hans = "能力扩展"
+zh-Hant = "能力擴充"
+
+[settings.grp_extensions]
+en = "Extensions"
+zh-Hans = "扩展"
+zh-Hant = "擴充功能"
+
+[settings.grp_system]
+en = "System"
+zh-Hans = "系统"
+zh-Hant = "系統"
+
+[settings.grp_models]
+en = "Models"
+zh-Hans = "模型"
+zh-Hant = "模型"
+
+[settings.grp_assistant]
+en = "Assistant"
+zh-Hans = "助手"
+zh-Hant = "助手"
+
+[settings.open_file]
+en = "Open file"
+zh-Hans = "打开文件"
+zh-Hant = "開啟檔案"
+
+[settings.left_pct]
+en = "{percent}% left"
+zh-Hans = "剩余 {percent}%"
+zh-Hant = "剩餘 {percent}%"
+
+[settings.this_chat]
+en = "This chat"
+zh-Hans = "当前对话"
+zh-Hant = "目前對話"
+
+[settings.quick_overview]
+en = "Quick overview"
+zh-Hans = "快速概览"
+zh-Hant = "快速概覽"
+
+[settings.mcp_lead]
+en = "MCP servers from this agent's config files."
+zh-Hans = "来自此智能体配置文件的 MCP 服务器。"
+zh-Hant = "來自此智慧代理設定檔的 MCP 伺服器。"
+
+[settings.move_up]
+en = "Move up"
+zh-Hans = "上移"
+zh-Hant = "上移"
+
+[settings.move_down]
+en = "Move down"
+zh-Hans = "下移"
+zh-Hant = "下移"
+
+[settings.tile_none]
+en = "None"
+zh-Hans = "无"
+zh-Hant = "無"
+
+[settings.tile_mcp_count]
+en = "{on} / {total} on"
+zh-Hans = "{on} / {total} 已启用"
+zh-Hant = "{on} / {total} 已啟用"
+
+[settings.tile_manage]
+en = "Open to configure"
+zh-Hans = "点击配置"
+zh-Hant = "點擊設定"
+
+[settings.tile_sandbox_on]
+en = "Sandbox on"
+zh-Hans = "沙盒已开启"
+zh-Hant = "沙盒已開啟"
+
+[settings.tile_sandbox_off]
+en = "Sandbox off"
+zh-Hans = "沙盒已关闭"
+zh-Hant = "沙盒已關閉"
+
+[settings.tile_rules]
+en = "Rules"
+zh-Hans = "规则"
+zh-Hant = "規則"
+
+[settings.tile_rules_order]
+en = "Deny > Ask > Allow"
+zh-Hans = "拒绝 > 询问 > 允许"
+zh-Hant = "拒絕 > 詢問 > 允許"
+
+[settings.tile_no_instructions]
+en = "No instruction file"
+zh-Hans = "无指令文件"
+zh-Hant = "無指示檔"
+
+[settings.tile_memory_on]
+en = "Memory on"
+zh-Hans = "记忆已开启"
+zh-Hant = "記憶已開啟"
+
+[settings.tile_memory_off]
+en = "Memory off"
+zh-Hans = "记忆已关闭"
+zh-Hant = "記憶已關閉"
+
+[settings.tile_default]
+en = "Default"
+zh-Hans = "默认"
+zh-Hant = "預設"
+
+[settings.tile_count]
+en = "{count} set"
+zh-Hans = "{count} 项已设置"
+zh-Hant = "{count} 項已設定"
+
+[settings.tile_last_wins]
+en = "Last match wins"
+zh-Hans = "最后匹配生效"
+zh-Hant = "最後符合生效"
+
+[settings.agy_sandbox_needed]
+en = "Turn on Sandbox mode below for this to apply"
+zh-Hans = "请先打开下方的沙盒模式"
+zh-Hant = "請先開啟下方的沙盒模式"
+
 [overlay.recommended]
 en = "Recommended"
 ar = "موصى به"

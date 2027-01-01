@@ -74,7 +74,7 @@ versions (`src/changelog.rs`).
 - **Precise mode in agent chats**: `/precise` has a small model check each reply for work left undone and the agent finish it, up to three times; `/precise model` picks the model.
 - **Git in agent chats**: `/git` opens the repository over the chat: read diffs and past commits, stage files, hunks or single lines, commit with a message the agent can write (following Settings › Git), pull, push and undo, and tell the agent what to change about the lines you pick.
 - Use `/restart` to restart the agent in the same chat.
-- **Settings for every agent**: `/settings` in agent chats has pages made for that agent, as its own apps and documentation have them, saved for you or for the project; `/settings WORDS` finds one.
+- **Settings for every agent**: `/settings` opens on a tailored Overview with plan, quota, live chat controls and quick links, grouped pages matching each agent's own app (now including Pi), compact scope switching, posture cards, ordered rule reordering and inline MCP switches; `/settings WORDS` finds one.
 - **Speeds and Ultracode**: Codex's Fast and Ultrafast and Claude Code's fast mode and Ultracode are switches beside the thinking level in the model menu, and commands (`/fast`, `/ultrafast`, `/ultracode`).
 - **Command reference**: `/help` in agent chats explains every command of the agent, what it takes and which ones work in Tern, with a link to its documentation.
 - **Agents update themselves**: a new chat has its agent look for a newer version once a day, and `/settings` updates it on request (Settings › Agents › ACP chats › Update agents automatically).

@@ -488,6 +488,39 @@
 					height: 20px;
 				}
 			}
+			/* ACP /settings responsive overrides on phone */
+			.pf-nav-foot {
+				display: none;
+			}
+			.pf-cards,
+			[data-role='acp.settings.tiles'] {
+				grid-template-columns: 1fr;
+			}
+			.pf-card {
+				min-height: 44px;
+				padding: 12px 14px;
+			}
+			.pf-row-act.icon-btn {
+				width: 36px;
+				height: 36px;
+				.ico {
+					width: 15px;
+					height: 15px;
+				}
+			}
+			[data-role='acp.settings.scope-tab'],
+			[data-role='acp.settings.scope-open'] {
+				height: 30px;
+				padding: 0 11px;
+				font-size: 13px;
+			}
+			[data-role='acp.settings.meter-row'] {
+				flex-wrap: wrap;
+				gap: 6px 10px;
+			}
+			[data-role='acp.settings.meter-name'] {
+				flex: 1 1 100%;
+			}
 		}
 
 		/* ---------- the Add MCP server wizard (a large phone sheet, phone_sheet::LARGE): flat touch chips,

@@ -1220,6 +1220,27 @@ pub struct PrefsSection {
 	pub rows:  Vec<PrefsRow>,
 }
 
+/// An action button shown beside a `prefs` row's control.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrefsRowAction {
+	/// Action name reported as `action.act`.
+	pub act:      String,
+	/// Visible text label, or tooltip/aria-label when `icon` is set without
+	/// text.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub label:    Option<String>,
+	/// Optional icon for an icon-only button.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub icon:     Option<Icon>,
+	/// Semantic tone (`ok`, `warn`, `bad`, `accent`).
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub tone:     Option<String>,
+	/// Whether the button is inert.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub disabled: Option<bool>,
+}
+
 /// A `prefs` row.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1233,6 +1254,12 @@ pub struct PrefsRow {
 	/// alone.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub mono:          Option<bool>,
+	/// Compact badge shown after the label.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub badge:         Option<String>,
+	/// Semantic tone of `badge` (`ok`, `warn`, `bad`, `accent`, `muted`).
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub badge_tone:    Option<String>,
 	/// A line under the label.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub hint:          Option<String>,
@@ -1251,6 +1278,9 @@ pub struct PrefsRow {
 	/// The control.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub control:       Option<Control>,
+	/// Secondary action buttons rendered after the control.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub actions:       Vec<PrefsRowAction>,
 }
 
 /// An option of a `prefs` choice or multi control.
@@ -1264,6 +1294,12 @@ pub struct ChoiceOption {
 	/// A tooltip or second line.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub detail: Option<String>,
+	/// Short monospace metadata line (shown on `cards` options).
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub meta:   Option<String>,
+	/// Semantic tone (`ok`, `warn`, `bad`, `accent`).
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub tone:   Option<String>,
 }
 
 /// A `prefs` row's control, by `k`.

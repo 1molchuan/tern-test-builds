@@ -180,9 +180,9 @@ fn a_file_offers_only_what_the_agent_goes_by_in_it() {
 			.map(str::to_owned)
 			.collect::<Vec<_>>()
 	};
-	assert_eq!(modes("user"), ["", "default", "acceptEdits", "plan", "auto", "bypassPermissions"]);
-	assert_eq!(modes("local"), ["", "default", "acceptEdits", "plan"]);
-	assert_eq!(modes("project"), ["", "default", "plan"]);
+	assert_eq!(modes("user"), ["default", "acceptEdits", "plan", "auto", "bypassPermissions"]);
+	assert_eq!(modes("local"), ["default", "acceptEdits", "plan"]);
+	assert_eq!(modes("project"), ["default", "plan"]);
 	chat.act("layer.settings", "page", json!("model"));
 	assert!(chat.setting("set:effortLevel").is_some());
 	chat.set("scope", json!("user"));
@@ -194,7 +194,7 @@ fn keys_type_a_model_and_pick_from_a_menu() {
 	let mut chat = open("claude", "model");
 	chat.set("scope", json!("local"));
 	// Without a list of the session's, a model is typed by its id.
-	chat.press(&["down", "down", "enter", "o", "p", "u", "s"]);
+	chat.press(&["down", "enter", "o", "p", "u", "s"]);
 	assert_eq!(chat.settings().props()["editing"]["draft"], "opus");
 	chat.press(&["enter"]);
 	let file = chat.app.launch.cwd.join(".claude/settings.local.json");
@@ -273,13 +273,9 @@ fn rules_go_from_list_to_list_and_out_after_asking() {
 			.get("allow")
 			.is_none_or(|list| list == &json!([]))
 	);
-	let remove = values(&chat.setting("set:rules/1.0").unwrap())
-		.pop()
-		.unwrap()
-		.to_owned();
-	chat.set("set:rules/1.0", json!(remove));
+	chat.act("layer.settings", "remove", json!("set:rules/1.0"));
 	assert_eq!(read()["permissions"]["ask"], json!(["Bash(npm run test *)"]), "it asks first");
-	chat.set("set:rules/1.0", json!(remove));
+	chat.set("set:rules/1.0", json!("\u{1}remove"));
 	assert!(chat.setting("set:rules/1.0").is_none());
 }
 
@@ -397,29 +393,194 @@ fn mcp_servers_are_added_turned_off_and_removed_after_asking() {
 	chat.set("mcp-add", json!("-e TOKEN=s3cret docs npx some-server"));
 	let row = place(&mut chat, "docs").expect("the new server");
 	assert!(!chat.setting(&row).unwrap().to_string().contains("s3cret"));
-	chat.set(&row, json!("off"));
+	chat.set(&row, json!(false));
 	assert!(
 		std::fs::read_to_string(&file)
 			.unwrap()
 			.contains("enabled = false")
 	);
-	assert_eq!(chat.setting(&row).unwrap()["control"]["value"], "off");
-	let last = |chat: &mut Chat| -> Value {
-		let shown = chat.setting(&row).unwrap();
-		json!(values(&shown).pop().unwrap())
-	};
-	let remove = last(&mut chat);
-	chat.set(&row, remove.clone());
+	assert_eq!(chat.setting(&row).unwrap()["control"]["on"], false);
+	chat.act("layer.settings", "remove", json!(row));
 	assert!(place(&mut chat, "docs").is_some(), "it asks first");
 	chat.press(&["escape"]);
-	assert_eq!(chat.setting(&row).unwrap()["control"]["value"], "off");
+	assert_eq!(chat.setting(&row).unwrap()["control"]["on"], false);
 	// What is under the pointer now keeps it.
-	chat.set(&row, remove.clone());
-	let keep = last(&mut chat);
+	chat.act("layer.settings", "remove", json!(row));
+	let keep = json!(values(&chat.setting(&row).unwrap()).pop().unwrap());
 	chat.set(&row, keep);
 	assert!(place(&mut chat, "docs").is_some());
-	chat.set(&row, remove.clone());
-	chat.set(&row, remove);
+	chat.act("layer.settings", "remove", json!(row));
+	chat.set(&row, json!("\u{1}remove"));
 	assert_eq!(place(&mut chat, "docs"), None);
 	assert!(!std::fs::read_to_string(&file).unwrap().contains("docs"));
+}
+
+#[test]
+fn overview_is_default_for_builtin_agents_with_snapshot_and_aliases() {
+	let mut chat = Chat::with(json!({"protocolVersion": 1}));
+	chat.app.launch.agent.id = "codex".into();
+	std::fs::create_dir(chat.app.launch.cwd.join(".git")).unwrap();
+	chat.submit("/settings", Delivery::FollowUp);
+	let page = chat.settings();
+	assert_eq!(page.props()["page"], "overview");
+	assert_eq!(page.props()["role"], "acp.settings");
+	let pages = page.props()["pages"].as_array().unwrap();
+	assert!(pages.iter().any(|p| p["id"] == "overview"));
+	assert!(pages.iter().any(|p| p["group"].is_string()));
+	assert!(!pages.iter().any(|p| p["id"] == "configuration"));
+	assert!(!pages.iter().any(|p| p["id"] == "skills"));
+	// Legacy page aliases still navigate.
+	chat.submit("/settings configuration", Delivery::FollowUp);
+	assert_eq!(chat.settings().props()["page"], "general");
+	chat.submit("/settings skills", Delivery::FollowUp);
+	assert_eq!(chat.settings().props()["page"], "plugins");
+	chat.submit("/settings session", Delivery::FollowUp);
+	assert_eq!(chat.settings().props()["page"], "overview");
+}
+
+#[test]
+fn codex_posture_cards_and_trusted_folder_segments() {
+	let mut chat = Chat::with(json!({"protocolVersion": 1}));
+	chat.app.launch.agent.id = "codex".into();
+	let file = chat.app.launch.cwd.join("config.toml");
+	std::fs::write(&file, "").unwrap();
+	chat.open_over(&file, "permissions");
+	let preset = chat.setting("set:preset").unwrap();
+	assert_eq!(preset["control"]["style"], "cards");
+	assert_eq!(values(&preset), ["ask_approval", "approve_for_me", "full_access", "look_only"]);
+	assert!(preset["control"]["options"][0]["meta"].is_string());
+	assert_eq!(preset["control"]["options"][2]["tone"], "bad");
+	chat.set("set:preset", json!("approve_for_me"));
+	let written = std::fs::read_to_string(&file).unwrap();
+	assert!(written.contains("approvals_reviewer = \"auto_review\""), "{written}");
+	assert_eq!(chat.setting("set:preset").unwrap()["control"]["value"], "approve_for_me");
+	// Switch to project scope to test trust_level exists on user scope.
+	let folder = chat.app.launch.cwd.clone();
+	chat.set("set:projects.*.trust_level/+", json!(format!("{}=untrusted", folder.display())));
+	let real = std::fs::canonicalize(&folder).unwrap();
+	let row = chat
+		.setting(&format!("set:projects.*.trust_level/{}", real.display()))
+		.unwrap();
+	assert_eq!(row["control"]["style"], "segmented");
+	let opts = row["control"]["options"].as_array().unwrap();
+	assert_eq!(opts.iter().find(|o| o["value"] == "trusted").unwrap()["tone"], "ok");
+	assert_eq!(opts.iter().find(|o| o["value"] == "untrusted").unwrap()["tone"], "warn");
+}
+
+#[test]
+fn agy_legacy_model_picker_and_sandbox_gap_warning() {
+	use stencil_acp::ext::legacy;
+	let models = legacy::Models {
+		current:   "m1".into(),
+		available: vec![
+			legacy::Model {
+				id:          "m1".into(),
+				name:        "Gemini 4 Neon (High)".into(),
+				description: None,
+			},
+			legacy::Model {
+				id:          "m2".into(),
+				name:        "Gemini 4 Carbon (Low)".into(),
+				description: None,
+			},
+		],
+	};
+	assert_eq!(crate::overlays::settings::models("agy", &[], Some(&models)), vec![
+		("Gemini 4 Neon (High)".into(), "Gemini 4 Neon (High)".into()),
+		("Gemini 4 Carbon (Low)".into(), "Gemini 4 Carbon (Low)".into()),
+	]);
+	assert_eq!(crate::overlays::settings::models("other", &[], Some(&models))[0].0, "m1");
+	let mut chat = Chat::with(json!({"protocolVersion": 1}));
+	chat.app.launch.agent.id = "agy".into();
+	let file = chat.app.launch.cwd.join("agy-settings.json");
+	std::fs::write(&file, "{}").unwrap();
+	chat.open_over(&file, "permissions");
+	chat.set("set:toolPermission", json!("proceed-in-sandbox"));
+	let row = chat.setting("set:toolPermission").unwrap();
+	assert_eq!(row["control"]["style"], "cards");
+	assert!(
+		row["warning"]
+			.as_str()
+			.is_some_and(|w| w.contains("Sandbox")),
+		"{row}"
+	);
+	chat.set("set:enableTerminalSandbox", json!(true));
+	assert!(chat.setting("set:toolPermission").unwrap()["warning"].is_null());
+}
+
+#[test]
+fn opencode_grants_reorder_with_move_actions() {
+	let initial = r#"{"permissions":[{"action":"read","resource":"*","effect":"allow"},{"action":"shell","resource":"git push *","effect":"ask"}]}"#;
+	let mut chat = Chat::with(json!({"protocolVersion": 1}));
+	chat.app.launch.agent.id = "opencode".into();
+	let file = chat.app.launch.cwd.join("opencode.json");
+	std::fs::write(&file, initial).unwrap();
+	chat.open_over(&file, "permissions");
+	let first = chat.setting("set:permissions/0").unwrap();
+	assert_eq!(first["badge"], "#1 · read");
+	assert_eq!(first["control"]["options"][0]["tone"], "ok");
+	assert_eq!(first["control"]["options"][1]["tone"], "warn");
+	assert_eq!(first["control"]["options"][2]["tone"], "bad");
+	chat.act("layer.settings", "move-down", json!("set:permissions/0"));
+	let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+	assert_eq!(saved["permissions"][0]["action"], "shell");
+	assert_eq!(saved["permissions"][1]["action"], "read");
+	assert_eq!(chat.setting("set:permissions/0").unwrap()["badge"], "#1 · shell");
+	chat.act("layer.settings", "move-up", json!("set:permissions/1"));
+	let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+	assert_eq!(saved["permissions"][0]["action"], "read");
+}
+
+#[test]
+fn vibe_copilot_scope_notes_and_pi_settings() {
+	// Vibe per-tool matrix and scope note.
+	let mut vibe = open("vibe", "tools");
+	vibe.set("scope", json!("project"));
+	let node = vibe.settings();
+	let scope_note = node
+		.child_nodes()
+		.iter()
+		.find(|c| c.props().get("role").and_then(Value::as_str) == Some("acp.settings.scope"))
+		.and_then(|c| {
+			c.child_nodes().iter().find(|n| {
+				n.props().get("role").and_then(Value::as_str) == Some("acp.settings.scope-note")
+			})
+		});
+	assert!(scope_note.is_some(), "vibe project scope should show trusted folder note");
+	let bash = vibe.setting("set:tools.*.permission/bash").unwrap();
+	assert_eq!(bash["control"]["style"], "segmented");
+	assert_eq!(values(&bash), ["", "always", "ask", "never"]);
+	assert_eq!(bash["control"]["options"][1]["tone"], "ok");
+	assert_eq!(bash["control"]["options"][2]["tone"], "warn");
+	assert_eq!(bash["control"]["options"][3]["tone"], "bad");
+
+	// Copilot 20-key scope note and user-only mcp_settings visible on project
+	// scope.
+	let mut copilot = open("copilot", "mcp");
+	copilot.set("scope", json!("project"));
+	let node = copilot.settings();
+	let note = node
+		.child_nodes()
+		.iter()
+		.find(|c| c.props().get("role").and_then(Value::as_str) == Some("acp.settings.scope"))
+		.and_then(|c| {
+			c.child_nodes().iter().find(|n| {
+				n.props().get("role").and_then(Value::as_str) == Some("acp.settings.scope-note")
+			})
+		});
+	assert!(note.is_some(), "copilot project scope should show 20-key note");
+	assert!(copilot.setting("set:enableAllGithubMcpTools").is_some());
+
+	// Pi settings read/write.
+	let mut pi = open("pi", "model");
+	let file = pi.app.launch.cwd.join(".pi/settings.json");
+	pi.set("scope", json!("project"));
+	pi.set("set:defaultThinkingLevel", json!("high"));
+	pi.act("layer.settings", "page", json!("workflow"));
+	pi.set("set:steeringMode", json!("all"));
+	let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+	assert_eq!(saved["defaultThinkingLevel"], "high");
+	assert_eq!(saved["steeringMode"], "all");
+	pi.act("layer.settings", "page", json!("overview"));
+	assert_eq!(pi.settings().props()["page"], "overview");
 }

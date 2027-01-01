@@ -133,11 +133,6 @@ en = "Plugins"
 zh-Hans = "插件"
 zh-Hant = "外掛"
 
-[claude.sec_servers]
-en = "Connectors and project servers"
-zh-Hans = "连接器与项目服务器"
-zh-Hant = "連接器與專案伺服器"
-
 [claude.sec_connection]
 en = "Connection"
 zh-Hans = "连接"

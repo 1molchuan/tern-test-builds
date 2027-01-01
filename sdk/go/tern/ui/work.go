@@ -301,17 +301,29 @@ type PrefsSection struct {
 	Rows  []PrefsRow `json:"rows"`
 }
 
+// PrefsRowAction is a secondary action button beside a row's control.
+type PrefsRowAction struct {
+	Act      string   `json:"act"`
+	Label    string   `json:"label,omitzero"`
+	Icon     IconName `json:"icon,omitzero"`
+	Tone     string   `json:"tone,omitzero"`
+	Disabled bool     `json:"disabled,omitzero"`
+}
+
 // PrefsRow is a settings row with its control.
 type PrefsRow struct {
-	ID           string       `json:"id"`
-	Label        string       `json:"label,omitzero"`
-	Mono         bool         `json:"mono,omitzero"`
-	Hint         string       `json:"hint,omitzero"`
-	Warning      string       `json:"warning,omitzero"`
-	Disabled     string       `json:"disabled,omitzero"`
-	Changed      bool         `json:"changed,omitzero"`
-	DefaultLabel string       `json:"defaultLabel,omitzero"`
-	Control      PrefsControl `json:"control"`
+	ID           string           `json:"id"`
+	Label        string           `json:"label,omitzero"`
+	Mono         bool             `json:"mono,omitzero"`
+	Badge        string           `json:"badge,omitzero"`
+	BadgeTone    string           `json:"badgeTone,omitzero"`
+	Hint         string           `json:"hint,omitzero"`
+	Warning      string           `json:"warning,omitzero"`
+	Disabled     string           `json:"disabled,omitzero"`
+	Changed      bool             `json:"changed,omitzero"`
+	DefaultLabel string           `json:"defaultLabel,omitzero"`
+	Control      PrefsControl     `json:"control"`
+	Actions      []PrefsRowAction `json:"actions,omitzero"`
 }
 
 // PrefsEditing is the row being edited with the keyboard.
@@ -346,6 +358,8 @@ type PrefOption struct {
 	Value  string `json:"value"`
 	Label  string `json:"label,omitzero"`
 	Detail string `json:"detail,omitzero"`
+	Meta   string `json:"meta,omitzero"`
+	Tone   string `json:"tone,omitzero"`
 }
 
 // ChoiceStyle is how a choice draws.
@@ -356,6 +370,7 @@ const (
 	ChoiceAuto      ChoiceStyle = "auto"
 	ChoiceSegmented ChoiceStyle = "segmented"
 	ChoiceMenu      ChoiceStyle = "menu"
+	ChoiceCards     ChoiceStyle = "cards"
 )
 
 // PrefNumber is a stepper.

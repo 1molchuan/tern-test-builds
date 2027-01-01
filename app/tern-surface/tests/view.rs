@@ -23957,3 +23957,106 @@ fn a_line_break_waits_for_the_caret_an_arrow_moves() {
 		)
 	);
 }
+
+#[test]
+fn prefs_renders_cards_badges_actions_and_slots_without_empty_state() {
+	let mut pane = Pane::new();
+	pane.app.ui.set_viewport(1280.0, 860.0, 1.0);
+	pane.frame(json!([
+		["add", "layer", "s1", null, {"id": "layer", "k": "col", "c": [{
+			"id": "p", "k": "prefs",
+			"p": {
+				"role": "acp.settings",
+				"title": "Codex",
+				"pages": [
+					{"id": "overview", "label": "Overview", "icon": "home"},
+					{"id": "permissions", "label": "Permissions", "icon": "shield", "group": "Safety"}
+				],
+				"page": "permissions",
+				"sections": [
+					{"id": "hero", "rows": []},
+					{"id": "posture", "title": "Posture", "rows": [
+						{
+							"id": "preset",
+							"control": {
+								"k": "choice",
+								"value": "ask",
+								"style": "cards",
+								"options": [
+									{"value": "ask", "label": "Ask for approval", "detail": "Prompts outside workspace", "meta": "on-request · workspace"},
+									{"value": "full", "label": "Full access", "detail": "Never asks", "meta": "never · danger", "tone": "warn"}
+								]
+							}
+						}
+					]},
+					{"id": "rules", "title": "Rules", "rows": [
+						{
+							"id": "r0",
+							"label": "git status *",
+							"mono": true,
+							"badge": "shell",
+							"badgeTone": "muted",
+							"control": {
+								"k": "choice",
+								"value": "allow",
+								"style": "segmented",
+								"options": [
+									{"value": "allow", "label": "Allow", "tone": "ok"},
+									{"value": "ask", "label": "Ask", "tone": "warn"},
+									{"value": "deny", "label": "Deny", "tone": "bad"}
+								]
+							},
+							"actions": [
+								{"act": "move-up", "label": "Move up", "icon": "arrow-up"},
+								{"act": "remove", "label": "Remove", "icon": "trash", "tone": "bad"}
+							]
+						}
+					]}
+				]
+			},
+			"c": [
+				{"id": "bar", "k": "row", "p": {"slot": "head", "role": "acp.settings.scope"}},
+				{"id": "foot", "k": "row", "p": {"slot": "nav-foot", "role": "acp.settings.foot"}},
+				{"id": "hero-c", "k": "col", "p": {"slot": "section:hero", "role": "acp.settings.hero"}}
+			]
+		}]}]
+	]));
+	pane.sync();
+	assert_eq!(all(&pane, ".pf.acp").len(), 1);
+	assert!(all(&pane, ".pf-none").is_empty(), "slotted-only sections are not empty");
+	assert_eq!(all(&pane, ".pf-bar > [data-role='acp.settings.scope']").len(), 1);
+	assert_eq!(all(&pane, ".pf-nav-foot > [data-role='acp.settings.foot']").len(), 1);
+	assert_eq!(all(&pane, ".pf-preview > [data-role='acp.settings.hero']").len(), 1);
+	assert_eq!(all(&pane, ".pf-rows.pf-rows-bare .pf-card").len(), 2);
+	assert_eq!(all(&pane, ".pf-badge").len(), 1);
+	assert_eq!(all(&pane, ".pf-row-act").len(), 2);
+
+	let full = *all(&pane, ".pf-card")
+		.iter()
+		.find(|&&id| {
+			pane
+				.app
+				.ui
+				.attr(id, "data-v")
+				.and_then(|v| v.text())
+				.as_deref()
+				== Some("full")
+		})
+		.expect("full card");
+	pane.click(full);
+	let evs = pane.events();
+	assert!(
+		evs.iter()
+			.any(|e| e["ev"] == "change" && e["item"] == "preset" && e["value"] == "full"),
+		"{evs:?}"
+	);
+
+	let up = all(&pane, ".pf-row-act[data-a='move-up']")[0];
+	pane.click(up);
+	let evs = pane.events();
+	assert!(
+		evs.iter()
+			.any(|e| e["ev"] == "action" && e["act"] == "move-up" && e["value"] == "r0"),
+		"{evs:?}"
+	);
+}

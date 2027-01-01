@@ -3058,6 +3058,11 @@
 		border-radius: 50%;
 		box-shadow: 0 0 0 3px var(--accent-border);
 	}
+	:scope .sf-prefs .pf.acp .pf-mark {
+		color: var(--t1);
+		background: var(--fill-2);
+		box-shadow: inset 0 0 0 1px var(--l2);
+	}
 	:scope .sf-prefs .pf .pf-mark .ico {
 		width: 12px;
 		height: 12px;
@@ -3142,6 +3147,13 @@
 		border-radius: 0;
 		background: none;
 		box-shadow: inset 0 -1px 0 var(--l2);
+	}
+	:scope .sf-prefs .pf .pf-rows.pf-rows-bare {
+		box-shadow: none;
+		> .pf-row.pf-bare {
+			padding: 0;
+			box-shadow: none;
+		}
 	}
 	:scope .sf-prefs .pf .pf-row {
 		gap: 24px;

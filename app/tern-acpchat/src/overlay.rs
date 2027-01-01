@@ -293,6 +293,8 @@ pub enum Feed {
 	},
 	/// The agent's version, and how its update goes.
 	Update(crate::overlays::settings::Update),
+	/// Live account, plan, quota and version snapshot for `/settings`.
+	Snapshot(Box<crate::overlays::settings::Snapshot>),
 	/// A page of `session/list`.
 	Sessions {
 		/// The sessions.

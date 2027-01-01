@@ -23,20 +23,20 @@ en = "Sandbox"
 zh-Hans = "沙盒"
 zh-Hant = "沙盒"
 
-[copilot.page_access]
-en = "Sandbox: files & network"
-zh-Hans = "沙盒：文件与网络"
-zh-Hant = "沙盒：檔案與網路"
-
 [copilot.page_system]
 en = "System"
 zh-Hans = "系统"
 zh-Hant = "系統"
 
-[copilot.page_maintenance]
+[copilot.sec_maintenance]
 en = "Maintenance"
 zh-Hans = "维护"
 zh-Hant = "維護"
+
+[copilot.note_repo_subset]
+en = "Repository files only honor 20 keys; other settings are ignored by Copilot."
+zh-Hans = "仓库级文件仅读取 20 个键，其余设置会被 Copilot 忽略。"
+zh-Hant = "儲存庫層級檔案僅讀取 20 個鍵，其餘設定會被 Copilot 忽略。"
 
 [copilot.sec_plan]
 en = "Plan mode"
@@ -72,11 +72,6 @@ zh-Hant = "讓多個子智慧代理協作完成一項任務的程式。需要先
 en = "Plugins"
 zh-Hans = "插件"
 zh-Hant = "外掛"
-
-[copilot.sec_servers]
-en = "GitHub and built-in MCP servers"
-zh-Hans = "GitHub 与内置 MCP 服务器"
-zh-Hant = "GitHub 與內建 MCP 伺服器"
 
 [copilot.sec_agents]
 en = "Custom agents"

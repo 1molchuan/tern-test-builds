@@ -819,6 +819,18 @@ class ChoiceOption(TypedDict, total=False):
     value: Required[str]
     label: str
     detail: str
+    meta: str
+    tone: str
+
+
+class PrefsRowAction(TypedDict, total=False):
+    """A secondary action button shown beside a prefs row's control."""
+
+    act: Required[str]
+    label: str
+    icon: IconName
+    tone: str
+    disabled: bool
 
 
 class SwitchControl(TypedDict):
@@ -834,7 +846,7 @@ class ChoiceControl(TypedDict, total=False):
     k: Required[Literal["choice"]]
     value: str
     options: Required[Sequence[ChoiceOption]]
-    style: Literal["auto", "segmented", "menu"]
+    style: Literal["auto", "segmented", "menu", "cards"]
     mono: bool
 
 
@@ -896,12 +908,15 @@ class PrefsRow(TypedDict, total=False):
     id: Required[str]
     label: str
     mono: bool
+    badge: str
+    badgeTone: str
     hint: str
     warning: str
     disabled: str
     changed: bool
     defaultLabel: str
     control: PrefsControl
+    actions: Sequence[PrefsRowAction]
 
 
 class PrefsSection(TypedDict, total=False):

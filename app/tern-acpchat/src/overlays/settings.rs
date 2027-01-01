@@ -16,6 +16,7 @@ use stencil_acp::{
 	acp,
 	catalog::Source,
 	config::{self, File, Scope},
+	ext::legacy,
 	mcp, update,
 };
 use stencil_i18n::tr;
@@ -25,6 +26,7 @@ use tern_sdk::{
 	ui::{self, Control, Editing, PrefsPage, PrefsRow, PrefsSection},
 };
 
+pub use self::overview::Snapshot;
 use self::{
 	rows::{Group, REMOVE, SET},
 	schema::{Page, Table, Words},
@@ -46,6 +48,8 @@ mod claude;
 mod codex;
 mod copilot;
 mod opencode;
+mod overview;
+mod pi;
 mod rows;
 mod schema;
 mod servers;
@@ -64,7 +68,10 @@ const INSTRUCTIONS: &str = "instructions:";
 /// A page of the navigation.
 #[derive(Clone, Copy, Debug)]
 enum Tab {
-	/// The open session's options.
+	/// Agent Overview dashboard (live account/quota, session options, jump
+	/// tiles).
+	Overview,
+	/// The open session's options alone (for custom agents without files).
 	Session,
 	/// One of the agent's own.
 	Own(&'static Page),
@@ -80,6 +87,7 @@ impl Tab {
 	/// Its id.
 	const fn id(self) -> &'static str {
 		match self {
+			Self::Overview => "overview",
 			Self::Session => "session",
 			Self::Own(page) => page.id,
 			Self::Mcp => "mcp",
@@ -93,9 +101,20 @@ impl Tab {
 		words.name("page", self.id())
 	}
 
+	/// Its navigation group key, if any.
+	fn group(self, table: Option<&Table>) -> Option<&'static str> {
+		match self {
+			Self::Overview | Self::Session => None,
+			Self::Own(page) => (!page.group.is_empty()).then_some(page.group),
+			Self::Mcp => table.map(|t| t.mcp_group).filter(|g| !g.is_empty()),
+			Self::Updates | Self::Files => Some("system"),
+		}
+	}
+
 	/// Its icon in the navigation.
 	const fn icon(self) -> &'static str {
 		match self {
+			Self::Overview => "home",
 			Self::Session => "message",
 			Self::Own(page) => page.icon,
 			Self::Mcp => "plug",
@@ -141,7 +160,13 @@ fn choice(value: &str, options: Vec<ui::ChoiceOption>) -> Control {
 }
 
 fn option(value: &str, label: impl Into<String>) -> ui::ChoiceOption {
-	ui::ChoiceOption { value: value.to_owned(), label: Some(label.into()), detail: None }
+	ui::ChoiceOption {
+		value:  value.to_owned(),
+		label:  Some(label.into()),
+		detail: None,
+		meta:   None,
+		tone:   None,
+	}
 }
 
 fn scope_name(scope: Scope) -> String {
@@ -266,14 +291,34 @@ impl Places {
 	}
 }
 
-/// The models `config` offers a session, by the id a file names them with.
-pub fn models(config: &[acp::SessionConfigOption]) -> Vec<(String, String)> {
-	select_of(config, &acp::SessionConfigOptionCategory::Model).map_or_default(|(_, select)| {
-		let models = choices(select).into_iter();
-		models
+/// The models `config` (or `legacy` for agents like Antigravity) offers a
+/// session, by the id or name a file stores them with.
+pub fn models(
+	agent: &str,
+	config: &[acp::SessionConfigOption],
+	legacy: Option<&legacy::Models>,
+) -> Vec<(String, String)> {
+	if let Some((_, select)) = select_of(config, &acp::SessionConfigOptionCategory::Model) {
+		return choices(select)
+			.into_iter()
 			.map(|model| (model.value.to_string(), model.name.clone()))
-			.collect()
-	})
+			.collect();
+	}
+	let Some(legacy) = legacy else {
+		return Vec::new();
+	};
+	legacy
+		.available
+		.iter()
+		.map(|model| {
+			let key = if agent == "agy" {
+				model.name.clone()
+			} else {
+				model.id.clone()
+			};
+			(key, model.name.clone())
+		})
+		.collect()
 }
 
 /// A row the user edits: the option its open menu is on, or its text.
@@ -300,6 +345,7 @@ pub struct Settings {
 	/// The models the session offers, by id and name.
 	models:       Vec<(String, String)>,
 	update:       Update,
+	snapshot:     Snapshot,
 	page:         Tab,
 	/// A file was changed since the agent started.
 	written:      bool,
@@ -326,7 +372,11 @@ impl Settings {
 			return None;
 		}
 		let table = schema::table(&agent.id).filter(|_| !files.is_empty());
-		let own = table.and_then(|(table, _)| table.pages.first());
+		let initial = if table.is_some() {
+			Tab::Overview
+		} else {
+			Tab::Session
+		};
 		let mut settings = Self {
 			id: agent.id.clone(),
 			agent: agent.name.clone(),
@@ -348,13 +398,11 @@ impl Settings {
 				.collect(),
 			table,
 			removing: None,
-			page: match own {
-				Some(own) if session.is_empty() => Tab::Own(own),
-				_ => Tab::Session,
-			},
+			page: initial,
 			session,
 			models,
 			update,
+			snapshot: Snapshot::default(),
 			written: false,
 			scope: Scope::User,
 			failed: None,
@@ -366,13 +414,27 @@ impl Settings {
 		Some(settings)
 	}
 
-	/// Opens on what `/settings` was asked for: a page by its id or name, else
-	/// what these words find.
+	/// Sets the live account, plan, quota and version snapshot.
+	pub fn set_snapshot(&mut self, snapshot: Snapshot) {
+		self.snapshot = snapshot;
+	}
+
+	pub(super) const fn has_overview(&self) -> bool {
+		!self.files.is_empty() && self.table.is_some()
+	}
+
+	/// Opens on what `/settings` was asked for: a page by its id, alias or
+	/// name, else what these words find.
 	pub fn show(&mut self, what: &str) {
 		let words = self.words();
 		let named = self.pages().into_iter().find(|page| {
 			page.id().eq_ignore_ascii_case(what)
 				|| page.label(words).to_lowercase() == what.to_lowercase()
+				|| match page {
+					Tab::Overview => what.eq_ignore_ascii_case("session"),
+					Tab::Own(own) => own.aliases.iter().any(|a| a.eq_ignore_ascii_case(what)),
+					_ => false,
+				}
 		});
 		match named {
 			Some(page) => self.open_page(page),
@@ -407,13 +469,31 @@ impl Settings {
 		self.files.iter().find(|held| held.file.scope == scope)
 	}
 
-	/// The pages there is something on.
+	/// The pages there is something on, ordered by their navigation groups.
 	fn pages(&self) -> Vec<Tab> {
-		let own = self.table.map_or(&[][..], |(table, _)| table.pages);
 		let mut pages = Vec::new();
-		pages.extend((!self.session.is_empty()).then_some(Tab::Session));
-		pages.extend(own.iter().map(Tab::Own));
-		pages.extend((!self.servers.is_empty()).then_some(Tab::Mcp));
+		if self.has_overview() {
+			pages.push(Tab::Overview);
+		} else if !self.session.is_empty() {
+			pages.push(Tab::Session);
+		}
+		let own = self.table.map_or(&[][..], |(table, _)| table.pages);
+		let mcp_group = self.table.map_or("", |(table, _)| table.mcp_group);
+		let has_mcp = !self.servers.is_empty()
+			|| self
+				.table
+				.is_some_and(|(table, _)| !table.mcp_settings.is_empty());
+		let mut placed_mcp = !has_mcp;
+		for page in own {
+			if !placed_mcp && !mcp_group.is_empty() && page.group == mcp_group {
+				pages.push(Tab::Mcp);
+				placed_mcp = true;
+			}
+			pages.push(Tab::Own(page));
+		}
+		if !placed_mcp {
+			pages.push(Tab::Mcp);
+		}
 		if !self.files.is_empty() {
 			pages.extend([Tab::Updates, Tab::Files]);
 		}
@@ -454,20 +534,6 @@ impl Settings {
 			.map(|held| held.file.scope)
 			.filter(|scope| settings().any(|setting| setting.applies(*scope)))
 			.collect()
-	}
-
-	/// Which file the controls of `page` write, where there are several.
-	fn scope_row(&self, page: &Page) -> Option<PrefsRow> {
-		let scopes = self.scopes(page);
-		if scopes.len() < 2 {
-			return None;
-		}
-		let options = scopes
-			.iter()
-			.map(|scope| option(scope.id(), self.words().name("s", scope.id())))
-			.collect();
-		let held = self.held(self.scope)?;
-		Some(scope_choice(self.scope, &held.file.path, options))
 	}
 
 	/// Restarting the agent, once one of its files was changed.
@@ -530,6 +596,20 @@ impl Settings {
 		}
 	}
 
+	/// Quick-open rows for the agent's instructions files (`CLAUDE.md`,
+	/// `AGENTS.md`).
+	fn instructions_rows(&self) -> Vec<PrefsRow> {
+		self
+			.instructions
+			.iter()
+			.map(|file| {
+				let id = format!("{INSTRUCTIONS}{}", file.scope.id());
+				let name = Words("settings").name("i", file.scope.id());
+				self.file_row(id, name, &file.path, None)
+			})
+			.collect()
+	}
+
 	/// The groups of `page`, titled where the page's own heading doesn't say it
 	/// already.
 	fn groups(&self, page: Tab) -> Vec<Group> {
@@ -540,8 +620,25 @@ impl Settings {
 			rows,
 		};
 		match page {
+			Tab::Overview => vec![
+				group("hero", None, Vec::new()),
+				group("session", Some(tr!("settings.this_chat").into_owned()), self.session.clone()),
+				group("summary", Some(tr!("settings.quick_overview").into_owned()), Vec::new()),
+			],
 			Tab::Session => vec![group("session", None, self.session.clone())],
-			Tab::Mcp => self.server_groups(),
+			Tab::Mcp => {
+				let mut groups = Vec::new();
+				if let Some((table, _)) = self.table
+					&& !table.mcp_settings.is_empty()
+				{
+					let rows = self.plain_rows(table.mcp_settings);
+					if !rows.is_empty() {
+						groups.push(group("mcp-config", None, rows));
+					}
+				}
+				groups.extend(self.server_groups());
+				groups
+			},
 			Tab::Files => {
 				let files = self.files.iter().map(|held| {
 					let scope = held.file.scope;
@@ -565,17 +662,12 @@ impl Settings {
 						(listed.source.plain && !known)
 							.then(|| self.file_row(id, scope_name(listed.source.scope), path, error))
 					});
-				let instructions = self.instructions.iter().map(|file| {
-					let id = format!("{INSTRUCTIONS}{}", file.scope.id());
-					let name = Words("settings").name("i", file.scope.id());
-					self.file_row(id, name, &file.path, None)
-				});
 				vec![
 					group("files", None, files.collect()),
 					group(
 						"instructions",
 						Some(tr!("settings.instructions").into_owned()),
-						instructions.collect(),
+						self.instructions_rows(),
 					),
 					group("mcp", Some(Tab::Mcp.label(self.words())), servers.collect()),
 				]
@@ -590,18 +682,29 @@ impl Settings {
 				vec![group("updates", None, rows)]
 			},
 			Tab::Own(page) => {
-				let scope = self.scope_row(page).into_iter().collect();
-				let mut groups = vec![group(SCOPE, None, scope)];
-				match self.held(self.scope).filter(|held| held.error.is_some()) {
+				let mut groups = Vec::new();
+				if let Some(held) = self.held(self.scope).filter(|held| held.error.is_some()) {
 					// Nothing is written over a file that can't be read.
-					Some(held) => {
-						let scope = held.file.scope;
-						let error = held.error.as_deref();
-						let id = scope.id().to_owned();
-						let row = self.file_row(id, scope_name(scope), &held.file.path, error);
-						groups.push(group(page.id, None, vec![row]));
-					},
-					None => groups.extend(self.own_groups(page)),
+					let scope = held.file.scope;
+					let error = held.error.as_deref();
+					let id = scope.id().to_owned();
+					let row = self.file_row(id, scope_name(scope), &held.file.path, error);
+					groups.push(group(page.id, None, vec![row]));
+				} else {
+					groups.extend(self.own_groups(page));
+					if self
+						.table
+						.is_some_and(|(table, _)| table.instructions_on == page.id)
+					{
+						let docs = self.instructions_rows();
+						if !docs.is_empty() {
+							groups.push(group(
+								"instructions",
+								Some(tr!("settings.instructions").into_owned()),
+								docs,
+							));
+						}
+					}
 				}
 				groups
 			},
@@ -635,7 +738,10 @@ impl Settings {
 				let section = title.as_deref().unwrap_or_default();
 				rows.retain(|row| row.id != SCOPE && matches(&query, &page, section, row));
 			}
-			if !rows.is_empty() {
+			let slotted_overview = !searching
+				&& matches!(page, Tab::Overview)
+				&& matches!(id.as_str(), "hero" | "summary");
+			if !rows.is_empty() || slotted_overview {
 				sections.push(PrefsSection {
 					pin: (id == RESTART).then_some(true),
 					id: Some(id),
@@ -679,12 +785,15 @@ impl Settings {
 			return Step::Stay;
 		}
 		if row.starts_with(SERVER) {
-			match change.as_str() {
-				Some(REMOVE) => self.removing = Some(row.to_owned()),
-				Some(state) => {
+			match change {
+				Value::Bool(on) => {
+					self.change_server(row, |source, server| source.turn(server, *on));
+				},
+				Value::String(state) if state == REMOVE => self.removing = Some(row.to_owned()),
+				Value::String(state) => {
 					self.change_server(row, |source, server| source.turn(server, state == "on"));
 				},
-				None => {},
+				_ => {},
 			}
 			return Step::Stay;
 		}
@@ -693,6 +802,7 @@ impl Settings {
 				.files
 				.iter()
 				.map(|held| held.file.scope)
+				.chain(self.servers.iter().map(|listed| listed.source.scope))
 				.find(|scope| change == scope.id());
 			if let Some(scope) = picked {
 				self.scope = scope;
@@ -895,22 +1005,6 @@ fn docs(agent: &str, url: &str) -> ui::TextNode<Msg> {
 	.key("docs")
 }
 
-/// The row that picks the scope to write, `scope`'s file being `path`.
-fn scope_choice(scope: Scope, path: &Path, options: Vec<ui::ChoiceOption>) -> PrefsRow {
-	PrefsRow {
-		id: SCOPE.to_owned(),
-		label: Some(tr!("settings.scope").into_owned()),
-		hint: Some(short(path)),
-		control: Some(Control::Choice {
-			value: scope.id().to_owned(),
-			options,
-			style: Some(ui::ChoiceStyle::Segmented),
-			mono: None,
-		}),
-		..PrefsRow::default()
-	}
-}
-
 /// Whether every word of `query` is in what `row` of section `section` on
 /// page `page` says or is called.
 fn matches(query: &str, page: &str, section: &str, row: &PrefsRow) -> bool {
@@ -953,12 +1047,15 @@ impl Overlay for Settings {
 			.placeholder(tr!("settings.search").into_owned())
 			.on_edit(|edit| msg(KEY, Action::Edit(edit.clone())))
 			.on_undo(msg(KEY, Action::Undo));
+		let words = self.words();
+		let table = self.table.map(|(t, _)| t);
 		let pages: Vec<_> = self
 			.pages()
 			.into_iter()
 			.map(|page| PrefsPage {
 				id: page.id().to_owned(),
-				label: Some(page.label(self.words())),
+				label: Some(page.label(words)),
+				group: page.group(table).map(|g| words.name("grp", g)),
 				icon: Some(page.icon().into()),
 				changed: match page {
 					Tab::Own(page) => u32::try_from(self.set_on(page)).ok().filter(|n| *n > 0),
@@ -994,26 +1091,46 @@ impl Overlay for Settings {
 				let id = action.value.as_ref().and_then(Value::as_str);
 				msg(KEY, Action::Activate(id.unwrap_or_default().to_owned()))
 			})
+			.on_action_with("remove", |action| {
+				let id = action.value.as_ref().and_then(Value::as_str);
+				msg(KEY, Action::Act(format!("remove:{}", id.unwrap_or_default())))
+			})
+			.on_action_with("move-up", |action| {
+				let id = action.value.as_ref().and_then(Value::as_str);
+				msg(KEY, Action::Act(format!("move-up:{}", id.unwrap_or_default())))
+			})
+			.on_action_with("move-down", |action| {
+				let id = action.value.as_ref().and_then(Value::as_str);
+				msg(KEY, Action::Act(format!("move-down:{}", id.unwrap_or_default())))
+			})
 			.on_select(|id| msg(KEY, Action::Select(id.to_owned())))
 			.on_activate(|id| msg(KEY, Action::Activate(id.to_owned())))
 			.on_change(|change| {
 				let id = change.item.clone().unwrap_or_default();
 				msg(KEY, Action::Setting(id, change.value.clone()))
 			});
+		let searching = !self.query.text.trim().is_empty();
+		if !searching {
+			if let Some(bar) = self.scope_bar(self.page) {
+				page = page.child(bar);
+			}
+			if matches!(self.page, Tab::Overview) {
+				page = page.child(self.hero_card()).child(self.summary_tiles());
+			}
+		}
+		if let Some(foot) = self.nav_footer() {
+			page = page.child(foot);
+		}
 		let lead = match self.page {
-			Tab::Session | Tab::Files => None,
-			Tab::Mcp => Some(tr!("settings.restart_mcp").into_owned()),
-			Tab::Updates => Some(tr!("settings.restart").into_owned()),
-			Tab::Own(own) => Some(match self.words().about("page", own.id) {
-				Some(about) => then(about, &tr!("settings.restart")),
-				None => tr!("settings.restart").into_owned(),
-			}),
+			Tab::Overview | Tab::Session | Tab::Files | Tab::Updates => None,
+			Tab::Mcp => Some(tr!("settings.mcp_lead").into_owned()),
+			Tab::Own(own) => self.words().about("page", own.id),
 		};
 		if let Some(lead) = lead {
 			page = page.lead(lead);
 		}
 		if let Tab::Own(own) = self.page
-			&& self.query.text.trim().is_empty()
+			&& !searching
 		{
 			page = page.child(docs(&self.agent, own.docs));
 		}
@@ -1103,15 +1220,29 @@ impl Overlay for Settings {
 					self.selected = Some(id);
 				},
 			},
-			Action::Act(act) if act == "close" => return Step::Close,
-			Action::Act(act) if act == "done" => self.editing = None,
 			Action::Act(act) => {
-				let named = act.strip_prefix("page:").and_then(|id| {
-					let mut pages = self.pages().into_iter();
-					pages.find(|page| page.id() == id)
-				});
-				if let Some(page) = named {
-					self.open_page(page);
+				if act == "close" {
+					return Step::Close;
+				} else if act == "done" {
+					self.editing = None;
+				} else if act == "refresh-quota" {
+					return Step::Run(Effect::RefreshUsage);
+				} else if act == "update-agent" {
+					return Step::Run(Effect::UpdateAgent);
+				} else if let Some(row) = act.strip_prefix("remove:") {
+					self.removing = Some(row.to_owned());
+				} else if let Some(row) = act.strip_prefix("move-up:") {
+					self.reorder_rule(row, -1);
+				} else if let Some(row) = act.strip_prefix("move-down:") {
+					self.reorder_rule(row, 1);
+				} else {
+					let named = act.strip_prefix("page:").and_then(|id| {
+						let mut pages = self.pages().into_iter();
+						pages.find(|page| page.id() == id)
+					});
+					if let Some(page) = named {
+						self.open_page(page);
+					}
 				}
 			},
 			Action::Edit(edit) => {
@@ -1142,6 +1273,7 @@ impl Overlay for Settings {
 				self.models = models;
 			},
 			Feed::Update(update) => self.update = update,
+			Feed::Snapshot(snapshot) => self.snapshot = *snapshot,
 			_ => {},
 		}
 	}

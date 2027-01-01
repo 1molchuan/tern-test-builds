@@ -25,6 +25,8 @@
 //! `hooks.toml` beside it. A default thinking level is a field of an entry of
 //! `models`, which is a list.
 
+use stencil_acp::config::Scope;
+
 use super::schema::{
 	Kind::{Choice, Code, List, Model, Number, Open, Raw, Switch},
 	Names, Number as Bounds, Page, Section, Setting, Table, set,
@@ -64,9 +66,11 @@ const CAP: Bounds =
 	Bounds { unset: Some(0), from: 0, to: 1_000_000, step: 1, unit: "tokens" };
 
 pub(super) const TABLE: Table = Table {
-	pages:   &[
+	pages:           &[
 		Page {
 			id:       "models",
+			group:    "agent",
+			aliases:  &[],
 			icon:     "brain",
 			docs:     "https://docs.mistral.ai/vibe/code/cli/configuration#providers-and-models",
 			sections: &[
@@ -109,7 +113,47 @@ pub(super) const TABLE: Table = Table {
 			],
 		},
 		Page {
+			id:       "agents",
+			group:    "agent",
+			aliases:  &["git"],
+			icon:     "workflow",
+			docs:     "https://docs.mistral.ai/vibe/code/cli/agents",
+			sections: &[
+				Section {
+					id:       "",
+					settings: &[
+						set("default_agent", "agent", Open(&[("default", "agent_default")])),
+						set("agent_paths", "agent_folders", List).like("/srv/shared/agents"),
+					],
+				},
+				Section {
+					id:       "subagents",
+					settings: &[
+						set("enable_subagents", "subagents_on", Switch(true)),
+						set("max_concurrent_subagents", "running", Number(SUBAGENTS)),
+						set("max_subagents", "alive", Number(SUBAGENTS)),
+					],
+				},
+				Section {
+					id:       "background",
+					settings: &[
+						set("enable_background_processes", "processes", Switch(true)),
+						set("keep_awake", "awake", Switch(false)),
+					],
+				},
+				Section {
+					id:       "git",
+					settings: &[
+						set("include_commit_signature", "credit", Switch(true)),
+						set("include_project_context", "context", Switch(true)),
+					],
+				},
+			],
+		},
+		Page {
 			id:       "permissions",
+			group:    "safety",
+			aliases:  &[],
 			icon:     "shield",
 			docs:
 				"https://docs.mistral.ai/vibe/code/safety-approvals-permissions#approval-policies",
@@ -128,6 +172,19 @@ pub(super) const TABLE: Table = Table {
 								("auto-approve", "policy_auto"),
 							]),
 						)
+						.cards()
+						.tones(&[
+							("ask", "ok"),
+							("accept-edits", "ok"),
+							("smart-approve", "accent"),
+							("auto-approve", "bad"),
+						])
+						.metas(&[
+							("ask", "ask every call"),
+							("accept-edits", "edits auto"),
+							("smart-approve", "auto classify"),
+							("auto-approve", "no prompts"),
+						])
 						.risks(&[("auto-approve", "unasked")]),
 						set(
 							"outside_workdir",
@@ -158,36 +215,9 @@ pub(super) const TABLE: Table = Table {
 			],
 		},
 		Page {
-			id:       "agents",
-			icon:     "workflow",
-			docs:     "https://docs.mistral.ai/vibe/code/cli/agents",
-			sections: &[
-				Section {
-					id:       "",
-					settings: &[
-						set("default_agent", "agent", Open(&[("default", "agent_default")])),
-						set("agent_paths", "agent_folders", List).like("/srv/shared/agents"),
-					],
-				},
-				Section {
-					id:       "subagents",
-					settings: &[
-						set("enable_subagents", "subagents_on", Switch(true)),
-						set("max_concurrent_subagents", "running", Number(SUBAGENTS)),
-						set("max_subagents", "alive", Number(SUBAGENTS)),
-					],
-				},
-				Section {
-					id:       "background",
-					settings: &[
-						set("enable_background_processes", "processes", Switch(true)),
-						set("keep_awake", "awake", Switch(false)),
-					],
-				},
-			],
-		},
-		Page {
 			id:       "tools",
+			group:    "safety",
+			aliases:  &[],
 			icon:     "terminal",
 			docs:
 				"https://docs.mistral.ai/vibe/code/safety-approvals-permissions#per-tool-permissions",
@@ -199,6 +229,8 @@ pub(super) const TABLE: Table = Table {
 						"permission",
 						Choice(None, &[("always", "allow"), ("ask", "ask"), ("never", "deny")]),
 					)
+					.segmented()
+					.tones(&[("always", "ok"), ("ask", "warn"), ("never", "bad")])
 					.each(Names::Known(TOOLS))
 					.risks(&[("always", "tool")])],
 				},
@@ -262,44 +294,25 @@ pub(super) const TABLE: Table = Table {
 		},
 		Page {
 			id:       "extensions",
+			group:    "capabilities",
+			aliases:  &[],
 			icon:     "extension",
 			docs:     "https://docs.mistral.ai/vibe/code/cli/skills#enable-disable-or-filter-skills",
-			sections: &[
-				Section {
-					id:       "servers",
-					settings: &[
-						set("enable_mcp", "mcp_on", Switch(true)),
-						set("enable_connectors", "connectors_on", Switch(true)),
-						set("connectors", "connectors", Raw),
-					],
-				},
-				Section {
-					id:       "",
-					settings: &[
-						set("disabled_skills", "skills_off", List).like("deploy-*"),
-						set("enabled_skills", "skills_only", List).like("review"),
-						set("skill_paths", "skill_folders", List).like("~/shared/skills"),
-						set("disabled_plugins", "plugins_off", List).like("my-plugin"),
-						set("enabled_plugins", "plugins_on", List).like("my-plugin"),
-					],
-				},
-			],
-		},
-		Page {
-			id:       "git",
-			icon:     "branch",
-			docs:
-				"https://docs.mistral.ai/vibe/code/cli/configuration#common-configuration-sections",
 			sections: &[Section {
 				id:       "",
 				settings: &[
-					set("include_commit_signature", "credit", Switch(true)),
-					set("include_project_context", "context", Switch(true)),
+					set("disabled_skills", "skills_off", List).like("deploy-*"),
+					set("enabled_skills", "skills_only", List).like("review"),
+					set("skill_paths", "skill_folders", List).like("~/shared/skills"),
+					set("disabled_plugins", "plugins_off", List).like("my-plugin"),
+					set("enabled_plugins", "plugins_on", List).like("my-plugin"),
 				],
 			}],
 		},
 		Page {
 			id:       "network",
+			group:    "system",
+			aliases:  &[],
 			icon:     "globe",
 			docs:
 				"https://docs.mistral.ai/vibe/code/cli/configuration#corporate-certificate-authorities",
@@ -324,6 +337,8 @@ pub(super) const TABLE: Table = Table {
 		},
 		Page {
 			id:       "privacy",
+			group:    "system",
+			aliases:  &["advanced"],
 			icon:     "lock",
 			docs:
 				"https://docs.mistral.ai/vibe/code/cli/configuration#update-and-telemetry-settings",
@@ -376,29 +391,34 @@ pub(super) const TABLE: Table = Table {
 							.users(),
 					],
 				},
+				Section {
+					id:       "advanced",
+					settings: &[
+						set("system_prompt_id", "prompt", Open(&[("cli", "prompt_own")])),
+						set("agent_max_output_tokens", "answer_cap", Number(CAP)),
+						set("compaction_max_output_tokens", "summary_cap", Number(CAP)),
+						set(
+							"output_limit_retries",
+							"cut_off",
+							Number(Bounds { unset: Some(6), from: 0, to: 20, step: 1, unit: "" }),
+						),
+					],
+				},
 			],
 		},
-		Page {
-			id:       "advanced",
-			icon:     "settings",
-			docs:     "https://docs.mistral.ai/vibe/code/cli/configuration-reference#top-level-keys",
-			sections: &[Section {
-				id:       "",
-				settings: &[
-					set("system_prompt_id", "prompt", Open(&[("cli", "prompt_own")])),
-					set("agent_max_output_tokens", "answer_cap", Number(CAP)),
-					set("compaction_max_output_tokens", "summary_cap", Number(CAP)),
-					set(
-						"output_limit_retries",
-						"cut_off",
-						Number(Bounds { unset: Some(6), from: 0, to: 20, step: 1, unit: "" }),
-					),
-				],
-			}],
-		},
 	],
-	updates: UPDATES,
-	older:   &[],
+	mcp_group:       "capabilities",
+	mcp_settings:    MCP,
+	instructions_on: "",
+	scope_notes:     &[(Scope::Project, "trusted_folder")],
+	updates:         UPDATES,
+	older:           &[],
 };
+
+const MCP: &[Setting] = &[
+	set("enable_mcp", "mcp_on", Switch(true)),
+	set("enable_connectors", "connectors_on", Switch(true)),
+	set("connectors", "connectors", Raw),
+];
 
 const UPDATES: &[Setting] = &[set("enable_update_checks", "updates", Switch(true)).users()];

@@ -694,6 +694,8 @@ string_enum!(
 		Segmented = "segmented",
 		/// A popup menu.
 		Menu = "menu",
+		/// Selectable posture cards.
+		Cards = "cards",
 	}
 );
 

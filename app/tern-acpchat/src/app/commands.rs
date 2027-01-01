@@ -254,13 +254,20 @@ impl App {
 			"setting" if self.agent_has(name) => return Ran::Not,
 			"settings" | "setting" => {
 				self.look_version();
+				self.refresh_quota();
 				let update = self.updates.state.clone();
-				let models = settings::models(&self.transcript.session.config);
+				let models = settings::models(
+					&self.launch.agent.id,
+					&self.transcript.session.config,
+					self.session.legacy.as_ref(),
+				);
 				let places = settings::Places::of(&self.launch);
 				let rows = self.setting_rows();
+				let snapshot = self.settings_snapshot();
 				if let Some(mut page) =
 					settings::Settings::new(&self.launch, places, rows, models, update)
 				{
+					page.set_snapshot(snapshot);
 					if !arg.is_empty() {
 						page.show(arg);
 					}

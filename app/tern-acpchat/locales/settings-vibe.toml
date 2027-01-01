@@ -43,10 +43,20 @@ en = "Privacy & logs"
 zh-Hans = "隐私与日志"
 zh-Hant = "隱私與日誌"
 
-[vibe.page_advanced]
+[vibe.sec_git]
+en = "Git & context"
+zh-Hans = "Git 与上下文"
+zh-Hant = "Git 與上下文"
+
+[vibe.sec_advanced]
 en = "Advanced"
 zh-Hans = "高级"
 zh-Hant = "進階"
+
+[vibe.note_trusted_folder]
+en = "Project settings apply only after Vibe trusts this folder."
+zh-Hans = "项目级设置仅在 Vibe 信任此文件夹后生效。"
+zh-Hant = "專案層級設定僅在 Vibe 信任此資料夾後生效。"
 
 [vibe.sec_compaction]
 en = "Compaction"
@@ -97,11 +107,6 @@ zh-Hant = "網頁"
 en = "A project can only make these stricter than your own settings."
 zh-Hans = "项目只能让这些设置比你自己的更严格。"
 zh-Hant = "專案只能讓這些設定比你自己的更嚴格。"
-
-[vibe.sec_servers]
-en = "MCP servers and connectors"
-zh-Hans = "MCP 服务器与连接器"
-zh-Hant = "MCP 伺服器與連接器"
 
 [vibe.sec_certificates]
 en = "Certificates"

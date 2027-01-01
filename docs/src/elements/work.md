@@ -1794,19 +1794,22 @@ A row:
 | `id` | string | Required; the row's `data-row` and the `item` of its events. |
 | `label` | string | The label (default the id). |
 | `mono` | boolean | The label is a name as code has it (a variable, a path, a rule): drawn in the code font, as it is written. |
+| `badge` | string | Compact tag shown after the label (e.g. transport or rule level). |
+| `badgeTone` | string | Semantic tone of `badge`: `"ok"`, `"warn"`, `"bad"`, `"accent"` or `"muted"`. |
 | `hint` | string | A line under the label. |
 | `warning` | string | A warning icon before the label and the text under it (`.warn`). |
 | `disabled` | string | A reason: shown under the label and as tooltip; the row dims (`.off`) and its controls do nothing. |
 | `changed` | boolean | An accent dot left of the label (tooltip "Changed from default: `defaultLabel`", or just "Changed from default") and a Reset button before the control (not for `action` and `keys` rows, nor disabled ones). |
 | `defaultLabel` | string | The default, named in the dot's tooltip. |
 | `control` | object | The control, by `k` (next table). |
+| `actions` | array of `{ act, label?, icon?, tone?, disabled? }` | Secondary action buttons rendered after the control. Each sends `action { act, value = row }`. |
 
 The seven controls:
 
 | `k` | Fields | Draws | On click |
 | --- | --- | --- | --- |
 | `switch` | `on` | `.pf-sw` toggle | Flips at once, sends `change { value = bool }` |
-| `choice` | `value`, `options` (`{ value, label?, detail? }`), `style` (`"auto"` \| `"segmented"` \| `"menu"`), `mono` | `.pf-seg` segments when `segmented`, or with `auto` when 2–4 options whose labels total 28 characters or fewer; else a `.pf-pick` popup button showing the current label. `detail` is a segment's tooltip or a menu option's second line. | Segment: selects at once, sends `change { value = string }`. Popup: sends `activate`; while you set `editing` on the row it shows the menu; picking an option sends `change { value }`. |
+| `choice` | `value`, `options` (`{ value, label?, detail?, meta?, tone? }`), `style` (`"auto"` \| `"segmented"` \| `"menu"` \| `"cards"`), `mono` | `.pf-seg` segments when `segmented`, or with `auto` when 2–4 options whose labels total 28 characters or fewer; `.pf-cards` selectable cards when `cards` (`meta` renders as a monospace line, `tone` marks a dot/color); else a `.pf-pick` popup button showing the current label. `detail` is a segment's tooltip, a card's description or a menu option's second line. | Segment/Card: selects at once, sends `change { value = string }`. Popup: sends `activate`; while you set `editing` on the row it shows the menu; picking an option sends `change { value }`. |
 | `number` | `value`, `min`, `max`, `step` (default 1), `unit`, `labels` (`{ ["<n>"] = label }`) | `.pf-step`: − value + | Sends `change { value = number }` with the next value: the next key of `labels` when given, else `value ± step` clamped to `min`/`max`. A button with nowhere to go is disabled. The value shows its `labels` entry, else the number and `unit`. |
 | `text` | `value`, `placeholder` (default "Not set"), `secret`, `mono` | `.pf-in`: a field look, not an input | Sends `activate`; while editing it shows `editing.draft` with a caret at `editing.cursor`. `secret` shows dots. |
 | `keys` | `keys` (array of chords, each an array of key names) | Keycap groups (`.pf-chord > .kbd`); the row gets `.pf-key` | Nothing (no control action) |
@@ -1825,7 +1828,10 @@ a page or query change also scrolls to
 the top and replays the arrive motion). Otherwise rows patch in place, so a switch
 slides instead of redrawing.
 
-**Children:** placed by their `slot` prop. `slot = "section:<id>"` puts the child in a
+**Children:** placed by their `slot` prop. `slot = "head"` places a child directly
+under the page heading (`.pf-bar`, e.g. a compact scope bar). `slot = "nav-foot"`
+places a child at the foot of the wide sidebar (`.pf-nav-foot`).
+`slot = "section:<id>"` puts the child in a
 `.pf-preview` after section `<id>` (a preview of what the section sets; it is not
 drawn while that section isn't shown). `slot = "editor"` puts it in `.pf-editor`, a
 glass card over the page (for an editor with no native control). `slot = "search"`

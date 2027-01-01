@@ -19,6 +19,7 @@ pub fn agent(id: &str) -> Option<(&'static str, Icon)> {
 		"agy" => ("Antigravity", Icon::AppAntigravity),
 		"vibe" => ("Mistral Vibe", Icon::ProviderMistral),
 		"opencode" => ("OpenCode", Icon::ProviderOpencode),
+		"pi" => ("Pi", Icon::PiMark),
 		_ => return None,
 	})
 }

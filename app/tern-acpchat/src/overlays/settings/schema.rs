@@ -17,18 +17,39 @@
 use serde_json::Value;
 use stencil_acp::config::Scope;
 
-use super::{agy, claude, codex, copilot, opencode, vibe};
+use super::{agy, claude, codex, copilot, opencode, pi, vibe};
+
+/// How a choice or presets setting renders.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Style {
+	/// Segments when short, else a menu.
+	#[default]
+	Auto,
+	/// Compact horizontal segments.
+	Segmented,
+	/// 2-column (1-column when narrow/phone) posture cards.
+	Cards,
+}
 
 /// The settings of one agent.
 #[derive(Debug)]
 pub struct Table {
 	/// Its pages, in the order of the navigation.
-	pub pages:   &'static [Page],
+	pub pages:           &'static [Page],
+	/// The navigation group that holds the MCP page (`""` for none).
+	pub mcp_group:       &'static str,
+	/// Settings shown at the top of the MCP page instead of a separate page.
+	pub mcp_settings:    &'static [Setting],
+	/// Page id that also surfaces quick-open links to the agent's
+	/// instructions files (`CLAUDE.md` / `AGENTS.md`).
+	pub instructions_on: &'static str,
+	/// Concise scope notices displayed in the header scope bar (`note_<id>`).
+	pub scope_notes:     &'static [(Scope, &'static str)],
 	/// What goes under its version, on the page of updates.
-	pub updates: &'static [Setting],
+	pub updates:         &'static [Setting],
 	/// Keys of its older versions that it still goes by, each with the one that
 	/// takes its place where a file has both. A `*` in both is the same name.
-	pub older:   &'static [(&'static str, &'static str)],
+	pub older:           &'static [(&'static str, &'static str)],
 }
 
 /// A page of an agent's settings.
@@ -36,6 +57,10 @@ pub struct Table {
 pub struct Page {
 	/// The id of its name; also its own.
 	pub id:       &'static str,
+	/// Navigation group key (`grp_<group>`).
+	pub group:    &'static str,
+	/// Legacy page ids accepted by `/settings <name>`.
+	pub aliases:  &'static [&'static str],
 	/// Its icon in the navigation.
 	pub icon:     &'static str,
 	/// Where the agent documents what is on it.
@@ -83,6 +108,13 @@ pub struct Setting {
 	strict:    &'static [&'static str],
 	/// Values that take a safeguard away, each with the id of the warning.
 	risks:     &'static [(&'static str, &'static str)],
+	/// How a choice or presets row renders.
+	pub style: Style,
+	/// Semantic tones (`ok`, `warn`, `bad`, `accent`) keyed by value/preset id.
+	tones:     &'static [(&'static str, &'static str)],
+	/// Short monospace metadata summaries keyed by value/preset id (shown on
+	/// [`Style::Cards`]).
+	metas:     &'static [(&'static str, &'static str)],
 	/// A key that takes its place.
 	pub gone:  Option<Gone>,
 	/// The key of what the user can define besides its values, whose names it
@@ -219,6 +251,9 @@ pub const fn set(key: &'static str, id: &'static str, kind: Kind) -> Setting {
 		apart: &[],
 		strict: &[],
 		risks: &[],
+		style: Style::Auto,
+		tones: &[],
+		metas: &[],
 		gone: None,
 		named: "",
 	}
@@ -289,6 +324,48 @@ impl Setting {
 	pub const fn risks(mut self, risks: &'static [(&'static str, &'static str)]) -> Self {
 		self.risks = risks;
 		self
+	}
+
+	/// Renders choices or presets as selectable posture cards.
+	pub const fn cards(mut self) -> Self {
+		self.style = Style::Cards;
+		self
+	}
+
+	/// Renders choices as compact horizontal segments.
+	pub const fn segmented(mut self) -> Self {
+		self.style = Style::Segmented;
+		self
+	}
+
+	/// Attaches semantic tones (`ok`, `warn`, `bad`, `accent`) to option values.
+	pub const fn tones(mut self, tones: &'static [(&'static str, &'static str)]) -> Self {
+		self.tones = tones;
+		self
+	}
+
+	/// Attaches short monospace metadata summaries to card options.
+	pub const fn metas(mut self, metas: &'static [(&'static str, &'static str)]) -> Self {
+		self.metas = metas;
+		self
+	}
+
+	/// Semantic tone for `value`, if declared.
+	pub fn value_tone(&self, value: &str) -> Option<&'static str> {
+		self
+			.tones
+			.iter()
+			.find(|(v, _)| *v == value)
+			.map(|(_, tone)| *tone)
+	}
+
+	/// Short monospace summary for `value`, if declared.
+	pub fn value_meta(&self, value: &str) -> Option<&'static str> {
+		self
+			.metas
+			.iter()
+			.find(|(v, _)| *v == value)
+			.map(|(_, meta)| *meta)
 	}
 
 	/// The agent leaves it out once any file has `key`; `why_<id>` says so.
@@ -469,19 +546,30 @@ pub fn table(agent: &str) -> Option<(&'static Table, Words)> {
 		"agy" => (&agy::TABLE, Words("agy")),
 		"opencode" => (&opencode::TABLE, Words("opencode")),
 		"vibe" => (&vibe::TABLE, Words("vibe")),
+		"pi" => (&pi::TABLE, Words("pi")),
 		_ => return None,
 	})
 }
 
 impl Table {
-	/// Every setting, those on the page of updates last.
+	/// Every setting, those on the MCP and updates pages last.
 	pub fn settings(&self) -> impl Iterator<Item = &'static Setting> + use<> {
 		let pages = self.pages;
 		let own = pages
 			.iter()
 			.flat_map(|page| page.sections)
 			.flat_map(|section| section.settings);
-		own.chain(self.updates)
+		own.chain(self.mcp_settings).chain(self.updates)
+	}
+
+	/// Concise notice key (`note_<id>`) shown in the header scope bar for
+	/// `scope`, when the agent restricts or gates that scope.
+	pub fn scope_note(&self, scope: Scope) -> Option<&'static str> {
+		self
+			.scope_notes
+			.iter()
+			.find(|(s, _)| *s == scope)
+			.map(|(_, id)| *id)
 	}
 }
 
@@ -492,7 +580,7 @@ mod tests {
 	use super::*;
 
 	/// The agents with a table.
-	const AGENTS: [&str; 6] = ["claude", "codex", "copilot", "agy", "opencode", "vibe"];
+	const AGENTS: [&str; 7] = ["claude", "codex", "copilot", "agy", "opencode", "vibe", "pi"];
 
 	/// Every text of every file, by its key: the languages it is in.
 	fn texts() -> HashMap<String, Vec<String>> {
@@ -504,6 +592,7 @@ mod tests {
 			include_str!("../../../locales/settings-agy.toml"),
 			include_str!("../../../locales/settings-opencode.toml"),
 			include_str!("../../../locales/settings-vibe.toml"),
+			include_str!("../../../locales/settings-pi.toml"),
 		];
 		let mut texts: HashMap<String, Vec<String>> = HashMap::new();
 		for file in files {
@@ -528,6 +617,9 @@ mod tests {
 		for page in table.pages {
 			must.push(format!("page_{}", page.id));
 			may.push(format!("page_{}_about", page.id));
+			if !page.group.is_empty() {
+				must.push(format!("grp_{}", page.group));
+			}
 			for section in page
 				.sections
 				.iter()
@@ -536,6 +628,12 @@ mod tests {
 				must.push(format!("sec_{}", section.id));
 				may.push(format!("sec_{}_about", section.id));
 			}
+		}
+		if !table.mcp_group.is_empty() {
+			must.push(format!("grp_{}", table.mcp_group));
+		}
+		for (_, note) in table.scope_notes {
+			must.push(format!("note_{note}"));
 		}
 		for setting in table.settings() {
 			must.push(format!("k_{}", setting.id));
@@ -602,7 +700,7 @@ mod tests {
 		for agent in AGENTS {
 			let (table, _) = table(agent).expect("a table");
 			let mut names = HashSet::new();
-			let mut pages = HashSet::from(["session", "mcp", "updates", "files"]);
+			let mut pages = HashSet::from(["overview", "session", "mcp", "updates", "files"]);
 			for page in table.pages {
 				assert!(pages.insert(page.id), "{agent}: two pages {}", page.id);
 				assert!(page.docs.starts_with("https://"), "{agent}: {} has no docs", page.id);
@@ -638,7 +736,14 @@ mod tests {
 					.iter()
 					.chain(setting.apart)
 					.chain(setting.strict);
-				for value in special.chain(setting.risks.iter().map(|(v, _)| v)) {
+				for value in special.chain(
+					setting
+						.risks
+						.iter()
+						.chain(setting.tones)
+						.chain(setting.metas)
+						.map(|(v, _)| v),
+				) {
 					let known = match setting.kind {
 						Kind::Choice(_, values) | Kind::Open(values) => {
 							values.iter().any(|(v, _)| v == value)

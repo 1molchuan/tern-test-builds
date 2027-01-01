@@ -1594,6 +1594,17 @@ export interface PrefsOption {
    readonly value: string;
    readonly label?: string;
    readonly detail?: string;
+   readonly meta?: string;
+   readonly tone?: 'ok' | 'warn' | 'bad' | 'accent' | (string & {});
+}
+
+/** A secondary action button rendered beside a `prefs` row's control. */
+export interface PrefsRowAction {
+   readonly act: string;
+   readonly label?: string;
+   readonly icon?: IconName;
+   readonly tone?: 'ok' | 'warn' | 'bad' | 'accent' | (string & {});
+   readonly disabled?: boolean;
 }
 
 /** The control of a `prefs` row, by `k`. */
@@ -1603,7 +1614,7 @@ export type PrefsControl =
         readonly k: 'choice';
         readonly value?: string;
         readonly options?: readonly PrefsOption[];
-        readonly style?: 'auto' | 'segmented' | 'menu';
+        readonly style?: 'auto' | 'segmented' | 'menu' | 'cards';
         readonly mono?: boolean;
      }
    | {
@@ -1636,12 +1647,15 @@ export interface PrefsRow {
    readonly id: string;
    readonly label?: string;
    readonly mono?: boolean;
+   readonly badge?: string;
+   readonly badgeTone?: 'ok' | 'warn' | 'bad' | 'accent' | 'muted' | (string & {});
    readonly hint?: string;
    readonly warning?: string;
    readonly disabled?: string;
    readonly changed?: boolean;
    readonly defaultLabel?: string;
    readonly control?: PrefsControl;
+   readonly actions?: readonly PrefsRowAction[];
 }
 
 /** Props of `prefs`. */

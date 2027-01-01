@@ -3,11 +3,6 @@ en = "General"
 zh-Hans = "常规"
 zh-Hant = "一般"
 
-[codex.page_configuration]
-en = "Configuration"
-zh-Hans = "配置"
-zh-Hant = "設定檔選項"
-
 [codex.page_environment]
 en = "Environment"
 zh-Hans = "环境"
@@ -22,11 +17,6 @@ zh-Hant = "子智慧代理與目標"
 en = "Plugins & apps"
 zh-Hans = "插件与应用"
 zh-Hant = "外掛與應用程式"
-
-[codex.page_skills]
-en = "Skills & hooks"
-zh-Hans = "技能与钩子"
-zh-Hant = "技能與掛鉤"
 
 [codex.page_providers]
 en = "Providers & privacy"

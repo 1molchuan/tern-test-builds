@@ -17,9 +17,11 @@ use super::schema::{
 };
 
 pub(super) const TABLE: Table = Table {
-	pages:   &[
+	pages:           &[
 		Page {
 			id:       "models",
+			group:    "models",
+			aliases:  &[],
 			icon:     "cpu",
 			docs:     "https://opencode.ai/docs/models/",
 			sections: &[
@@ -38,6 +40,8 @@ pub(super) const TABLE: Table = Table {
 		},
 		Page {
 			id:       "roles",
+			group:    "models",
+			aliases:  &[],
 			icon:     "users",
 			docs:     "https://opencode.ai/docs/agents/",
 			sections: &[
@@ -78,6 +82,8 @@ pub(super) const TABLE: Table = Table {
 		},
 		Page {
 			id:       "permissions",
+			group:    "safety",
+			aliases:  &[],
 			icon:     "shield",
 			docs:     "https://opencode.ai/docs/permissions/",
 			sections: &[Section {
@@ -91,6 +97,8 @@ pub(super) const TABLE: Table = Table {
 		},
 		Page {
 			id:       "tools",
+			group:    "safety",
+			aliases:  &[],
 			icon:     "hammer",
 			docs:     "https://opencode.ai/docs/tools/",
 			sections: &[
@@ -153,6 +161,8 @@ pub(super) const TABLE: Table = Table {
 		},
 		Page {
 			id:       "changes",
+			group:    "safety",
+			aliases:  &[],
 			icon:     "diff",
 			docs:     "https://opencode.ai/docs/snapshots/",
 			sections: &[
@@ -174,6 +184,8 @@ pub(super) const TABLE: Table = Table {
 		},
 		Page {
 			id:       "context",
+			group:    "safety",
+			aliases:  &[],
 			icon:     "context",
 			docs:     "https://opencode.ai/docs/compaction/",
 			sections: &[
@@ -219,23 +231,11 @@ pub(super) const TABLE: Table = Table {
 		},
 		Page {
 			id:       "extensions",
+			group:    "capabilities",
+			aliases:  &["experimental"],
 			icon:     "extension",
 			docs:     "https://opencode.ai/docs/plugins/",
 			sections: &[
-				Section {
-					id:       "servers",
-					settings: &[set(
-						"mcp.timeout.startup",
-						"startup",
-						Number(Bounds {
-							unset: Some(30_000),
-							from:  1_000,
-							to:    600_000,
-							step:  1_000,
-							unit:  "ms",
-						}),
-					)],
-				},
 				Section {
 					id:       "",
 					settings: &[set("plugins", "plugins", List).like("opencode-acme-plugin")],
@@ -247,42 +247,41 @@ pub(super) const TABLE: Table = Table {
 						set("skills", "skills", List).like("./team-skills"),
 					],
 				},
+				Section {
+					id:       "features",
+					settings: &[
+						set("experimental.todo", "todo", Switch(false)),
+						// One until 2.6, then two.
+						set(
+							"experimental.subagent_depth",
+							"depth",
+							Number(Bounds { unset: None, from: 0, to: 10, step: 1, unit: "" }),
+						),
+						set("experimental.sqlite_fts", "past", Switch(false)),
+						set("experimental.image_generate", "pictures", Switch(true)),
+						set("experimental.video_generate", "videos", Switch(true)),
+						set(
+							"experimental.location_idle_timeout",
+							"idle",
+							Choice(Some("60 minutes"), &[
+								("60 minutes", "hour"),
+								("4 hours", "hours4"),
+								("24 hours", "hours24"),
+								("false", "loaded"),
+							]),
+						),
+					],
+				},
 			],
 		},
-		Page {
-			id:       "experimental",
-			icon:     "lightbulb",
-			docs:     "https://opencode.ai/docs/config/#experimental",
-			sections: &[Section {
-				id:       "features",
-				settings: &[
-					set("experimental.todo", "todo", Switch(false)),
-					// One until 2.6, then two.
-					set(
-						"experimental.subagent_depth",
-						"depth",
-						Number(Bounds { unset: None, from: 0, to: 10, step: 1, unit: "" }),
-					),
-					set("experimental.sqlite_fts", "past", Switch(false)),
-					set("experimental.image_generate", "pictures", Switch(true)),
-					set("experimental.video_generate", "videos", Switch(true)),
-					set(
-						"experimental.location_idle_timeout",
-						"idle",
-						Choice(Some("60 minutes"), &[
-							("60 minutes", "hour"),
-							("4 hours", "hours4"),
-							("24 hours", "hours24"),
-							("false", "loaded"),
-						]),
-					),
-				],
-			}],
-		},
 	],
-	updates: UPDATES,
+	mcp_group:       "capabilities",
+	mcp_settings:    MCP,
+	instructions_on: "context",
+	scope_notes:     &[],
+	updates:         UPDATES,
 	// Version 1 of its settings, which 2.x still translates.
-	older:   &[
+	older:           &[
 		("agent.*", "agents.*"),
 		("mode.*", "agents.*"),
 		("small_model", "agents.title"),
@@ -299,6 +298,12 @@ pub(super) const TABLE: Table = Table {
 		("compaction.preserve_recent_tokens", "compaction.keep.tokens"),
 	],
 };
+
+const MCP: &[Setting] = &[set(
+	"mcp.timeout.startup",
+	"startup",
+	Number(Bounds { unset: Some(30_000), from: 1_000, to: 600_000, step: 1_000, unit: "ms" }),
+)];
 
 /// Read by its terminal interface, and by Tern before it updates the CLI.
 const UPDATES: &[Setting] = &[set(

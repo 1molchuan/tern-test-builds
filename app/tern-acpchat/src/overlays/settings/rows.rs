@@ -10,11 +10,11 @@ use std::{cmp::Reverse, collections::BTreeMap, path::PathBuf};
 use serde_json::Value;
 use stencil_acp::config::{self, ConfigError, Scope};
 use stencil_i18n::tr;
-use tern_sdk::ui::{self, ChoiceStyle, Control, PrefsRow};
+use tern_sdk::ui::{self, ChoiceStyle, Control, PrefsRow, PrefsRowAction};
 
 use super::{
 	Draft, Held, Settings, option,
-	schema::{BLANK, Gone, Kind, Names, Number, Page, Preset, Setting, Words, truthy},
+	schema::{BLANK, Gone, Kind, Names, Number, Page, Preset, Setting, Style, Words, truthy},
 	then,
 };
 use crate::overlays::panel::short;
@@ -46,11 +46,16 @@ pub(super) struct Group {
 /// An entry of [`Kind::Rules`] or [`Kind::Grants`].
 struct Rule {
 	/// Its place, as its row has it.
-	at:   String,
+	at:     String,
 	/// What it says.
-	text: String,
+	text:   String,
+	/// Optional action name for `Grants` (e.g. `shell`, `read`).
+	action: Option<String>,
 	/// Where it is: the key of its list, or the effect.
-	of:   String,
+	of:     String,
+	/// Zero-based position and total count (for ordered `Grants`).
+	index:  usize,
+	total:  usize,
 }
 
 /// What asks whether to take an entry out. *Keep* is where the button that
@@ -114,7 +119,11 @@ fn in_short(value: &Value) -> String {
 		Value::Array(list) => tr!("settings.entries", count = list.len()),
 		Value::Object(fields) => {
 			let names: Vec<&str> = fields.keys().map(String::as_str).collect();
-			names.join(", ")
+			if names.len() <= 4 {
+				names.join(", ")
+			} else {
+				format!("{} +{}", names[..4].join(", "), names.len() - 4)
+			}
 		},
 		value => plain(value),
 	}
@@ -209,7 +218,16 @@ impl Settings {
 			.updates
 			.iter()
 			.any(|update| update.name() == setting.name());
-		let scope = if updates { Scope::User } else { self.scope };
+		let mcp_user = !setting.applies(self.scope)
+			&& table
+				.mcp_settings
+				.iter()
+				.any(|mcp| mcp.name() == setting.name());
+		let scope = if updates || mcp_user {
+			Scope::User
+		} else {
+			self.scope
+		};
 		(setting.applies(scope) && self.held(scope).is_some()).then_some(scope)
 	}
 
@@ -228,8 +246,22 @@ impl Settings {
 				rows:  Vec::new(),
 			};
 			for setting in section.settings {
-				if !setting.several() {
+				if !setting.several() && setting.style != Style::Cards {
 					group.rows.extend(self.row(setting, ""));
+				} else if setting.style == Style::Cards {
+					if let Some(row) = self.row(setting, "") {
+						if !group.rows.is_empty() {
+							let id = format!("{}+", group.id);
+							groups.push(std::mem::replace(&mut group, Group { id, ..Group::default() }));
+						}
+						let id = format!("{SET}{}", setting.name());
+						groups.push(Group {
+							id,
+							title: group.title.take(),
+							hint: group.hint.take(),
+							rows: vec![row],
+						});
+					}
 				} else if let Some(entries) = self.entries(setting) {
 					if !group.rows.is_empty() {
 						let id = format!("{}+", group.id);
@@ -366,9 +398,11 @@ impl Settings {
 			id = format!("{id}/{entry}");
 		}
 		let mut row = PrefsRow {
-			label: Some(words.name("k", setting.id)),
-			// The section says it for its entries.
-			hint: words.about("k", setting.id).filter(|_| entry.is_empty()),
+			label: (setting.style != Style::Cards).then(|| words.name("k", setting.id)),
+			// The section says it for its entries and posture cards.
+			hint: words
+				.about("k", setting.id)
+				.filter(|_| entry.is_empty() && setting.style != Style::Cards),
 			..PrefsRow::default()
 		};
 		if let Some(Gone { key, why, here }) = setting.gone {
@@ -383,6 +417,7 @@ impl Settings {
 		let raw = matches!(setting.kind, Kind::Raw);
 		let by_hand = self.by_hand(setting, held, &path);
 		if !raw && by_hand.is_some() {
+			row.label = Some(words.name("k", setting.id));
 			row.hint = by_hand;
 			row.control = self.edit_file();
 			row.id = id;
@@ -396,12 +431,15 @@ impl Settings {
 				.keys()
 				.iter()
 				.any(|key| at(&held.values, key).is_some());
-			row.control = Some(Self::preset_choice(words, presets, preset, any));
+			row.control = Some(Self::preset_choice(setting, words, presets, preset, any));
 			row.changed = Some(any);
 			row.default_label = Some(tr!("settings.v_default").into_owned());
 			row.warning = failed
 				.map(|(_, error)| error.clone())
 				.or_else(|| words.get(&format!("risk_{}", setting.risk(shown)?)));
+			if setting.style == Style::Cards && (row.warning.is_some() || row.disabled.is_some()) {
+				row.label = Some(words.name("k", setting.id));
+			}
 			row.id = id;
 			return Some(row);
 		}
@@ -430,9 +468,20 @@ impl Settings {
 			Control::Switch { on } => on.to_string(),
 			_ => chosen(value),
 		};
+		let agy_sandbox_gap = self.id == "agy"
+			&& setting.key == "toolPermission"
+			&& shown == "proceed-in-sandbox"
+			&& self
+				.effective("enableTerminalSandbox")
+				.and_then(Value::as_bool)
+				!= Some(true);
 		row.warning = failed
 			.map(|(_, error)| error.clone())
+			.or_else(|| agy_sandbox_gap.then(|| tr!("settings.agy_sandbox_needed").into_owned()))
 			.or_else(|| words.get(&format!("risk_{}", setting.risk(&shown)?)));
+		if setting.style == Style::Cards && (row.warning.is_some() || row.disabled.is_some()) {
+			row.label = Some(words.name("k", setting.id));
+		}
 		row.changed = Some(value.is_some());
 		row.default_label = Some(default);
 		row.control = Some(control);
@@ -456,6 +505,8 @@ impl Settings {
 		let named = |values: &[(&'static str, &'static str)]| -> Vec<ui::ChoiceOption> {
 			let options = values.iter().map(|(value, name)| ui::ChoiceOption {
 				detail: words.about("v", name),
+				meta: setting.value_meta(value).map(str::to_owned),
+				tone: setting.value_tone(value).map(str::to_owned),
 				..option(value, words.name("v", name))
 			});
 			options.collect()
@@ -476,21 +527,24 @@ impl Settings {
 					chosen(value)
 				};
 				let mut options = named(&values);
-				if default.is_none() {
+				if default.is_none() && setting.style != Style::Cards {
 					options.insert(0, option("", tr!("settings.v_default")));
 				}
 				// One written by hand, or a newer agent's.
-				if !options.iter().any(|option| option.value == shown) {
+				if !shown.is_empty() && !options.iter().any(|option| option.value == shown) {
 					options.push(option(&shown, shown.as_str()));
 				}
 				let stands = default
 					.and_then(|default| values.iter().find(|(value, _)| *value == default))
 					.map(|(_, name)| words.name("v", name));
-				// Room for what each value does.
-				let style = options
-					.iter()
-					.any(|option| option.detail.is_some())
-					.then_some(ChoiceStyle::Menu);
+				let style = match setting.style {
+					Style::Cards => Some(ChoiceStyle::Cards),
+					Style::Segmented => Some(ChoiceStyle::Segmented),
+					Style::Auto => options
+						.iter()
+						.any(|option| option.detail.is_some())
+						.then_some(ChoiceStyle::Menu),
+				};
 				let control = Control::Choice { value: shown, options, style, mono: None };
 				(control, stands.unwrap_or_else(agents))
 			},
@@ -566,26 +620,38 @@ impl Settings {
 
 	/// The choice among `presets`, `at` one of them, or with `any` of their
 	/// keys set otherwise.
-	fn preset_choice(words: Words, presets: &[Preset], at: Option<&Preset>, any: bool) -> Control {
-		let mut options = vec![option("", tr!("settings.v_default"))];
+	fn preset_choice(
+		setting: &Setting,
+		words: Words,
+		presets: &[Preset],
+		at: Option<&Preset>,
+		any: bool,
+	) -> Control {
+		let cards = setting.style == Style::Cards;
+		let mut options = Vec::new();
+		if !cards {
+			options.push(option("", tr!("settings.v_default")));
+		}
 		options.extend(presets.iter().map(|preset| ui::ChoiceOption {
 			detail: words.about("v", preset.id),
+			meta: setting.value_meta(preset.id).map(str::to_owned),
+			tone: setting.value_tone(preset.id).map(str::to_owned),
 			..option(preset.id, words.name("v", preset.id))
 		}));
 		let value = match at {
 			Some(preset) => preset.id,
-			None if any => {
+			None if any && !cards => {
 				options.push(option(CUSTOM, tr!("settings.v_custom")));
 				CUSTOM
 			},
 			None => "",
 		};
-		Control::Choice {
-			value: value.to_owned(),
-			options,
-			style: Some(ChoiceStyle::Menu),
-			mono: None,
-		}
+		let style = if cards {
+			ChoiceStyle::Cards
+		} else {
+			ChoiceStyle::Menu
+		};
+		Control::Choice { value: value.to_owned(), options, style: Some(style), mono: None }
 	}
 
 	/// The names of `setting`'s entries: those in the file, in its order, and
@@ -757,8 +823,8 @@ impl Settings {
 			Some(Value::Array(entries)) => entries.clone(),
 			_ => Vec::new(),
 		};
-		match setting.kind {
-			Kind::Rules(lists) => lists
+		if let Kind::Rules(lists) = setting.kind {
+			let mut out: Vec<Rule> = lists
 				.iter()
 				.enumerate()
 				.flat_map(|(nth, (key, _))| {
@@ -766,26 +832,45 @@ impl Settings {
 						.into_iter()
 						.enumerate()
 						.map(move |(at, entry)| Rule {
-							at:   format!("{nth}.{at}"),
-							text: plain(&entry),
-							of:   (*key).to_owned(),
+							at:     format!("{nth}.{at}"),
+							text:   plain(&entry),
+							action: None,
+							of:     (*key).to_owned(),
+							index:  0,
+							total:  0,
 						})
 				})
-				.collect(),
-			_ => entries(setting.key)
+				.collect();
+			let total = out.len();
+			for (i, rule) in out.iter_mut().enumerate() {
+				rule.index = i;
+				rule.total = total;
+			}
+			out
+		} else {
+			let list = entries(setting.key);
+			let total = list.len();
+			list
 				.into_iter()
 				.enumerate()
 				.map(|(at, entry)| {
 					let part = |key: &str| entry.get(key).map_or_default(plain);
+					let action = part("action");
+					let resource = part("resource");
 					Rule {
-						at:   at.to_string(),
-						text: format!("{} {}", part("action"), part("resource"))
-							.trim()
-							.to_owned(),
-						of:   part("effect"),
+						at: at.to_string(),
+						text: if resource.is_empty() {
+							action.clone()
+						} else {
+							resource
+						},
+						action: (!action.is_empty()).then_some(action),
+						of: part("effect"),
+						index: at,
+						total,
 					}
 				})
-				.collect(),
+				.collect()
 		}
 	}
 
@@ -797,7 +882,8 @@ impl Settings {
 		}
 	}
 
-	/// The row of `rule`: what it says, and where it is, to be changed.
+	/// The row of `rule`: what it says, semantic Allow/Ask/Deny segments,
+	/// optional reorder controls (for ordered `Grants`), and a remove action.
 	fn rule_row(
 		&self,
 		setting: &Setting,
@@ -808,22 +894,85 @@ impl Settings {
 	) -> PrefsRow {
 		let id = format!("{id}/{}", rule.at);
 		let mut row = self.entry_row(id, rule.text, &held.file);
+		if let Some(action) = rule.action {
+			row.badge = Some(format!("#{} · {action}", rule.index + 1));
+			row.badge_tone = Some("muted".to_owned());
+		}
 		if row.warning.is_none() {
-			let mut options: Vec<_> = Self::places(setting)
+			let mut places = Self::places(setting);
+			// Present consistent Allow | Ask | Deny ordering across agents.
+			let rank_name = |name: &str| match name {
+				"allow" => 0,
+				"ask" => 1,
+				"deny" => 2,
+				_ => 3,
+			};
+			places.sort_by_key(|(_, name)| rank_name(name));
+			let options: Vec<_> = places
 				.into_iter()
-				.map(|(place, name)| option(place, words.name("v", name)))
+				.map(|(place, name)| {
+					let tone = match name {
+						"allow" => Some("ok".to_owned()),
+						"ask" => Some("warn".to_owned()),
+						"deny" => Some("bad".to_owned()),
+						_ => None,
+					};
+					ui::ChoiceOption { tone, ..option(place, words.name("v", name)) }
+				})
 				.collect();
-			options.push(option(REMOVE, tr!("settings.remove")));
 			row.control = Some(Control::Choice {
 				value: rule.of,
 				options,
-				style: Some(ChoiceStyle::Menu),
+				style: Some(ChoiceStyle::Segmented),
 				mono: None,
 			});
+			let mut actions = Vec::new();
+			if matches!(setting.kind, Kind::Grants) && rule.total > 1 {
+				actions.push(PrefsRowAction {
+					act:      "move-up".to_owned(),
+					label:    Some(tr!("settings.move_up").into_owned()),
+					icon:     Some(ui::Icon::ArrowUp),
+					tone:     None,
+					disabled: (rule.index == 0).then_some(true),
+				});
+				actions.push(PrefsRowAction {
+					act:      "move-down".to_owned(),
+					label:    Some(tr!("settings.move_down").into_owned()),
+					icon:     Some(ui::Icon::ArrowDown),
+					tone:     None,
+					disabled: (rule.index + 1 >= rule.total).then_some(true),
+				});
+			}
+			actions.push(PrefsRowAction {
+				act:      "remove".to_owned(),
+				label:    Some(tr!("settings.remove").into_owned()),
+				icon:     Some(ui::Icon::Trash),
+				tone:     Some("bad".to_owned()),
+				disabled: None,
+			});
+			row.actions = actions;
 			let failed = self.failed.as_ref().filter(|(failed, _)| *failed == row.id);
 			row.warning = failed.map(|(_, error)| error.clone());
 		}
 		row
+	}
+
+	/// Moves an ordered `Grants` rule up (`delta < 0`) or down (`delta > 0`).
+	pub(super) fn reorder_rule(&mut self, row: &str, delta: isize) {
+		let Some((setting, entry)) = self.setting(row) else {
+			return;
+		};
+		if !matches!(setting.kind, Kind::Grants) {
+			return;
+		}
+		let Some((key, at, rule)) = self.listed(setting, entry) else {
+			return;
+		};
+		let Some(to) = at.checked_add_signed(delta) else {
+			return;
+		};
+		let path: Vec<&str> = key.split('.').collect();
+		self.write(row, setting, |file| file.move_item(&path, at, &rule, to));
 	}
 
 	/// Runs `write` on the file `setting`'s control writes, and shows what came

@@ -3,7 +3,7 @@ stencil_i18n::catalog! {
 	files: [
 		"locales/messages.toml", "locales/git.toml", "locales/settings-claude.toml", "locales/settings-codex.toml",
 		"locales/settings-copilot.toml", "locales/settings-agy.toml", "locales/settings-opencode.toml",
-		"locales/settings-vibe.toml", "locales/commands-claude.toml", "locales/commands-codex.toml",
+		"locales/settings-vibe.toml", "locales/settings-pi.toml", "locales/commands-claude.toml", "locales/commands-codex.toml",
 		"locales/commands-copilot.toml", "locales/commands-agy.toml",
 		"locales/commands-opencode.toml", "locales/commands-vibe.toml",
 	],

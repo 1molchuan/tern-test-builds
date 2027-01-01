@@ -88,9 +88,11 @@ const PRESETS: &[Preset] = &[
 const PROFILE: &str = "default_permissions";
 
 pub(super) const TABLE: Table = Table {
-	pages:   &[
+	pages:           &[
 		Page {
 			id:       "general",
+			group:    "agent",
+			aliases:  &["configuration"],
 			icon:     "gear",
 			docs:     "https://learn.chatgpt.com/docs/config-file/config-advanced#model-reasoning-verbosity-and-limits",
 			sections: &[
@@ -155,10 +157,135 @@ pub(super) const TABLE: Table = Table {
 						),
 					],
 				},
+				Section {
+					id:       "search",
+					settings: &[
+						set(
+							"web_search",
+							"web_search",
+							Choice(None, &[
+								("disabled", "none"),
+								("cached", "cached"),
+								("indexed", "indexed"),
+								("live", "live"),
+							]),
+						)
+						.risks(&[("live", "live")]),
+						set("tools.web_search.context_size", "search_detail", Choice(None, AMOUNTS)),
+						set("tools.web_search.allowed_domains", "search_sites", List)
+							.like("docs.python.org"),
+					],
+				},
+				Section {
+					id:       "tools",
+					settings: &[
+						set("tools.update_plan.enabled", "checklist", Switch(false)),
+						set("tools.experimental_request_user_input.enabled", "questions", Switch(true)),
+						set("features.image_generation", "images", Switch(true)),
+						set("features.view_image", "view_images", Switch(true)),
+					],
+				},
+				Section {
+					id:       "experimental",
+					settings: &[
+						set("features.login_shell_package_path", "shell_tools", Switch(false)),
+						set("features.network_proxy", "network_proxy", Switch(false)),
+						set("features.respect_system_proxy", "system_proxy", Switch(false)).users(),
+					],
+				},
 			],
 		},
 		Page {
+			id:       "personal",
+			group:    "agent",
+			aliases:  &[],
+			icon:     "user",
+			docs:     "https://learn.chatgpt.com/docs/customization/memories#configure-local-memories",
+			sections: &[
+				Section {
+					id:       "instructions",
+					settings: &[
+						set("developer_instructions", "instructions", Text)
+							.like("Answer in Chinese, briefly"),
+						set("personality", "no_personality", When("none")),
+						set(
+							"project_doc_max_bytes",
+							"doc_size",
+							Number(Bounds {
+								unset: Some(32_768),
+								from:  1_024,
+								to:    1_048_576,
+								step:  1_024,
+								unit:  "bytes",
+							}),
+						),
+						set("project_doc_fallback_filenames", "doc_names", List).like("CLAUDE.md"),
+					],
+				},
+				Section {
+					id:       "memory",
+					settings: &[
+						set("features.memories", "memories", Switch(false)),
+						set("memories.use_memories", "use_memories", Switch(true)),
+						set("memories.generate_memories", "make_memories", Switch(true)),
+						set("memories.disable_on_external_context", "tool_memories", Unless("true")),
+						set(
+							"memories.max_unused_days",
+							"forget",
+							Number(Bounds {
+								unset: Some(30),
+								from:  0,
+								to:    365,
+								step:  5,
+								unit:  "days",
+							}),
+						),
+						set(
+							"memories.min_rate_limit_remaining_percent",
+							"memory_pause",
+							Number(Bounds {
+								unset: Some(25),
+								from:  0,
+								to:    100,
+								step:  5,
+								unit:  "percent",
+							}),
+						),
+						set("memories.extract_model", "memory_model", Model),
+						set("memories.consolidation_model", "memory_merge", Model),
+					],
+				},
+			],
+		},
+		Page {
+			id:       "environment",
+			group:    "agent",
+			aliases:  &[],
+			icon:     "terminal",
+			docs:     "https://learn.chatgpt.com/docs/config-file/config-advanced#shell-environment-policy",
+			sections: &[Section {
+				id:       "",
+				settings: &[
+					set(
+						"shell_environment_policy.inherit",
+						"inherit",
+						Choice(Some("all"), &[
+							("all", "all_variables"),
+							("core", "core_variables"),
+							("none", "no_variables"),
+						]),
+					),
+					set("shell_environment_policy.ignore_default_excludes", "hide_secrets", When("false")),
+					set("allow_login_shell", "login_shell", Switch(true)),
+					set("shell_environment_policy.filters", "filters", Raw),
+					set("shell_environment_policy.set.*", "env", Code).like("NODE_ENV=development"),
+				],
+			}],
+		},
+		Page {
 			id:       "permissions",
+			group:    "security",
+			aliases:  &[],
 			icon:     "shield",
 			docs:     "https://learn.chatgpt.com/docs/agent-approvals-security#sandbox-and-approvals",
 			sections: &[
@@ -166,6 +293,19 @@ pub(super) const TABLE: Table = Table {
 					id:       "",
 					settings: &[
 						set("", "preset", Presets(PRESETS))
+							.cards()
+							.tones(&[
+								("ask_approval", "ok"),
+								("approve_for_me", "accent"),
+								("full_access", "bad"),
+								("look_only", "ok"),
+							])
+							.metas(&[
+								("ask_approval", "on-request · user · workspace"),
+								("approve_for_me", "on-request · auto · workspace"),
+								("full_access", "never · full-access"),
+								("look_only", "on-request · read-only"),
+							])
 							.risks(&[("full_access", "full")])
 							.unless_beside(PROFILE, "profile"),
 						set(
@@ -235,6 +375,8 @@ pub(super) const TABLE: Table = Table {
 							"trust",
 							Choice(None, &[("trusted", "trusted"), ("untrusted", "untrusted")]),
 						)
+						.segmented()
+						.tones(&[("trusted", "ok"), ("untrusted", "warn")])
 						.each(Names::Folders)
 						.like("/Users/me/project=untrusted")
 						.users(),
@@ -243,133 +385,9 @@ pub(super) const TABLE: Table = Table {
 			],
 		},
 		Page {
-			id:       "configuration",
-			icon:     "sliders",
-			docs:     "https://learn.chatgpt.com/docs/config-file/config-basic#common-configuration-options",
-			sections: &[
-				Section {
-					id:       "search",
-					settings: &[
-						set(
-							"web_search",
-							"web_search",
-							Choice(None, &[
-								("disabled", "none"),
-								("cached", "cached"),
-								("indexed", "indexed"),
-								("live", "live"),
-							]),
-						)
-						.risks(&[("live", "live")]),
-						set("tools.web_search.context_size", "search_detail", Choice(None, AMOUNTS)),
-						set("tools.web_search.allowed_domains", "search_sites", List)
-							.like("docs.python.org"),
-					],
-				},
-				Section {
-					id:       "tools",
-					settings: &[
-						set("tools.update_plan.enabled", "checklist", Switch(false)),
-						set("tools.experimental_request_user_input.enabled", "questions", Switch(true)),
-						set("features.image_generation", "images", Switch(true)),
-						set("features.view_image", "view_images", Switch(true)),
-					],
-				},
-				Section {
-					id:       "experimental",
-					settings: &[
-						set("features.login_shell_package_path", "shell_tools", Switch(false)),
-						set("features.network_proxy", "network_proxy", Switch(false)),
-						set("features.respect_system_proxy", "system_proxy", Switch(false)).users(),
-					],
-				},
-			],
-		},
-		Page {
-			id:       "environment",
-			icon:     "terminal",
-			docs:     "https://learn.chatgpt.com/docs/config-file/config-advanced#shell-environment-policy",
-			sections: &[Section {
-				id:       "",
-				settings: &[
-					set(
-						"shell_environment_policy.inherit",
-						"inherit",
-						Choice(Some("all"), &[
-							("all", "all_variables"),
-							("core", "core_variables"),
-							("none", "no_variables"),
-						]),
-					),
-					set("shell_environment_policy.ignore_default_excludes", "hide_secrets", When("false")),
-					set("allow_login_shell", "login_shell", Switch(true)),
-					set("shell_environment_policy.filters", "filters", Raw),
-					set("shell_environment_policy.set.*", "env", Code).like("NODE_ENV=development"),
-				],
-			}],
-		},
-		Page {
-			id:       "personal",
-			icon:     "user",
-			docs:     "https://learn.chatgpt.com/docs/customization/memories#configure-local-memories",
-			sections: &[
-				Section {
-					id:       "instructions",
-					settings: &[
-						set("developer_instructions", "instructions", Text)
-							.like("Answer in Chinese, briefly"),
-						set("personality", "no_personality", When("none")),
-						set(
-							"project_doc_max_bytes",
-							"doc_size",
-							Number(Bounds {
-								unset: Some(32_768),
-								from:  1_024,
-								to:    1_048_576,
-								step:  1_024,
-								unit:  "bytes",
-							}),
-						),
-						set("project_doc_fallback_filenames", "doc_names", List).like("CLAUDE.md"),
-					],
-				},
-				Section {
-					id:       "memory",
-					settings: &[
-						set("features.memories", "memories", Switch(false)),
-						set("memories.use_memories", "use_memories", Switch(true)),
-						set("memories.generate_memories", "make_memories", Switch(true)),
-						set("memories.disable_on_external_context", "tool_memories", Unless("true")),
-						set(
-							"memories.max_unused_days",
-							"forget",
-							Number(Bounds {
-								unset: Some(30),
-								from:  0,
-								to:    365,
-								step:  5,
-								unit:  "days",
-							}),
-						),
-						set(
-							"memories.min_rate_limit_remaining_percent",
-							"memory_pause",
-							Number(Bounds {
-								unset: Some(25),
-								from:  0,
-								to:    100,
-								step:  5,
-								unit:  "percent",
-							}),
-						),
-						set("memories.extract_model", "memory_model", Model),
-						set("memories.consolidation_model", "memory_merge", Model),
-					],
-				},
-			],
-		},
-		Page {
 			id:       "agents",
+			group:    "capabilities",
+			aliases:  &[],
 			icon:     "workflow",
 			docs:     "https://learn.chatgpt.com/docs/agent-configuration/subagents#global-settings",
 			sections: &[
@@ -411,6 +429,8 @@ pub(super) const TABLE: Table = Table {
 		},
 		Page {
 			id:       "plugins",
+			group:    "capabilities",
+			aliases:  &["skills"],
 			icon:     "puzzle",
 			docs:     "https://learn.chatgpt.com/docs/plugins",
 			sections: &[
@@ -442,13 +462,6 @@ pub(super) const TABLE: Table = Table {
 						set("apps", "apps", Raw),
 					],
 				},
-			],
-		},
-		Page {
-			id:       "skills",
-			icon:     "wand",
-			docs:     "https://learn.chatgpt.com/docs/build-skills#enable-or-disable-local-codex-skills",
-			sections: &[
 				Section {
 					id:       "skills",
 					settings: &[
@@ -469,6 +482,8 @@ pub(super) const TABLE: Table = Table {
 		},
 		Page {
 			id:       "providers",
+			group:    "system",
+			aliases:  &[],
 			icon:     "globe",
 			docs:     "https://learn.chatgpt.com/docs/config-file/config-advanced#custom-model-providers",
 			sections: &[
@@ -525,9 +540,13 @@ pub(super) const TABLE: Table = Table {
 			],
 		},
 	],
-	updates: UPDATES,
+	mcp_group:       "capabilities",
+	mcp_settings:    &[],
+	instructions_on: "personal",
+	scope_notes:     &[],
+	updates:         UPDATES,
 	// Two names of one key in a table, and Codex reads none of it.
-	older:   &[
+	older:           &[
 		("agents.max_threads", "agents.max_concurrent_threads_per_session"),
 		(
 			"memories.no_memories_if_mcp_or_web_search",

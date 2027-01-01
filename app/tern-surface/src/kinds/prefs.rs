@@ -115,10 +115,16 @@ struct Pf {
 	field:     Option<NodeId>,
 	/// `.pf-groups`.
 	groups:    Option<NodeId>,
+	/// `.pf-nav-foot` (the `nav-foot` slot).
+	nav_foot:  Option<NodeId>,
 	/// `.pf-scroll`.
 	scroll:    Option<NodeId>,
 	/// `.pf-doc`.
 	doc:       Option<NodeId>,
+	/// `.pf-bar` (the `head` slot).
+	bar:       Option<NodeId>,
+	/// Whether a `head` child is present, as the document was drawn.
+	has_head:  bool,
 	/// `.pf-editor` (sub-editor children).
 	editor:    Option<NodeId>,
 	/// `.pf-preview` of each section drawn that children are placed after,
@@ -184,6 +190,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 		build(cx, node, m);
 	}
 	let slotted = slotted(cx.doc(), node);
+	let has_head = has_head(cx.doc(), node);
 	let epoch = cx.doc().node_epoch(node);
 	let force = cx.st.look.force;
 	let props_due = {
@@ -191,7 +198,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 		if force {
 			pf.props.clear();
 		}
-		let slot_changed = pf.slotted != slotted;
+		let slot_changed = pf.slotted != slotted || pf.has_head != has_head;
 		if pf.props.get(epoch).is_none() || slot_changed {
 			pf.props.set(epoch, ());
 			true
@@ -200,7 +207,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 		}
 	};
 	if props_due {
-		patch(cx, node, m, &slotted);
+		patch(cx, node, m, &slotted, has_head);
 	}
 	place_children(cx, node, m);
 	m.fit = Some(FitWhen { resize: true, always: true, ..FitWhen::default() });
@@ -359,7 +366,14 @@ fn build(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	);
 	ui.add_class(root, "on");
 	let chrome = prefs::page_chrome(ui, &frame);
-	let mark = if node.role() == Some("acp.settings") {
+	let acp = node.role() == Some("acp.settings");
+	if acp {
+		ui.add_class(root, "acp");
+		if let Some(app) = cx.env.surfaces.app() {
+			ui.set_attr(root, "data-agent", app.to_owned());
+		}
+	}
+	let mark = if acp {
 		cx.env
 			.surfaces
 			.app()
@@ -382,6 +396,9 @@ fn build(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	ui.add_class(field, "pf-field");
 	ui.append(chrome.search, field);
 	let groups = frame.groups;
+	let nav_foot = ui.create(Tag::Div);
+	ui.add_class(nav_foot, "pf-nav-foot");
+	ui.append(frame.nav, nav_foot);
 	let scroll = frame.scroll;
 	let doc = frame.doc;
 	let editor = chrome.editor;
@@ -393,6 +410,7 @@ fn build(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 		search: Some(search),
 		field: Some(field),
 		groups: Some(groups),
+		nav_foot: Some(nav_foot),
 		scroll: Some(scroll),
 		doc: Some(doc),
 		editor: Some(editor),
@@ -429,7 +447,7 @@ fn build(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 }
 
 /// Patches the page to the node's props.
-fn patch(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, slotted: &[String]) {
+fn patch(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, slotted: &[String], has_head: bool) {
 	let p = Props(node.props());
 	let page = p.str("page").unwrap_or_default().to_owned();
 	let typed = p.str("query").unwrap_or_default();
@@ -506,12 +524,13 @@ fn patch(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, slotted: &[String]) {
 		.filter(|v| v.is_object())
 		.cloned()
 		.unwrap_or(Value::Null);
-	let shape = structure(&page, &query, sections, slotted);
+	let shape = structure(&page, &query, sections, slotted, has_head);
 	if pf.shape.as_deref() != Some(shape.as_str()) {
 		let place = (page, query.clone());
 		let arrive = pf.place.as_ref() != Some(&place);
 		let was = std::mem::replace(&mut pf.editing, editing);
 		slotted.clone_into(&mut pf.slotted);
+		pf.has_head = has_head;
 		ui.toggle_class(doc, "arrive", false);
 		draw_doc(ui, pf, p, &query, arrive);
 		// Kept rows whose editing state flips redraw below.
@@ -606,8 +625,14 @@ fn obj(v: &Value) -> Props<'_> {
 /// What makes the document rebuild: the page, the query, the sections
 /// children are placed after and each section's id, title, page and row ids
 /// and control kinds and options.
-fn structure(page: &str, query: &str, sections: &[Value], slotted: &[String]) -> String {
-	let mut s = format!("{page}\u{1}{query}");
+fn structure(
+	page: &str,
+	query: &str,
+	sections: &[Value],
+	slotted: &[String],
+	has_head: bool,
+) -> String {
+	let mut s = format!("{page}\u{1}{query}\u{7}{}", u8::from(has_head));
 	for id in slotted {
 		s.push('\u{6}');
 		s.push_str(id);
@@ -698,6 +723,8 @@ fn draw_nav(ui: &mut UiDoc, pf: &Pf, p: Props<'_>, page: Option<&str>) {
 enum Block<'a> {
 	/// The page's heading, or a search's.
 	Head { eyebrow: Option<String>, title: String, lead: Option<&'a str>, found: bool },
+	/// The compact bar directly under the heading (`slot: "head"`).
+	Bar,
 	/// The calm empty state: a line and a hint.
 	Empty { title: String, hint: String },
 	/// A titled card of rows, plus its preview slot ([`Pf::slotted`]).
@@ -718,13 +745,14 @@ fn draw_doc(ui: &mut UiDoc, pf: &mut Pf, p: Props<'_>, query: &str, fresh: bool)
 	let Some(doc) = pf.doc else { return };
 	// Placed previews survive their section going; `place_children` puts
 	// them back.
-	for slot in pf.previews.values().copied() {
+	for slot in pf.previews.values().copied().chain(pf.bar) {
 		for child in ui.children(slot).to_vec() {
 			ui.lift(child);
 		}
 	}
 	let sections = p.arr("sections");
 	let slotted = pf.slotted.clone();
+	let has_head = pf.has_head;
 	let draws = |sec: &Value| {
 		let s = obj(sec);
 		!s.arr("rows").is_empty() || slotted.iter().any(|id| Some(id.as_str()) == s.str("id"))
@@ -745,17 +773,16 @@ fn draw_doc(ui: &mut UiDoc, pf: &mut Pf, p: Props<'_>, query: &str, fresh: bool)
 			.unwrap_or(page);
 		let lead = p.str("lead").filter(|l| !l.is_empty());
 		say(Block::Head { eyebrow: None, title: title.to_owned(), lead, found: false });
-		if sections.iter().all(|s| {
-			s.get("rows")
-				.and_then(Value::as_array)
-				.is_none_or(Vec::is_empty)
-		}) {
+		if has_head {
+			say(Block::Bar);
+		}
+		if !sections.iter().any(draws) {
 			say(Block::Empty {
 				title: tr!("prefs.nothing_to_set_here").into_owned(),
 				hint:  tr!("prefs.this_page_has_no_settings_that").into_owned(),
 			});
 		}
-		for sec in sections.iter().filter(|s| draws(*s)) {
+		for sec in sections.iter().filter(|s| draws(s)) {
 			say(Block::Section(sec));
 		}
 	} else {
@@ -797,6 +824,11 @@ fn draw_doc(ui: &mut UiDoc, pf: &mut Pf, p: Props<'_>, query: &str, fresh: bool)
 		Block::Head { eyebrow, title, lead, found } => {
 			prefs::page_heading(doc, eyebrow.as_deref(), title, *lead, *found)
 		},
+		Block::Bar => {
+			let bar = doc.create(Tag::Div);
+			doc.add_class(bar, "pf-bar");
+			bar
+		},
 		Block::Empty { title, hint } => prefs::empty_frame(doc, title, hint, |doc, node| {
 			append_icon(doc, node, Icon::Search);
 		}),
@@ -806,8 +838,10 @@ fn draw_doc(ui: &mut UiDoc, pf: &mut Pf, p: Props<'_>, query: &str, fresh: bool)
 	let old = std::mem::take(&mut pf.rows);
 	pf.sections.clear();
 	pf.previews.clear();
+	pf.bar = None;
 	for (el, block) in drawn {
 		match block {
+			Block::Bar => pf.bar = Some(el),
 			Block::Section(sec) => fill_section(ui, pf, el, sec, (&old, fresh)),
 			Block::Part(page, secs) => {
 				draw_part(ui, el, p, page);
@@ -816,7 +850,7 @@ fn draw_doc(ui: &mut UiDoc, pf: &mut Pf, p: Props<'_>, query: &str, fresh: bool)
 				};
 				let secs = secs
 					.into_iter()
-					.filter(|s| draws(*s))
+					.filter(|s| draws(s))
 					.map(|s| ((2, section_key(s, &slotted)), s));
 				let secs =
 					view::keyed_rows(ui, body, secs, |doc, sec| mount_section(doc, sec, &slotted));
@@ -883,6 +917,7 @@ fn block_key(block: &Block<'_>, p: Props<'_>, slotted: &[String]) -> (u8, String
 		Block::Head { eyebrow, title, lead, found } => {
 			(0, format!("{eyebrow:?}\u{1}{title}\u{1}{lead:?}\u{1}{found}"))
 		},
+		Block::Bar => (4, String::new()),
 		Block::Empty { title, hint } => (1, format!("{title}\u{1}{hint}")),
 		Block::Section(sec) => (2, section_key(sec, slotted)),
 		Block::Part(page, _) => {
@@ -943,6 +978,8 @@ fn fill_section(
 	}
 	let rows = p.arr("rows");
 	if let (false, Some(card)) = (rows.is_empty(), find_class(ui, el, "pf-rows")) {
+		let bare = rows.iter().all(is_bare_cards_row);
+		ui.toggle_class(card, "pf-rows-bare", bare);
 		let rows = rows
 			.iter()
 			.filter_map(|row| Some((row.get("id")?.as_str()?.to_owned(), row)));
@@ -1022,25 +1059,47 @@ fn draw_row(
 	ui.toggle_class(el, "warn", warning.is_some());
 	ui.toggle_class(el, "off", disabled.is_some());
 	ui.toggle_class(el, "editing", edit);
+	let cards = kind == "choice" && ctl.and_then(|c| c.str("style")) == Some("cards");
+	let bare = is_bare_cards_row(row);
 	let summary = phone && kind == "multi" && ctl.is_some_and(forms_phone::summarizes);
-	ui.toggle_class(el, "stack", kind == "multi" && !summary);
+	let hint = r.str("hint").filter(|h| !h.is_empty());
+	let raw_label = r.str("label").filter(|l| !l.is_empty());
+	let aria_label = raw_label.unwrap_or(id);
+	ui.toggle_class(el, "stack", (kind == "multi" && !summary) || cards);
+	ui.toggle_class(el, "pf-cards-row", cards);
+	ui.toggle_class(el, "pf-bare", bare);
+	ui.toggle_class(
+		el,
+		"pf-no-lbl",
+		raw_label.is_none() && warning.is_none() && hint.is_none() && disabled.is_none(),
+	);
 	ui.set_attr(el, "data-sig", frame_sig(r, look));
 	let (lbl, t, slot) = prefs::row_slots(ui, staging);
 	if warning.is_some() {
 		prefs::row_warning(ui, t, |ui, node| append_icon(ui, node, Icon::Warn));
 	}
-	let label = r.str("label").unwrap_or(id);
 	ui.toggle_class(t, "mono", r.flag("mono"));
-	if written || r.flag("mono") {
-		marked(ui, t, label, terms);
-	} else {
-		marked(ui, t, &sentence_case(label), terms);
+	if let Some(label) = raw_label {
+		if written || r.flag("mono") {
+			marked(ui, t, label, terms);
+		} else {
+			marked(ui, t, &sentence_case(label), terms);
+		}
+	}
+	if let Some(badge) = r.str("badge").filter(|b| !b.is_empty()) {
+		let b = ui.create(Tag::Span);
+		ui.add_class(b, "pf-badge");
+		if let Some(tone) = r.str("badgeTone").filter(|t| !t.is_empty()) {
+			ui.set_attr(b, "data-tone", tone.to_owned());
+		}
+		ui.append_text(b, badge);
+		ui.append(t, b);
 	}
 	if let Some(w) = warning {
 		let h = prefs::row_hint(ui, lbl, prefs::RowHint::Warning);
 		ui.append_text(h, w);
 	}
-	if let Some(hint) = r.str("hint").filter(|h| !h.is_empty()) {
+	if let Some(hint) = hint {
 		let h = prefs::row_hint(ui, lbl, prefs::RowHint::Description);
 		marked(ui, h, hint, terms);
 	}
@@ -1052,9 +1111,10 @@ fn draw_row(
 	set_changed(ui, staging, r, resettable);
 	if let Some(c) = ctl {
 		match kind {
-			"switch" => switch(ui, slot, c.flag("on"), label),
+			"switch" => switch(ui, slot, c.flag("on"), aria_label),
+			"choice" if cards => cards_choice(ui, slot, c, aria_label),
 			"choice" => {
-				choice(ui, slot, c, edit.then_some(editing), label, phone);
+				choice(ui, slot, c, edit.then_some(editing), aria_label, phone);
 				if was_open && let Some(menu) = find_class(ui, slot, "pf-menu") {
 					ui.add_class(menu, "still");
 					if let Some(at) = menu_scroll {
@@ -1062,8 +1122,8 @@ fn draw_row(
 					}
 				}
 			},
-			"number" => number(ui, slot, c, label),
-			"text" => text_field(ui, slot, c, label, edit.then_some(editing)),
+			"number" => number(ui, slot, c, aria_label),
+			"text" => text_field(ui, slot, c, aria_label, edit.then_some(editing)),
 			"keys" => keys(ui, staging, slot, c),
 			"multi" if summary => forms_phone::multi(ui, slot, c),
 			"multi" => multi(ui, slot, c, edit.then_some(editing)),
@@ -1079,6 +1139,9 @@ fn draw_row(
 			},
 			_ => {},
 		}
+	}
+	for action in r.arr("actions") {
+		row_action(ui, slot, obj(action));
 	}
 	ui.toggle_class(el, "changed", ui.has_class(staging, "changed"));
 	ui.toggle_class(el, "pf-key", ui.has_class(staging, "pf-key"));
@@ -1198,6 +1261,106 @@ fn segmented(style: Option<&str>, labels: &[&str], phone: bool) -> bool {
 	}
 }
 
+/// Whether `row` is a `cards` choice, so its `.pf-rows` wrapper drops its
+/// outer card frame even when a warning or disabled notice sits above it.
+fn is_bare_cards_row(row: &Value) -> bool {
+	let r = obj(row);
+	r.obj("control")
+		.is_some_and(|c| c.str("k") == Some("choice") && c.str("style") == Some("cards"))
+}
+
+/// Renders a secondary row action button (icon-only or flat chip).
+fn row_action(ui: &mut UiDoc, slot: NodeId, a: Props<'_>) {
+	let Some(act) = a.str("act").filter(|s| !s.is_empty()) else {
+		return;
+	};
+	let b = ui.create(Tag::Button);
+	ui.add_class(b, "pf-row-act");
+	ui.set_attr(b, "data-act", "act");
+	ui.set_attr(b, "data-a", act.to_owned());
+	if let Some(tone) = a.str("tone").filter(|t| !t.is_empty()) {
+		ui.set_attr(b, "data-tone", tone.to_owned());
+	}
+	if a.flag("disabled") {
+		ui.set_attr(b, "disabled", "true");
+	}
+	let icon = a.str("icon").and_then(icons::named);
+	let label = a.str("label").filter(|l| !l.is_empty());
+	if let Some(icon) = icon {
+		ui.add_class(b, "icon-btn");
+		append_icon(ui, b, icon);
+		if let Some(label) = label {
+			ui.set_attr(b, "title", label.to_owned());
+			ui.set_attr(b, "aria-label", label.to_owned());
+		}
+	} else {
+		ui.add_class(b, "btn");
+		ui.add_class(b, "sm");
+		ui.append_text(b, label.unwrap_or(act));
+	}
+	ui.append(slot, b);
+}
+
+/// Renders a `choice` with `style: "cards"` as a 2-column (1-column when
+/// narrow/phone) grid of selectable posture cards.
+fn cards_choice(ui: &mut UiDoc, slot: NodeId, c: Props<'_>, label: &str) {
+	let current = c.str("value").unwrap_or_default();
+	let grid = ui.create(Tag::Div);
+	ui.add_class(grid, "pf-cards");
+	ui.set_attr(grid, "role", "radiogroup");
+	if !label.is_empty() {
+		ui.set_attr(grid, "aria-label", label.to_owned());
+	}
+	for o in c.arr("options") {
+		let o = obj(o);
+		let Some(value) = o.str("value") else {
+			continue;
+		};
+		let on = value == current;
+		let tone = o.str("tone").filter(|t| !t.is_empty());
+		let card = ui.create(Tag::Button);
+		ui.add_class(card, "pf-card");
+		ui.toggle_class(card, "on", on);
+		ui.set_attr(card, "role", "radio");
+		ui.set_attr(card, "aria-checked", on.to_string());
+		ui.set_attr(card, "data-act", "seg");
+		ui.set_attr(card, "data-v", value.to_owned());
+		if let Some(tone) = tone {
+			ui.set_attr(card, "data-tone", tone.to_owned());
+		}
+		let head = ui.create(Tag::Div);
+		ui.add_class(head, "pf-card-h");
+		if matches!(tone, Some("warn" | "bad" | "ok")) {
+			let dot = ui.create(Tag::Span);
+			ui.add_class(dot, "pf-card-dot");
+			ui.append(head, dot);
+		}
+		let title = ui.create(Tag::Span);
+		ui.add_class(title, "pf-card-t");
+		ui.append_text(title, o.str("label").unwrap_or(value));
+		ui.append(head, title);
+		let ck = ui.create(Tag::Span);
+		ui.add_class(ck, "pf-card-ck");
+		append_icon(ui, ck, Icon::Check);
+		ui.append(head, ck);
+		ui.append(card, head);
+		if let Some(detail) = o.str("detail").filter(|d| !d.is_empty()) {
+			let d = ui.create(Tag::Div);
+			ui.add_class(d, "pf-card-d");
+			ui.append_text(d, detail);
+			ui.append(card, d);
+		}
+		if let Some(meta) = o.str("meta").filter(|m| !m.is_empty()) {
+			let m = ui.create(Tag::Div);
+			ui.add_class(m, "pf-card-m");
+			ui.append_text(m, meta);
+			ui.append(card, m);
+		}
+		ui.append(grid, card);
+	}
+	ui.append(slot, grid);
+}
+
 /// A choice: `.pf-seg` segments, or a popup button with its menu open
 /// while the program edits the row.
 fn choice(
@@ -1210,6 +1373,14 @@ fn choice(
 ) {
 	let value = c.str("value").unwrap_or_default();
 	let opts = options(c);
+	let tones: Vec<(&str, &str)> = c
+		.arr("options")
+		.iter()
+		.filter_map(|o| {
+			let o = obj(o);
+			Some((o.str("value")?, o.str("tone").filter(|t| !t.is_empty())?))
+		})
+		.collect();
 	let labels: Vec<&str> = opts.iter().map(|o| o.label).collect();
 	let highlight = editing.map(|e| e.get("option").and_then(Value::as_str).unwrap_or(value));
 	prefs::choice_frame(
@@ -1238,6 +1409,11 @@ fn choice(
 			ui.set_attr(node, "data-act", action);
 			if let Some(value) = value {
 				ui.set_attr(node, "data-v", value.to_owned());
+				if action == "seg"
+					&& let Some((_, tone)) = tones.iter().find(|(v, _)| *v == value)
+				{
+					ui.set_attr(node, "data-tone", (*tone).to_owned());
+				}
 			}
 		},
 	);
@@ -1408,6 +1584,10 @@ fn multi(ui: &mut UiDoc, slot: NodeId, c: Props<'_>, editing: Option<&Value>) {
 
 /// Where a child of the page goes.
 enum Slot<'a> {
+	/// Directly under the page heading (`head`).
+	Head,
+	/// At the foot of the wide sidebar (`nav-foot`).
+	NavFoot,
 	/// In the card over the page (`editor`).
 	Editor,
 	/// After the section with this id (`section:<id>`).
@@ -1423,6 +1603,8 @@ enum Slot<'a> {
 fn slot(child: &Node) -> Slot<'_> {
 	if let Some(slot) = child.prop("slot").and_then(Value::as_str) {
 		return match slot {
+			"head" => Slot::Head,
+			"nav-foot" => Slot::NavFoot,
 			"editor" => Slot::Editor,
 			"search" => Slot::Search,
 			_ => slot
@@ -1438,6 +1620,12 @@ fn slot(child: &Node) -> Slot<'_> {
 		_ if child.kind() == Kind::Picker => Slot::Editor,
 		_ => Slot::Extra,
 	}
+}
+
+/// Whether `node` carries a `slot: "head"` child.
+fn has_head(doc: &Document, node: &Node) -> bool {
+	doc.children(node)
+		.any(|child| matches!(slot(child), Slot::Head))
 }
 
 /// The sections `node`'s children are placed after, each once, in order.
@@ -1456,12 +1644,15 @@ fn slotted(doc: &Document, node: &Node) -> Vec<String> {
 /// Places the preview children by their [`slot`] (see the module docs).
 fn place_children(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	let mut sections: Vec<(String, Vec<String>)> = Vec::new();
-	let (mut editor, mut search, mut extra) = (Vec::new(), Vec::new(), Vec::new());
+	let (mut head, mut nav_foot, mut editor, mut search, mut extra) =
+		(Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
 	for id in node.children() {
 		let Some(child) = cx.doc().get(id.as_ref()) else {
 			continue;
 		};
 		match slot(child) {
+			Slot::Head => head.push(id.to_string()),
+			Slot::NavFoot => nav_foot.push(id.to_string()),
 			Slot::Section(sec) => match sections.iter_mut().find(|(s, _)| s == sec) {
 				Some((_, ids)) => ids.push(id.to_string()),
 				None => sections.push((sec.to_owned(), vec![id.to_string()])),
@@ -1476,7 +1667,8 @@ fn place_children(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 		.into_iter()
 		.filter_map(|(sec, ids)| pf.previews.get(&sec).map(|&slot| (slot, ids)))
 		.collect();
-	let (editor_el, doc, search_el, field) = (pf.editor, pf.doc, pf.search, pf.field);
+	let (bar_el, nav_foot_el, editor_el, doc, search_el, field) =
+		(pf.bar, pf.nav_foot, pf.editor, pf.doc, pf.search, pf.field);
 	if !extra.is_empty()
 		&& pf.extra.is_none()
 		&& let Some(doc) = doc
@@ -1485,6 +1677,12 @@ fn place_children(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	}
 	let extra_el = m.state::<Pf>().extra;
 	let mut kids = Vec::new();
+	if let Some(slot) = bar_el {
+		kids.extend(cx.place_children(slot, &head));
+	}
+	if let Some(slot) = nav_foot_el {
+		kids.extend(cx.place_children(slot, &nav_foot));
+	}
 	// Previews without their section (search, other pages) wait out of the
 	// document.
 	for (slot, ids) in previews {
@@ -1614,15 +1812,17 @@ fn on_click(st: &mut State, ui: &mut UiDoc, e: &mut Event, id: &str, root: NodeI
 			json!({ "ev": "change", "id": id, "item": row, "value": on })
 		},
 		"seg" => {
-			if let Some(seg) = ui.parent(el) {
-				for b in ui.children(seg).to_vec() {
+			if let Some(group) = ui.parent(el) {
+				for b in ui.children(group).to_vec() {
 					if ui.has_class(b, "mthumb") {
 						continue;
 					}
 					ui.toggle_class(b, "on", b == el);
 					ui.set_attr(b, "aria-checked", (b == el).to_string());
 				}
-				stencil_kit::slide_thumb(ui, seg);
+				if !ui.has_class(group, "pf-cards") {
+					stencil_kit::slide_thumb(ui, group);
+				}
 			}
 			st.dirty = true;
 			json!({ "ev": "change", "id": id, "item": row, "value": v })

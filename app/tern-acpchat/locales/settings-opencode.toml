@@ -28,11 +28,6 @@ en = "Extensions"
 zh-Hans = "扩展"
 zh-Hant = "擴充功能"
 
-[opencode.page_experimental]
-en = "Experimental"
-zh-Hans = "实验"
-zh-Hant = "實驗"
-
 [opencode.sec_cache]
 en = "Prompt cache"
 zh-Hans = "提示词缓存"
@@ -112,11 +107,6 @@ zh-Hant = "壓縮"
 en = "Skills and commands"
 zh-Hans = "技能与命令"
 zh-Hant = "技能與指令"
-
-[opencode.sec_servers]
-en = "MCP servers"
-zh-Hans = "MCP 服务器"
-zh-Hant = "MCP 伺服器"
 
 [opencode.sec_features]
 en = "Early features"

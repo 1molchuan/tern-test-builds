@@ -1,0 +1,214 @@
+[pi.page_model]
+en = "Model & thinking"
+zh-Hans = "模型与思考"
+zh-Hant = "模型與思考"
+
+[pi.page_workflow]
+en = "Queue & steering"
+zh-Hans = "队列与引导"
+zh-Hant = "佇列與引導"
+
+[pi.page_context]
+en = "Context & retry"
+zh-Hans = "上下文与重试"
+zh-Hant = "上下文與重試"
+
+[pi.page_packages]
+en = "Packages & skills"
+zh-Hans = "包与技能"
+zh-Hant = "套件與技能"
+
+[pi.sec_thinking]
+en = "Thinking"
+zh-Hans = "思考"
+zh-Hant = "思考"
+
+[pi.sec_compaction]
+en = "Compaction"
+zh-Hans = "压缩"
+zh-Hant = "壓縮"
+
+[pi.sec_retry]
+en = "Retries"
+zh-Hans = "重试"
+zh-Hant = "重試"
+
+[pi.sec_skills]
+en = "Skills"
+zh-Hans = "技能"
+zh-Hant = "技能"
+
+[pi.k_provider]
+en = "Default provider"
+zh-Hans = "默认提供商"
+zh-Hant = "預設供應商"
+
+[pi.k_provider_about]
+en = "Provider used when new chats start without an explicit model."
+zh-Hans = "新对话未显式指定模型时使用的提供商。"
+zh-Hant = "新對話未明確指定模型時使用的供應商。"
+
+[pi.k_model_about]
+en = "Model id that new Pi sessions start with."
+zh-Hans = "新 Pi 会话默认启动的模型 ID。"
+zh-Hant = "新 Pi 工作階段預設啟動的模型 ID。"
+
+[pi.k_enabled_models]
+en = "Enabled models"
+zh-Hans = "启用的模型"
+zh-Hant = "啟用的模型"
+
+[pi.k_enabled_models_about]
+en = "Patterns that narrow the model picker. Leave empty to show all models."
+zh-Hans = "限制模型列表的匹配模式。留空则显示全部模型。"
+zh-Hant = "限制模型清單的比對模式。留空則顯示全部模型。"
+
+[pi.k_thinking]
+en = "Default thinking level"
+zh-Hans = "默认思考强度"
+zh-Hant = "預設思考強度"
+
+[pi.k_thinking_about]
+en = "Reasoning depth for new chats when a model sets none of its own."
+zh-Hans = "模型未单独设置时，新对话使用的推理深度。"
+zh-Hant = "模型未單獨設定時，新對話使用的推理深度。"
+
+[pi.k_hide_thinking]
+en = "Hide thinking blocks"
+zh-Hans = "隐藏思考过程"
+zh-Hant = "隱藏思考過程"
+
+[pi.k_hide_thinking_about]
+en = "Hides reasoning text from the transcript while keeping thinking active."
+zh-Hans = "保持思考开启，但不在对话中显示思考正文。"
+zh-Hant = "保持思考開啟，但不在對話中顯示思考內文。"
+
+[pi.k_model_thinking]
+en = "Thinking by model"
+zh-Hans = "各模型的思考强度"
+zh-Hant = "各模型的思考強度"
+
+[pi.k_model_thinking_about]
+en = "Overrides the default thinking level for individual models."
+zh-Hans = "为单个模型覆盖默认思考强度。"
+zh-Hant = "為個別模型覆寫預設思考強度。"
+
+[pi.k_steering]
+en = "Steering messages"
+zh-Hans = "引导消息"
+zh-Hant = "引導訊息"
+
+[pi.k_steering_about]
+en = "Whether queued steering messages interrupt one at a time or all together."
+zh-Hans = "排队的引导消息是逐条发送还是一并发送。"
+zh-Hant = "排隊的引導訊息是逐則傳送還是一併傳送。"
+
+[pi.k_followup]
+en = "Follow-up messages"
+zh-Hans = "后续消息"
+zh-Hant = "後續訊息"
+
+[pi.k_followup_about]
+en = "Whether queued follow-up messages run one at a time or together after a turn."
+zh-Hans = "回合结束后，排队的后续消息是逐条执行还是一并执行。"
+zh-Hant = "回合結束後，排隊的後續訊息是逐則執行還是一併執行。"
+
+[pi.k_compact_about]
+en = "Automatically summarizes long conversations before they fill the context window."
+zh-Hans = "在上下文将满时自动总结长对话。"
+zh-Hant = "在上下文將滿時自動總結長對話。"
+
+[pi.k_reserve]
+en = "Reserved tokens"
+zh-Hans = "预留 token"
+zh-Hant = "預留 token"
+
+[pi.k_reserve_about]
+en = "Context headroom left free for the model's next reply."
+zh-Hans = "为模型下一次回复预留的上下文空间。"
+zh-Hant = "為模型下一次回覆預留的上下文空間。"
+
+[pi.k_keep_recent]
+en = "Keep recent tokens"
+zh-Hans = "保留近期 token"
+zh-Hant = "保留近期 token"
+
+[pi.k_keep_recent_about]
+en = "How much recent conversation stays verbatim beside the summary."
+zh-Hans = "总结之外原样保留的近期对话长度。"
+zh-Hant = "總結之外原樣保留的近期對話長度。"
+
+[pi.k_retry_attempts]
+en = "Retry attempts"
+zh-Hans = "重试次数"
+zh-Hant = "重試次數"
+
+[pi.k_retry_attempts_about]
+en = "How many times Pi retries a transient provider error before failing."
+zh-Hans = "遇到临时提供商错误时，Pi 在放弃前的重试次数。"
+zh-Hant = "遇到暫時性供應商錯誤時，Pi 在放棄前的重試次數。"
+
+[pi.k_retry_backoff]
+en = "Initial backoff"
+zh-Hans = "初始退避时间"
+zh-Hant = "初始退避時間"
+
+[pi.k_retry_backoff_about]
+en = "Delay before the first retry; later retries back off from this."
+zh-Hans = "首次重试前的等待时间，后续重试在此基础上递增。"
+zh-Hant = "首次重試前的等待時間，後續重試在此基礎上遞增。"
+
+[pi.k_packages]
+en = "Packages"
+zh-Hans = "包"
+zh-Hant = "套件"
+
+[pi.k_packages_about]
+en = "Pi extension packages loaded at startup, such as npm:pi-web-access."
+zh-Hans = "启动时加载的 Pi 扩展包，例如 npm:pi-web-access。"
+zh-Hant = "啟動時載入的 Pi 擴充套件，例如 npm:pi-web-access。"
+
+[pi.k_skill_commands]
+en = "Enable skill commands"
+zh-Hans = "启用技能命令"
+zh-Hant = "啟用技能指令"
+
+[pi.k_skill_commands_about]
+en = "Exposes loaded skills as slash commands inside Pi."
+zh-Hans = "将已加载的技能暴露为 Pi 中的斜杠命令。"
+zh-Hant = "將已載入的技能顯示為 Pi 中的斜線指令。"
+
+[pi.k_skill_paths]
+en = "Extra skill folders"
+zh-Hans = "额外技能文件夹"
+zh-Hant = "額外技能資料夾"
+
+[pi.k_skill_paths_about]
+en = "Additional directories Pi searches for skills."
+zh-Hans = "Pi 额外查找技能的目录。"
+zh-Hant = "Pi 額外尋找技能的目錄。"
+
+[pi.k_skills_raw]
+en = "Raw skills config"
+zh-Hans = "原始技能配置"
+zh-Hant = "原始技能設定"
+
+[pi.k_skills_raw_about]
+en = "Additional keys under skills in settings.json."
+zh-Hans = "settings.json 中 skills 下的其他字段。"
+zh-Hant = "settings.json 中 skills 下的其他欄位。"
+
+[pi.v_one_at_a_time]
+en = "One at a time"
+zh-Hans = "逐条"
+zh-Hant = "逐則"
+
+[pi.v_all]
+en = "All"
+zh-Hans = "全部"
+zh-Hant = "全部"
+
+[pi.unit_ms]
+en = "ms"
+zh-Hans = "毫秒"
+zh-Hant = "毫秒"

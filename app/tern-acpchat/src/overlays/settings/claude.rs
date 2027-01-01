@@ -32,9 +32,11 @@ const CACHE: &[(&str, &str)] = &[("5m", "minutes5"), ("1h", "hour")];
 const DEFAULTS: &str = "$defaults";
 
 pub(super) const TABLE: Table = Table {
-	pages:   &[
+	pages:           &[
 		Page {
 			id:       "model",
+			group:    "agent",
+			aliases:  &[],
 			icon:     "brain",
 			docs:     "https://code.claude.com/docs/en/model-config",
 			sections: &[
@@ -94,7 +96,152 @@ pub(super) const TABLE: Table = Table {
 			],
 		},
 		Page {
+			id:       "context",
+			group:    "agent",
+			aliases:  &[],
+			icon:     "context",
+			docs:     "https://code.claude.com/docs/en/memory",
+			sections: &[
+				Section {
+					id:       "memory",
+					settings: &[
+						set(
+							"pluginConfigs.cc-plugin-agents-md@builtin.options.instructionFiles",
+							"instructions",
+							Choice(Some("claude-md-or-agents-md"), &[
+								("claude-md-or-agents-md", "claude_else_agents"),
+								("claude-md-and-agents-md", "claude_and_agents"),
+								("claude-md", "claude_alone"),
+								("managed-only", "managed"),
+							]),
+						)
+						.users(),
+						set("autoMemoryEnabled", "memory", Switch(true)),
+						set("autoMemoryDirectory", "memory_folder", Code).like("~/notes/claude"),
+						set("claudeMdExcludes", "skipped", List).like("**/vendor/**/CLAUDE.md"),
+					],
+				},
+				Section {
+					id:       "compaction",
+					settings: &[
+						set("autoCompactEnabled", "compact", Switch(true)),
+						set(
+							"autoCompactWindow",
+							"compact_at",
+							Number(Bounds {
+								unset: None,
+								from:  100_000,
+								to:    1_000_000,
+								step:  1_000,
+								unit:  "tokens",
+							}),
+						),
+						set("idleCompaction", "compact_idle", Switch(true)),
+					],
+				},
+				Section {
+					id:       "cache",
+					settings: &[
+						set("promptCacheTtl", "cache", Choice(None, CACHE)),
+						set("subagentPromptCacheTtl", "cache_subagents", Choice(None, CACHE)),
+						set(
+							"bashOutputMaxChars",
+							"output",
+							Number(Bounds {
+								unset: Some(30_000),
+								from:  4_000,
+								to:    128_000,
+								step:  1_000,
+								unit:  "characters",
+							}),
+						),
+					],
+				},
+			],
+		},
+		Page {
+			id:       "agents",
+			group:    "agent",
+			aliases:  &[],
+			icon:     "workflow",
+			docs:     "https://code.claude.com/docs/en/workflows",
+			sections: &[
+				Section {
+					id:       "workflows",
+					settings: &[
+						set("enableWorkflows", "workflows", Choice(None, EITHER)),
+						set(
+							"workflowSizeGuideline",
+							"workflow_size",
+							Choice(None, &[
+								("small", "small"),
+								("medium", "medium_size"),
+								("large", "large"),
+								("unrestricted", "unrestricted"),
+							]),
+						),
+						set("workflowKeywordTriggerEnabled", "workflow_word", Switch(true)),
+					],
+				},
+				Section {
+					id:       "subagents",
+					settings: &[
+						set("env.CLAUDE_CODE_SUBAGENT_MODEL", "subagent_model", Model),
+						set(
+							"env.CLAUDE_CODE_SUBAGENT_EFFORT",
+							"subagent_effort",
+							Choice(None, EFFORTS_TO_MAX),
+						),
+						set("agent", "agent", Code).like("code-reviewer"),
+					],
+				},
+				Section {
+					id:       "worktrees",
+					settings: &[
+						set(
+							"worktree.baseRef",
+							"worktree_base",
+							Choice(Some("fresh"), &[("fresh", "remote"), ("head", "head")]),
+						),
+						set("worktree.symlinkDirectories", "worktree_links", List).like("node_modules"),
+						set("worktree.sparsePaths", "worktree_sparse", List).like("packages/app"),
+					],
+				},
+				Section {
+					id:       "messages",
+					settings: &[
+						set(
+							"crossSessionInbound",
+							"inbound",
+							Choice(None, &[("accept", "deliver"), ("hold", "hold"), ("refuse", "refuse")]),
+						)
+						.held(&["accept"])
+						.strictest(&["refuse", "hold"])
+						.risks(&[("accept", "inbound")]),
+						set("isolatePeerMachines", "other_machines", Switch(false)).strictest(&["true"]),
+					],
+				},
+			],
+		},
+		Page {
+			id:       "git",
+			group:    "agent",
+			aliases:  &[],
+			icon:     "branch",
+			docs:     "https://code.claude.com/docs/en/settings-reference#attribution",
+			sections: &[Section {
+				id:       "",
+				settings: &[
+					set("includeGitInstructions", "git_context", Switch(true)),
+					set("attribution.commit", "credit_commit", Open(&[(BLANK, "no_credit")])),
+					set("attribution.pr", "credit_pr", Open(&[(BLANK, "no_credit")])),
+				],
+			}],
+		},
+		Page {
 			id:       "permissions",
+			group:    "security",
+			aliases:  &[],
 			icon:     "shield",
 			docs:     "https://code.claude.com/docs/en/permissions",
 			sections: &[
@@ -112,6 +259,21 @@ pub(super) const TABLE: Table = Table {
 								("bypassPermissions", "bypass"),
 							]),
 						)
+						.cards()
+						.tones(&[
+							("default", "ok"),
+							("acceptEdits", "ok"),
+							("plan", "accent"),
+							("auto", "warn"),
+							("bypassPermissions", "bad"),
+						])
+						.metas(&[
+							("default", "ask all"),
+							("acceptEdits", "edits auto"),
+							("plan", "read & plan"),
+							("auto", "auto classify"),
+							("bypassPermissions", "no prompts"),
+						])
 						.held(&["auto", "bypassPermissions"])
 						.apart(&["acceptEdits"])
 						.risks(&[("bypassPermissions", "unasked")]),
@@ -177,6 +339,8 @@ pub(super) const TABLE: Table = Table {
 		},
 		Page {
 			id:       "sandbox",
+			group:    "security",
+			aliases:  &[],
 			icon:     "lock",
 			docs:     "https://code.claude.com/docs/en/sandboxing",
 			sections: &[
@@ -225,144 +389,9 @@ pub(super) const TABLE: Table = Table {
 			],
 		},
 		Page {
-			id:       "agents",
-			icon:     "workflow",
-			docs:     "https://code.claude.com/docs/en/workflows",
-			sections: &[
-				Section {
-					id:       "workflows",
-					settings: &[
-						set("enableWorkflows", "workflows", Choice(None, EITHER)),
-						set(
-							"workflowSizeGuideline",
-							"workflow_size",
-							Choice(None, &[
-								("small", "small"),
-								("medium", "medium_size"),
-								("large", "large"),
-								("unrestricted", "unrestricted"),
-							]),
-						),
-						set("workflowKeywordTriggerEnabled", "workflow_word", Switch(true)),
-					],
-				},
-				Section {
-					id:       "subagents",
-					settings: &[
-						set("env.CLAUDE_CODE_SUBAGENT_MODEL", "subagent_model", Model),
-						set(
-							"env.CLAUDE_CODE_SUBAGENT_EFFORT",
-							"subagent_effort",
-							Choice(None, EFFORTS_TO_MAX),
-						),
-						set("agent", "agent", Code).like("code-reviewer"),
-					],
-				},
-				Section {
-					id:       "worktrees",
-					settings: &[
-						set(
-							"worktree.baseRef",
-							"worktree_base",
-							Choice(Some("fresh"), &[("fresh", "remote"), ("head", "head")]),
-						),
-						set("worktree.symlinkDirectories", "worktree_links", List).like("node_modules"),
-						set("worktree.sparsePaths", "worktree_sparse", List).like("packages/app"),
-					],
-				},
-				Section {
-					id:       "messages",
-					settings: &[
-						set(
-							"crossSessionInbound",
-							"inbound",
-							Choice(None, &[("accept", "deliver"), ("hold", "hold"), ("refuse", "refuse")]),
-						)
-						.held(&["accept"])
-						.strictest(&["refuse", "hold"])
-						.risks(&[("accept", "inbound")]),
-						set("isolatePeerMachines", "other_machines", Switch(false)).strictest(&["true"]),
-					],
-				},
-			],
-		},
-		Page {
-			id:       "context",
-			icon:     "context",
-			docs:     "https://code.claude.com/docs/en/memory",
-			sections: &[
-				Section {
-					id:       "memory",
-					settings: &[
-						set(
-							"pluginConfigs.cc-plugin-agents-md@builtin.options.instructionFiles",
-							"instructions",
-							Choice(Some("claude-md-or-agents-md"), &[
-								("claude-md-or-agents-md", "claude_else_agents"),
-								("claude-md-and-agents-md", "claude_and_agents"),
-								("claude-md", "claude_alone"),
-								("managed-only", "managed"),
-							]),
-						)
-						.users(),
-						set("autoMemoryEnabled", "memory", Switch(true)),
-						set("autoMemoryDirectory", "memory_folder", Code).like("~/notes/claude"),
-						set("claudeMdExcludes", "skipped", List).like("**/vendor/**/CLAUDE.md"),
-					],
-				},
-				Section {
-					id:       "compaction",
-					settings: &[
-						set("autoCompactEnabled", "compact", Switch(true)),
-						set(
-							"autoCompactWindow",
-							"compact_at",
-							Number(Bounds {
-								unset: None,
-								from:  100_000,
-								to:    1_000_000,
-								step:  1_000,
-								unit:  "tokens",
-							}),
-						),
-						set("idleCompaction", "compact_idle", Switch(true)),
-					],
-				},
-				Section {
-					id:       "cache",
-					settings: &[
-						set("promptCacheTtl", "cache", Choice(None, CACHE)),
-						set("subagentPromptCacheTtl", "cache_subagents", Choice(None, CACHE)),
-						set(
-							"bashOutputMaxChars",
-							"output",
-							Number(Bounds {
-								unset: Some(30_000),
-								from:  4_000,
-								to:    128_000,
-								step:  1_000,
-								unit:  "characters",
-							}),
-						),
-					],
-				},
-			],
-		},
-		Page {
-			id:       "git",
-			icon:     "branch",
-			docs:     "https://code.claude.com/docs/en/settings-reference#attribution",
-			sections: &[Section {
-				id:       "",
-				settings: &[
-					set("includeGitInstructions", "git_context", Switch(true)),
-					set("attribution.commit", "credit_commit", Open(&[(BLANK, "no_credit")])),
-					set("attribution.pr", "credit_pr", Open(&[(BLANK, "no_credit")])),
-				],
-			}],
-		},
-		Page {
 			id:       "extensions",
+			group:    "capabilities",
+			aliases:  &[],
 			icon:     "extension",
 			docs:     "https://code.claude.com/docs/en/plugins",
 			sections: &[
@@ -400,18 +429,12 @@ pub(super) const TABLE: Table = Table {
 						set("enabledPlugins.*", "plugins", Switch(false)).like("formatter@my-market"),
 					],
 				},
-				Section {
-					id:       "servers",
-					settings: &[
-						set("disableClaudeAiConnectors", "connectors", Unless("true"))
-							.strictest(&["true"]),
-						set("disabledMcpjsonServers", "servers_refused", List).like("github"),
-					],
-				},
 			],
 		},
 		Page {
 			id:       "privacy",
+			group:    "system",
+			aliases:  &[],
 			icon:     "globe",
 			docs:     "https://code.claude.com/docs/en/data-usage",
 			sections: &[
@@ -450,9 +473,18 @@ pub(super) const TABLE: Table = Table {
 			],
 		},
 	],
-	updates: UPDATES,
-	older:   &[],
+	mcp_group:       "capabilities",
+	mcp_settings:    MCP,
+	instructions_on: "context",
+	scope_notes:     &[],
+	updates:         UPDATES,
+	older:           &[],
 };
+
+const MCP: &[Setting] = &[
+	set("disableClaudeAiConnectors", "connectors", Unless("true")).strictest(&["true"]),
+	set("disabledMcpjsonServers", "servers_refused", List).like("github"),
+];
 
 const UPDATES: &[Setting] = &[
 	set("env.DISABLE_AUTOUPDATER", "auto_update", Unless("1")).users(),

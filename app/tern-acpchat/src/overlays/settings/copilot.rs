@@ -22,6 +22,8 @@
 //! `connectors` is internal to GitHub, and `permissions.allow`, `ask` and
 //! `deny` count in an organization's policy only.
 
+use stencil_acp::config::Scope;
+
 use super::schema::{
 	Kind::{Choice, Code, List, Model, Number, Raw, Switch, Text, Unless},
 	Number as Bounds, Page, Section, Setting, Table, set,
@@ -48,9 +50,11 @@ const fn limit(to: u32, unit: &'static str) -> Bounds {
 }
 
 pub(super) const TABLE: Table = Table {
-	pages:   &[
+	pages:           &[
 		Page {
 			id:       "model",
+			group:    "assistant",
+			aliases:  &[],
 			icon:     "brain",
 			docs:     "https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/choose-a-model",
 			sections: &[
@@ -67,7 +71,8 @@ pub(super) const TABLE: Table = Table {
 								("balance", "balance"),
 								("intelligence", "intelligence"),
 							]),
-						),
+						)
+						.segmented(),
 						set(
 							"reasoningSummary",
 							"summary",
@@ -92,6 +97,8 @@ pub(super) const TABLE: Table = Table {
 		},
 		Page {
 			id:       "behavior",
+			group:    "assistant",
+			aliases:  &[],
 			icon:     "settings",
 			docs:     "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference#user-settings-copilotsettingsjson",
 			sections: &[
@@ -125,6 +132,8 @@ pub(super) const TABLE: Table = Table {
 		},
 		Page {
 			id:       "subagents",
+			group:    "assistant",
+			aliases:  &[],
 			icon:     "workflow",
 			docs:     "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference#subagent-limits",
 			sections: &[
@@ -181,63 +190,9 @@ pub(super) const TABLE: Table = Table {
 			],
 		},
 		Page {
-			id:       "capabilities",
-			icon:     "extension",
-			docs:     "https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/overview",
-			sections: &[
-				Section {
-					id:       "plugins",
-					settings: &[
-						set("extraKnownMarketplaces", "marketplaces", Raw),
-						set("enabledPlugins.*", "plugins", Switch(false)).like("formatter@my-market"),
-					],
-				},
-				Section {
-					id:       "servers",
-					settings: &[
-						set("enableAllGithubMcpTools", "github_all", Switch(false)).users(),
-						set("githubMcpToolsets", "github_sets", List)
-							.like("projects")
-							.users(),
-						set("disabledMcpServers", "servers_off", List)
-							.like("github-mcp-server")
-							.users(),
-						set("enabledMcpServers", "servers_on", List)
-							.like("computer-use")
-							.users(),
-					],
-				},
-				Section {
-					id:       "",
-					settings: &[
-						set("disabledSkills", "skills_off", List)
-							.like("deploy")
-							.users(),
-						set("skillDirectories", "skill_folders", List)
-							.like("~/notes/skills")
-							.users(),
-						set("ignoredSkillsLocations", "skills_ignored", List)
-							.like("~/.agents/skills")
-							.users(),
-					],
-				},
-				Section {
-					id:       "agents",
-					settings: &[
-						set("customAgents.defaultLocalOnly", "local_agents", Switch(false)).users()
-					],
-				},
-				Section {
-					id:       "hooks",
-					settings: &[
-						set("disableAllHooks", "hooks_on", Unless("true")).risks(&[("false", "hooks")]),
-						set("hooks", "hooks", Raw),
-					],
-				},
-			],
-		},
-		Page {
 			id:       "permissions",
+			group:    "security",
+			aliases:  &[],
 			icon:     "shield",
 			docs:     "https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/allowing-tools",
 			sections: &[
@@ -275,6 +230,8 @@ pub(super) const TABLE: Table = Table {
 		},
 		Page {
 			id:       "sandbox",
+			group:    "security",
+			aliases:  &["access"],
 			icon:     "lock",
 			docs:     "https://docs.github.com/en/copilot/how-tos/cloud-and-local-sandboxes/configuring-local-sandbox-settings#configuring-general-settings",
 			sections: &[
@@ -313,13 +270,6 @@ pub(super) const TABLE: Table = Table {
 						set("sandbox.credentials.envVars", "masked", Raw).users(),
 					],
 				},
-			],
-		},
-		Page {
-			id:       "access",
-			icon:     "folder",
-			docs:     "https://docs.github.com/en/copilot/how-tos/cloud-and-local-sandboxes/configuring-local-sandbox-settings#configuring-filesystem-settings",
-			sections: &[
 				Section {
 					id:       "files",
 					settings: &[
@@ -366,7 +316,52 @@ pub(super) const TABLE: Table = Table {
 			],
 		},
 		Page {
+			id:       "capabilities",
+			group:    "capabilities",
+			aliases:  &[],
+			icon:     "extension",
+			docs:     "https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/overview",
+			sections: &[
+				Section {
+					id:       "plugins",
+					settings: &[
+						set("extraKnownMarketplaces", "marketplaces", Raw),
+						set("enabledPlugins.*", "plugins", Switch(false)).like("formatter@my-market"),
+					],
+				},
+				Section {
+					id:       "",
+					settings: &[
+						set("disabledSkills", "skills_off", List)
+							.like("deploy")
+							.users(),
+						set("skillDirectories", "skill_folders", List)
+							.like("~/notes/skills")
+							.users(),
+						set("ignoredSkillsLocations", "skills_ignored", List)
+							.like("~/.agents/skills")
+							.users(),
+					],
+				},
+				Section {
+					id:       "agents",
+					settings: &[
+						set("customAgents.defaultLocalOnly", "local_agents", Switch(false)).users()
+					],
+				},
+				Section {
+					id:       "hooks",
+					settings: &[
+						set("disableAllHooks", "hooks_on", Unless("true")).risks(&[("false", "hooks")]),
+						set("hooks", "hooks", Raw),
+					],
+				},
+			],
+		},
+		Page {
 			id:       "system",
+			group:    "system",
+			aliases:  &["maintenance"],
 			icon:     "terminal",
 			docs:     "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference#user-settings-copilotsettingsjson",
 			sections: &[
@@ -393,15 +388,8 @@ pub(super) const TABLE: Table = Table {
 					id:       "sharing",
 					settings: &[set("remoteExport", "sync", Switch(true)).users()],
 				},
-			],
-		},
-		Page {
-			id:       "maintenance",
-			icon:     "wrench",
-			docs:     "https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/change-settings",
-			sections: &[
 				Section {
-					id:       "",
+					id:       "maintenance",
 					settings: &[
 						set("experimental", "experimental", Switch(false)).users(),
 						set(
@@ -432,13 +420,30 @@ pub(super) const TABLE: Table = Table {
 			],
 		},
 	],
-	updates: UPDATES,
-	older:   &[
+	mcp_group:       "capabilities",
+	mcp_settings:    MCP,
+	instructions_on: "",
+	scope_notes:     &[(Scope::Project, "repo_subset"), (Scope::Local, "repo_subset")],
+	updates:         UPDATES,
+	older:           &[
 		("include_coauthor", "includeCoAuthoredBy"),
 		("reasoning_effort", "effortLevel"),
 		("sub_agents", "subagents"),
 	],
 };
+
+const MCP: &[Setting] = &[
+	set("enableAllGithubMcpTools", "github_all", Switch(false)).users(),
+	set("githubMcpToolsets", "github_sets", List)
+		.like("projects")
+		.users(),
+	set("disabledMcpServers", "servers_off", List)
+		.like("github-mcp-server")
+		.users(),
+	set("enabledMcpServers", "servers_on", List)
+		.like("computer-use")
+		.users(),
+];
 
 const UPDATES: &[Setting] = &[
 	set("autoUpdate", "auto_update", Switch(true)).users(),

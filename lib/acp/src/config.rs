@@ -264,6 +264,12 @@ pub fn files(agent: &str, cwd: &Path, env: Env<'_>) -> Vec<File> {
 				.find(|path| path.is_file());
 			add(Scope::Project, found.unwrap_or_else(|| project_file(&[name])));
 		},
+		"pi" => {
+			if let Some(dir) = folder("PI_CODING_AGENT_DIR", ".pi/agent") {
+				add(Scope::User, dir.join("settings.json"));
+			}
+			add(Scope::Project, project_file(&[".pi/settings.json"]));
+		},
 		"opencode" => {
 			if let Some(file) = var("OPENCODE_CONFIG") {
 				add(Scope::Custom, file);
@@ -321,6 +327,9 @@ pub fn instructions(agent: &str, cwd: &Path, env: Env<'_>) -> Vec<File> {
 		),
 		"agy" => (None, "AGENTS.md"),
 		"vibe" => (folder("VIBE_HOME", ".vibe").map(|dir| dir.join("AGENTS.md")), "AGENTS.md"),
+		"pi" => {
+			(folder("PI_CODING_AGENT_DIR", ".pi/agent").map(|dir| dir.join("AGENTS.md")), "AGENTS.md")
+		},
 		_ => return Vec::new(),
 	};
 	let shared = project(cwd, home.as_deref(), &[shared]);
@@ -480,6 +489,57 @@ impl File {
 		new: &Value,
 	) -> Result<(), ConfigError> {
 		replace(self.holds(key)?, key, at, item, Some(new))
+	}
+
+	/// Moves `item`, entry `at` when it was read, to index `to` in the JSON
+	/// list at `key` by swapping the two entries' values while keeping the
+	/// surrounding file and comments intact.
+	///
+	/// # Errors
+	///
+	/// [`push`]'s.
+	pub fn move_item(
+		&self,
+		key: &[&str],
+		at: usize,
+		item: &Value,
+		to: usize,
+	) -> Result<(), ConfigError> {
+		let path = self.holds(key)?;
+		let Some((name, sections)) = key.split_last() else {
+			return Ok(());
+		};
+		if is_toml(path) {
+			return Ok(());
+		}
+		change(
+			path,
+			|object| {
+				let Some(section) = json_at(object, sections, false).ok()? else {
+					return Some(false);
+				};
+				let Some(prop) = property(&section, name) else {
+					return Some(false);
+				};
+				let entries = prop.array_value()?.elements();
+				let read: Vec<_> = entries.iter().map(|entry| entry.to_serde_value()).collect();
+				let Some(nth) = place(&read, at, item) else {
+					return Some(false);
+				};
+				if to >= entries.len() || to == nth {
+					return Some(false);
+				}
+				let (Some(a_val), Some(b_val)) = (read[nth].clone(), read[to].clone()) else {
+					return Some(false);
+				};
+				let (a_node, b_node) = (entries[nth].clone(), entries[to].clone());
+				replace_cst(&a_node, &b_val)?;
+				replace_cst(&b_node, &a_val)?;
+				Some(true)
+			},
+			|_| Some(false),
+		)?
+		.ok_or_else(|| ConfigError::NoList { path: path.to_owned(), key: key.join(".") })
 	}
 
 	/// The scope's file whose `key` counts: the one that wins among those that
@@ -797,6 +857,17 @@ fn alone(path: &Path, key: &[&str], item: &Value) -> Result<bool, ConfigError> {
 	let values = read(path)?;
 	let list = get(&values, key).and_then(Value::as_array);
 	Ok(list.is_some_and(|list| *list == [item.clone()]))
+}
+
+/// Replaces a JSON CST array entry node with `value` (objects and strings).
+fn replace_cst(entry: &jsonc_parser::cst::CstNode, value: &Value) -> Option<()> {
+	let input = json_input(value);
+	if let Some(node) = entry.as_object() {
+		node.replace_with(input)?;
+		return Some(());
+	}
+	entry.as_string_lit()?.replace_with(input)?;
+	Some(())
 }
 
 /// Puts `new` in the place of `item`, entry `at` when it was read, or without
@@ -1663,5 +1734,66 @@ mod tests {
 		assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
 		assert_eq!(read(&real).unwrap(), json!({"model": "opus"}));
 		assert_eq!(fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o644);
+	}
+
+	#[test]
+	fn pi_files_and_instructions_follow_pi_coding_agent_dir() {
+		let dir = tempfile::tempdir().unwrap();
+		let home = fs::canonicalize(dir.path()).unwrap().join("home");
+		let repo = home.join("repo");
+		fs::create_dir_all(repo.join(".git")).unwrap();
+		let custom = home.join("custom-pi");
+		let var_none =
+			|key: &str| (key == "HOME" || key == "USERPROFILE").then(|| home.clone().into_os_string());
+		let found = files("pi", &repo, Env::new(&var_none));
+		assert_eq!(found[0].scope, Scope::User);
+		assert_eq!(found[0].path, home.join(".pi/agent/settings.json"));
+		assert_eq!(found[1].scope, Scope::Project);
+		assert_eq!(found[1].path, repo.join(".pi/settings.json"));
+		let docs = instructions("pi", &repo, Env::new(&var_none));
+		assert_eq!(docs[0].path, home.join(".pi/agent/AGENTS.md"));
+		assert_eq!(docs[1].path, repo.join("AGENTS.md"));
+
+		let var_custom = |key: &str| match key {
+			"HOME" | "USERPROFILE" => Some(home.clone().into_os_string()),
+			"PI_CODING_AGENT_DIR" => Some(custom.clone().into_os_string()),
+			_ => None,
+		};
+		let found = files("pi", &repo, Env::new(&var_custom));
+		assert_eq!(found[0].path, custom.join("settings.json"));
+		let docs = instructions("pi", &repo, Env::new(&var_custom));
+		assert_eq!(docs[0].path, custom.join("AGENTS.md"));
+	}
+
+	#[test]
+	fn move_item_reorders_jsonc_list_and_keeps_comments() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("opencode.jsonc");
+		let before = r#"{
+  // keep this
+  "permissions": [
+    { "action": "shell", "resource": "*", "effect": "ask" },
+    { "action": "shell", "resource": "git status *", "effect": "allow" },
+    { "action": "read", "resource": ".env", "effect": "deny" }
+  ]
+}
+"#;
+		fs::write(&path, before).unwrap();
+		let file = File { scope: Scope::User, path: path.clone(), under: Vec::new() };
+		let second = json!({ "action": "shell", "resource": "git status *", "effect": "allow" });
+		file.move_item(&["permissions"], 1, &second, 0).unwrap();
+		let text = fs::read_to_string(&path).unwrap();
+		assert!(text.contains("// keep this"), "{text}");
+		let val = read(&path).unwrap();
+		let list = val["permissions"].as_array().unwrap();
+		assert_eq!(list[0]["resource"], "git status *");
+		assert_eq!(list[1]["resource"], "*");
+		assert_eq!(list[2]["resource"], ".env");
+		// Moving back down restores the original order.
+		file.move_item(&["permissions"], 0, &second, 1).unwrap();
+		let val = read(&path).unwrap();
+		assert_eq!(val["permissions"][1]["resource"], "git status *");
+		// Out-of-bounds is a clean no-op.
+		file.move_item(&["permissions"], 0, &list[0], 99).unwrap();
 	}
 }

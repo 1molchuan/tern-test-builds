@@ -6,13 +6,13 @@ use std::path::Path;
 
 use stencil_acp::mcp;
 use stencil_i18n::tr;
-use tern_sdk::ui::{self, Control, PrefsRow};
+use tern_sdk::ui::{self, Control, PrefsRow, PrefsRowAction};
 
 use super::{
-	Listed, Settings, option,
-	rows::{Group, REMOVE, on_off, sure},
+	Listed, Settings,
+	rows::{Group, sure},
 	schema::Words,
-	scope_choice, scope_name,
+	scope_name,
 };
 use crate::overlays::panel::short;
 
@@ -36,7 +36,7 @@ impl Listed {
 
 impl Settings {
 	/// The file a new server goes to: the picked scope's, else the first.
-	fn adds_to(&self) -> Option<&Listed> {
+	pub(super) fn adds_to(&self) -> Option<&Listed> {
 		self
 			.servers
 			.iter()
@@ -55,33 +55,41 @@ impl Settings {
 	fn server_row(&self, place: usize, source: &mcp::Source, server: &mcp::Server) -> PrefsRow {
 		let id = format!("{SERVER}{place}:{}", server.name);
 		let removing = self.removing.as_deref() == Some(&id);
-		let state = |on: bool| if on { "on" } else { "off" };
-		let mut options = vec![option(state(server.on), on_off(server.on))];
-		if source.turns() {
-			let other = option(state(!server.on), on_off(!server.on));
-			options.insert(usize::from(server.on), other);
-		}
-		options.push(option(REMOVE, tr!("settings.remove")));
+		let transport = match &server.run {
+			mcp::Run::Command(_) => "stdio",
+			mcp::Run::Url(_) => "HTTP",
+		};
 		let failed = self.failed.as_ref().filter(|(row, _)| *row == id);
+		let actions = if removing {
+			Vec::new()
+		} else {
+			vec![PrefsRowAction {
+				act:      "remove".to_owned(),
+				label:    Some(tr!("settings.remove").into_owned()),
+				icon:     Some(ui::Icon::Trash),
+				tone:     Some("bad".to_owned()),
+				disabled: None,
+			}]
+		};
 		PrefsRow {
 			id,
 			label: Some(server.name.clone()),
+			badge: Some(transport.to_owned()),
+			badge_tone: Some("muted".to_owned()),
 			hint: Some(server.summary()),
 			warning: if removing {
 				Some(tr!("settings.remove_from", file = short(&source.path)))
 			} else {
 				failed.map(|(_, error)| error.clone())
 			},
-			control: Some(if removing {
-				sure()
+			control: if removing {
+				Some(sure())
+			} else if source.turns() {
+				Some(Control::Switch { on: server.on })
 			} else {
-				Control::Choice {
-					value: state(server.on).to_owned(),
-					options,
-					style: Some(ui::ChoiceStyle::Menu),
-					mono: None,
-				}
-			}),
+				None
+			},
+			actions,
 			..PrefsRow::default()
 		}
 	}
@@ -114,43 +122,30 @@ impl Settings {
 				}),
 			}
 		}
-		let mut scopes: Vec<_> = self
-			.servers
-			.iter()
-			.map(|listed| listed.source.scope)
-			.collect();
-		scopes.dedup();
-		let to = self.adds_to();
-		let mut rows = Vec::new();
-		if scopes.len() > 1 {
-			let options = scopes
-				.iter()
-				.map(|scope| option(scope.id(), words.name("s", scope.id())))
-				.collect();
-			rows.extend(to.map(|to| scope_choice(to.source.scope, &to.source.path, options)));
+		if !self.servers.is_empty() {
+			let rows = vec![PrefsRow {
+				id: ADD.to_owned(),
+				label: Some(tr!("settings.add_server").into_owned()),
+				warning: self
+					.failed
+					.as_ref()
+					.filter(|(row, _)| row == ADD)
+					.map(|(_, error)| error.clone()),
+				control: Some(Control::Text {
+					value:       String::new(),
+					placeholder: Some(tr!("settings.add_server_like").into_owned()),
+					secret:      None,
+					mono:        None,
+				}),
+				..PrefsRow::default()
+			}];
+			groups.push(Group {
+				id: "mcp-new".to_owned(),
+				title: Some(tr!("settings.new_server").into_owned()),
+				hint: None,
+				rows,
+			});
 		}
-		rows.push(PrefsRow {
-			id: ADD.to_owned(),
-			label: Some(tr!("settings.add_server").into_owned()),
-			warning: self
-				.failed
-				.as_ref()
-				.filter(|(row, _)| row == ADD)
-				.map(|(_, error)| error.clone()),
-			control: Some(Control::Text {
-				value:       String::new(),
-				placeholder: Some(tr!("settings.add_server_like").into_owned()),
-				secret:      None,
-				mono:        None,
-			}),
-			..PrefsRow::default()
-		});
-		groups.push(Group {
-			id: "mcp-new".to_owned(),
-			title: Some(tr!("settings.new_server").into_owned()),
-			hint: None,
-			rows,
-		});
 		groups
 	}
 

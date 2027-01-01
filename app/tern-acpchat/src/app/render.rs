@@ -119,13 +119,21 @@ impl App {
 		self.show_pictures(ui);
 		if self.overlays.contains(settings::KEY) {
 			let rows = self.setting_rows();
-			let models = settings::models(&self.transcript.session.config);
+			let models = settings::models(
+				&self.launch.agent.id,
+				&self.transcript.session.config,
+				self.session.legacy.as_ref(),
+			);
+			let snapshot = self.settings_snapshot();
 			self
 				.overlays
 				.feed(settings::KEY, Feed::Settings { rows, models });
 			self
 				.overlays
 				.feed(settings::KEY, Feed::Update(self.updates.state.clone()));
+			self
+				.overlays
+				.feed(settings::KEY, Feed::Snapshot(Box::new(snapshot)));
 		}
 		for sheet in [picker::MODELS, picker::CONFIG] {
 			if self.overlays.contains(sheet) {

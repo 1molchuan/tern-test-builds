@@ -272,6 +272,34 @@ impl App {
 		}
 	}
 
+	pub(super) fn settings_snapshot(&self) -> crate::overlays::settings::Snapshot {
+		let quota = &self.agent.quota;
+		let account = self.sign_in.account.as_ref();
+		let account_meta = account.and_then(|a| a.account.as_ref());
+		let version = self
+			.updates
+			.state
+			.version
+			.clone()
+			.or_else(|| (!self.agent.version.is_empty()).then(|| self.agent.version.clone()))
+			.or_else(|| self.launch.agent.version.clone());
+		crate::overlays::settings::Snapshot {
+			account: account.map(|a| a.label.clone()),
+			plan: quota
+				.plan
+				.clone()
+				.or_else(|| account_meta.and_then(|a| a.plan.clone())),
+			quota: quota.status.as_ref().map(|(status, _)| status.clone()),
+			refreshes_quota: self.session.id.is_some()
+				&& (quota.supported || self.builtin("vibe") || self.builtin("agy")),
+			loading_quota: quota.agy.pending()
+				|| self
+					.requests
+					.in_flight(|p| matches!(p, Pending::QuotaStatus | Pending::Account)),
+			version,
+		}
+	}
+
 	fn usage_data(&self) -> usage::Data {
 		let quota = &self.agent.quota;
 		let account = self
